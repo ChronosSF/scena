@@ -21,7 +21,8 @@ const PAD_X = 80, PAD_TOP = 56, PAD_BOTTOM = 88, PAD_X_NARROW = 24;
 export const zoomIn = (s: number) => store.set({ zoom: STEPS.find((z) => z > s + 0.001) ?? STEPS[STEPS.length - 1]! });
 export const zoomOut = (s: number) => store.set({ zoom: [...STEPS].reverse().find((z) => z < s - 0.001) ?? STEPS[0]! });
 
-export function Workspace() {
+/** `fonts`: where the typefaces are served from, for the Preview's page (StudioProps.fonts). */
+export function Workspace({ fonts }: { fonts?: string }) {
   const studio = useStudio();
   const { view, zoom, scene, page, forceMotion } = studio;
   const shown = addressOf(studio);
@@ -91,7 +92,7 @@ export function Workspace() {
       <main className="workspace" id="workspace" aria-label="Preview">
         {/* As on the canvas, a press on the workspace around the page clears the selection, and the inspector shows the
             page: with the main button only, and not on this scroller's own scrollbar, where the press is on the scroller itself. */}
-        <div className="workspace-scroll" onPointerDown={(e) => { if (e.button === 0 && e.target !== e.currentTarget && !(e.target as Element).closest(".device, .browser")) store.select(null); }}><Preview /></div>
+        <div className="workspace-scroll" onPointerDown={(e) => { if (e.button === 0 && e.target !== e.currentTarget && !(e.target as Element).closest(".device, .browser")) store.select(null); }}><Preview fonts={fonts} /></div>
       </main>
     );
   }

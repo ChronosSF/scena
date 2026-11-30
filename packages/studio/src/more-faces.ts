@@ -1,22 +1,14 @@
-import { MORE_FACES_HREF } from "./fonts.ts";
-
 /**
- * Brings in the faces that only the Typeface cards preview, without holding up first paint.
- * A document may already carry the link as <link id="more-faces" media="print">, which loads
- * without blocking; it is switched to the screen once it has loaded. (An inline onload would
- * do the same, and a Content Security Policy that names scripts would block it.) Where the
- * document has no such link, one is added.
+ * Brings in the faces that only the Typeface cards preview, without holding up first paint, in
+ * the single-file build: its document carries them from Google Fonts as
+ * <link id="more-faces" media="print"> (vite.config.ts), which loads without blocking, and this
+ * switches the link to the screen once it has loaded. (An inline onload would do the same, and a
+ * Content Security Policy that names scripts would block it.) The web app serves the faces itself
+ * and needs none of this (StudioProps.fonts).
  */
 export function showMoreFaces(): void {
-  const there = document.getElementById("more-faces") as HTMLLinkElement | null;
-  if (!there) {
-    const link = document.createElement("link");
-    link.id = "more-faces";
-    link.rel = "stylesheet";
-    link.href = MORE_FACES_HREF;
-    document.head.append(link);
-    return;
-  }
-  const apply = () => { there.media = "all"; };
-  if (there.sheet) apply(); else there.addEventListener("load", apply, { once: true });
+  const link = document.getElementById("more-faces") as HTMLLinkElement | null;
+  if (!link) return;
+  const apply = () => { link.media = "all"; };
+  if (link.sheet) apply(); else link.addEventListener("load", apply, { once: true });
 }

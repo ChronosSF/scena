@@ -54,6 +54,8 @@ export interface Page {
   /** Put files into a file input, as the file chooser would. */
   setFiles: (selector: string, files: string[]) => Promise<void>;
   logs: string[];
+  /** Every request the page and its frames sent, by URL, from the moment Network.enable was sent to each. */
+  requests: string[];
   close: () => Promise<void>;
 }
 
@@ -195,12 +197,13 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
       return fs;
     };
     await s("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-    const logs: string[] = [];
+    const logs: string[] = [], requests: string[] = [];
     listeners.push((msg) => {
       if (msg.sessionId !== sessionId && !frames.includes(msg.sessionId || "")) return;
       if (msg.method === "Runtime.consoleAPICalled") logs.push(`console.${msg.params.type}: ${msg.params.args.map((a: Json) => a.value ?? a.description).join(" ")}`);
       if (msg.method === "Runtime.exceptionThrown") logs.push(`exception: ${msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text}`);
       if (msg.method === "Log.entryAdded") logs.push(`${msg.params.entry.level}: ${msg.params.entry.text}`);
+      if (msg.method === "Network.requestWillBeSent") requests.push(msg.params.request.url);
     });
     const mouse = (type: string, x: number, y: number, extra: Json = {}) => s("Input.dispatchMouseEvent", { type, x, y, button: "left", pointerType: "mouse", ...extra });
     // A function called on the page's global object, its arguments sent as values beside it.
@@ -218,6 +221,7 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
     return {
       send: s,
       logs,
+      requests,
       async goto(url, waitMs = 800) {
         const loaded = new Promise<void>((res) => {
           const fn = (msg: Message) => {

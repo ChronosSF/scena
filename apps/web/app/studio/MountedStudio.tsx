@@ -23,7 +23,7 @@ import Link from "next/link";
 import { unstable_isUnrecognizedActionError as isUnknownAction, useRouter } from "next/navigation";
 import { CloudOff, EyeOff, History, PenLine } from "lucide-react";
 import { suggestHandle } from "@scena/scene";
-import { Button, Studio, exposeForChecks, showMoreFaces, type StudioAddress, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "@scena/studio";
+import { Button, Studio, exposeForChecks, type StudioAddress, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "@scena/studio";
 import { noteSignIn, noteVisit } from "../../activation/actions.ts";
 import { VISITOR_LOCK, Visitor } from "../../activation/visitor.ts";
 import { checkAddress, claimAddress } from "../../address/actions.ts";
@@ -55,6 +55,13 @@ const browserStorage = (): Storage | null => {
 const sessionStore = (): Storage | null => {
   try { return sessionStorage; } catch { return null; }
 };
+
+/**
+ * Where this app serves the curated typefaces (app/fonts/[file]/route.ts), as an address: the
+ * studio's Preview and scene cards are sandboxed frames, with no origin of their own to take a
+ * path from (docs/adr/0012-self-hosted-typefaces.md).
+ */
+const fontsHere = () => `${location.origin}/fonts/`;
 
 /** The browser's timers, for the autosave and the picker. */
 const timers = {
@@ -239,7 +246,6 @@ function signInBar(signedIn: boolean, changed: boolean, hidden: boolean, hide: (
 
 export default function MountedStudio({ signIn, signedIn, saved }: MountedStudioProps) {
   useEffect(() => {
-    showMoreFaces();
     exposeForChecks();
   }, []);
   const studio = useRef<StudioControl | null>(null);
@@ -351,7 +357,7 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
     <>
       <Studio account={signIn ? <AccountSlot signedIn={signedIn} /> : undefined} saving={saving} address={addressRow(signIn, signedIn ? keeper : null, address, kept, publishedHint(published, differs), pick)}
         notice={signInBar(!!signedIn, changed, hidden, () => visitor?.hide()) ?? unpublishedBar(account, differs, address, revert)}
-        menu={publishedMenu(account, address, confirm)} />
+        menu={publishedMenu(account, address, confirm)} fonts={fontsHere()} />
       {keeper ? <KeepDialog question={question} onKeep={keep} /> : null}
       {keeper ? <AddressDialog picker={picking?.picker ?? null} current={picking?.current ?? null} onClose={close} /> : null}
       {keeper ? <PublishingDialog asking={confirming} busy={busy} onGo={() => void go()} onClose={unconfirm} /> : null}

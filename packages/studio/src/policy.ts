@@ -8,7 +8,11 @@
 // documents into its own DOM (the stage, the thumbnails), and nothing in that markup may run.
 // Nothing here loosens that: no script source is listed, and nothing is evaluated.
 export const STUDIO_SOURCES = {
-  /** React and the renderer write style attributes and <style> elements; the typefaces are a stylesheet from Google Fonts. */
+  /**
+   * React and the renderer write style attributes and <style> elements. The theme's face, Inter,
+   * is a stylesheet from Google Fonts in both apps, and so are the six curated faces in the
+   * single-file build; the web app serves those six itself, from its own origin ('self' there).
+   */
   "style-src": ["'unsafe-inline'", "https://fonts.googleapis.com"],
   "font-src": ["https://fonts.gstatic.com"],
   /** Drawings are data: URLs in the documents and blob: URLs on the stage. */

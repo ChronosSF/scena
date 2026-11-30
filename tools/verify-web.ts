@@ -18,13 +18,15 @@
 // reported as skipped, with the reason, and the rest run against a server that has no sign-in; on
 // CI a missing stack fails the run instead, since CI starts one.
 
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FIRST_FACES_HREF, MORE_FACES_HREF } from "@scena/studio/fonts";
+import { TYPEFACES, fontFile } from "@scena/scene";
+import { THEME_FACE_HREF } from "@scena/studio/fonts";
 import { isDataBlock, scriptElements } from "@scena/studio/policy";
 import { RUNTIME_SHA256 } from "@scena/renderer";
 import { launch, repoRoot, sleep } from "./cdp.ts";
-import { checks, drawingInFrame, input, settled } from "./checks.ts";
+import { checks, drawingInFrame, facesOf, input, isFace, originOf, settled } from "./checks.ts";
 import { addressChecks } from "./address-checks.ts";
 import { autosaveChecks } from "./autosave-checks.ts";
 import { publishChecks } from "./publish-checks.ts";
@@ -126,16 +128,36 @@ check("a request that calls itself a prefetch is answered under the policy like 
   marked.every((r) => r.status === 200 && r.policy && r.scripts > 0 && r.unnamed === 0), marked);
 check("the server sends none of the studio: it is loaded in the browser",
   first.html.includes("Opening the studio") && !/data-ui="more"|id="stage"|id="panel-layers"/.test(first.html) && first.html.includes('id="root"'));
-check("the document links the studio's first typefaces", first.html.includes(FIRST_FACES_HREF.replace(/&/g, "&amp;")));
+check("the document links the theme's typeface from Google Fonts, and no page's typeface from there: those are this app's own files",
+  first.html.includes(THEME_FACE_HREF.replace(/&/g, "&amp;")) && !TYPEFACES.some((f) => first.html.includes(`family=${f.family.replace(/ /g, "+")}`)));
+
+// ── the typefaces' files (app/fonts, docs/adr/0012-self-hosted-typefaces.md) ──────────────
+const served = await Promise.all(TYPEFACES.flatMap((face) => face.files.map(async (file) => {
+  const r = await fetch(`${origin}/fonts/${fontFile(face, file)}`);
+  const hash = createHash("sha256").update(Buffer.from(await r.arrayBuffer())).digest("hex");
+  return { name: fontFile(face, file), status: r.status, type: r.headers.get("content-type"), cache: r.headers.get("cache-control"), cors: r.headers.get("access-control-allow-origin"),
+    cookie: r.headers.has("set-cookie"), policy: r.headers.has("content-security-policy"), bytes: hash === file.sha256 };
+})));
+check("/fonts/ serves each of the table's files as it is hashed: font/woff2, immutable for a year, to any origin, with no cookie and no policy",
+  served.every((f) => f.status === 200 && f.type === "font/woff2" && f.cache === "public, max-age=31536000, immutable" && f.cors === "*" && !f.cookie && !f.policy && f.bytes),
+  served.filter((f) => !(f.status === 200 && f.bytes)).length ? served : served[0]);
+const shantell = TYPEFACES[0]!;
+const unknown = await Promise.all([fontFile(shantell, { ...shantell.files[0]!, sha256: "0".repeat(64) }), "shantell-sans-latin.woff2", "README.md", "shantell-sans-OFL.txt"]
+  .map(async (name) => ({ name, status: (await fetch(`${origin}/fonts/${name}`)).status })));
+check("/fonts/ answers 404 for a name the table does not give, the folder's other files included", unknown.every((u) => u.status === 404), unknown);
 
 const home = await get("/");
 check("the home page answers under the same policy and links to the studio",
   home.status === 200 && directive(home.policy, "default-src") === "default-src 'none'" && nonceOf(home.policy).length >= 22 && home.html.includes('href="/studio"'), { status: home.status });
-const missing = await get("/no-such-page");
-// the app's own page for it (app/not-found.tsx), in the shell at the page scale, out of search indexes
-const missingPage = { shell: (/<main class="([^"]*)"/.exec(missing.html)?.[1] ?? "").split(" ").includes("page-scale"), title: /<h1[^>]*>Page not found<\/h1>/.test(missing.html), noindex: missing.html.includes('<meta name="robots" content="noindex"/>') };
-check("a page that does not exist is a 404 under the policy too, on the app's own page in the shell, kept out of search indexes",
-  missing.status === 404 && nonceOf(missing.policy).length >= 22 && missingPage.shell && missingPage.title && missingPage.noindex, { status: missing.status, ...missingPage });
+// the app's own page for it (app/not-found.tsx), in the shell at the page scale, out of search
+// indexes; also for a path deeper than a typeface's file, which the route does not answer
+const missing = await Promise.all(["/no-such-page", "/fonts/a/b", "/fonts/a/b.woff2"].map(async (path) => {
+  const r = await get(path);
+  return { path, status: r.status, policy: nonceOf(r.policy).length >= 22, shell: (/<main class="([^"]*)"/.exec(r.html)?.[1] ?? "").split(" ").includes("page-scale"),
+    title: /<h1[^>]*>Page not found<\/h1>/.test(r.html), noindex: r.html.includes('<meta name="robots" content="noindex"/>') };
+}));
+check("a page that does not exist is a 404 under the policy too, on the app's own page in the shell, kept out of search indexes; below /fonts/ as well",
+  missing.every((m) => m.status === 404 && m.policy && m.shell && m.title && m.noindex), missing);
 
 // ── the studio, in a browser ────────────────────────────────────────────────────────────
 const chrome = await launch({ port: 9347, fileAccess: false });
@@ -154,6 +176,7 @@ async function studioLoaded(): Promise<boolean> {
 }
 const errorsSince = (from: number) => page.logs.slice(from).filter((l) => /^(error|exception|console\.error)/i.test(l) && !/fonts\.g/.test(l));
 
+await page.send("Network.enable"); // page.requests: what the studio's document asks of whom
 await page.goto(`${origin}/studio`);
 const loaded = await studioLoaded();
 const shell = await page.eval<any>(`({
@@ -165,10 +188,53 @@ const shell = await page.eval<any>(`({
   empty: !!document.querySelector('[data-ui="empty"]'),
   work: localStorage.getItem("scene-studio/v1"),
 })`);
-check("the studio loads in the web app, with its stylesheet and its typefaces, on an empty canvas",
+check("the studio loads in the web app, with its stylesheet and the theme's typeface, on an empty canvas",
   loaded && shell.title === "Scena Studio" && shell.root === "contents" && shell.opening === false
-  && shell.faces.includes(FIRST_FACES_HREF) && shell.more === MORE_FACES_HREF && shell.empty === true && shell.work === null,
+  && shell.faces.includes(THEME_FACE_HREF) && shell.more === "" && shell.empty === true && shell.work === null,
   { loaded, title: shell.title, root: shell.root, opening: shell.opening, faces: shell.faces.length, empty: shell.empty });
+
+// The Typeface cards, in the page settings of the empty canvas, each show the name in its face,
+// from this app's files: the studio writes their @font-face rules, and a face is fetched once a
+// card sets text in it. Nothing of a page's typeface comes from Google Fonts.
+const families = TYPEFACES.map((f) => f.family);
+await settled(() => page.call<boolean>(`(families) => families.every((family) => [...document.fonts].some((f) => f.family === family && f.status === "loaded"))`, families), (all) => all, 15_000);
+// one at a time: each asks for the document again, which renumbers its nodes
+const cardFaces: { family: string; drawn: string[] }[] = [];
+for (const [i, family] of families.entries()) cardFaces.push({ family, drawn: await facesOf(page.send, `.faces .face:nth-of-type(${i + 1}) .face-sample`) });
+// every font the document asked for, as the browser sent it (Network.enable was sent before it loaded)
+const fontsAsked = page.requests.filter((u) => /\.woff2$/.test(new URL(u).pathname));
+const ownFiles = TYPEFACES.flatMap((face) => face.files.map((f) => `/fonts/${fontFile(face, f)}`));
+// By origin, not by how an address begins. A font from elsewhere can only be the theme's, from
+// Google Fonts (the document links nothing else there, checked above), and none comes when
+// Google cannot be reached.
+const fromHere = fontsAsked.filter((u) => originOf(u) === origin).map((u) => new URL(u).pathname);
+const fromElsewhere = fontsAsked.filter((u) => originOf(u) !== origin);
+// a card sets the name at its face's display weight, so Kalam's regular file is not asked for
+check("the Typeface cards show each of the six faces, from this app's own files; a font from elsewhere is only from Google Fonts, the theme's",
+  cardFaces.every((c) => c.drawn.some((n) => isFace(n, c.family))) && fromHere.length >= families.length && fromHere.every((f) => ownFiles.includes(f))
+  && fromElsewhere.every((u) => originOf(u) === "https://fonts.gstatic.com"),
+  { cards: cardFaces, fromHere, fromElsewhere });
+
+// A name with Latin Extended letters, typed in a browser of its own (this one's canvas stays
+// untouched for the scene picker below): each Typeface card draws it in its own face alone, the
+// faces' Latin Extended files fetched from this app.
+const lettered = "Łukasz Šimek";
+const ownBrowser = await chrome.newContext();
+const other = await chrome.newPage(ownBrowser);
+await other.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await other.send("Network.enable");
+await other.goto(`${origin}/studio`);
+await settled(() => other.eval<boolean>(`!!document.querySelector('#inspector [name="display-name"]')`), (there) => there, 15_000);
+await input(other).typeInto('#inspector [name="display-name"]', lettered);
+// the name reaches the cards, and every face they need has come
+await settled(() => other.call<boolean>(`(name) => document.fonts.status === "loaded" && [...document.querySelectorAll(".faces .face-sample")].every((s) => s.textContent === name)`, lettered), (ready) => ready, 15_000);
+const letteredCards: { family: string; drawn: string[] }[] = [];
+for (const [i, family] of families.entries()) letteredCards.push({ family, drawn: await facesOf(other.send, `.faces .face:nth-of-type(${i + 1}) .face-sample`) });
+const extAsked = other.requests.filter((u) => originOf(u) === origin && /-latin-ext-/.test(new URL(u).pathname)).map((u) => new URL(u).pathname);
+await chrome.closeContext(ownBrowser);
+check("a name with Latin Extended letters shows in each Typeface card in that face alone, its Latin Extended files from this app",
+  letteredCards.every((c) => c.drawn.length > 0 && c.drawn.every((n) => isFace(n, c.family))) && extAsked.length >= families.length && extAsked.every((f) => ownFiles.includes(f)),
+  { cards: letteredCards, extAsked });
 
 // the scene picker, from the empty canvas: each card is the published page in a frame, and
 // that page's script is the one script here that carries no nonce
@@ -183,6 +249,13 @@ const { cards, inCard } = await settled(async () => ({
 }), (p) => p.cards.includes("desk") && !!p.inCard && p.inCard.boil !== "" && p.inCard.drawings > 0, 15_000);
 check("the scene picker opens, and the page in a card runs its runtime under the policy",
   cards.includes("desk") && !!inCard && inCard.boil !== "" && inCard.drawings > 0, { cards, inCard });
+// a card's page is in a sandboxed frame, with no origin of its own: its typeface comes from this app, by address
+const cardFonts = await settled(() => page.frameCall<{ name: string[]; fetched: string[]; policy: string }>(undefined, `async () => ({ name: [], fetched: performance.getEntriesByType("resource").map((e) => e.name).filter((u) => u.endsWith(".woff2")),
+  policy: document.querySelector('meta[http-equiv="Content-Security-Policy"]').content })`), (c) => c.fetched.length > 0, 10_000);
+cardFonts.name = await facesOf((m, p) => page.frameSend(m, p), "h1.name");
+check("the page in a card shows its name in its own face, from this app's files, under a policy that names this app for fonts and nothing else",
+  cardFonts.name.some((n) => isFace(n, "Shantell Sans")) && cardFonts.fetched.length > 0 && cardFonts.fetched.every((u) => originOf(u) === origin && ownFiles.includes(new URL(u).pathname))
+  && directive(cardFonts.policy, "font-src") === `font-src ${origin}` && directive(cardFonts.policy, "style-src") === "style-src 'unsafe-inline'", cardFonts);
 // the dialog has finished opening before a card in it is clicked
 await sleep(600);
 
@@ -194,6 +267,26 @@ const chosen = await page.eval<any>(`(() => { const s = sceneStudio.store.getSna
   titles: Object.values(s.page.links).every((l) => l.title.length > 0), errs: [...sceneStudio.validateScene(s.scene), ...sceneStudio.validatePage(s.page, s.scene)] }; })()`);
 check("choosing the desk opens it to be filled in, with its own default texts",
   chosen.scene === "desk" && chosen.license === "builtin" && chosen.picker === false && chosen.rows.length === 5 && chosen.titles === true && chosen.errs.length === 0, chosen);
+await page.call(`() => document.fonts.ready`);
+const onCanvas = await facesOf(page.send, "#stage h1.name");
+check("the canvas shows the page's name in its own face, from this app's files", onCanvas.some((n) => isFace(n, "Shantell Sans")), onCanvas);
+// The canvas's CSS changes with the motion switch (shown while the system asks for reduced
+// motion). The faces' rules are kept apart from it, so the document's faces are not made again:
+// four changes, and not one font starts loading.
+await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: "light" }] });
+await settled(() => page.eval<boolean>(`!!document.querySelector('.motion-chip [role="switch"]')`), (shown) => shown);
+await page.call(`() => { window.__fontLoads = 0; document.fonts.addEventListener("loading", () => { window.__fontLoads++; }); }`);
+const stageCss = () => page.eval<string>(`[...document.querySelectorAll("style")].map((s) => s.textContent).find((t) => t.includes(".stage{color-scheme")) || ""`);
+const cssChanges: boolean[] = [];
+for (let i = 0; i < 4; i++) {
+  const before = await stageCss();
+  await clickOn('.motion-chip [role="switch"]');
+  cssChanges.push((await settled(stageCss, (now) => now !== before)) !== before);
+  await page.call(`async () => { await document.fonts.ready; await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); }`);
+}
+const fontLoads = await page.eval<number>(`window.__fontLoads`);
+await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
+check("changing the canvas's CSS (the motion switch, four times) loads no typeface again", cssChanges.length === 4 && cssChanges.every(Boolean) && fontLoads === 0, { cssChanges, fontLoads });
 
 // one link, filled in by typing
 await clickOn('[data-link-row="newsletter"] .layer-main');
@@ -217,6 +310,17 @@ const tapped = await page.frameEval<any>(`({ title: (document.getElementById("tt
   boil: document.documentElement.dataset.boil || "", own: !!document.querySelector('meta[http-equiv="Content-Security-Policy"]') })`);
 check("the preview runs the page under the policy: a tap on a drawing opens its panel, with what was typed",
   tapped.pressed === "true" && tapped.title === "Letters from my desk" && tapped.boil !== "" && tapped.own === true, tapped);
+// The Preview is a sandboxed frame made from markup: no origin of its own, and no base address. Its
+// page takes its typeface from this app by address, under its own policy and this app's.
+const previewFonts = await page.frameCall<{ fetched: string[]; policy: string; preload: string[] }>(undefined, `async () => { await document.fonts.ready; return {
+  fetched: performance.getEntriesByType("resource").map((e) => e.name).filter((u) => u.endsWith(".woff2")),
+  policy: document.querySelector('meta[http-equiv="Content-Security-Policy"]').content,
+  preload: [...document.querySelectorAll('link[rel="preload"]')].map((l) => l.href) }; }`);
+const previewName = await facesOf((m, p) => page.frameSend(m, p), "h1.name");
+check("the Preview's page shows its name in its own face, from this app's files, preloaded, under a policy that names this app for fonts and nothing else",
+  previewName.some((n) => isFace(n, "Shantell Sans")) && previewFonts.fetched.length > 0 && previewFonts.fetched.every((u) => originOf(u) === origin && ownFiles.includes(new URL(u).pathname))
+  && previewFonts.preload.every((u) => previewFonts.fetched.includes(u)) && previewFonts.preload.length === 1
+  && directive(previewFonts.policy, "font-src") === `font-src ${origin}` && directive(previewFonts.policy, "style-src") === "style-src 'unsafe-inline'", { name: previewName, ...previewFonts });
 // tap to focus (issue 14): the page's message reaches the studio under this policy, and a tap on
 // the envelope brings up the commissions link beside the preview, with the focus in its title
 const envelope = await drawingInFrame(page, "commissions");
@@ -285,9 +389,6 @@ const added = await page.eval<{ inline: boolean; refused: string[] }>(`new Promi
   document.body.append(inline, away);
   setTimeout(() => { document.removeEventListener("securitypolicyviolation", listen); inline.remove(); away.remove(); done({ inline: !!window.__cspInline, refused }); }, 500);
 })`);
-// What was refused is compared by its parsed origin, not by how its text begins: a longer host
-// name begins the same way.
-const originOf = (u: string): string => { try { return new URL(u).origin; } catch { return ""; } };
 check("a script added through the DOM runs only from this origin: not inline, and not from another host",
   added.inline === false && added.refused.includes("inline") && added.refused.some((u) => originOf(u) === "https://scripts.example"), added);
 

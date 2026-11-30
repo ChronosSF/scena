@@ -3,7 +3,7 @@
 // ":root") and the studio canvas (root ".stage"), which is why every class rule
 // carries the scope prefix S.
 
-import { DEFAULT_TYPEFACE, FRAMES, LETTERING, TEXT_X_HEIGHT, isUploadedBackground, parseColor, typeface, type FontSpec, type FramePlay, type Palette, type PaletteMode, type Role, type SceneDocument, type Typeface } from "@scena/scene";
+import { DEFAULT_TYPEFACE, FRAMES, LETTERING, SUBSETS, TEXT_X_HEIGHT, fontFile, isUploadedBackground, parseColor, typeface, type FontSpec, type FramePlay, type Palette, type PaletteMode, type Role, type SceneDocument, type Typeface } from "@scena/scene";
 import { num } from "./escape.ts";
 
 export interface CssOptions {
@@ -18,6 +18,43 @@ export interface CssOptions {
   demo?: boolean;
   /** Studio canvas and preview only: keep transitions even under prefers-reduced-motion. */
   forceMotion?: boolean;
+  /** Where the typefaces' files are served from (RenderOptions.fonts): the page's face and its fallback face are written here. */
+  fonts?: string;
+}
+
+/** The curated face a scene's page is set in (ADR 0003); the default one for a family the list does not have. */
+export const pageFace = (scene: SceneDocument): Typeface => typeface(scene.theme?.font?.family) ?? DEFAULT_TYPEFACE;
+
+// A path ("/fonts/") or an http(s) address with one, ending in "/", in plain characters: it is
+// written into CSS, into an attribute and into the policy, so nothing else is taken.
+const FONTS_BASE = /^(https?:\/\/(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?)?\/(?:[A-Za-z0-9._~-]+\/)*$/;
+
+/**
+ * What a page's policy names for its typefaces' files at `base`: its own origin ('self') for a
+ * path, or the origin of an address. A base that is neither is refused (FONTS_BASE).
+ */
+export function fontsSource(base: string): string {
+  const m = FONTS_BASE.exec(base);
+  if (!m) throw new Error(`the typefaces' files cannot be served from ${JSON.stringify(base)}: give a path or an http(s) address ending in "/"`);
+  return m[1] ?? "'self'";
+}
+
+/** The fallback face's own family name: the stack names it right after the real face. */
+const fallbackFamily = (face: Typeface) => `${face.family} Fallback`;
+
+/**
+ * The @font-face rules of a curated face whose files are served from `base` (ADR 0012). One per
+ * file, with its subset's unicode-range, so the browser fetches a file only for text that has its
+ * letters, and font-display swap, so the text shows at once and changes face when the file
+ * arrives; and the fallback face it shows in until then: a system face from the family's stack,
+ * scaled and given the real face's ascent, descent and line gap (TYPEFACES, fallbackFace), so
+ * the text keeps its lines and its box when the real face comes in.
+ */
+export function fontFaces(face: Typeface, base: string): string {
+  fontsSource(base); // it goes into url() below: refused unless it is a plain path or address
+  const fb = face.fallbackFace;
+  return face.files.map((f) => `@font-face{font-family:"${face.family}";src:url("${base}${fontFile(face, f)}") format("woff2");font-weight:${typeof f.weight === "number" ? f.weight : f.weight.join(" ")};font-display:swap;unicode-range:${SUBSETS[f.subset]}}`).join("") +
+    `@font-face{font-family:"${fallbackFamily(face)}";src:local("${fb.local}");size-adjust:${num(fb.size)}%;ascent-override:${num(fb.ascent)}%;descent-override:${num(fb.descent)}%;line-gap-override:${num(fb.lineGap)}%}`;
 }
 
 const ROLE_VARS: [Role, string][] = [["paper", "paper"], ["mat", "mat"], ["card", "card"], ["grid", "grid"], ["line", "line"],
@@ -35,10 +72,11 @@ function vars(m: PaletteMode): string {
     `;--blend:${m.blend === "multiply" ? "multiply" : "normal"};--fill-op:${num(Math.min(1, Math.max(0, m.fillOpacity ?? 1)))}`;
 }
 
-export function fontStack(font: FontSpec | undefined): string {
+/** The page's font stack; with `fallbackFace`, that face (fontFaces) comes right after the real one. */
+export function fontStack(font: FontSpec | undefined, fallbackFace?: Typeface): string {
   const fam = String(font?.family || "Shantell Sans").replace(/[^\w \-]/g, "");
   const fb = String(font?.fallback || "sans-serif").replace(/[^\w \-",']/g, "");
-  return `"${fam}", ${fb}`;
+  return `"${fam}", ${fallbackFace ? `"${fallbackFamily(fallbackFace)}", ` : ""}${fb}`;
 }
 
 export function fontsHref(font: FontSpec | undefined): string {
@@ -57,10 +95,12 @@ export function pageCss(scene: SceneDocument, palette: Palette, o: CssOptions = 
   const L = palette.light, D = palette.dark;
   const dark = (sel: string) => `@media (prefers-color-scheme:dark){${R}:not([data-theme="light"]) ${sel}}${R}[data-theme="dark"] ${sel}`;
   // the curated face sets the name's size and the display and emphasis weights (ADR 0003)
-  const face = typeface(scene.theme?.font?.family) ?? DEFAULT_TYPEFACE;
+  const face = pageFace(scene);
 
   return [
-    `${R}{color-scheme:light;${vars(L)};--sticker:${col(L.card, "#fff")};--font:${fontStack(scene.theme?.font)};box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}`,
+    // the face's own files, where they are served from (ADR 0012); without, the document links them
+    o.fonts !== undefined ? fontFaces(face, o.fonts) : "",
+    `${R}{color-scheme:light;${vars(L)};--sticker:${col(L.card, "#fff")};--font:${fontStack(scene.theme?.font, o.fonts !== undefined ? face : undefined)};box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}`,
     `@media (prefers-color-scheme:dark){${R}:not([data-theme="light"]){color-scheme:dark;${vars(D)}}}`,
     `${R}[data-theme="dark"]{color-scheme:dark;${vars(D)}}`,
     `${S}*,${S}*::before,${S}*::after{box-sizing:inherit}`,

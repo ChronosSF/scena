@@ -6,12 +6,12 @@
 // built-in scenes and uploads alike.
 
 import {
-  FRAMES, MAT_SHAPE, STATUS_TEXT, STATUS_WORD, fragmentProblem, isSafeRasterUrl, isUploadedBackground, safeHref, safeId,
+  FRAMES, MAT_SHAPE, STATUS_TEXT, STATUS_WORD, fontFile, fragmentProblem, hasSubset, isSafeRasterUrl, isUploadedBackground, safeHref, safeId,
   type Asset, type CommissionStatus, type FramePlay, type Layer, type LinkContent, type Palette, type PageDocument, type Part,
   type ProceduralAsset, type SceneDocument, type Slot, type When,
 } from "@scena/scene";
 import { esc, jsonForScript, num } from "./escape.ts";
-import { pageCss, fontsHref } from "./css.ts";
+import { pageCss, pageFace, fontsHref, fontsSource } from "./css.ts";
 import { bboxOf, layerBBox, scaleOf, transformAttr, hotspotGeometry, type HotspotGeometry } from "./geometry.ts";
 import { RUNTIME_JS, RUNTIME_SHA256 } from "./runtime.generated.ts";
 
@@ -47,6 +47,15 @@ export interface RenderOptions {
    * published page, which post nothing and never scroll themselves.
    */
   editorPreview?: boolean;
+  /**
+   * Where the curated typefaces' files are served from, ending in "/": a path on the page's own
+   * origin ("/fonts/", a published page) or an absolute address (the web app's studio, whose
+   * frames have no origin of their own). The page then asks nothing of any other origin: the
+   * @font-face rules of its face with its fallback face, a preload of its files, and a policy
+   * that names that origin alone for fonts. Without it the page links its face from Google
+   * Fonts, as the single-file studio and the pages it exports do (ADR 0012).
+   */
+  fonts?: string;
 }
 
 /** Per-slot panel data the runtime reads from <script type="application/json" id="sd">. */
@@ -556,7 +565,7 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
     theme: mode === "light" || mode === "dark" ? mode : "",
     motion: page?.motion === "reduced" || page?.motion === "off" ? page.motion : "",
   };
-  const css = pageCss(scene, palette, { root: opts.scope || ":root", body: opts.scope || "body", scope: opts.scope ? opts.scope + " " : "", editor, demo: opts.demo, forceMotion: !!opts.forceMotion });
+  const css = pageCss(scene, palette, { root: opts.scope || ":root", body: opts.scope || "body", scope: opts.scope ? opts.scope + " " : "", editor, demo: opts.demo, forceMotion: !!opts.forceMotion, fonts: opts.fonts });
 
   return { css, header, svg, panel, list, foot, data, rootAttrs, palette, warnings: ctx.warnings };
 }
@@ -568,7 +577,20 @@ export function renderPage(scene: SceneDocument, page: PageDocument, opts: Rende
   const p = renderParts(scene, page, { ...opts, scope: undefined, editor: false });
   const title = page?.seo?.title || page?.profile?.displayName || scene.name;
   const desc = page?.seo?.description || page?.profile?.bio || "";
-  const csp = `default-src 'none'; script-src 'sha256-${RUNTIME_SHA256}'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'`;
+  // The face's files, where they are served from, and the only place fonts may come from. The
+  // first paint sets the page's text in its Latin files, which are preloaded; and in another
+  // subset's file only when the page's own text has its letters. The renderer's own words are
+  // Latin, so such a letter in the parts is the person's, and a file the page has no letter of is
+  // neither preloaded nor fetched. Without `fonts`, Google Fonts' stylesheet.
+  const face = pageFace(scene);
+  const own = p.header + p.svg + p.panel + p.list + p.foot;
+  const fonts = opts.fonts !== undefined
+    ? { links: face.files.filter((f) => f.subset === "latin" || hasSubset(own, f.subset))
+      .map((f) => `<link rel="preload" href="${esc(opts.fonts + fontFile(face, f))}" as="font" type="font/woff2" crossorigin>`).join("\n"),
+      styleSrc: "'unsafe-inline'", fontSrc: fontsSource(opts.fonts) }
+    : { links: `<link rel="preconnect" href="https://fonts.googleapis.com">\n<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n<link href="${esc(fontsHref(scene.theme?.font))}" rel="stylesheet">`,
+      styleSrc: "'unsafe-inline' https://fonts.googleapis.com", fontSrc: "https://fonts.gstatic.com" };
+  const csp = `default-src 'none'; script-src 'sha256-${RUNTIME_SHA256}'; style-src ${fonts.styleSrc}; font-src ${fonts.fontSrc}; img-src data:; base-uri 'none'; form-action 'none'`;
   const rootAttrs = (p.rootAttrs.theme ? ` data-theme="${p.rootAttrs.theme}"` : "") + (p.rootAttrs.motion ? ` data-motion="${p.rootAttrs.motion}"` : "");
   const L = p.palette.light, D = p.palette.dark;
   const html = `<!DOCTYPE html>
@@ -581,9 +603,7 @@ export function renderPage(scene: SceneDocument, page: PageDocument, opts: Rende
 ${desc ? `<meta name="description" content="${esc(desc)}">\n` : ""}<meta property="og:title" content="${esc(title)}">
 ${desc ? `<meta property="og:description" content="${esc(desc)}">\n` : ""}<meta name="theme-color" content="${esc(L.paper)}" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="${esc(D.paper)}" media="(prefers-color-scheme: dark)">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="${esc(fontsHref(scene.theme?.font))}" rel="stylesheet">
+${fonts.links}
 <style>
 ${p.css}
 </style>

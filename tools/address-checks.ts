@@ -60,6 +60,21 @@ const PICKER_NOW = `(() => { const d = document.querySelector('dialog[open] [dat
 
 const FIELD = 'dialog[open] [data-ui="address-dialog"] input[name="address"]';
 
+/**
+ * Makes each save the page sends fail as it does with no connection (the server action whose body
+ * carries the draft's base), until `__letSavesGo()`: for a check that needs no page made yet,
+ * whatever the machine's speed. Not held: Next.js sends its server actions one at a time, so a
+ * save held on its way would hold the address's check behind it. Put in before the page's own
+ * scripts (Page.addScriptToEvaluateOnNewDocument).
+ */
+const FAIL_SAVES = `(() => { const send = window.fetch; let failing = true; window.__savesFailed = 0;
+  window.__letSavesGo = () => { failing = false; };
+  window.fetch = function (resource, init) {
+    const save = failing && !!init && typeof init.body === "string" && init.body.includes('"base"') && new Headers(init.headers || {}).has("next-action");
+    if (!save) return send.apply(this, arguments);
+    window.__savesFailed++;
+    return Promise.reject(new TypeError("Failed to fetch")); }; })()`;
+
 export async function addressChecks({ chrome, origin, stack, check, out }: AddressRun): Promise<void> {
   const h = accountPeople({ chrome, origin, stack });
   const { sql, person, studioReady, indicator, indicatorAt, announced, actionsSent, pageOf } = h;
@@ -403,23 +418,25 @@ export async function addressChecks({ chrome, origin, stack, check, out }: Addre
     if (nextOpening) await leeElsewhere.keys.clickOn('[data-ui="address-close"]');
 
     // ── just signed in, with no page in the account yet ───────────────────────────────────
-    // A slow connection: the first save, which makes the page, is still on its way when the
-    // picker opens, and the address is chosen as soon as it can be.
+    // No save has got through when the address is chosen (they fail in the page, as with no
+    // connection, until the button is about to be pressed), so the account has no page yet: the
+    // work goes first, and makes the page the address is for. A delay on every answer, as this
+    // was first written, let the first save make the page before the check looked, on a slower
+    // machine.
     const ada = await person(), adaAddress = h.newAddress("ada");
+    await ada.page.send("Page.addScriptToEvaluateOnNewDocument", { source: FAIL_SAVES });
     await ada.page.goto(`${origin}/studio`);
     await studioReady(ada);
     await h.chooseDesk(ada);
-    await ada.page.send("Network.enable");
-    await ada.page.send("Network.emulateNetworkConditions", { offline: false, latency: 2000, downloadThroughput: -1, uploadThroughput: -1 });
     await h.signIn(ada, adaAddress, false, true);
-    const noPageYet = (await pageOf(adaAddress)) === null;
     await ada.keys.typeInto(FIELD, `ada-${run}`);
     await pickerAt(ada, "free");
+    const adaBefore = { failed: await ada.page.eval<number>(`window.__savesFailed`), noPageYet: (await pageOf(adaAddress)) === null };
+    await ada.page.eval(`window.__letSavesGo()`);
     await ada.keys.clickOn('[data-ui="address-take"]');
     const adaTook = await settled(async () => ({ row: await row(ada), stored: await addressOf(adaAddress) }), (s) => s.row?.value === at(`ada-${run}`) && s.stored?.handle === `ada-${run}`, 30_000);
-    await ada.page.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-    check("just signed in, on a slow connection, before the first save has made the page: the address chosen at once is the page's, one revision after the page was made",
-      noPageYet && adaTook.row?.value === at(`ada-${run}`) && adaTook.stored?.handle === `ada-${run}` && adaTook.stored.revision === 2, { noPageYet, ...adaTook });
+    check("just signed in, with no page in the account yet since no save has got through: the address chosen is the page's, one revision after the save that makes the page",
+      adaBefore.failed > 0 && adaBefore.noPageYet && adaTook.row?.value === at(`ada-${run}`) && adaTook.stored?.handle === `ada-${run}` && adaTook.stored.revision === 2, { ...adaBefore, ...adaTook });
 
     // ── a phone, with its keyboard ────────────────────────────────────────────────────────
     await lee.page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });

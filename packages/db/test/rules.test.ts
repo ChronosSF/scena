@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { HANDLE_HOLD_DAYS, HANDLE_MAX, HANDLE_RULE, validatePage } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, changeHandle, createPage, createUser, handleAvailability, handleProblem, heldHandle, notePublished, noteSeen, noteStep, RESERVED_HANDLES, saveDraft, type Database } from "../src/index.ts";
+import { activationFunnel, changeHandle, createPage, createUser, handleAvailability, handleProblem, heldHandle, notePublished, noteSeen, noteStep, publicationOf, RESERVED_HANDLES, saveDraft, type Database } from "../src/index.ts";
 import { checkDraft, DRAFT_MAX_BYTES, DRAFT_MAX_DEPTH, withHandle } from "../src/draft.ts";
 import { claimOn, HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 
@@ -20,6 +20,17 @@ const USER_ID = "0b7e7dee-87b4-4a43-9a9a-6f1c0b2d9a11";
 const untouchable = new Proxy({}, {
   get(_, key) { throw new Error(`the database was asked for ${String(key)} before the input was checked`); },
 }) as Database;
+
+// docs/adr/0011-page-revisions.md: every answer the studio gets says what is published of the
+// page, and a page that names no live revision, which is every page until its first publish, costs
+// no question to the database.
+describe("what is published of a page", () => {
+  test("a page row that names no live revision is answered from the row alone", async () => {
+    for (const status of ["draft", "unpublished"] as const) {
+      expect(await publicationOf(untouchable, { id: PAGE_ID, userId: USER_ID, status, publishedRevisionId: null })).toEqual({ status, live: null, before: null });
+    }
+  });
+});
 
 describe("the handle rule", () => {
   const accepted = ["pia", "pia-morandi", "pia_m", "p1", "0day", "ab", "a-", "studio-pia", "x".repeat(30)];

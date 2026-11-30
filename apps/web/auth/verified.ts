@@ -1,8 +1,8 @@
 // Whether a signed-in person has shown that the email address on their account is theirs. The
 // plan asks for that before a first publish (§6.6). Signing in by the link or the code shows
 // it by itself, and so does Google for an address Google has confirmed; Supabase Auth then
-// records the moment. Publishing (milestone 2) asks through verifiedAccount() in server.ts,
-// which reads this from Supabase Auth on each call rather than from the cookie.
+// records the moment. Publishing asks it of the account whoIsAsking() in server.ts reads from
+// Supabase Auth on each call, never of the cookie (publishing/decide.ts).
 
 export interface VerifiableUser {
   email?: string | null | undefined;

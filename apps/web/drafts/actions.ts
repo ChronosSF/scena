@@ -9,12 +9,14 @@
 import { createPage, getPageByUser, saveDraft } from "@scena/db";
 import { database } from "../auth/db.ts";
 import { whoIsAsking } from "../auth/server.ts";
+import { publishedPage } from "../publishing/decide.ts";
 import type { RevisionAnswer, SaveAnswer } from "./answer.ts";
 import { accountRevision, saveToAccount, type DraftQueries } from "./save.ts";
 
 const queries = (): DraftQueries => ({
   who: whoIsAsking,
   pageOf: (userId) => getPageByUser(database(), userId),
+  published: (page) => publishedPage(database(), page),
   create: (userId, draft) => createPage(database(), { userId, draft }),
   save: (input) => saveDraft(database(), input),
 });
@@ -24,7 +26,7 @@ export async function saveDraftToAccount(sent: unknown): Promise<SaveAnswer> {
   return saveToAccount(queries(), sent);
 }
 
-/** The signed-in person's page: its id and revision now. */
+/** The signed-in person's page: its id, revision, address and what is published of it now. */
 export async function accountDraftRevision(): Promise<RevisionAnswer> {
   return accountRevision(queries());
 }

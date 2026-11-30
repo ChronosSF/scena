@@ -10,13 +10,15 @@
 // the local stack's sign-in (pnpm stack:start); without either, those shots are skipped. It is
 // shown at the email step in light, at the code step with its news in dark, and on a phone with
 // a code that is not the right shape. Then the address picker over the studio, signed in, with an
-// address someone else has, and the inspector's address row once the page has one; then a
-// visitor's strip under the top bar, the question of which version to keep as they sign in to
-// that account, and /admin's activation funnel.
+// address someone else has, and the inspector's address row once the page has one; then that page
+// published, with a change since: the unpublished-changes strip, the row's hint, the More menu and
+// Revert's confirmation; then a visitor's strip under the top bar, the question of which version
+// to keep as they sign in to that account, and /admin's activation funnel.
 
 import { writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
+import { publishPage, unpublishPage } from "@scena/db";
 import { fixture, launch, sleep } from "./cdp.ts";
 import { input, settled } from "./checks.ts";
 import { accountPeople } from "./autosave-checks.ts";
@@ -146,6 +148,46 @@ if (server) {
       const { data } = await pia.page.send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 2 } });
       writeFileSync(join(out, "studio-address-row.png"), Buffer.from(data, "base64"));
       console.log("wrote docs/design/studio-address-row.png");
+
+      // ── a published page: the strip, the row's hint, the More menu, Revert's confirmation ──
+      // Pia's page published twice as another device would publish it (nothing in the studio
+      // publishes yet: docs/adr/0011-page-revisions.md), with a change between, so that there is a
+      // version before; then a change typed since.
+      const ownPage = async () => (await h.sql<{ id: string; user: string; revision: number }[]>`select p.id::text as id, p.user_id::text as user, p.draft_revision as revision from pages p join users u on u.id = p.user_id where u.email = 'shots-pia@example.com'`)[0]!;
+      const own = await ownPage();
+      await publishPage(h.db, { pageId: own.id, userId: own.user, revision: own.revision });
+      await pia.page.goto(`${server.origin}/studio`);
+      await h.studioReady(pia);
+      await h.typeTitle(pia, "Letters from the desk");
+      const saved = await settled(ownPage, (p) => p.revision > own.revision, 10_000);
+      await publishPage(h.db, { pageId: saved.id, userId: saved.user, revision: saved.revision });
+      await pia.page.goto(`${server.origin}/studio`);
+      await h.studioReady(pia);
+      await h.typeTitle(pia, "Letters from the desk, monthly");
+      await pia.page.eval(`document.activeElement?.blur()`);
+      await settled(() => pia.page.eval<boolean>(`!!document.querySelector('[data-ui="notice"]')`), (shown) => shown, 5000);
+      await pia.page.eval(`sceneStudio.store.select(null)`);
+      await sleep(3800); // the toast has gone
+      writeFileSync(join(out, "studio-publish-strip.png"), await pia.page.screenshot());
+      console.log("wrote docs/design/studio-publish-strip.png");
+      const rowBox = await pia.page.eval<{ x: number; y: number; width: number; height: number }>(`(() => { const r = document.querySelector('[data-ui="address-row"]').closest(".section").getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+      const { data: rowData } = await pia.page.send("Page.captureScreenshot", { format: "png", clip: { ...rowBox, scale: 2 } });
+      writeFileSync(join(out, "studio-publish-row.png"), Buffer.from(rowData, "base64"));
+      console.log("wrote docs/design/studio-publish-row.png");
+      await pia.keys.clickOn('[data-ui="more"]');
+      await settled(() => pia.keys.center('[role="menu"] [data-ui="menu-unpublish"]'), (shown) => !!shown, 3000);
+      await sleep(400);
+      writeFileSync(join(out, "studio-publish-menu.png"), await pia.page.screenshot());
+      console.log("wrote docs/design/studio-publish-menu.png");
+      await pia.keys.keyWith("Escape", "Escape", 0, 27);
+      await pia.keys.clickOn('[data-ui="bar-revert"]');
+      await settled(() => pia.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (open) => open, 5000);
+      await sleep(400);
+      writeFileSync(join(out, "studio-publish-revert.png"), await pia.page.screenshot());
+      console.log("wrote docs/design/studio-publish-revert.png");
+      await pia.keys.clickOn('dialog[open] [data-ui="confirm-cancel"]');
+      // taken down again, so that the pictures after these are of a page as they were before it
+      await unpublishPage(h.db, { pageId: own.id, userId: own.user });
 
       // ── trying the studio first: the strip, the question, and /admin's funnel ─────────────
       // A visitor on another computer, with the desk and a name typed: the strip under the top bar

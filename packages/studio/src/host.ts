@@ -3,8 +3,9 @@
 // work in this browser as it always has, tells the host when the work changes and when it has
 // saved it here, shows the host's words in its save indicator, and lets the host open other
 // work in place of what is open, keeping that aside. The host may also put a strip of its own
-// under the top bar (StudioProps.notice). The single-file build has no host and leaves all of
-// this out. docs/adr/0007-server-autosave.md
+// under the top bar (StudioProps.notice), and items of its own in the More menu
+// (StudioProps.menu). The single-file build has no host and leaves all of this out.
+// docs/adr/0007-server-autosave.md
 
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
@@ -112,11 +113,12 @@ export interface StudioAddress {
 
 /**
  * A strip under the top bar with the host's news and its control (StudioProps.notice; the web
- * app's "sign in to save and publish" bar). The words and the control are the host's, and the
- * host decides when there is one; the studio draws it in its own style, shows it at the first
- * moment the person is not in the middle of something (a pointer down, or typing in a field),
- * since it moves what is under it, says it once in its live region as it appears, and offers an
- * X that calls `onHide`. docs/adr/0010-try-before-sign-up.md
+ * app's "sign in to save and publish" bar, and its "you have unpublished changes"). The words and
+ * the control are the host's, and the host decides when there is one; the studio draws it in its
+ * own style, shows it and takes it away at the first moment the person is not in the middle of
+ * something (a pointer down, or typing in a field), since it moves what is under it, says it once
+ * in its live region as it appears, and offers an X that calls `onHide` when the host gives one.
+ * docs/adr/0010-try-before-sign-up.md, docs/adr/0011-page-revisions.md
  */
 export interface StudioNotice {
   /** Its icon, before the words. */
@@ -129,8 +131,20 @@ export interface StudioNotice {
   short: string;
   /** The host's control after the words: a link or a button, which may give way on a phone (.hide-narrow, .show-narrow). */
   action: ReactNode;
-  /** The X was pressed: the host takes the notice away. */
-  onHide(): void;
+  /**
+   * The X was pressed: the host takes the notice away. Without it there is no X: the strip says
+   * how things are, and goes when they are otherwise.
+   */
+  onHide?(): void;
+}
+
+/** An item of the host's in the More menu (StudioProps.menu): its icon, its words, and what it does. */
+export interface StudioMenuItem {
+  icon: LucideIcon;
+  label: string;
+  onSelect(): void;
+  /** A name for the item, for checks (its data-ui); it is not shown. */
+  ui: string;
 }
 
 /**

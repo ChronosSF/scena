@@ -23,7 +23,7 @@ import { CHANGED_KEY, HIDDEN_KEY, VISITOR_KEY, VISITOR_LOCK } from "../apps/web/
 import { WORDS as FUNNEL } from "../apps/web/activation/funnel.ts";
 import { BAR, KEEP, NOTICES, versionLine } from "../apps/web/drafts/messages.ts";
 import { sleep, type Browser } from "./cdp.ts";
-import { accountPeople } from "./autosave-checks.ts";
+import { HEAR, accountPeople, type Notice, type Place } from "./autosave-checks.ts";
 import { settled } from "./checks.ts";
 import type { Stack } from "./stack.ts";
 import { NO_SIGN_IN, serveWeb } from "./web-server.ts";
@@ -39,31 +39,6 @@ export interface TryRun {
   out: string;
 }
 
-/** The strip under the top bar, as a person sees it, or null. */
-interface Notice { words: string; action: string; href: string | null; primary: boolean; height: number; top: number; background: string; line: string; shadow: string; cut: boolean; inside: boolean }
-const NOTICE_NOW = `(() => { const n = document.querySelector('[data-ui="notice"]'); if (!n) return null; const s = getComputedStyle(n), b = n.querySelector('[data-ui="bar-sign-in"]'), w = n.querySelector(".notice-words"), r = n.getBoundingClientRect();
-  return { words: w.innerText, action: b ? b.innerText : "", href: b ? b.getAttribute("href") : null, primary: !!b && b.classList.contains("btn-primary"), height: Math.round(r.height), top: Math.round(r.top),
-    background: s.backgroundColor, line: s.borderBottomColor + " " + s.borderBottomWidth, shadow: s.boxShadow, cut: w.scrollWidth > w.clientWidth,
-    inside: [...n.children].every((c) => { const b = c.getBoundingClientRect(); return b.right <= innerWidth && b.left >= 0; }) }; })()`;
-
-/**
- * Where the page is: the canvas's stage in Edit, the Preview's frame in Preview; and whether the
- * workspace has to scroll to show the Preview's device or window, which it never should.
- */
-interface Place { x: number; y: number; w: number; h: number; over: number; view: string; scrolls: boolean }
-const PLACE = `(() => { const preview = !!document.querySelector('.app[data-view="preview"]'), e = document.getElementById(preview ? "preview" : "stage"), r = e.getBoundingClientRect(), t = (v) => Math.round(v * 10) / 10;
-  const w = document.querySelector(".workspace-scroll");
-  return { x: t(r.x), y: t(r.y), w: t(r.width), h: t(r.height), over: document.documentElement.scrollWidth - innerWidth, view: preview ? "preview" : "edit", scrolls: preview && w.scrollHeight > w.clientHeight + 1 }; })()`;
-
-/** Every dialog that opens, and the most open at one time: counted from the start of each document. */
-const COUNT_DIALOGS = `window.__dialogs = { most: 0, seen: [] }; new MutationObserver(() => { const open = [...document.querySelectorAll("dialog[open]")];
-  window.__dialogs.most = Math.max(window.__dialogs.most, open.length); for (const d of open) { const n = d.querySelector("[data-ui]")?.dataset.ui || d.className || "dialog"; if (window.__dialogs.seen.at(-1) !== n) window.__dialogs.seen.push(n); } })
-  .observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });`;
-
-/** What the studio's live region said, from now: each text it took. */
-const HEAR = `(() => { window.__heard = []; new MutationObserver(() => { const t = document.getElementById("announce").textContent; if (t) window.__heard.push(t); })
-  .observe(document.getElementById("announce"), { childList: true, characterData: true, subtree: true }); })()`;
-
 /** The question of which version to keep, while it is open. */
 interface Asked { title: string; account: string; here: string; note: string; later: string; heading: boolean; open: number }
 const ASKED_NOW = `(() => { const d = document.querySelector('dialog[open] [data-ui="keep-dialog"]'); if (!d) return null; const sub = (k) => (d.querySelector('[data-ui="keep-' + k + '"] .dl-sub') || {}).textContent || "";
@@ -73,13 +48,10 @@ const ASKED_NOW = `(() => { const d = document.querySelector('dialog[open] [data
 export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): Promise<void> {
   const h = accountPeople({ chrome, origin, stack });
   const { db, sql, person, studioReady, where, indicatorAt, actionsSent, savesSent, titleIn, savedHere, pageOf, chooseDesk, typeTitle } = h;
+  const { notice, place, dialogs, heard, toast, aside, focused, counted, toStudio, pressBeside, topBar } = h;
   type Person = Awaited<ReturnType<typeof person>>;
 
-  const notice = (p: Person) => p.page.eval<Notice | null>(NOTICE_NOW);
-  const place = (p: Person) => p.page.eval<Place>(PLACE);
   const asked = (p: Person) => p.page.eval<Asked | null>(ASKED_NOW);
-  const dialogs = (p: Person) => p.page.eval<{ most: number; seen: string[] }>(`window.__dialogs || { most: -1, seen: [] }`);
-  const heard = (p: Person) => p.page.eval<string[]>(`window.__heard || []`);
   const visitorOf = (p: Person) => p.page.call<string | null>(`(key) => { try { return JSON.parse(localStorage.getItem(key) || "null")?.id ?? null; } catch { return null; } }`, VISITOR_KEY);
   /** The steps this browser has noted that the server recorded. */
   const notedBy = (p: Person) => p.page.call<string[]>(`(key) => { try { return JSON.parse(localStorage.getItem(key) || "null")?.noted ?? []; } catch { return []; } }`, VISITOR_KEY);
@@ -89,20 +61,7 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
   // in the order of the steps (the enum's), not of their names
   const stepsOf = async (id: string | null) => (id ? [...await sql<{ step: string; user: string | null }[]>`select step::text as step, user_id::text as user from activation_steps where visitor = ${id} order by activation_steps.step`] : []);
   const userOf = async (email: string) => (await sql<{ id: string }[]>`select id::text as id from users where email = ${email}`)[0]?.id ?? null;
-  const asideTitle = (p: Person) => p.page.eval<string | null>(`(() => { const a = JSON.parse(localStorage.getItem("scene-studio/v1/set-aside") || "null"); return a && a.page.links.newsletter ? a.page.links.newsletter.title : null; })()`);
-  const asideWhy = (p: Person) => p.page.eval<string | null>(`localStorage.getItem("scene-studio/v1/set-aside/why")`);
-  /** A person whose every document counts its dialogs from the start. */
-  const counted = async (context?: string) => {
-    const p = await person(context);
-    await p.page.send("Page.addScriptToEvaluateOnNewDocument", { source: COUNT_DIALOGS });
-    return p;
-  };
-  const toStudio = async (p: Person) => { await p.page.goto(`${origin}/studio`); await studioReady(p); };
-  /** A press and release on the workspace beside the page, which nothing there takes. */
-  const pressBeside = async (p: Person) => {
-    const at = await p.page.eval<[number, number]>(`(() => { const w = document.getElementById("workspace").getBoundingClientRect(); return [w.left + 12, w.bottom - 140]; })()`);
-    await p.page.click(at[0], at[1]);
-  };
+  const asideTitle = async (p: Person) => (await aside(p)).title;
 
   try {
     // ── a server with no sign-in: no strip, no id, no step ────────────────────────────────
@@ -165,7 +124,7 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     writeFileSync(join(out, "web-try-bar.png"), await ivy.page.screenshot());
     check("the strip: under the top bar, 40 px, the bar's panel colour and hairline, no shadow, its words on one line, an outline button to sign in that comes back to the studio, and an X; said once, politely, and not at each change",
       !!look && look.top === 48 && look.height === 40 && look.background === "rgb(255, 255, 255)" && look.line === "rgb(230, 230, 233) 1px" && look.shadow === "none" && !look.cut
-      && look.words === `${BAR.lead} ${BAR.text}` && look.action === BAR.action && !look.primary && look.href === "/sign-in?next=%2Fstudio" && said.length === 1, { look, said: said.length });
+      && look.words === `${BAR.lead} ${BAR.text}` && look.action === BAR.action && !look.primary && look.hide && look.href === "/sign-in?next=%2Fstudio" && said.length === 1, { look, said: said.length });
 
     // ── by the keyboard, and hidden for the visit ─────────────────────────────────────────
     await ivy.page.eval(`document.querySelector('[data-ui="more"]').focus()`);
@@ -175,14 +134,16 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     const second = await ivy.page.eval<string>(`document.activeElement?.dataset?.ui || ""`);
     await ivy.keys.pressEnter();
     const gone = await settled(() => notice(ivy), (n) => !n, 3000);
+    // the X had the focus as the strip went: it goes to the More button, not to the page's top
+    const focusAfter = await focused(ivy);
     await toStudio(ivy);
     await sleep(500);
     const afterReload = await notice(ivy);
     const ivyTab = await person(ivy.context);
     await toStudio(ivyTab);
     const newTab = await settled(() => notice(ivyTab), (n) => !!n, 5000);
-    check("the strip is reached by the keyboard just after the top bar, its link and then its X; Enter on the X hides it for the rest of the visit, a reload too; a new visit has it again",
-      first === "bar-sign-in" && second === "notice-hide" && !gone && !afterReload && !!newTab, { first, second, gone: !gone, afterReload: !!afterReload, newTab: !!newTab });
+    check("the strip is reached by the keyboard just after the top bar, its link and then its X; Enter on the X hides it for the rest of the visit, a reload too, and the focus goes to the More button; a new visit has it again",
+      first === "bar-sign-in" && second === "notice-hide" && !gone && focusAfter === "more" && !afterReload && !!newTab, { first, second, gone: !gone, focusAfter, afterReload: !!afterReload, newTab: !!newTab });
 
     // ── the first change made with a pointer down ─────────────────────────────────────────
     // Pia's finished desk, drawings of one's own, as if nothing had changed in this browser
@@ -278,9 +239,7 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     for (const width of [375, 900, 1024, 1180, 1280, 1366]) {
       await rex.page.send("Emulation.setDeviceMetricsOverride", { width, height: width === 375 ? 812 : 900, deviceScaleFactor: 1, mobile: width === 375 });
       const at = await settled(() => notice(rex), (now, before) => JSON.stringify(now) === JSON.stringify(before), 3000);
-      const bar = await rex.page.eval<{ over: number; apart: boolean }>(`(() => { const boxes = (s) => [...document.querySelector(s).children].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 1);
-        const a = boxes(".bar-start"), c = boxes(".bar-center"), e = boxes(".bar-end"), l = (b) => Math.min(...b.map((r) => r.left)), r = (b) => Math.max(...b.map((r) => r.right));
-        return { over: document.documentElement.scrollWidth - innerWidth, apart: l(c) >= r(a) && l(e) >= r(c) }; })()`);
+      const bar = await topBar(rex);
       widths[width] = { notice: at, ...bar };
       if (width === 375) writeFileSync(join(out, "web-try-bar-375.png"), await rex.page.screenshot());
     }
@@ -327,7 +286,7 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     await h.signIn(uma, umaAddress);
     await uma.page.eval(HEAR);
     const made = await settled(() => pageOf(umaAddress), (row) => !!row, 10_000);
-    const toast = await settled(() => uma.page.eval<string>(`(document.getElementById("toast") || {}).textContent || ""`), (t) => t === NOTICES.made(umaAddress), 5000);
+    const madeToast = (await settled(() => toast(uma), (t) => t.text === NOTICES.made(umaAddress), 5000)).text;
     const umaUser = await userOf(umaAddress);
     const umaSteps = await settled(() => stepsOf(umaId), (rows) => rows.some((r) => r.step === "signed-in"), 10_000);
     writeFileSync(join(out, "web-try-made.png"), await uma.page.screenshot());
@@ -336,8 +295,8 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     await indicatorAt(uma, "saved");
     const madeSaid = (await heard(uma)).filter((t) => t === NOTICES.made(umaAddress));
     check("signing in from the strip (a link the router follows in the same document, as the top bar's) with no page in the account: the work here becomes the account's page, the toast says whose account it went into, once, and this browser's sign-in is recorded for that account",
-      toSignIn === "/sign-in" && sameDocument && made?.title === "Uma's letters" && toast === NOTICES.made(umaAddress) && madeSaid.length <= 1 && !(await notice(uma))
-      && !!umaUser && umaSteps.some((r) => r.step === "signed-in" && r.user === umaUser) && (await dialogs(uma)).most <= 1, { sameDocument, made: made?.title, toast, saidAgain: madeSaid.length, steps: umaSteps });
+      toSignIn === "/sign-in" && sameDocument && made?.title === "Uma's letters" && madeToast === NOTICES.made(umaAddress) && madeSaid.length <= 1 && !(await notice(uma))
+      && !!umaUser && umaSteps.some((r) => r.step === "signed-in" && r.user === umaUser) && (await dialogs(uma)).most <= 1, { sameDocument, made: made?.title, toast: madeToast, saidAgain: madeSaid.length, steps: umaSteps });
 
     // ── with a page in the account: the question, alone, then the picker ──────────────────
     // Another computer, whose browser has other work on it and has not put the picker off: the
@@ -390,7 +349,7 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     await wes.page.eval(HEAR);
     await wes.keys.clickOn('[data-ui="keep-here"]');
     const keptHere = await settled(() => pageOf(umaAddress), (row) => row?.title === "Kept from this browser", 10_000);
-    const wesAfter = { title: await titleIn(wes), aside: await asideTitle(wes), why: await asideWhy(wes), saying: (await indicatorAt(wes, "saved"))?.saving, said: await heard(wes), asked: !!(await asked(wes)) };
+    const wesAfter = { title: await titleIn(wes), aside: await asideTitle(wes), why: (await aside(wes)).why, saying: (await indicatorAt(wes, "saved"))?.saving, said: await heard(wes), asked: !!(await asked(wes)) };
     check("The work in this browser: it opens in place of the account's page, goes to the account at once, saying nothing of a replaced version, and the account's page is kept aside in this browser with its reason",
       keptHere?.title === "Kept from this browser" && wesAfter.title === "Kept from this browser" && wesAfter.aside === "Uma's letters, again" && wesAfter.why === NOTICES.kept && wesAfter.saying === "saved"
       && !wesAfter.said.includes(NOTICES.replaced) && !wesAfter.asked, { stored: keptHere?.title, ...wesAfter });

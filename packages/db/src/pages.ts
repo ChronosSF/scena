@@ -43,11 +43,13 @@ export interface Page {
   /** How many changes the draft has had: 1 when the page is made, one more with each save and each change of address. */
   draftRevision: number;
   status: PageStatus;
+  /** The revision live at the page's address, or null while none is (revisions.ts). */
+  publishedRevisionId: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
-const notFound = (): Refusal => refuse("not-found", "There is no such page on this account.");
+export const notFound = (): Refusal => refuse("not-found", "There is no such page on this account.");
 // A page with no address keeps its draft's own handle, so that one has to be a handle.
 const noHandle = (): Refusal => refuse("invalid", `handle: ${HANDLE_RULE}`);
 

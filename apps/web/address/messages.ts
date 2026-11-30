@@ -59,7 +59,7 @@ export function claimSentence(address: string, answer: Extract<ClaimAnswer, { ok
 }
 
 /** Said once the page has its address, and what the one it left does now. */
-export function claimed(answer: Extract<ClaimAnswer, { ok: true }>): string {
+export function claimed(answer: Pick<Extract<ClaimAnswer, { ok: true }>, "address" | "held">): string {
   const now = `Your page is at ${at(answer.address)} now.`;
   return answer.held ? `${now} ${at(answer.held.address)} leads to it, and stays yours, until ${day(answer.held.until)}.` : now;
 }
@@ -72,9 +72,8 @@ export const DIALOG = {
   note: ` will lead to the new address for ${HANDLE_HOLD_DAYS} days, and stays yours for that long. After that someone else can take it.`,
 } as const;
 
-/** The inspector's "Page address" row (StudioProps.address). */
+/** The inspector's "Page address" row (StudioProps.address). Under an address its hint says whether the page is published (publishing/messages.ts, HINT). */
 export const ROW = {
-  hint: "The link you put in your bio.",
   none: "No address yet",
   noneHint: "Your page needs one before it can be published.",
   signedOut: "Sign in to choose one",

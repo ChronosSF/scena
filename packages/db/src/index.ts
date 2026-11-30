@@ -8,6 +8,7 @@
 export { connect, disconnect, type ConnectOptions, type Database } from "./client.ts";
 export { createUser, getUser, noteSeen, type NewUser, type User } from "./users.ts";
 export { changeHandle, createPage, getPageByHandle, getPageByUser, handleAvailability, saveDraft, type Page, type PageStatus } from "./pages.ts";
+export { publicationOf, publishPage, publishVersionBefore, unpublishPage, type Publication, type Published, type Revision } from "./revisions.ts";
 export { writeAudit, type AuditEntry } from "./audit.ts";
 export { activationFunnel, notePublished, noteStep, type Activation, type BrowserStep } from "./activation.ts";
 export { handleProblem, heldHandle, type HandleAvailability } from "./handles.ts";

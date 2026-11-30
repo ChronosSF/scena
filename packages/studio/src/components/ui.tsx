@@ -197,6 +197,14 @@ export function takeMenuButton(): HTMLElement | null {
   menuButton = null;
   return noted && performance.now() - noted.at < 500 ? noted.el : null;
 }
+/**
+ * Where the focus goes when what had it is taken away by what the person just did (the strip
+ * whose control opened a dialog, or whose X was pressed): the top bar's More button, beside it,
+ * which the studio's news points to, rather than the top of the page.
+ */
+export function focusMoreButton(): void {
+  document.querySelector<HTMLElement>('.bar [aria-label="More"]')?.focus();
+}
 
 export function MenuItem({ icon: Icon, children, onSelect, danger, meta, ...rest }: { icon?: LucideIcon; children: ReactNode; onSelect: () => void; danger?: boolean; meta?: ReactNode; disabled?: boolean } & Record<`data-${string}`, string>) {
   const select = (e: Event) => {

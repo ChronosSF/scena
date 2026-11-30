@@ -61,11 +61,42 @@ const CLOSE_DIALOG = 'dialog[open] [data-ui="keep-later"], dialog[open] [data-ui
  */
 export const putPickerOff = (page: Page) => page.call(`(key) => { localStorage.setItem(key, "1"); }`, LATER_KEY);
 
+/** The strip under the top bar, as a person sees it, or null: the sign-in bar's (tools/try-checks.ts), or the unpublished changes' (tools/publish-checks.ts). */
+export interface Notice { words: string; action: string; href: string | null; primary: boolean; hide: boolean; height: number; top: number; background: string; line: string; shadow: string; cut: boolean; inside: boolean }
+const NOTICE_NOW = `(() => { const n = document.querySelector('[data-ui="notice"]'); if (!n) return null; const s = getComputedStyle(n), b = n.querySelector('[data-ui="bar-sign-in"], [data-ui="bar-revert"]'), w = n.querySelector(".notice-words"), r = n.getBoundingClientRect();
+  return { words: w.innerText, action: b ? b.innerText : "", href: b ? b.getAttribute("href") : null, primary: !!b && b.classList.contains("btn-primary"), hide: !!n.querySelector('[data-ui="notice-hide"]'), height: Math.round(r.height), top: Math.round(r.top),
+    background: s.backgroundColor, line: s.borderBottomColor + " " + s.borderBottomWidth, shadow: s.boxShadow, cut: w.scrollWidth > w.clientWidth,
+    inside: [...n.children].every((c) => { const b = c.getBoundingClientRect(); return b.right <= innerWidth && b.left >= 0; }) }; })()`;
+
 /**
- * What the checks of a signed-in person share (this file's, and tools/address-checks.ts): the
- * mail catcher, a person in a browser of their own, signing in by the code, the studio as a check
- * drives and reads it, and the person's page as the database has it. `done` closes what they
- * opened.
+ * Where the page is: the canvas's stage in Edit, the Preview's frame in Preview; and whether the
+ * workspace has to scroll to show the Preview's device or window, which it never should.
+ */
+export interface Place { x: number; y: number; w: number; h: number; over: number; view: string; scrolls: boolean }
+const PLACE = `(() => { const preview = !!document.querySelector('.app[data-view="preview"]'), e = document.getElementById(preview ? "preview" : "stage"), r = e.getBoundingClientRect(), t = (v) => Math.round(v * 10) / 10;
+  const w = document.querySelector(".workspace-scroll");
+  return { x: t(r.x), y: t(r.y), w: t(r.width), h: t(r.height), over: document.documentElement.scrollWidth - innerWidth, view: preview ? "preview" : "edit", scrolls: preview && w.scrollHeight > w.clientHeight + 1 }; })()`;
+
+/** Every dialog that opens, and the most open at one time: counted from the start of each document. */
+const COUNT_DIALOGS = `window.__dialogs = { most: 0, seen: [] }; new MutationObserver(() => { const open = [...document.querySelectorAll("dialog[open]")];
+  window.__dialogs.most = Math.max(window.__dialogs.most, open.length); for (const d of open) { const n = d.querySelector("[data-ui]")?.dataset.ui || d.className || "dialog"; if (window.__dialogs.seen.at(-1) !== n) window.__dialogs.seen.push(n); } })
+  .observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });`;
+
+/** What the studio's live region said, from now: each text it took. */
+export const HEAR = `(() => { window.__heard = []; new MutationObserver(() => { const t = document.getElementById("announce").textContent; if (t) window.__heard.push(t); })
+  .observe(document.getElementById("announce"), { childList: true, characterData: true, subtree: true }); })()`;
+
+/** Where the top bar's three groups are: whether they keep apart, and whether anything runs off the side. */
+const TOP_BAR = `(() => { const boxes = (s) => [...document.querySelector(s).children].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 1);
+  const a = boxes(".bar-start"), c = boxes(".bar-center"), e = boxes(".bar-end"), l = (b) => Math.min(...b.map((r) => r.left)), r = (b) => Math.max(...b.map((r) => r.right));
+  return { over: document.documentElement.scrollWidth - innerWidth, apart: l(c) >= r(a) && l(e) >= r(c) }; })()`;
+
+/**
+ * What the checks of a signed-in person share (this file's, tools/address-checks.ts,
+ * tools/try-checks.ts and tools/publish-checks.ts): the mail catcher, a person in a browser of
+ * their own, signing in by the code, the studio as a check drives and reads it (its strip, where
+ * the page is, its dialogs, its live region, its toast, the work set aside), and the person's page
+ * as the database has it. `done` closes what they opened.
  */
 export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chrome" | "origin" | "stack">) {
   const db = connect(stack.dbUrl, { max: 2 });
@@ -109,6 +140,35 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
   const studioReady = async (p: Person) => {
     await settled(() => p.page.eval<boolean>(`typeof window.sceneStudio === "object" && !!document.querySelector('[data-ui="more"]')`), (ok) => ok, 15_000);
     await p.page.eval(RECORD_ACTIONS);
+  };
+  /** A person whose every document counts its dialogs from the start (dialogs). */
+  const counted = async (context?: string) => {
+    const p = await person(context);
+    await p.page.send("Page.addScriptToEvaluateOnNewDocument", { source: COUNT_DIALOGS });
+    return p;
+  };
+  const toStudio = async (p: Person) => { await p.page.goto(`${origin}/studio`); await studioReady(p); };
+  const notice = (p: Person) => p.page.eval<Notice | null>(NOTICE_NOW);
+  const place = (p: Person) => p.page.eval<Place>(PLACE);
+  const topBar = (p: Person) => p.page.eval<{ over: number; apart: boolean }>(TOP_BAR);
+  const dialogs = (p: Person) => p.page.eval<{ most: number; seen: string[] }>(`window.__dialogs || { most: -1, seen: [] }`);
+  /** What the live region said since HEAR was put in. */
+  const heard = (p: Person) => p.page.eval<string[]>(`window.__heard || []`);
+  /** The toast while it shows, and whether it is in the warning tone. */
+  const toast = (p: Person) => p.page.eval<{ text: string; error: boolean }>(`(() => { const t = document.getElementById("toast"); return { text: t.classList.contains("show") ? t.textContent : "", error: t.classList.contains("error") }; })()`);
+  /** The work set aside in this browser: its newsletter link's title, and the reason it was set aside. */
+  const aside = (p: Person) => p.page.eval<{ title: string | null; why: string | null }>(`(() => { const a = JSON.parse(localStorage.getItem("scene-studio/v1/set-aside") || "null");
+    return { title: a && a.page.links.newsletter ? a.page.links.newsletter.title : null, why: localStorage.getItem("scene-studio/v1/set-aside/why") }; })()`);
+  /**
+   * Where the keyboard's focus is, once it has settled somewhere but the page's body (or as it is
+   * after `ms` when it never does): the data-ui of the control that has it, "body" for none.
+   */
+  const focused = (p: Person, ms = 3000) => settled(() => p.page.eval<string>(`(() => { const a = document.activeElement; return !a || a === document.body ? "body" : (a.dataset && a.dataset.ui) || a.tagName.toLowerCase(); })()`),
+    (f) => f !== "body", ms);
+  /** A press and release on the workspace beside the page, which nothing there takes. */
+  const pressBeside = async (p: Person) => {
+    const at = await p.page.eval<[number, number]>(`(() => { const w = document.getElementById("workspace").getBoundingClientRect(); return [w.left + 12, w.bottom - 140]; })()`);
+    await p.page.click(at[0], at[1]);
   };
   const where = (p: Person) => p.page.eval<string>(`location.pathname`);
   const indicator = (p: Person) => p.page.eval<Indicator | null>(INDICATOR);
@@ -195,7 +255,8 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
     await disconnect(db);
   };
 
-  return { db, sql, newAddress, person, studioReady, where, indicator, indicatorAt, announced, actionsSent, savesSent, titleIn, savedHere, pageOf, signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument, errors, done };
+  return { db, sql, newAddress, person, counted, studioReady, toStudio, where, indicator, indicatorAt, announced, actionsSent, savesSent, titleIn, savedHere, pageOf, signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument,
+    notice, place, topBar, dialogs, heard, toast, aside, focused, pressBeside, errors, done };
 }
 
 export async function autosaveChecks({ chrome, origin, stack, check, out }: AutosaveRun): Promise<void> {

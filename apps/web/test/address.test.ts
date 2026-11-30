@@ -5,29 +5,22 @@
 // on from a claim is in test/drafts.test.ts, beside the rest of it; the real things meet in
 // tools/address-checks.ts.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { changeHandle, type Database, type HandleAvailability, type Page, type Refusal } from "@scena/db";
+import { changeHandle, type Database, type HandleAvailability, type Refusal } from "@scena/db";
 import { HANDLE_HOLD_DAYS, HANDLE_MAX, HANDLE_RULE, isHandle } from "@scena/scene";
-import { PIA_PAGE } from "@scena/scenes";
 import type { CheckAnswer, ClaimAnswer } from "../address/answer.ts";
 import { FREE_MAX, NEAR_MAX, addressCheck, addressClaim, nearAddresses, type AddressQueries } from "../address/choose.ts";
 import { DIALOG, FREE_LEAD, LATER_KEY, LINE, ROW, at, checkSentence, claimSentence, claimed, day } from "../address/messages.ts";
 import { AddressPicker, CHECK_AFTER_MS, notePutOff, putOff, takeable, type PickerBrowser } from "../address/picker.ts";
 import { RETRY_MS } from "../drafts/autosave.ts";
-import type { Asking } from "../drafts/save.ts";
+import { OTHER, PAGE, USER, pageRow, signedIn, untouchable } from "./stand-ins.ts";
 
-const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
-const USER = "0b7e7dee-87b4-4a43-9a9a-6f1c0b2d9a11", PAGE = "6f9619ff-8b86-4d01-b42d-00c04fc964ff", OTHER = "11111111-2222-4333-8444-555555555555";
 const DAY_MS = 24 * 60 * 60 * 1000;
-const pageRow = (over: Partial<Page> = {}): Page => ({ id: PAGE, userId: USER, handle: null, previousHandle: null, handleChangedAt: null, draft: clone(PIA_PAGE), draftRevision: 3, status: "draft", createdAt: new Date(0), updatedAt: new Date(0), ...over });
-const signedIn: Asking = { ok: true, account: { id: USER } };
 const taken = (h: string): Refusal => ({ ok: false, reason: "taken", problems: [`handle: "${h}" is taken; choose another address`] });
 
-/** Fails whatever touches it: for what must not be asked. */
-const untouchable = <T extends object>(what: string): T => new Proxy({} as T, { get(_, key) { throw new Error(`${what} was asked for ${String(key)}`); } });
 /** The address queries, failing if they are called. */
 const noDatabase = (): Omit<AddressQueries, "who"> => {
   const asked = (what: string) => async (): Promise<never> => { throw new Error(`the database was asked to ${what}`); };
-  return { pageOf: asked("read the page"), availability: asked("check an address"), change: asked("change the address") };
+  return { pageOf: asked("read the page"), published: asked("read what is published"), availability: asked("check an address"), change: asked("change the address") };
 };
 
 /** Queries that answer as told (`gone`: the addresses someone else has) and remember what they were asked. */
@@ -36,6 +29,7 @@ function queries(over: Partial<AddressQueries> = {}, gone: string[] = []) {
   const q: AddressQueries = {
     who: async () => signedIn,
     pageOf: async (userId) => { asked.push(`pageOf ${userId}`); return pageRow(); },
+    published: async () => ({ status: "draft" }),
     availability: async (userId, handle) => { asked.push(`availability ${userId} ${handle}`); return gone.includes(handle) ? taken(handle) : { ok: true, state: "free" }; },
     change: async (input) => { asked.push(`change ${input.pageId} ${input.userId} ${input.handle}`); return { ok: true, page: pageRow({ handle: input.handle, draftRevision: 4, handleChangedAt: new Date() }) }; },
     ...over,
@@ -107,11 +101,11 @@ describe("what the server decides (address/choose.ts)", () => {
 
   test("a claim answers where the page is, its new revision, and what the address it left does now", async () => {
     // a first address: nothing is held
-    expect(await addressClaim(queries().q, { address: "pia" })).toEqual({ ok: true, address: "pia", revision: 4, held: null });
+    expect(await addressClaim(queries().q, { address: "pia" })).toEqual({ ok: true, address: "pia", revision: 4, held: null, published: { status: "draft" } });
     // a change: the one it left leads to the new one and stays the page's, until HANDLE_HOLD_DAYS after the change
     const changed = new Date();
     const moved = queries({ change: async () => ({ ok: true, page: pageRow({ handle: "pia-m", previousHandle: "pia", handleChangedAt: changed, draftRevision: 6 }) }) }).q;
-    expect(await addressClaim(moved, { address: "pia-m" })).toEqual({ ok: true, address: "pia-m", revision: 6, held: { address: "pia", until: new Date(changed.getTime() + HANDLE_HOLD_DAYS * DAY_MS) } });
+    expect(await addressClaim(moved, { address: "pia-m" })).toEqual({ ok: true, address: "pia-m", revision: 6, held: { address: "pia", until: new Date(changed.getTime() + HANDLE_HOLD_DAYS * DAY_MS) }, published: { status: "draft" } });
     // the write's own "taken", whatever the check said before it
     const gone = queries({ change: async () => taken("pia") }).q;
     expect(await addressClaim(gone, { address: "pia" })).toEqual({ ok: false, reason: "taken" });
@@ -194,12 +188,12 @@ describe("what the status line says (address/messages.ts)", () => {
   });
 
   test("once the page has its address, what the one it left does now", () => {
-    expect(claimed({ ok: true, address: "pia", revision: 2, held: null })).toBe("Your page is at scena.example/pia now.");
-    expect(claimed({ ok: true, address: "pia-m", revision: 5, held: { address: "pia", until: new Date(2026, 11, 27, 12) } }))
+    expect(claimed({ address: "pia", held: null })).toBe("Your page is at scena.example/pia now.");
+    expect(claimed({ address: "pia-m", held: { address: "pia", until: new Date(2026, 11, 27, 12) } }))
       .toBe("Your page is at scena.example/pia-m now. scena.example/pia leads to it, and stays yours, until 27 December 2026.");
     expect(DIALOG.note).toContain(`for ${HANDLE_HOLD_DAYS} days`);
     expect(at("pia")).toBe("scena.example/pia");
-    expect(Object.keys(ROW)).toHaveLength(9);
+    expect(Object.keys(ROW)).toHaveLength(8);
   });
 });
 
@@ -311,7 +305,7 @@ describe("the picker's questions (AddressPicker)", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect([takeable(yours.getState()), await yours.claim()]).toEqual([false, null]);
     // and one that took: the dialog closes on it
-    const ok: ClaimAnswer = { ok: true, address: "pia", revision: 4, held: null };
+    const ok: ClaimAnswer = { ok: true, address: "pia", revision: 4, held: null, published: { status: "draft" } };
     const c = new AddressPicker(fakePicker(() => FREE, () => ok).browser, "", "pia");
     await vi.advanceTimersByTimeAsync(0);
     expect(await c.claim()).toEqual(ok);

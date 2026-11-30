@@ -18,7 +18,7 @@ import { isObject, whatFailed, type DraftQueries } from "../drafts/save.ts";
 import type { AddressQuestion, CheckAnswer, ClaimAnswer, NotTakeable } from "./answer.ts";
 
 /** What the decisions need: who is asking, and the address queries of @scena/db on the app's database. */
-export interface AddressQueries extends Pick<DraftQueries, "who" | "pageOf"> {
+export interface AddressQueries extends Pick<DraftQueries, "who" | "pageOf" | "published"> {
   availability(userId: string, handle: string): Promise<HandleAvailability>;
   change(input: { pageId: string; userId: string; handle: string }): Promise<Result<{ page: Page }>>;
 }
@@ -106,10 +106,12 @@ export async function addressClaim(q: AddressQueries, sent: unknown): Promise<Cl
   try {
     const page = await q.pageOf(userId);
     if (!page) return { ok: false, reason: "no-page" };
+    // read before the change, which does not change it: a read that fails then changes nothing
+    const published = await q.published(page);
     const changed = await q.change({ pageId: page.id, userId, handle: address });
     if (!changed.ok) return notTakeable(changed.reason) ? { ok: false, reason: changed.reason } : notAnswered("changed", changed.reason, changed.problems);
     const held = heldHandle(changed.page, new Date());
-    return { ok: true, address: changed.page.handle ?? address, revision: changed.page.draftRevision, held: held && { address: held.handle, until: held.until } };
+    return { ok: true, address: changed.page.handle ?? address, revision: changed.page.draftRevision, held: held && { address: held.handle, until: held.until }, published };
   } catch (e) {
     console.error(`address: the address could not be changed: ${whatFailed(e)}`);
     return { ok: false, reason: "unavailable" };

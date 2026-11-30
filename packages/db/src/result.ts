@@ -13,8 +13,12 @@ import postgres from "postgres";
  * - `exists`: the account already has the thing being created
  * - `deleted`: the account is marked deleted, so it has no profile to read and none to make
  * - `not-found`: no such account or page, or it is not this account's
+ * - `moved`: the page is not as the caller saw it: its draft has been saved since, or another
+ *   revision is live (revisions.ts)
+ * - `no-address`: the page has no address yet, so it cannot be published
+ * - `no-earlier`: the page has no revision before the one that is live
  */
-export type RefusalReason = "invalid" | "reserved" | "taken" | "exists" | "deleted" | "not-found";
+export type RefusalReason = "invalid" | "reserved" | "taken" | "exists" | "deleted" | "not-found" | "moved" | "no-address" | "no-earlier";
 
 /** A refused write. Nothing was written. Each problem is a sentence a person can act on. */
 export interface Refusal {

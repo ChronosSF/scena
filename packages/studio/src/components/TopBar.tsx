@@ -1,7 +1,7 @@
 import { BookOpen, Check, CloudCheck, CloudUpload, Download, Ellipsis, FileWarning, Import, LayoutTemplate, Monitor, Moon, PencilRuler, Play, Redo2, RotateCcw, Smartphone, Sun, SunMoon, TriangleAlert, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ThemeMode } from "@scena/scene";
-import type { SaveWords } from "../host.ts";
+import type { SaveWords, StudioMenuItem } from "../host.ts";
 import { store, useStudio, type StudioState } from "../store.ts";
 import { isBuiltIn } from "../model.ts";
 import { announce, openPicker } from "../ui.ts";
@@ -101,7 +101,7 @@ export function SaveIndicator({ saveStatus, host }: { saveStatus: StudioState["s
   );
 }
 
-export function TopBar({ onExport, onImport, onReset, onSetAside, account, saving = null }: { onExport: () => void; onImport: () => void; onReset: () => void; onSetAside: () => void; account?: ReactNode; saving?: SaveWords | null }) {
+export function TopBar({ onExport, onImport, onReset, onSetAside, account, saving = null, menu }: { onExport: () => void; onImport: () => void; onReset: () => void; onSetAside: () => void; account?: ReactNode; saving?: SaveWords | null; menu?: StudioMenuItem[] | undefined }) {
   const { view, canUndo, canRedo, saveStatus, setAside, scene, phone, page } = useStudio();
   return (
     <header className="bar">
@@ -152,6 +152,9 @@ export function TopBar({ onExport, onImport, onReset, onSetAside, account, savin
             <MenuItem icon={LayoutTemplate} onSelect={() => openPicker()} data-ui="menu-scenes">Choose a ready-made scene…</MenuItem>
             <MenuItem icon={BookOpen} onSelect={() => void actions.openDesk()} data-ui="menu-desk">Open Pia's finished desk</MenuItem>
             {setAside ? <MenuItem icon={FileWarning} onSelect={onSetAside} data-ui="menu-aside">Saved work that did not open…</MenuItem> : null}
+            {/* the host's own items (StudioProps.menu), a group of their own; none at all when it has none */}
+            {menu?.length ? <MenuSeparator /> : null}
+            {menu?.map((m) => <MenuItem key={m.ui} icon={m.icon} onSelect={m.onSelect} data-ui={m.ui}>{m.label}</MenuItem>)}
             <MenuSeparator />
             <MenuItem icon={RotateCcw} onSelect={onReset} danger data-ui="menu-reset">Start over…</MenuItem>
           </MenuContent>

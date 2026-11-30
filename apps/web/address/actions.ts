@@ -8,12 +8,14 @@
 import { changeHandle, getPageByUser, handleAvailability } from "@scena/db";
 import { database } from "../auth/db.ts";
 import { whoIsAsking } from "../auth/server.ts";
+import { publishedPage } from "../publishing/decide.ts";
 import type { CheckAnswer, ClaimAnswer } from "./answer.ts";
 import { addressCheck, addressClaim, type AddressQueries } from "./choose.ts";
 
 const queries = (): AddressQueries => ({
   who: whoIsAsking,
   pageOf: (userId) => getPageByUser(database(), userId),
+  published: (page) => publishedPage(database(), page),
   availability: (userId, handle) => handleAvailability(database(), { userId, handle }),
   change: (input) => changeHandle(database(), input),
 });

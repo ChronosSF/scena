@@ -3,6 +3,8 @@
 // names an account or a page: the server finds the person from the session, and their page
 // from that. docs/adr/0008-handles.md
 
+import type { Published } from "../publishing/answer.ts";
+
 /** Why an address cannot be the page's, by the database package's rules (packages/db, HandleAvailability). */
 export type NotTakeable = "invalid" | "reserved" | "taken";
 
@@ -28,7 +30,8 @@ export type ClaimAnswer =
    * The page is at `address` now, and its draft at `revision`: a change of address moves the
    * draft on by one, and writes the address into it. `held` is what the address it left does
    * now: it leads to the new one, and stays the page's, until `until`; null for a first address.
+   * `published` is what is published of the page, as every answer says it.
    */
-  | { ok: true; address: string; revision: number; held: { address: string; until: Date } | null }
+  | { ok: true; address: string; revision: number; held: { address: string; until: Date } | null; published: Published }
   /** `no-page`: the account has no page yet for the address to be given to. */
   | { ok: false; reason: NotTakeable | NoAnswer | "no-page" };

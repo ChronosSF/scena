@@ -11,12 +11,19 @@
 // the page an address, and a strip under the top bar once they have changed something, which says
 // the work is in this browser only (StudioProps.notice): the work is saved in this browser, and
 // nothing of it is sent anywhere. docs/adr/0010-try-before-sign-up.md
+//
+// For a signed-in person whose page is published, what follows from that (docs/adr/0011-page-
+// revisions.md): the strip that says the work has moved on from what is published, with the way
+// back to it; the More menu's "Publish the version before…" and "Unpublish…" (StudioProps.menu);
+// the address row's hint; and their confirmations (PublishingDialog.tsx). No dialog opens over
+// another: the question of which version to keep first, then the address picker, and a
+// confirmation only while neither is open.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { unstable_isUnrecognizedActionError as isUnknownAction, useRouter } from "next/navigation";
-import { CloudOff } from "lucide-react";
+import { CloudOff, EyeOff, History, PenLine } from "lucide-react";
 import { suggestHandle } from "@scena/scene";
-import { Button, Studio, exposeForChecks, showMoreFaces, type StudioAddress, type StudioControl, type StudioNotice, type StudioSaving } from "@scena/studio";
+import { Button, Studio, exposeForChecks, showMoreFaces, type StudioAddress, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "@scena/studio";
 import { noteSignIn, noteVisit } from "../../activation/actions.ts";
 import { VISITOR_LOCK, Visitor } from "../../activation/visitor.ts";
 import { checkAddress, claimAddress } from "../../address/actions.ts";
@@ -26,9 +33,13 @@ import type { AccountPage } from "../../drafts/answer.ts";
 import { accountDraftRevision, saveDraftToAccount } from "../../drafts/actions.ts";
 import { AccountAutosave, CHANNEL, type Heard, type Keep } from "../../drafts/autosave.ts";
 import { BAR } from "../../drafts/messages.ts";
+import { publishVersionBefore, unpublishPage } from "../../publishing/actions.ts";
+import type { Published } from "../../publishing/answer.ts";
+import { HINT, MENU, STRIP, revertSaid, said } from "../../publishing/messages.ts";
 import { AccountSlot, SIGN_IN, type SignedIn } from "./AccountSlot.tsx";
 import { AddressDialog, type Taken } from "./AddressDialog.tsx";
 import { KeepDialog } from "./KeepDialog.tsx";
+import { PublishingDialog, type Confirming } from "./PublishingDialog.tsx";
 
 export interface MountedStudioProps {
   /** Whether this server has sign-in at all; without it the slot stays empty, and the address is the draft's own. */
@@ -49,6 +60,23 @@ const sessionStore = (): Storage | null => {
 const timers = {
   setTimer: (fn: () => void, ms: number): unknown => window.setTimeout(fn, ms),
   clearTimer: (timer: unknown): void => window.clearTimeout(timer as number),
+};
+
+/**
+ * What this document has heard of what is published, by account, and the accounts the studio has
+ * opened for in it. The home page opens the studio without a new document, and the browser's Back
+ * and Forward then bring the studio's route back as the server first sent it (ADR 0007, Decision
+ * 6), with what was published then. Nothing that publishes moves the draft's revision, so no
+ * revision can tell that copy is old: the studio opens again with what this document heard last,
+ * and asks the server at once what the account has now. Memory of this document, not storage: a
+ * tab that only hears of a publish writes nothing in this browser.
+ */
+const thisDocument = { opened: new Set<string>(), published: new Map<string, Published>() };
+
+/** The page the route hands in, with what this document heard last is published of it. */
+const asLastHeard = (saved: AccountPage | null, email: string): AccountPage | null => {
+  const heard = saved && thisDocument.published.get(email);
+  return saved && heard ? { ...saved, published: heard } : saved;
 };
 
 /** What another tab says, read as data: a message that is not one is not heard. */
@@ -87,7 +115,7 @@ function useVisitor(signIn: boolean, signedIn: boolean): Visitor | null {
  */
 function useAccountSaving(signedIn: SignedIn | null, saved: AccountPage | null, studio: { current: StudioControl | null }, visitor: Visitor | null) {
   const router = useRouter();
-  const [keeper] = useState(() => (signedIn ? new AccountAutosave(saved, {
+  const [keeper] = useState(() => (signedIn ? new AccountAutosave(asLastHeard(saved, signedIn.email), {
     save: (draft) => saveDraftToAccount(draft),
     // A save that threw. An action the server does not know is a tab from before the app was
     // deployed again; a fetch that fails altogether is a TypeError in every browser; anything
@@ -95,6 +123,8 @@ function useAccountSaving(signedIn: SignedIn | null, saved: AccountPage | null, 
     failed: (error) => (isUnknownAction(error) ? "outdated" : error instanceof TypeError || !navigator.onLine ? "no-answer" : "error"),
     revision: () => accountDraftRevision(),
     claim: (address) => claimAddress({ address }),
+    unpublish: () => unpublishPage(),
+    publishBefore: (from) => publishVersionBefore({ from }),
     storage: browserStorage(),
     ...timers,
     now: () => Date.now(),
@@ -138,19 +168,54 @@ const noWords = () => null;
 const noAddress = () => null;
 const noKept = () => false;
 const noQuestion = () => null;
+const noPublished = () => null;
+
+/** What the address row says under an address of the account's: whether the page is published, and when, and whether the work has moved on since. */
+function publishedHint(published: Published | null, differs: boolean): string {
+  if (published?.status !== "published") return published?.status === "unpublished" ? HINT.unpublished : HINT.draft;
+  return (differs ? HINT.changed : HINT.published)(published.at, Date.now());
+}
 
 /**
  * The inspector's "Page address" row (StudioProps.address): left out on a server with no sign-in,
  * where the studio keeps its field. Signed out, a way to sign in. On drawings of the person's
  * own, which the account does not keep (ADR 0007, Decision 5), none: an address is the account's
  * page's, and the page open here is not that page. Otherwise the address, or none yet, and the
- * picker.
+ * picker; under an address, whether the page is published.
  */
-function addressRow(signIn: boolean, keeper: AccountAutosave | null, address: string | null, kept: boolean, pick: () => void): StudioAddress | undefined {
+function addressRow(signIn: boolean, keeper: AccountAutosave | null, address: string | null, kept: boolean, hint: string, pick: () => void): StudioAddress | undefined {
   if (!signIn) return undefined;
   if (!keeper) return { handle: null, none: ROW.signedOut, hint: ROW.noneHint, action: <Link className="btn" href={SIGN_IN} prefetch={false} data-ui="address-sign-in">{ROW.signIn}</Link> };
   if (!kept) return { handle: null, none: ROW.own, hint: ROW.ownHint, action: null };
-  return { handle: address, none: ROW.none, hint: address ? ROW.hint : ROW.noneHint, action: <Button onClick={pick} data-ui="address-pick">{address ? ROW.change : ROW.choose}</Button> };
+  return { handle: address, none: ROW.none, hint: address ? hint : ROW.noneHint, action: <Button onClick={pick} data-ui="address-pick">{address ? ROW.change : ROW.choose}</Button> };
+}
+
+/**
+ * The strip for a signed-in person whose page is published, while the work open differs from the
+ * page live at its address (docs/adr/0011-page-revisions.md). It has no X: it says how things are,
+ * and goes when the work is what is published again. Its one control asks to go back to that page.
+ */
+function unpublishedBar(published: Published | null, differs: boolean, address: string | null, revert: () => void): StudioNotice | undefined {
+  if (!differs || published?.status !== "published" || !address) return undefined;
+  return {
+    icon: PenLine, lead: STRIP.lead, text: STRIP.text(address, published.at, Date.now()), short: STRIP.short,
+    action: (
+      <Button onClick={revert} data-ui="bar-revert">
+        <History className="hide-narrow" aria-hidden="true" strokeWidth={1.75} />
+        <span className="hide-narrow">{STRIP.action}</span><span className="show-narrow">{STRIP.actionShort}</span>
+      </Button>
+    ),
+  };
+}
+
+/** The More menu's items while the page is published: the version before, when there is one, and Unpublish. */
+function publishedMenu(published: Published | null, address: string | null, ask: (c: Confirming) => void): StudioMenuItem[] | undefined {
+  if (published?.status !== "published" || !address) return undefined;
+  const live = { revision: published.revision, at: published.at }, before = published.before;
+  return [
+    ...(before ? [{ icon: History, label: MENU.before, ui: "menu-publish-before", onSelect: () => ask({ kind: "before", live, before, address }) }] : []),
+    { icon: EyeOff, label: MENU.unpublish, ui: "menu-unpublish", onSelect: () => ask({ kind: "unpublish", address }) },
+  ];
 }
 
 /**
@@ -183,8 +248,12 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
   const address = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getAddress ?? noAddress, noAddress);
   const kept = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getKept ?? noKept, noKept);
   const question = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getQuestion ?? noQuestion, noQuestion);
+  const published = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getPublished ?? noPublished, noPublished);
+  const differs = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getDiffers ?? noKept, noKept);
   const changed = useSyncExternalStore(visitor?.subscribe ?? noSubscribe, visitor?.getChanged ?? noKept, noKept);
   const hidden = useSyncExternalStore(visitor?.subscribe ?? noSubscribe, visitor?.getHidden ?? noKept, noKept);
+  // what this document heard last, for the studio opening again in it (thisDocument)
+  useEffect(() => { if (signedIn && published) thisDocument.published.set(signedIn.email, published); }, [signedIn, published]);
 
   // the picker while it is open, and the address the page had when it opened; the ref is the
   // same, for the handlers, which may run before the next render
@@ -210,27 +279,82 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
     else if (was.current === null) notePutOff(browserStorage());
   };
 
+  // A confirmation of a way back from the published page, while it is open, with what the person
+  // was shown; the ref is the same, for the handlers. `busy` while its answer is awaited.
+  const [confirming, setConfirming] = useState<Confirming | null>(null);
+  const asking = useRef<Confirming | null>(null);
+  const [busy, setBusy] = useState(false);
+  const working = useRef(false);
+  const confirm = (c: Confirming) => {
+    // one dialog at a time: never over the question, the address picker, or another confirmation
+    if (!keeper || keeper.getQuestion() || open.current || asking.current || working.current) return;
+    asking.current = c;
+    setConfirming(c);
+  };
+  const unconfirm = () => {
+    asking.current = null;
+    setConfirming(null);
+  };
+  const go = async () => {
+    const c = asking.current;
+    if (!keeper || !c || working.current) return;
+    working.current = true;
+    setBusy(true);
+    try {
+      if (c.kind === "revert") {
+        const outcome = await keeper.revert(c.live.revision);
+        studio.current?.say(revertSaid(outcome, c.live.at, Date.now()), outcome === "reverted" || outcome === "same" ? "" : "error");
+      } else {
+        const answer = c.kind === "unpublish" ? await keeper.unpublish() : await keeper.publishBefore(c.live.revision);
+        studio.current?.say(said(c.kind, answer, c.address, Date.now()), answer.ok ? "" : "error");
+      }
+    } finally {
+      working.current = false;
+      setBusy(false);
+      unconfirm();
+    }
+  };
+  // the strip's control: the page live now, as the person is shown it
+  const revert = () => {
+    const live = keeper?.getPublished();
+    if (live?.status === "published" && keeper?.getDiffers()) confirm({ kind: "revert", live: { revision: live.revision, at: live.at } });
+  };
+
   // Once by itself, when the person's page has no address yet (plan §2.1, step 5), unless it was
   // put off in this browser. Not over the question of which version to keep: once that is
   // answered, with the work the person kept open, since the address is the page's either way.
   const pickIfDue = () => {
-    if (keeper && signedIn && keeper.getAddress() === null && keeper.getKept() && !keeper.getQuestion() && !putOff(browserStorage())) pick();
+    if (keeper && signedIn && keeper.getAddress() === null && keeper.getKept() && !keeper.getQuestion() && !asking.current && !putOff(browserStorage())) pick();
   };
   // The studio has opened by now (its effects run first): the address is the newest this browser
-  // knows, and the work open is the one the account keeps, or the question is open.
-  useEffect(() => { pickIfDue(); }, [keeper]);
+  // knows, and the work open is the one the account keeps, or the question is open. Opened again for
+  // the account in this document, its route may be an old copy (thisDocument): the server is asked
+  // what the account has now, as when the tab is looked at again. Not at a first opening, which
+  // the server has just read for, as after signing in.
+  useEffect(() => {
+    if (keeper && signedIn) {
+      if (thisDocument.opened.has(signedIn.email)) void keeper.looked();
+      thisDocument.opened.add(signedIn.email);
+    }
+    pickIfDue();
+  }, [keeper]);
   const keep = (choice: Keep) => {
     if (!keeper?.getQuestion()) return; // answered already: the dialog's own close event follows the button's
     keeper.keep(choice);
     pickIfDue();
   };
 
+  // what follows from the page being published, for a person signed in now: signed out in place,
+  // the studio has none of it
+  const account = signedIn ? published : null;
   return (
     <>
-      <Studio account={signIn ? <AccountSlot signedIn={signedIn} /> : undefined} saving={saving} address={addressRow(signIn, signedIn ? keeper : null, address, kept, pick)}
-        notice={signInBar(!!signedIn, changed, hidden, () => visitor?.hide())} />
+      <Studio account={signIn ? <AccountSlot signedIn={signedIn} /> : undefined} saving={saving} address={addressRow(signIn, signedIn ? keeper : null, address, kept, publishedHint(published, differs), pick)}
+        notice={signInBar(!!signedIn, changed, hidden, () => visitor?.hide()) ?? unpublishedBar(account, differs, address, revert)}
+        menu={publishedMenu(account, address, confirm)} />
       {keeper ? <KeepDialog question={question} onKeep={keep} /> : null}
       {keeper ? <AddressDialog picker={picking?.picker ?? null} current={picking?.current ?? null} onClose={close} /> : null}
+      {keeper ? <PublishingDialog asking={confirming} busy={busy} onGo={() => void go()} onClose={unconfirm} /> : null}
     </>
   );
 }

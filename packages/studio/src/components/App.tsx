@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { pageCss, resolvePalette } from "@scena/renderer";
 import { store, useStudio, type Tab } from "../store.ts";
-import { hostHooks, type StudioAddress, type StudioControl, type StudioNotice, type StudioSaving } from "../host.ts";
+import { hostHooks, type StudioAddress, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "../host.ts";
 import { toast } from "../ui.ts";
 import * as actions from "../actions.ts";
 import { useNarrow } from "../hooks.ts";
@@ -51,12 +51,19 @@ export interface StudioProps {
   address?: StudioAddress;
   /**
    * A strip under the top bar with the host's news and its control (the web app: "sign in to
-   * save and publish", for a visitor who is not signed in, once they have changed something).
-   * The host decides when there is one, and takes it away when its X is pressed; the studio shows
-   * it at a moment that moves nothing under the person's hands (host.ts, StudioNotice). The
-   * single-file build leaves it out.
+   * save and publish", for a visitor who is not signed in, once they have changed something; "you
+   * have unpublished changes", for a published page whose work has moved on). The host decides
+   * when there is one, and takes it away; the studio shows it and takes it away at a moment that
+   * moves nothing under the person's hands (host.ts, StudioNotice). The single-file build leaves
+   * it out.
    */
   notice?: StudioNotice;
+  /**
+   * The host's items in the More menu, between the studio's own and "Start over" (the web app:
+   * "Publish the version before…" and "Unpublish…" while the page is published). Their words and
+   * what they do are the host's. The single-file build leaves it out, and the menu is as it was.
+   */
+  menu?: StudioMenuItem[];
 }
 
 /** What the host may ask of the studio (host.ts). */
@@ -67,7 +74,7 @@ const control: StudioControl = {
   say: (text, tone = "") => toast(text, tone),
 };
 
-export function App({ account, saving, address, notice }: StudioProps = {}) {
+export function App({ account, saving, address, notice, menu }: StudioProps = {}) {
   const { sel, view, rev, forceMotion, tab, scene, page } = useStudio();
 
   // The host's callbacks, for the store to call (host.ts). The latest props are read each time,
@@ -95,7 +102,7 @@ export function App({ account, saving, address, notice }: StudioProps = {}) {
   // Said once, as soon as it happens; the More menu has it after that. Work the host set aside
   // to open its own (host.ts, replace) is the host's to tell of.
   const [setAsideOpen, setSetAsideOpen] = useState(store.setAsideOnLoad);
-  const noticeShown = useShownQuietly(!!notice);
+  const shownNotice = useShownQuietly(notice);
   const [problems, setProblems] = useState<string[]>([]);
   const [dropping, setDropping] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
@@ -178,11 +185,12 @@ export function App({ account, saving, address, notice }: StudioProps = {}) {
   return (
     <TooltipProvider delayDuration={400} skipDelayDuration={200}>
       <style>{stageCss}</style>
-      <div className={`app${dropping ? " dropping" : ""}`} data-view={view} data-notice={notice && noticeShown ? "" : undefined}>
+      <div className={`app${dropping ? " dropping" : ""}`} data-view={view} data-notice={shownNotice ? "" : undefined}>
         <a className="skip" href="#stage">Skip to the canvas</a>
         <a className="skip" href="#inspector">Skip to the inspector</a>
-        <TopBar onExport={() => setExportOpen(true)} onImport={() => importInput.current?.click()} onReset={() => setResetOpen(true)} onSetAside={() => setSetAsideOpen(true)} account={account} saving={saving?.words ?? null} />
-        {notice && noticeShown ? <NoticeBar notice={notice} /> : null}
+        <TopBar onExport={() => setExportOpen(true)} onImport={() => importInput.current?.click()} onReset={() => setResetOpen(true)} onSetAside={() => setSetAsideOpen(true)} account={account} saving={saving?.words ?? null} menu={menu} />
+        {/* a strip of other news is a new one, said as it appears */}
+        {shownNotice ? <NoticeBar key={shownNotice.lead} notice={shownNotice} /> : null}
         {locked
           ? <LinksPanel hidden={narrow && tab !== "layers"} tabbed={narrow} />
           : <LayersPanel hidden={narrow && tab !== "layers"} tabbed={narrow} />}

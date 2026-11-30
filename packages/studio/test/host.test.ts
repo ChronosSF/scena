@@ -264,6 +264,13 @@ describe("the host's strip under the top bar", () => {
     // said once through the studio's live region as it appears (an effect), not by itself
     expect(html).not.toMatch(/aria-live|role="status"|autofocus/i);
   });
+
+  test("has an X only when the host gives one: a strip that says how things are goes when they are otherwise", () => {
+    const notice = { icon: CloudOff, lead: "You have unpublished changes.", text: "It shows the page as published.", short: "Unpublished changes", action: createElement("button", { type: "button" }, "Revert") };
+    const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(NoticeBar, { notice })));
+    expect(html).toContain("<button type=\"button\">Revert</button>");
+    expect(html).not.toMatch(/notice-hide|aria-label="Hide"/);
+  });
 });
 
 // StudioProps.address: a host that gives pages their addresses (the web app, from the account).

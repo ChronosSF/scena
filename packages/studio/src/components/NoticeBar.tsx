@@ -1,13 +1,13 @@
 // The host's strip under the top bar (StudioProps.notice, host.ts): its icon, its words, its
-// control and an X, in the bar's own panel colour and hairline. It takes a row of the layout, so
-// what is under it moves down as it comes and back up as it goes: it comes at a moment the person
-// is not in the middle of something, never under a pointer that is down or while they type, and
-// it takes no focus. docs/adr/0010-try-before-sign-up.md
-import { useEffect, useRef, useState } from "react";
+// control and an X where the host gives one, in the bar's own panel colour and hairline. It takes
+// a row of the layout, so what is under it moves down as it comes and back up as it goes: it comes
+// and goes at a moment the person is not in the middle of something, never under a pointer that
+// is down or while they type, and it takes no focus. docs/adr/0010-try-before-sign-up.md
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { StudioNotice } from "../host.ts";
 import { announce } from "../ui.ts";
-import { IconButton } from "./ui.tsx";
+import { IconButton, focusMoreButton } from "./ui.tsx";
 
 /** The inputs that take text: a phone raises its keyboard for these, and the person is typing in them. */
 const NOT_TEXT = new Set(["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"]);
@@ -15,18 +15,24 @@ const takesText = (el: Element | null): boolean =>
   el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !NOT_TEXT.has(el.type)) || (el instanceof HTMLElement && el.isContentEditable);
 
 /**
- * Whether a notice the host gives may be shown: at once when it is there as the studio opens, and
- * otherwise from the first moment no pointer is down and the focus is not in a field that takes
- * text. The pointers are followed from the start, since one may be down (a drag on the canvas)
- * when the change that brings the notice is made.
+ * The host's notice as it is shown: at once when it is there as the studio opens, and otherwise
+ * from the first moment no pointer is down and the focus is not in a field that takes text; and
+ * taken away at such a moment too, as the host takes it away, since its going moves the page as
+ * much as its coming. Until then the host's last notice stays. The pointers are followed from the
+ * start, since one may be down (a drag on the canvas) when the change that brings the notice, or
+ * takes it away, is made.
  */
-export function useShownQuietly(wanted: boolean): boolean {
+export function useShownQuietly(notice: StudioNotice | undefined): StudioNotice | undefined {
+  const wanted = !!notice;
   const [shown, setShown] = useState(wanted);
   const want = useRef(wanted);
+  // the host's latest notice, for the moments it is still shown after the host took it away
+  const last = useRef(notice);
+  if (notice) last.current = notice;
   const settle = useRef(() => {});
   useEffect(() => {
     const down = new Set<number>();
-    settle.current = () => { if (want.current && down.size === 0 && !takesText(document.activeElement)) setShown(true); };
+    settle.current = () => { if (down.size === 0 && !takesText(document.activeElement)) setShown(want.current); };
     const press = (e: PointerEvent) => { down.add(e.pointerId); };
     const release = (e: PointerEvent) => { down.delete(e.pointerId); settle.current(); };
     // a press held as the window loses the focus ends without a release this window hears
@@ -48,17 +54,24 @@ export function useShownQuietly(wanted: boolean): boolean {
   }, []);
   useEffect(() => {
     want.current = wanted;
-    if (wanted) settle.current(); else setShown(false);
+    settle.current();
   }, [wanted]);
-  return wanted && shown;
+  return shown ? notice ?? last.current : undefined;
 }
 
-/** The strip, while it is shown. Said once, politely, in the studio's live region, as it appears. */
+/**
+ * The strip, while it is shown. Said once, politely, in the studio's live region, as it appears;
+ * App.tsx draws a strip of other news (another first sentence) as a new one, which is said too.
+ */
 export function NoticeBar({ notice }: { notice: StudioNotice }) {
   const { icon: Icon, lead, text, short, action, onHide } = notice;
   useEffect(() => { announce(`${lead} ${text}`); }, []);
+  // The focus may be in the strip as it goes (its X, pressed by the keyboard): before the strip
+  // leaves the page, it goes to the More button, not to the top of the page.
+  const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => () => { if (bar.current?.contains(document.activeElement)) focusMoreButton(); }, []);
   return (
-    <div className="notice-bar" data-ui="notice">
+    <div className="notice-bar" data-ui="notice" ref={bar}>
       <Icon aria-hidden="true" strokeWidth={1.75} />
       {/* both sentences on one line from 900 px, where the layout is a desktop's; a phone has the few words */}
       <span className="notice-words">
@@ -66,7 +79,7 @@ export function NoticeBar({ notice }: { notice: StudioNotice }) {
         <b className="show-narrow">{short}</b>
       </span>
       {action}
-      <IconButton icon={X} label="Hide" onClick={onHide} data-ui="notice-hide" />
+      {onHide ? <IconButton icon={X} label="Hide" onClick={onHide} data-ui="notice-hide" /> : null}
     </div>
   );
 }

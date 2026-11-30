@@ -9,17 +9,17 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, changeHandle, createPage, createUser, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, notePublished, noteSeen, noteStep, saveDraft, writeAudit, RESERVED_HANDLES, type Database, type NewUser, type Page, type PageStatus, type User } from "../src/index.ts";
+import { activationFunnel, changeHandle, createPage, createUser, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, notePublished, noteSeen, noteStep, publicationOf, publishPage, publishVersionBefore, saveDraft, unpublishPage, writeAudit, RESERVED_HANDLES, type Database, type NewUser, type Page, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
 import { brokenUnique, serverError } from "../src/result.ts";
-import { activationSteps, auditLog, handlesReserved, pages, users } from "../src/schema.ts";
+import { activationSteps, auditLog, handlesReserved, pageRevisions, pages, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const draftAt = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
-const TABLES = ["activation_steps", "audit_log", "handles_reserved", "pages", "users"];
+const TABLES = ["activation_steps", "audit_log", "handles_reserved", "page_revisions", "pages", "users"];
 
 // Vitest's summary counts them as skipped; this says which, and why, where a person reads it.
 // Straight to stderr: the default reporter leaves out what a file of skipped tests logs.
@@ -126,7 +126,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const type = (table: string, column: string) => columns.find((c) => c.table_name === table && c.column_name === column)?.udt_name;
       for (const [table, column] of [["users", "email"], ["pages", "handle"], ["pages", "previous_handle"], ["handles_reserved", "handle"]]) expect(type(table!, column!), `${table}.${column}`).toBe("citext");
       const times = columns.filter((c) => c.column_name.endsWith("_at"));
-      expect(times).toHaveLength(8);
+      expect(times).toHaveLength(9);
       for (const c of times) expect(c.data_type, `${c.table_name}.${c.column_name}`).toBe("timestamp with time zone");
       expect(type("pages", "draft")).toBe("jsonb");
     });
@@ -501,10 +501,9 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     // seconds, so that a change of the clocks in between does not move it.
     const daysAgo = (days: number) => sql`now() - make_interval(secs => ${days * 86_400})`;
     /** As time passing would leave a page: changed and touched so many days ago, around the package. */
-    const age = (who: Someone, days: { changed?: number; touched: number; status?: PageStatus }) => db.update(pages).set({
+    const age = (who: Someone, days: { changed?: number; touched: number }) => db.update(pages).set({
       ...(days.changed !== undefined ? { handleChangedAt: daysAgo(days.changed) } : {}),
       updatedAt: daysAgo(days.touched),
-      ...(days.status ? { status: days.status } : {}),
     }).where(eq(pages.id, who.page.id));
     const move = (who: Someone, handle: string) => changeHandle(db, { pageId: who.page.id, userId: who.user.id, handle });
     const ask = (who: { user: User }, handle: string) => handleAvailability(db, { userId: who.user.id, handle });
@@ -615,7 +614,10 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     test("a page that was ever published keeps its address however long it is left alone", async () => {
       for (const status of ["published", "unpublished"] as const) {
         const kept = await pageFor(`kept-${status}`);
-        await age(kept, { changed: 3650, touched: 3650, status });
+        const published = await publishPage(db, { pageId: kept.page.id, userId: kept.user.id, revision: kept.page.draftRevision });
+        if (status === "unpublished") await unpublishPage(db, { pageId: kept.page.id, userId: kept.user.id });
+        expect([published.ok, (await now(kept)).status]).toEqual([true, status]);
+        await age(kept, { changed: 3650, touched: 3650 });
         const claimant = await draftPage();
         expect(await ask(claimant, `kept-${status}`)).toEqual(taken(`kept-${status}`));
         expect(await move(claimant, `kept-${status}`)).toEqual(taken(`kept-${status}`));
@@ -907,6 +909,181 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     });
   });
 
+  describe("revisions (docs/adr/0011-page-revisions.md)", () => {
+    type Someone = { user: User; page: Page };
+    const publish = (who: Someone, revision = who.page.draftRevision) => publishPage(db, { pageId: who.page.id, userId: who.user.id, revision });
+    const unpublish = (who: Someone) => unpublishPage(db, { pageId: who.page.id, userId: who.user.id });
+    const before = (who: Someone, from: string) => publishVersionBefore(db, { pageId: who.page.id, userId: who.user.id, from });
+    /** Saves the draft with this newsletter title, as the studio would, and keeps the page as it is now. */
+    async function save(who: Someone, title: string) {
+      const draft = clone(who.page.draft);
+      draft.links.newsletter!.title = title;
+      const saved = await saveDraft(db, { pageId: who.page.id, userId: who.user.id, draft });
+      if (!saved.ok) throw new Error(saved.problems.join("; "));
+      who.page = saved.page;
+    }
+    const revisionsOf = (who: Someone) => db.select().from(pageRevisions).where(eq(pageRevisions.pageId, who.page.id)).orderBy(pageRevisions.number);
+    const entries = (who: Someone) => db.select({ action: auditLog.action, userId: auditLog.userId, meta: auditLog.meta }).from(auditLog)
+      .where(eq(auditLog.target, `page:${who.page.id}`)).orderBy(auditLog.id);
+    /** Everything an operation could write: the page's row, its revisions and its audit entries. */
+    const everything = async (who: Someone) => ({ page: await getPageByUser(db, who.user.id), revisions: await revisionsOf(who), entries: await entries(who) });
+    const published = (r: Awaited<ReturnType<typeof publish>>) => {
+      if (!r.ok) throw new Error(r.problems.join("; "));
+      return r;
+    };
+
+    test("publishing writes the draft, as the account has it, into a revision of its own, points the page at it, and writes one audit entry; the draft is not touched", async () => {
+      const pia = await pageFor("rev-first");
+      const draft = pia.page;
+      const r = published(await publish(pia));
+      const live = r.publication.live!;
+      expect([r.changed, r.publication.status, r.publication.before, live.number, live.sceneId, live.sceneVersion, live.publishedBy]).toEqual([true, "published", null, 1, "desk", PIA_PAGE.scene.version, pia.user.id]);
+      expect(live.document).toEqual(draft.draft);
+      expect(live.publishedAt).toBeInstanceOf(Date);
+      const page = await getPageByUser(db, pia.user.id);
+      expect([page!.status, page!.publishedRevisionId, page!.draftRevision, page!.draft]).toEqual(["published", live.id, draft.draftRevision, draft.draft]);
+      // read again from the page's row as a caller has it
+      expect(await publicationOf(db, page!)).toEqual(r.publication);
+      expect((await entries(pia)).at(-1)).toEqual({ action: "page.publish", userId: pia.user.id, meta: { revision: live.id, number: 1 } });
+      // another person's page is no one's to read
+      expect(await publicationOf(db, { ...page!, userId: (await person()).id })).toEqual({ status: "published", live: null, before: null });
+    });
+
+    test("publishing what is live already changes nothing and writes nothing, also after a draft typed back to it; a draft that differs is a new revision, numbered on", async () => {
+      const pia = await pageFor("rev-again");
+      const first = published(await publish(pia)).publication.live!;
+      const once = await everything(pia);
+      expect(published(await publish(pia))).toMatchObject({ changed: false, publication: { live: first } });
+      expect(await everything(pia)).toEqual(once);
+
+      await save(pia, "Letters, second");
+      const second = published(await publish(pia));
+      expect([second.changed, second.publication.live!.number, second.publication.before]).toEqual([true, 2, { id: first.id, number: 1, publishedAt: first.publishedAt }]);
+      // typed away and back: the draft has moved on two revisions, and is what is live again
+      await save(pia, "Letters, third");
+      await save(pia, "Letters, second");
+      const twice = await everything(pia);
+      expect(published(await publish(pia))).toMatchObject({ changed: false, publication: { live: { id: second.publication.live!.id } } });
+      expect(await everything(pia)).toEqual(twice);
+      expect((await entries(pia)).filter((e) => e.action === "page.publish")).toHaveLength(2);
+    });
+
+    test("publishing is refused, writing nothing: a draft saved since the person looked, a page with no address, someone else's page, a revision that is not one", async () => {
+      const pia = await pageFor("rev-refused");
+      const looked = pia.page.draftRevision;
+      await save(pia, "Saved from another device");
+      const was = await everything(pia);
+      expect(await publish(pia, looked)).toEqual({ ok: false, reason: "moved", problems: [`revision: the draft is at ${looked + 1} now, not ${looked}; nothing was published`] });
+      const nowhere = await draftPage("rev-nowhere");
+      expect(await publish(nowhere)).toEqual({ ok: false, reason: "no-address", problems: ["handle: the page has no address yet, so it cannot be published"] });
+      const other = await person();
+      expect(await publishPage(db, { pageId: pia.page.id, userId: other.id, revision: pia.page.draftRevision })).toEqual({ ok: false, reason: "not-found", problems: ["There is no such page on this account."] });
+      for (const revision of [0, -1, 1.5, Number.NaN, "3" as unknown as number]) expect((await publish(pia, revision)).ok, String(revision)).toBe(false);
+      expect(await everything(pia)).toEqual(was);
+      expect(await everything(nowhere)).toMatchObject({ revisions: [], page: { status: "draft", publishedRevisionId: null } });
+    });
+
+    test("unpublishing takes the pointer away and keeps the revisions, the address and the draft; a page that is not published changes nothing, and one never published stays a draft", async () => {
+      const pia = await pageFor("rev-down");
+      const live = published(await publish(pia)).publication.live!;
+      const down = published(await unpublish(pia));
+      expect([down.changed, down.publication]).toEqual([true, { status: "unpublished", live: null, before: null }]);
+      const page = await getPageByUser(db, pia.user.id);
+      expect([page!.status, page!.publishedRevisionId, page!.handle, page!.draftRevision]).toEqual(["unpublished", null, "rev-down", pia.page.draftRevision]);
+      expect((await revisionsOf(pia)).map((r) => r.id)).toEqual([live.id]);
+      expect((await entries(pia)).at(-1)).toEqual({ action: "page.unpublish", userId: pia.user.id, meta: { revision: live.id } });
+      const was = await everything(pia);
+      expect(published(await unpublish(pia)).changed).toBe(false);
+      expect(await everything(pia)).toEqual(was);
+      // never published: it stays a draft, so that its address is released as an unused one's is (handles.ts)
+      const fresh = await pageFor("rev-never");
+      const untouched = await everything(fresh);
+      expect(published(await unpublish(fresh))).toEqual({ ok: true, changed: false, publication: { status: "draft", live: null, before: null } });
+      expect(await everything(fresh)).toEqual(untouched);
+      // and published again, it is a new revision
+      expect(published(await publish(pia)).publication).toMatchObject({ status: "published", live: { number: 2 } });
+    });
+
+    test("the version before: the page points back at the revision published before the live one; asked twice it changes nothing; asked again from there it goes one further back; with none before, or another live, it is refused, writing nothing", async () => {
+      const pia = await pageFor("rev-back");
+      const r1 = published(await publish(pia)).publication.live!;
+      expect(await before(pia, r1.id)).toEqual({ ok: false, reason: "no-earlier", problems: ["from: no revision was published before this one"] });
+      await save(pia, "Second");
+      const r2 = published(await publish(pia)).publication.live!;
+      await save(pia, "Third");
+      const r3 = published(await publish(pia)).publication.live!;
+      const draft = pia.page;
+
+      const back = published(await before(pia, r3.id));
+      expect([back.changed, back.publication.live!.id, back.publication.before?.id]).toEqual([true, r2.id, r1.id]);
+      expect((await entries(pia)).at(-1)).toEqual({ action: "page.publish-before", userId: pia.user.id, meta: { from: r3.id, to: r2.id } });
+      // the same request again (a second tab, a second press): the page shows the version before r3 already
+      const once = await everything(pia);
+      expect(published(await before(pia, r3.id))).toMatchObject({ changed: false, publication: { live: { id: r2.id } } });
+      expect(await everything(pia)).toEqual(once);
+      // asked again from the one live now: one further back, and then none
+      expect(published(await before(pia, r2.id)).publication).toMatchObject({ live: { id: r1.id }, before: null });
+      const atFirst = await everything(pia);
+      expect(await before(pia, r1.id)).toEqual({ ok: false, reason: "no-earlier", problems: ["from: no revision was published before this one"] });
+      // another revision than the one live, which is not the one after it: refused
+      expect(await before(pia, r3.id)).toEqual({ ok: false, reason: "moved", problems: ["from: another revision is live now, or none; nothing was changed"] });
+      expect(await before(pia, randomUUID())).toMatchObject({ ok: false, reason: "moved" });
+      expect(await before(pia, "not-an-id")).toEqual({ ok: false, reason: "invalid", problems: ["from: the revision the person saw live, an id"] });
+      expect(await everything(pia)).toEqual(atFirst);
+      // the draft was never touched; and after an unpublish there is no version before
+      expect((await getPageByUser(db, pia.user.id))!.draft).toEqual(draft.draft);
+      await unpublish(pia);
+      expect(await before(pia, r1.id)).toMatchObject({ ok: false, reason: "moved" });
+      // another person's revision is no revision of this page
+      const other = await pageFor("rev-other");
+      const theirs = published(await publish(other)).publication.live!;
+      expect(await before(pia, theirs.id)).toMatchObject({ ok: false, reason: "moved" });
+    });
+
+    test("a revision is never changed or removed, by the tables' owner either; it goes only with its page, and with the account", async () => {
+      const pia = await pageFor("rev-fixed");
+      const live = published(await publish(pia)).publication.live!;
+      const never = /a page revision is never changed or removed \((update|delete|truncate)\)/;
+      expect(await refusal(db.update(pageRevisions).set({ sceneId: "changed" }).where(eq(pageRevisions.id, live.id)))).toMatch(never);
+      expect(await refusal(db.update(pageRevisions).set({ document: checked() }).where(eq(pageRevisions.id, live.id)))).toMatch(never);
+      // not even once the page no longer points at it
+      await unpublish(pia);
+      expect(await refusal(db.delete(pageRevisions).where(eq(pageRevisions.id, live.id)))).toMatch(never);
+      // emptying the table, with the pages that point at it: in a transaction undone after, should it go through
+      const UNDO = new Error("undo");
+      expect(await refusal(db.transaction(async (tx) => { await tx.execute(sql`truncate page_revisions, pages cascade`); throw UNDO; }))).toMatch(never);
+      expect(await revisionsOf(pia)).toHaveLength(1);
+      // a page may point only at a revision of its own, and is 'published' exactly while it points at one
+      const other = await pageFor("rev-fixed-other");
+      expect(await refusal(db.update(pages).set({ publishedRevisionId: live.id, status: "published" }).where(eq(pages.id, other.page.id)))).toMatch(/pages_published_revision_fk/);
+      expect(await refusal(db.update(pages).set({ status: "published" }).where(eq(pages.id, other.page.id)))).toMatch(/pages_published_rule/);
+      expect(await refusal(db.update(pages).set({ publishedRevisionId: live.id }).where(eq(pages.id, pia.page.id)))).toMatch(/pages_published_rule/);
+
+      // the page goes, and its revisions with it, the one live included
+      const live2 = published(await publish(other)).publication.live!;
+      await db.delete(pages).where(eq(pages.id, other.page.id));
+      expect(await db.select().from(pageRevisions).where(eq(pageRevisions.id, live2.id))).toEqual([]);
+      // the account goes (issue 27): its page and revisions go too, and the audit entries stay, naming no one
+      published(await publish(pia));
+      await db.delete(users).where(eq(users.id, pia.user.id));
+      expect([await getPageByUser(db, pia.user.id), await revisionsOf(pia)]).toEqual([null, []]);
+      expect((await entries(pia)).map((e) => [e.action, e.userId])).toEqual([["handle.choose", null], ["page.publish", null], ["page.unpublish", null], ["page.publish", null]]);
+    });
+
+    test("two publishes of one page at once take turns: the second finds the first's revision live, and changes nothing", async () => {
+      const pia = await pageFor("rev-race");
+      // another write holds the page's row, so that both publishes are waiting when it lets go
+      const held = await holding([pia.page.id]);
+      const both = [publish(pia), publish(pia)];
+      await waiting(2);
+      await held.release();
+      const [a, b] = await Promise.all(both);
+      expect([a, b].map((r) => r.ok && r.changed).sort()).toEqual([false, true]);
+      expect(await revisionsOf(pia)).toHaveLength(1);
+      expect((await entries(pia)).filter((e) => e.action === "page.publish")).toHaveLength(1);
+    });
+  });
+
   describe("audit log", () => {
     test("an entry is written, and outlives the account it names", async () => {
       const { user, page } = await pageFor("audited");
@@ -958,6 +1135,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     test("a role that is not the owner reads nothing and writes nothing", async () => {
       const { user, page } = await pageFor("private-page");
       await writeAudit(db, { userId: user.id, action: "page.create", target: `page:${page.id}` });
+      expect((await publishPage(db, { pageId: page.id, userId: user.id, revision: page.draftRevision })).ok).toBe(true);
       for (const table of TABLES) {
         const [{ n }] = await rows<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`) as [{ n: number }];
         expect(n, `rows in ${table}, as the owner`).toBeGreaterThan(0);
@@ -992,7 +1170,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         handlesReserved: await tx.select().from(handlesReserved),
         auditLog: await tx.select().from(auditLog),
         activationSteps: await tx.select().from(activationSteps),
-      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [] });
+        pageRevisions: await tx.select().from(pageRevisions),
+      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [] });
 
       // changes: nothing to change
       expect(await asOutsider(async (tx) => [
@@ -1005,7 +1184,9 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         await tx.delete(auditLog).returning({ id: auditLog.id }),
         await tx.update(activationSteps).set({ step: "published" }).returning({ visitor: activationSteps.visitor }),
         await tx.delete(activationSteps).returning({ visitor: activationSteps.visitor }),
-      ])).toEqual([[], [], [], [], [], [], [], [], []]);
+        await tx.update(pageRevisions).set({ sceneId: "forged" }).returning({ id: pageRevisions.id }),
+        await tx.delete(pageRevisions).returning({ id: pageRevisions.id }),
+      ])).toEqual([[], [], [], [], [], [], [], [], [], [], []]);
 
       // inserts: refused by the row-level security check, not by a missing privilege
       const refusedBySecurity = /new row violates row-level security policy/;
@@ -1014,6 +1195,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await refusal(asOutsider((tx) => tx.insert(handlesReserved).values({ handle: "intruder" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(auditLog).values({ action: "forged", target: "nothing" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(activationSteps).values({ visitor: randomUUID(), step: "opened" })))).toMatch(refusedBySecurity);
+      expect(await refusal(asOutsider((tx) => tx.insert(pageRevisions).values({ pageId: page.id, number: 99, sceneId: "desk", sceneVersion: "1.0.0", document: checked(), publishedBy: user.id })))).toMatch(refusedBySecurity);
 
       // and the owner still sees everything it had
       expect((await getPageByUser(db, user.id))!.handle).toBe("private-page");

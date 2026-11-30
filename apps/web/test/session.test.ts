@@ -145,7 +145,7 @@ describe("a page", () => {
     let pageRead: () => Promise<unknown> = async () => page;
     const seen: unknown[] = [];
     let noteSeen: (db: unknown, profile: unknown) => Promise<boolean> = async (_, p) => { seen.push(p); return true; };
-    vi.doMock("@scena/db", () => ({ connect: () => ({}), createUser: vi.fn(), getUser: () => read(), getPageByUser: () => pageRead(), noteSeen: (db: unknown, p: unknown) => noteSeen(db, p) }));
+    vi.doMock("@scena/db", () => ({ connect: () => ({}), createUser: vi.fn(), getUser: () => read(), getPageByUser: () => pageRead(), publicationOf: async () => ({ status: "draft", live: null, before: null }), noteSeen: (db: unknown, p: unknown) => noteSeen(db, p) }));
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const asked = async () => { vi.resetModules(); return (await import("../auth/server.ts")).whoIsAsking(); };
@@ -173,11 +173,12 @@ describe("a page", () => {
       expect(await (await import("../auth/server.ts")).currentAccount()).toBeNull();
       expect(fetched).toBe(0);
       // and the studio route hands the browser the person's page with its revision, its address,
-      // and when the account saved it (which the question of which version to keep says)
+      // when the account saved it (which the question of which version to keep says), and what is
+      // published of it
       cookie = cookieValue(session(600));
       read = async () => profile;
       vi.resetModules();
-      const opened = { signIn: true, signedIn: { email: USER.email }, saved: { pageId: page.id, revision: 4, page: page.draft, address: "pia", savedAt: Date.UTC(2026, 10, 24, 13, 2) } };
+      const opened = { signIn: true, signedIn: { email: USER.email }, saved: { pageId: page.id, revision: 4, page: page.draft, address: "pia", savedAt: Date.UTC(2026, 10, 24, 13, 2), published: { status: "draft" } } };
       expect(await (await import("../auth/server.ts")).studioAccount()).toEqual(opened);
       // the studio opening counts as the person being seen, from the profile just read: no second read
       expect(seen).toEqual([profile]);

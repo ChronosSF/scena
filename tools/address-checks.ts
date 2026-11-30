@@ -21,6 +21,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HANDLE_HOLD_DAYS, suggestHandle } from "@scena/scene";
 import { DIALOG, LINE, ROW, at, checkSentence, claimed } from "../apps/web/address/messages.ts";
+import { HINT } from "../apps/web/publishing/messages.ts";
 import { sleep, type Browser } from "./cdp.ts";
 import { accountPeople } from "./autosave-checks.ts";
 import { settled } from "./checks.ts";
@@ -35,8 +36,8 @@ export interface AddressRun {
 }
 
 /** The inspector's "Page address" row, as a person sees it. */
-interface Row { value: string; none: boolean; action: string; href: string | null; hint: string; group: string }
-const ROW_NOW = `(() => { const r = document.querySelector('[data-ui="address-row"]'); if (!r) return null; const v = r.querySelector(".addr-value"), a = r.querySelector(".addr > :not(.addr-value)"), h = r.querySelector(".field-hint");
+export interface Row { value: string; none: boolean; action: string; href: string | null; hint: string; group: string }
+export const ROW_NOW = `(() => { const r = document.querySelector('[data-ui="address-row"]'); if (!r) return null; const v = r.querySelector(".addr-value"), a = r.querySelector(".addr > :not(.addr-value)"), h = r.querySelector(".field-hint");
   const named = (ids) => (ids || "").split(" ").map((id) => (document.getElementById(id) || {}).textContent || "").join(" | ");
   return { value: v ? v.textContent : "", none: !!v && v.classList.contains("addr-none"), action: a ? a.textContent : "", href: a ? a.getAttribute("href") : null, hint: h ? h.textContent : "",
     group: r.getAttribute("role") + ": " + named(r.getAttribute("aria-labelledby")) + " | " + named(r.getAttribute("aria-describedby")) }; })()`;
@@ -58,7 +59,7 @@ const PICKER_NOW = `(() => { const d = document.querySelector('dialog[open] [dat
     noteLook: (() => { const n = d.querySelector(".message"); if (!n) return ""; const s = getComputedStyle(n), i = getComputedStyle(n.querySelector("svg"));
       return [s.backgroundColor, s.borderTopColor, s.fontSize, i.color, i.width].join(" "); })() }; })()`;
 
-const FIELD = 'dialog[open] [data-ui="address-dialog"] input[name="address"]';
+export const FIELD = 'dialog[open] [data-ui="address-dialog"] input[name="address"]';
 
 /**
  * Makes each save the page sends fail as it does with no connection (the server action whose body
@@ -224,9 +225,9 @@ export async function addressChecks({ chrome, origin, stack, check, out }: Addre
     const afterClaim = await settled(async () => ({ open: !!(await picker(pia)), row: await row(pia), label: await frameLabel(pia), handle: await handleIn(pia), saying: (await indicator(pia))?.saving, said: await announced(pia) }),
       (s) => !s.open && s.row?.value === at(piaFirst) && s.saying === "saved" && s.said !== "", 10_000);
     const stored = await addressOf(piaAddress);
-    check("the claim gives the page its address: the dialog closes, the row shows it with Change, the frame label and the draft follow, the indicator says Saved, and it is said where the page is",
-      !afterClaim.open && afterClaim.row?.value === at(piaFirst) && !afterClaim.row.none && afterClaim.row.action === ROW.change && afterClaim.row.hint === ROW.hint && afterClaim.label === at(piaFirst)
-      && afterClaim.handle === piaFirst && afterClaim.saying === "saved" && afterClaim.said === claimed({ ok: true, address: piaFirst, revision: 0, held: null })
+    check("the claim gives the page its address: the dialog closes, the row shows it with Change, the frame label and the draft follow, the hint says the page is not published yet, the indicator says Saved, and it is said where the page is",
+      !afterClaim.open && afterClaim.row?.value === at(piaFirst) && !afterClaim.row.none && afterClaim.row.action === ROW.change && afterClaim.row.hint === HINT.draft && afterClaim.label === at(piaFirst)
+      && afterClaim.handle === piaFirst && afterClaim.saying === "saved" && afterClaim.said === claimed({ address: piaFirst, held: null })
       && stored?.handle === piaFirst && stored.previous === null && stored.revision === revisionBefore + 1, { ...afterClaim, stored });
     check("the export is named after the address, in the dialog and as it is downloaded", (await exportName(pia)) === `${piaFirst}.html ${piaFirst}.html`);
     const bAfterClaim = await settled(async () => ({ row: await row(tabB), handle: await handleIn(tabB), saying: (await indicator(tabB))?.saving, said: await announced(tabB) }), (s) => s.row?.value === at(piaFirst), 5000);
@@ -270,7 +271,7 @@ export async function addressChecks({ chrome, origin, stack, check, out }: Addre
     const held = await addressOf(piaAddress);
     const until = new Date(held!.changed!.getTime() + HANDLE_HOLD_DAYS * 86_400_000);
     check("a change moves the page, holds the address it left, and says what that one does now; the focus is back on the row's button",
-      changed.row?.value === at(piaSecond) && held?.handle === piaSecond && held.previous === piaFirst && changed.said === claimed({ ok: true, address: piaSecond, revision: 0, held: { address: piaFirst, until } }) && changed.focus === "address-pick",
+      changed.row?.value === at(piaSecond) && held?.handle === piaSecond && held.previous === piaFirst && changed.said === claimed({ address: piaSecond, held: { address: piaFirst, until } }) && changed.focus === "address-pick",
       { ...changed, stored: held });
     const bAfterChange = await settled(async () => ({ row: await row(tabB), said: await announced(tabB), saying: (await indicator(tabB))?.saving }), (s) => s.row?.value === at(piaSecond), 5000);
     await h.typeTitle(pia, "Typed after the change");

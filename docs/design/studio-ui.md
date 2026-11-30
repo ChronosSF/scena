@@ -267,7 +267,8 @@ the preview only, never to the export.
 
   - **The row**, in Profile, under "Page address": the address (`scena.example/` in
     `--ui-text-3`, then the handle) and a Change button; a long address is cut short with an
-    ellipsis, and the button keeps its room. Its hint is "The link you put in your bio." With no
+    ellipsis, and the button keeps its room. Its hint says whether the page is published (see "A
+    published page" below). With no
     address yet, "No address yet" in `--ui-text-3` and Choose, with the hint "Your page needs one
     before it can be published." Signed out, "Sign in to choose one" and a Sign in link, with the
     same hint. On drawings of one's own, which the account does not keep, "Not in your account",
@@ -329,8 +330,8 @@ the preview only, never to the export.
 
   - It takes a row of the layout, so what is under it moves down 40 px as it comes and back as
     it goes (the Preview's device and window are 40 px shorter, so they still fit; the toast
-    drops in under it). So it comes only at a moment the person is not in the middle of
-    something: not while a pointer is down (a drawing dragged, a number scrubbed) nor while the
+    drops in under it). So it comes, and goes, only at a moment the person is not in the middle
+    of something: not while a pointer is down (a drawing dragged, a number scrubbed) nor while the
     focus is in a field that takes text; then as the pointer comes up or the focus leaves the
     field. It takes no focus and has no field, so no phone raises its keyboard for it. It is
     reached by Tab just after the top bar, and said once, politely, in the studio's live region
@@ -357,6 +358,55 @@ the preview only, never to the export.
   - **Whose account.** When the account has no page yet, the work in this browser becomes its
     page without a question, and the toast says so once: "This page is now saved to your
     account, pia@piamorandi.it."
+- **A published page** (the web app, signed in; [ADR 0011](../adr/0011-page-revisions.md)). What
+  follows from the page being published; the Publish button itself, "Your page is live" and "View
+  published page" come with the pipeline that serves the page. Nothing here is the studio's own
+  but the strip's drawing and the menu's place: the words and the controls are the host's.
+  - **The strip.** While the work open differs from the page live at its address (compared without
+    the address, which is the account's, so work typed back to the published text is the same
+    again), the strip of "Trying the studio first", through the same seam: the bar's `--ui-panel`
+    and hairline, 40 px, no accent, no shadow, **and no X**: it says how things are, and goes when
+    the work is what is published again. A pen in `--ui-text-3`, "You have unpublished changes."
+    in `--ui-text` at 500, then "scena.example/pia shows the page as published on 24 November,
+    14:02." in `--ui-text-2` (the address is text until the page is served), and one outline
+    button, "Revert to last published" with the history icon. On a phone, "Unpublished changes"
+    and "Revert", with no icon. It comes **and goes** at a quiet moment, as the sign-in bar comes:
+    never under a pointer that is down nor while the focus is in a field that takes text, since
+    either way the page moves 40 px. Said once, politely, as it appears. It never shows with the
+    sign-in bar, which is a signed-out person's. Near 900 px a long address can cut the end of its
+    second sentence with an ellipsis; its first is always whole.
+
+    <img src="studio-publish-strip.png" alt="The studio with the unpublished-changes strip under its top bar" width="560">
+
+  - **The address row's hint**, in place of "The link you put in your bio.": "Not published yet.",
+    "Published on 24 November, 14:02.", or "Published on 24 November, 14:02. Your changes since then
+    are not published."; after the page is taken down, "Not published." The address as a link to
+    the live page comes with the pipeline.
+
+    <img src="studio-publish-row.png" alt="The inspector's Profile, the address with its hint that the changes are not published" width="300">
+
+  - **The More menu**, while the page is published: after the studio's own items, a group of the
+    host's (`StudioProps.menu`), "Publish the version before…" (the history icon) when there is
+    one, and "Unpublish…" (an eye struck through); then "Start over…" as before.
+
+    <img src="studio-publish-menu.png" alt="The More menu with Publish the version before and Unpublish" width="560">
+
+  - **The confirmations**, in the studio's dialog style (the web app's, with the studio's `Dialog`
+    and `Button`), each naming what the person was shown as they asked, the heading taking the
+    focus: "Go back to the published page?" (the changes since are set aside in this browser, where
+    the More menu's "Saved work that did not open" has them; Cancel, and the primary "Revert to last
+    published"); "Publish the version before?" (which version in place of which; what is open stays
+    as it is, so the strip then shows; Cancel, and the primary "Publish that version"); and
+    "Unpublish your page?" (Cancel, and "Unpublish" in the danger colour on the word only, as
+    "Start over"). What happened is said once, as a toast and in the live region; what did not, in
+    the warning tone, with why. None opens over the question of which version to keep, the address
+    picker, or another dialog. As one closes the focus goes back to what opened it, or to the More
+    button when that has gone (Revert's strip), never to the page's top.
+
+    <img src="studio-publish-revert.png" alt="Go back to the published page, over the studio" width="560">
+
+  - **Dates** are the person's own time zone's, in British English ("24 November, 14:02", with the
+    year when it is not this one).
 - **Links-only mode** (a scene with `license: "builtin"`; the plan's phase 1). The scene is
   filled in, not designed, so the tool takes away everything that changes a drawing and keeps
   the same places for what is left:

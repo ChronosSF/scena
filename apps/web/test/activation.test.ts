@@ -8,12 +8,9 @@ import type { StepAnswer } from "../activation/answer.ts";
 import { GATE, RANGES, WORDS, duration, funnelView, percent, rangeOf } from "../activation/funnel.ts";
 import { signInStep, visitStep, type StepQueries } from "../activation/note.ts";
 import { CHANGED_KEY, HIDDEN_KEY, VISITOR_KEY, Visitor, type VisitorBrowser } from "../activation/visitor.ts";
-import type { Asking } from "../drafts/save.ts";
+import { OTHER, USER, signedIn, untouchable } from "./stand-ins.ts";
 
-const USER = "0b7e7dee-87b4-4a43-9a9a-6f1c0b2d9a11", BROWSER = "6f9619ff-8b86-4d01-b42d-00c04fc964ff", OTHER = "11111111-2222-4333-8444-555555555555";
-const signedIn: Asking = { ok: true, account: { id: USER } };
-/** Fails whatever touches it: for what must not be asked. */
-const untouchable = <T extends object>(what: string): T => new Proxy({} as T, { get(_, key) { throw new Error(`${what} was asked for ${String(key)}`); } });
+const BROWSER = "6f9619ff-8b86-4d01-b42d-00c04fc964ff";
 
 /** Queries that record what they were asked, and answer as told. */
 function queries(over: Partial<StepQueries> = {}) {

@@ -10,21 +10,28 @@
 // - Only a page on a ready-made scene is kept in the account. A page on a person's own drawings
 //   would open on no other device, since the scene is in one browser only (issue 65 stores it).
 // - The page is made by the first save, with no address: the address picker gives it one
-//   (apps/web/address), and every answer here says what the address is now.
+//   (apps/web/address), and every answer here says what the address is now, and what is
+//   published of the page (apps/web/publishing).
 // - The last write wins: a save made from an older revision is written, and says it replaced a
 //   version its tab did not have, for that tab to tell the person. docs/adr/0007-server-autosave.md
 
 import type { Page, Result } from "@scena/db";
 import { BUILT_IN_SCENES } from "@scena/scenes";
+import type { Published } from "../publishing/answer.ts";
 import type { NotSaved, RevisionAnswer, SaveAnswer } from "./answer.ts";
 
-/** Who is asking, as auth/server.ts (whoIsAsking) answers it. */
-export type Asking = { ok: true; account: { id: string } } | { ok: false; reason: "signed-out" | "unavailable" };
+/** Who is asking, as auth/server.ts (whoIsAsking) answers it: their account, of which a decision reads what it needs. */
+export type Asking<A extends { id: string } = { id: string }> = { ok: true; account: A } | { ok: false; reason: "signed-out" | "unavailable" };
 
 /** What the decisions need: who is asking, and the page queries of @scena/db on the app's database. */
 export interface DraftQueries {
   who(): Promise<Asking>;
   pageOf(userId: string): Promise<Page | null>;
+  /**
+   * What is published of the person's page, from its row as just read (publishing/decide.ts,
+   * publishedPage), which every answer says. Nothing is asked while the row names no live revision.
+   */
+  published(page: Page): Promise<Published>;
   /** Makes the person's page with no address yet. */
   create(userId: string, draft: unknown): Promise<Result<{ page: Page }>>;
   save(input: { pageId: string; userId: string; draft: unknown; base: number | null }): Promise<Result<{ page: Page; replaced: boolean }>>;
@@ -62,7 +69,7 @@ export async function saveToAccount(q: DraftQueries, sent: unknown): Promise<Sav
     let existing = await q.pageOf(userId), from = base;
     if (!existing) {
       const made = await q.create(userId, page);
-      if (made.ok) return { ok: true, pageId: made.page.id, revision: made.page.draftRevision, replaced: false, address: made.page.handle };
+      if (made.ok) return { ok: true, pageId: made.page.id, revision: made.page.draftRevision, replaced: false, address: made.page.handle, published: await q.published(made.page) };
       if (made.reason === "invalid") return { ok: false, reason: "invalid", problems: made.problems };
       // another tab of the same person made it a moment ago: save into it, as a save that has
       // seen no version of it
@@ -71,8 +78,11 @@ export async function saveToAccount(q: DraftQueries, sent: unknown): Promise<Sav
       if (!existing) return notSaved("unavailable");
       from = null;
     }
+    // read before the save, which does not change it: a read that fails then writes nothing,
+    // and the browser's next try is no save that replaced its own
+    const published = await q.published(existing);
     const saved = await q.save({ pageId: existing.id, userId, draft: page, base: from });
-    if (saved.ok) return { ok: true, pageId: saved.page.id, revision: saved.page.draftRevision, replaced: saved.replaced, address: saved.page.handle };
+    if (saved.ok) return { ok: true, pageId: saved.page.id, revision: saved.page.draftRevision, replaced: saved.replaced, address: saved.page.handle, published };
     if (saved.reason === "invalid") return { ok: false, reason: "invalid", problems: saved.problems };
     return unsaved(saved.reason, saved.problems);
   } catch (e) {
@@ -105,13 +115,14 @@ function unsaved(reason: string, problems: string[]): SaveAnswer {
   return notSaved("unavailable");
 }
 
-/** The revision and the address of the asking person's page now, for a tab that wants to know whether it has fallen behind. */
+/** The revision, the address and what is published of the asking person's page now, for a tab that wants to know whether it has fallen behind. */
 export async function accountRevision(q: DraftQueries): Promise<RevisionAnswer> {
   const asking = await q.who();
   if (!asking.ok) return { ok: false, reason: asking.reason };
   try {
     const page = await q.pageOf(asking.account.id);
-    return { ok: true, pageId: page?.id ?? null, revision: page?.draftRevision ?? null, address: page?.handle ?? null };
+    const published = page ? await q.published(page) : null;
+    return { ok: true, pageId: page?.id ?? null, revision: page?.draftRevision ?? null, address: page?.handle ?? null, published };
   } catch (e) {
     console.error(`drafts: the page could not be read: ${whatFailed(e)}`);
     return { ok: false, reason: "unavailable" };

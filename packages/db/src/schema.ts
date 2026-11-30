@@ -1,8 +1,8 @@
 // The database schema: the four tables of the plan's data model that milestone M1 needs
-// (docs/development-plan.md §5), and the activation steps Gate 1 is measured by (§9.2), in plain
-// Postgres. drizzle-kit writes migrations/ from this
-// file (`pnpm db:generate`), and `pnpm db:check` fails when the two disagree. Why each column
-// is the way it is: docs/adr/0005-database-package.md.
+// (docs/development-plan.md §5), the activation steps Gate 1 is measured by (§9.2), and a page's
+// published revisions (docs/adr/0011-page-revisions.md), in plain Postgres. drizzle-kit writes
+// migrations/ from this file (`pnpm db:generate`), and `pnpm db:check` fails when the two
+// disagree. Why each column is the way it is: docs/adr/0005-database-package.md.
 //
 // Every table has row-level security switched on and no policy. On Supabase, the public key
 // reaches any table in the public schema through the Data API unless row-level security stops
@@ -13,7 +13,7 @@
 // outside it cannot write a table directly, around the checks in the queries.
 
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, customType, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn, type PgTableExtraConfigValue } from "drizzle-orm/pg-core";
 import { HANDLE_PATTERN } from "@scena/scene";
 import type { CheckedDraft } from "./draft.ts";
 
@@ -71,11 +71,18 @@ export const pages = pgTable("pages", {
   // change of address. A tab sends the one it last had with each save, which is how a save that
   // replaces a version that tab never saw is known (two tabs, two devices).
   draftRevision: integer("draft_revision").notNull().default(1),
+  // 'published' while a revision is live at the page's address, 'unpublished' once it was taken
+  // down, 'draft' until the first publish. A page that was published once never goes back to
+  // 'draft', which is what keeps its address from being released (handles.ts).
   status: pageStatus("status").notNull().default("draft"),
+  // The revision live at the page's address, or null while none is (never published, or taken
+  // down). Only one of this page's own revisions: the foreign key below names the page as well.
+  publishedRevisionId: uuid("published_revision_id"),
   createdAt: at("created_at").notNull().defaultNow(),
   // Every update made through Drizzle stamps it, with the database's clock like created_at.
   updatedAt: at("updated_at").notNull().defaultNow().$onUpdate(() => sql`now()`),
-}, (t) => [
+  // typed by hand: the table and page_revisions name each other, which TypeScript cannot infer
+}, (t): PgTableExtraConfigValue[] => [
   unique("pages_handle_unique").on(t.handle),
   // Every claim of a handle, and every check of one, looks for the pages that left it, which
   // hold it for a while: docs/adr/0008-handles.md
@@ -89,6 +96,45 @@ export const pages = pgTable("pages", {
   // text, because citext would match it whatever the case of the letters. A change to the
   // rule shows up in `pnpm db:check` as a migration that is missing.
   check("pages_handle_rule", sql`${t.handle}::text ~ ${sql.raw(`'${HANDLE_PATTERN}'`)}`),
+  // The page and the revision together, so that a page can point at no other page's revision.
+  // With no revision (null) there is nothing to check.
+  foreignKey({ name: "pages_published_revision_fk", columns: [t.id, t.publishedRevisionId], foreignColumns: [pageRevisions.pageId, pageRevisions.id] }),
+  // A page is 'published' exactly while a revision is live at its address.
+  check("pages_published_rule", sql`(${t.status} = 'published') = (${t.publishedRevisionId} is not null)`),
+]).enableRLS();
+
+/**
+ * What a page showed each time it was published (plan §5): the page document as it was, and the
+ * scene it is on, pinned. Publishing adds a row; pages.published_revision_id says which is live.
+ * A row is never changed, and is removed only with its page: the database refuses anything else,
+ * the owner's connection included (migrations/0009_revisions_immutable.sql). The columns the
+ * publish pipeline fills (the HTML's hash, the files' keys) come with that pipeline, milestone
+ * M2's item 10: a row cannot be filled in later. docs/adr/0011-page-revisions.md
+ */
+export const pageRevisions = pgTable("page_revisions", {
+  // Random, as the page's: it goes into the public file names of the published page (plan §6.1).
+  id: uuid("id").primaryKey().defaultRandom(),
+  // A revision goes with its page, and so with the account (account deletion, issue 27).
+  pageId: uuid("page_id").notNull().references((): AnyPgColumn => pages.id, { onDelete: "cascade" }),
+  // 1 for the page's first publish, one more with each: the order "the version before" goes by.
+  // A counter, not published_at, which two publishes in one moment, or a clock that moves back,
+  // could make lie.
+  number: integer("number").notNull(),
+  // The scene the page is on, as its document pins it (PageDocument.scene).
+  sceneId: text("scene_id").notNull(),
+  sceneVersion: text("scene_version").notNull(),
+  // The page's draft as the account had it when it was published, checked when it was written.
+  document: jsonb("document").$type<CheckedDraft>().notNull(),
+  publishedAt: at("published_at").notNull().defaultNow(),
+  // Who published it. No foreign key: a row that may not change could not be set to null when the
+  // account goes, and the publisher is the page's owner, whose page and revisions go with them.
+  publishedBy: uuid("published_by").notNull(),
+}, (t) => [
+  // the order of a page's revisions, and the lookup of the one before
+  unique("page_revisions_page_number").on(t.pageId, t.number),
+  // what pages_published_revision_fk points at
+  unique("page_revisions_page_id").on(t.pageId, t.id),
+  check("page_revisions_number_rule", sql`${t.number} >= 1`),
 ]).enableRLS();
 
 /**

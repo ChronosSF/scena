@@ -1,0 +1,48 @@
+// What passes between the studio in the browser and the server about what is published of a
+// signed-in person's page: plain data, shared by both sides. The route hands it to the studio
+// (drafts/answer.ts, AccountPage), every answer that says the page's address says it too (a save,
+// the question of a tab looked at again, a claim of an address), and so does each answer of the
+// operations here (actions.ts). Nothing here names an account: the server finds the person from
+// the session, and their page from that. docs/adr/0011-page-revisions.md
+
+import type { Publication } from "@scena/db";
+import type { PageDocument } from "@scena/scene";
+
+/** A published revision as the studio knows it: its id, and when it was published, in milliseconds. */
+export interface RevisionSeen {
+  revision: string;
+  at: number;
+}
+
+/**
+ * What is published of the account's page: never yet, taken down, or a revision live at its
+ * address, with its page document (which the studio compares its work with, and goes back to)
+ * and the revision published before it, if there is one.
+ */
+export type Published =
+  | { status: "draft" | "unpublished" }
+  | ({ status: "published"; page: PageDocument; before: RevisionSeen | null } & RevisionSeen);
+
+/** What is published, as the server reads it (packages/db, getPublication), told to the browser; a page that is not there has published nothing. */
+export function publishedOf(p: Publication | null): Published {
+  if (!p?.live) return { status: p?.status === "unpublished" ? "unpublished" : "draft" };
+  return { status: "published", revision: p.live.id, at: p.live.publishedAt.getTime(), page: p.live.document, before: p.before && { revision: p.before.id, at: p.before.publishedAt.getTime() } };
+}
+
+/** Why the server did nothing: no one is signed in, or it could not say just now. */
+export type NoAnswer = "signed-out" | "unavailable";
+
+/**
+ * Why an operation changed nothing, other than NoAnswer: the page is not as the person saw it
+ * (`moved`: its draft was saved since, or another revision is live), it has no address
+ * (`no-address`), no revision before the live one (`no-earlier`), or the account has no page
+ * (`no-page`); or, to publish, the person's email address is not confirmed (`unverified`).
+ */
+export type NotDone = "moved" | "no-address" | "no-earlier" | "no-page" | "unverified";
+
+export type PublishingAnswer =
+  /** Done, or nothing to do (`changed` false): the page was as asked already. What is published now. */
+  | { ok: true; changed: boolean; published: Published }
+  /** What is published now comes with a refusal that says the page is not as the person saw it. */
+  | { ok: false; reason: "moved" | "no-earlier"; published: Published }
+  | { ok: false; reason: Exclude<NotDone, "moved" | "no-earlier"> | NoAnswer };

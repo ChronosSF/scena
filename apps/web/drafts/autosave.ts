@@ -33,6 +33,12 @@
 //   changing it (claim) moves the account's draft on a revision, which this tab takes as its
 //   own: no save crosses the claim, and the other tabs of this browser are told that the change
 //   was the address's alone, so that none of them takes it for another tab's version.
+// - What is published of the page (docs/adr/0011-page-revisions.md) comes with the route and with
+//   every answer, as the address does, and the tab compares the work open with it at each change,
+//   asking nothing: whether it differs is what the strip and the address row's hint say. Taking
+//   the page down or pointing it back changes no draft, so it moves nothing of the autosave, and
+//   a tab that only hears of it writes nothing in this browser. "Revert to last published" opens
+//   the published page in place of the work, which the studio sets aside, and the autosave sends it.
 //
 // docs/adr/0007-server-autosave.md
 
@@ -40,6 +46,8 @@ import { validatePage, type PageDocument, type SceneDocument } from "@scena/scen
 import { BUILT_IN_SCENES } from "@scena/scenes";
 import type { SaveWords, StudioControl, StudioWork } from "@scena/studio";
 import type { ClaimAnswer } from "../address/answer.ts";
+import type { Published, PublishingAnswer } from "../publishing/answer.ts";
+import { REVERTED_ASIDE, type Reverted } from "../publishing/messages.ts";
 import type { AccountPage, DraftToSave, RevisionAnswer, SaveAnswer } from "./answer.ts";
 import { NOTICES, WORDS, refusedNotice, refusedWords } from "./messages.ts";
 
@@ -100,6 +108,10 @@ export interface Browser {
   revision(): Promise<RevisionAnswer>;
   /** Gives the account's page the address, or moves it (address/actions.ts, claimAddress). */
   claim(address: string): Promise<ClaimAnswer>;
+  /** Takes the account's page down (publishing/actions.ts, unpublishPage). */
+  unpublish(): Promise<PublishingAnswer>;
+  /** Points the account's page back at the revision before `from`, the one the person saw live (publishing/actions.ts). */
+  publishBefore(from: string): Promise<PublishingAnswer>;
   storage: Pick<Storage, "getItem" | "setItem"> | null;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(timer: unknown): void;
@@ -155,6 +167,10 @@ const withAddress = (json: string, address: string): string => canonical({ ...(J
  * address each was saved or recorded with.
  */
 const workOf = (page: PageDocument | string): string => canonical({ ...(typeof page === "string" ? JSON.parse(page) as object : page), handle: null });
+
+/** Whether two states of what is published are the same: a revision is never changed, so its id says its document. */
+const samePublished = (a: Published | null, b: Published | null): boolean =>
+  a === b || (!!a && !!b && a.status === b.status && (a.status !== "published" || (b.status === "published" && a.revision === b.revision && a.before?.revision === b.before?.revision)));
 
 /**
  * Whether the record speaks of a newer version of the account's page than the one handed in: a
@@ -306,6 +322,14 @@ export class AccountAutosave {
    * no page yet: its first save makes the page, and says whose account it went into, once.
    */
   private making = false;
+  /** What is published of the account's page, as this tab last heard; null while there is no page. */
+  private published: Published | null;
+  /** The published page's work (workOf), worked out once for each published revision; null while none is live. */
+  private publishedWork: string | null = null;
+  /** The work open in the studio (workOf), as of its last change, for the comparison. */
+  private openWork: string | null = null;
+  /** Whether the work open differs from what is published: the strip, and the address row's hint. */
+  private differs = false;
 
   private readonly account: AccountPage | null;
   private readonly browser: Browser;
@@ -324,6 +348,8 @@ export class AccountAutosave {
     // longer have; the record says what it has. A record from before addresses says nothing.
     const record = readRecord(browser.storage);
     this.address = newerThan(account, record) && record.address !== undefined ? record.address : account?.address ?? null;
+    this.published = account?.published ?? null;
+    this.publishedWork = this.published?.status === "published" ? workOf(this.published.page) : null;
   }
 
   // ── what the studio's indicator and the address row read ──────────────────────────────
@@ -334,6 +360,10 @@ export class AccountAutosave {
   getKept = (): boolean => this.readyMade;
   /** Which version to keep, while that is asked (MountedStudio.tsx draws it: KeepDialog.tsx). */
   getQuestion = (): Question | null => this.question;
+  /** What is published of the account's page, as this tab last heard. */
+  getPublished = (): Published | null => this.published;
+  /** Whether the work open differs from the page live at its address, compared without the address (workOf). */
+  getDiffers = (): boolean => this.differs;
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
     return () => { this.listeners.delete(fn); };
@@ -350,6 +380,36 @@ export class AccountAutosave {
     if (this.readyMade === readyMade) return;
     this.readyMade = readyMade;
     this.notify();
+    this.compare();
+  }
+  /**
+   * Whether the work open differs from what is live: compared without the handle, which is the
+   * account's address and no change of the person's (workOf), so that work typed back to what is
+   * published is the same again. Only for work the account keeps: a page on drawings of one's own
+   * is not the account's page, and neither is the work of a tab that has stopped saving to the
+   * account (signed out, or the account's page held out because a copy is already kept aside).
+   * A tab that cannot save there any more until reloaded (`outdated`) still holds the account's
+   * page, and is compared. Notifies only when the answer changes, not at each change.
+   */
+  private compare(): void {
+    const differs = !this.stopped && this.publishedWork !== null && this.readyMade && this.openWork !== null && this.openWork !== this.publishedWork;
+    if (differs === this.differs) return;
+    this.differs = differs;
+    this.notify();
+  }
+  /**
+   * What is published now, from the route or an answer of the server. Nothing is written in this
+   * browser for it, and nothing of the autosave moves: no draft changed. A revision is never
+   * changed, so one heard again is the same, and its work is not worked out again.
+   */
+  private hear(published: Published | null): void {
+    const was = this.published;
+    if (samePublished(was, published)) return;
+    this.published = published;
+    if (published?.status !== "published") this.publishedWork = null;
+    else if (was?.status !== "published" || was.revision !== published.revision) this.publishedWork = workOf(published.page);
+    this.notify();
+    this.compare();
   }
   /** The account has the work that is open: no try is waiting any more, and none has been said. */
   private settled(): void {
@@ -429,7 +489,9 @@ export class AccountAutosave {
     this.local = this.addressed(canonical(open.page));
     // the same work as the account's, whatever handle each has: the account has this
     if (opening === "same") this.acked = this.local;
+    this.openWork = workOf(open.page);
     this.keeps(onReadyMadeScene(open.scene));
+    this.compare();
     this.record();
     // the work that was here as the person signed in makes the account's page; an old copy from
     // before the page was made (unsure) went there already
@@ -460,8 +522,11 @@ export class AccountAutosave {
   /** The documents changed: the indicator says so at once, and the two seconds start again. */
   changed = (work: StudioWork): void => {
     this.lastChange = this.browser.now();
-    if (this.stopped || this.outdated) return;
+    // compared at each change, here in the tab: whether it differs from what is published asks nothing
+    this.openWork = workOf(work.page);
+    if (this.stopped || this.outdated) { this.compare(); return; }
     this.keeps(onReadyMadeScene(work.scene));
+    this.compare();
     // a page on a scene of one's own is not sent, so no try waits for it either
     if (!this.readyMade) { this.cancel(); this.tries = 0; this.show(WORDS["own-scene"]); return; }
     // while the tries go on, the indicator keeps saying so, and does not flip back to "Saving…"
@@ -470,9 +535,12 @@ export class AccountAutosave {
 
   /** The studio saved the work in this browser: the record goes beside it, and the page to the account two seconds after the last change. */
   saved = (work: StudioWork): void => {
-    if (this.stopped) return;
+    // the work open: also what the host opened in its place (replace), which is no change
+    this.openWork = workOf(work.page);
+    if (this.stopped) { this.compare(); return; }
     this.local = this.addressed(canonical(work.page));
     this.keeps(onReadyMadeScene(work.scene));
+    this.compare();
     this.record();
     if (this.outdated) return; // recorded, so that it goes once the page is loaded again
     if (!this.readyMade) { this.cancel(); this.tries = 0; this.settle(); return; }
@@ -500,6 +568,7 @@ export class AccountAutosave {
   stop(): void {
     this.stopped = true;
     this.cancel();
+    this.compare();
   }
 
   /** Another tab of this browser saved the account's page, or changed its address. */
@@ -526,15 +595,30 @@ export class AccountAutosave {
    * elsewhere, and the answer to its next save says what there is to say.
    */
   looked = async (): Promise<void> => {
-    const busy = () => this.stopped || this.outdated || this.claiming || this.onItsWay !== null || this.unsure || this.tries > 0;
-    if (busy() || !this.studio || this.behind) return;
+    if (this.busy() || !this.studio || this.behind) return;
     const now = this.browser.now();
     if (now - this.lastLook < LOOK_EVERY_MS) return;
     this.lastLook = now;
     let answer: RevisionAnswer;
     try { answer = await this.browser.revision(); } catch { return; } // asked again next time
-    if (busy()) return;
+    // what is published is no news of this tab's own: it is taken in whatever this tab is doing
+    if (answer.ok) this.hear(answer.published);
+    if (this.busy()) return;
     if (!answer.ok) { if (answer.reason === "signed-out") this.signedOut(); return; }
+    this.news(answer);
+  };
+
+  /**
+   * Whether this tab's own doings may be what an answer about the account's draft shows: a save
+   * or a claim on its way, a try waiting or one that got no answer. Its draft revision is then no
+   * news from elsewhere, and the answer to this tab's next save says what there is to say.
+   */
+  private busy(): boolean {
+    return this.stopped || this.outdated || this.claiming || this.onItsWay !== null || this.unsure || this.tries > 0;
+  }
+
+  /** The account's draft as an answer says it is now, taken as news from another tab or device. */
+  private news(answer: Extract<RevisionAnswer, { ok: true }>): void {
     if (answer.revision === null) return;
     // the address the page has now, whatever else the answer says: the row shows no other
     this.learn(answer.address);
@@ -549,7 +633,7 @@ export class AccountAutosave {
       this.schedule(0);
       this.settle();
     }
-  };
+  }
 
   /**
    * The browser says it is online again: a save that is waiting to try again goes now. Said while
@@ -634,6 +718,7 @@ export class AccountAutosave {
       this.acked = json;
       this.refused = null;
       this.learn(answer.address);
+      this.hear(answer.published);
       // another tab told of a newer save while this one was on its way: this one was replaced
       this.behind = false;
       if (this.newest > answer.revision) this.fallBehind();
@@ -721,9 +806,59 @@ export class AccountAutosave {
     if (moved || this.unsure) this.base = answer.revision;
     else if (this.base === null || answer.revision > this.base) { this.newest = Math.max(this.newest, answer.revision); this.fallBehind(); }
     this.learn(answer.address);
+    this.hear(answer.published);
     this.record();
     if (this.pageId !== null) this.tell?.({ pageId: this.pageId, revision: answer.revision, address: answer.address, moved });
   }
+
+  // ── what is published ─────────────────────────────────────────────────────────────────
+  /** Takes the account's page down (the More menu's "Unpublish…"). */
+  unpublish = (): Promise<PublishingAnswer> => this.publishing(() => this.browser.unpublish());
+
+  /** Points the account's page back at the revision before `from`, the one the person saw live ("Publish the version before…"). */
+  publishBefore = (from: string): Promise<PublishingAnswer> => this.publishing(() => this.browser.publishBefore(from));
+
+  /**
+   * Asks the server to take the page down or point it back, and takes in what is published now.
+   * Neither changes the draft, so the answer moves nothing of the autosave: not the revision this
+   * tab has, which another device's save may have moved on meanwhile, nor this browser's record.
+   */
+  private async publishing(ask: () => Promise<PublishingAnswer>): Promise<PublishingAnswer> {
+    const answer = await ask().catch((): PublishingAnswer => ({ ok: false, reason: "unavailable" }));
+    if ("published" in answer) this.hear(answer.published);
+    else if (answer.reason === "signed-out") this.signedOut();
+    return answer;
+  }
+
+  /**
+   * "Revert to last published": opens the page live at the address in place of the work open, which
+   * the studio sets aside with its own mechanism, kept until discarded (StudioControl.replace), and
+   * the autosave sends it as it sends any work. `seen` is the live revision the person was shown.
+   * The server is asked first what is live now, after a save on its way: the work goes back only to
+   * the revision the person was shown, never to an older one this tab last heard of, nor over work
+   * that is that revision already. Nothing is set aside over a copy already kept (the studio
+   * refuses: it keeps one).
+   */
+  revert = async (seen: string): Promise<Reverted> => {
+    if (!this.studio) return "unavailable";
+    await this.sending;
+    let answer: RevisionAnswer;
+    try { answer = await this.browser.revision(); } catch { return "unavailable"; }
+    if (!answer.ok) {
+      if (answer.reason === "signed-out") this.signedOut();
+      return answer.reason;
+    }
+    this.hear(answer.published);
+    // the draft's revision and address, as when the tab is looked at again
+    if (!this.busy()) this.news(answer);
+    const live = this.published;
+    if (live?.status !== "published") return "not-published";
+    if (live.revision !== seen) return "moved";
+    if (this.openWork === this.publishedWork) return "same";
+    const ready = shipped.get(live.page.scene.id);
+    if (!ready || validatePage(live.page, ready).length) return "unopenable";
+    return this.studio.replace({ scene: structuredClone(ready), page: structuredClone(live.page) }, REVERTED_ASIDE) === "refused" ? "refused" : "reverted";
+  };
 
   /**
    * A page's canonical JSON as the account would keep it: with the account's address as its

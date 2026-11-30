@@ -12,6 +12,7 @@ import { getPageByUser, getUser as getProfile, noteSeen, type User as Profile } 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AccountPage } from "../drafts/answer.ts";
 import { whatFailed, type Asking } from "../drafts/save.ts";
+import { publishedPage } from "../publishing/decide.ts";
 import type { AuthConfig } from "./config.ts";
 import { isSessionCookie } from "./cookie.ts";
 import { database, profileQueries } from "./db.ts";
@@ -54,7 +55,7 @@ const UNAVAILABLE = { ok: false, reason: "unavailable" } as const;
 const unanswered = (p: AuthProblem): boolean => p.name === "AuthRetryableFetchError" || p.status === 0 || p.status === 429 || (p.status ?? 0) >= 500 || p.code === RENEWAL_NOT_MADE_HERE;
 
 /** Who is asking, and why no one when no one: signed out, or Supabase Auth could not say. */
-async function ask(): Promise<{ ok: true; account: Account } | Extract<Asking, { ok: false }>> {
+async function ask(): Promise<Asking<Account>> {
   const config = authConfig();
   if (!config) return SIGNED_OUT;
   const all = (await cookies()).getAll();
@@ -72,9 +73,11 @@ async function ask(): Promise<{ ok: true; account: Account } | Extract<Asking, {
  * For a server action that writes the person's own data: who is asking, from the session alone,
  * and, when no one, whether that is because no one is signed in or because Supabase Auth or the
  * database could not say just now (the browser then tries again). Asks Supabase Auth on each
- * call, as currentAccount does; docs/adr/0007-server-autosave.md weighs what that costs.
+ * call, as currentAccount does; docs/adr/0007-server-autosave.md weighs what that costs. The
+ * account says whether its email address is verified (verified.ts), which publishing asks
+ * (publishing/decide.ts).
  */
-export const whoIsAsking = cache(async (): Promise<Asking> => {
+export const whoIsAsking = cache(async (): Promise<Asking<Account>> => {
   try {
     return await ask();
   } catch (e) {
@@ -94,7 +97,7 @@ export interface StudioAccount {
 
 /**
  * For the studio: whether this server has sign-in, who is signed in, and their page with its
- * address. The editor must open whatever happens here, so a configuration that is wrong, or a
+ * address and what is published of it. The editor must open whatever happens here, so a configuration that is wrong, or a
  * database that does not answer, leaves the slot and the saving to the account out, and says why
  * in the server's log: a studio that could not read the account's page must not save over it.
  *
@@ -109,7 +112,9 @@ export async function studioAccount(): Promise<StudioAccount> {
     const account = await currentAccount();
     if (!account) return { signIn: true, signedIn: null, saved: null };
     const [page] = await Promise.all([getPageByUser(database(), account.id), seen(account.profile)]);
-    return { signIn: true, signedIn: { email: account.email }, saved: page ? { pageId: page.id, revision: page.draftRevision, page: page.draft, address: page.handle, savedAt: page.updatedAt.getTime() } : null };
+    if (!page) return { signIn: true, signedIn: { email: account.email }, saved: null };
+    const published = await publishedPage(database(), page);
+    return { signIn: true, signedIn: { email: account.email }, saved: { pageId: page.id, revision: page.draftRevision, page: page.draft, address: page.handle, savedAt: page.updatedAt.getTime(), published } };
   } catch (e) {
     console.error(`studio: sign-in is left out of the top bar: ${whatFailed(e)}`);
     return { signIn: false, signedIn: null, saved: null };
@@ -122,18 +127,6 @@ async function seen(profile: Profile): Promise<void> {
   } catch (e) {
     console.error(`studio: when the person was last seen was not written: ${whatFailed(e)}`);
   }
-}
-
-export type Verified = { ok: true; account: Account } | { ok: false; reason: "signed-out" | "unverified" };
-
-/**
- * What the publish step (milestone 2) asks before it publishes: the signed-in person, if their
- * email address is verified. Read from Supabase Auth on every call.
- */
-export async function verifiedAccount(): Promise<Verified> {
-  const account = await currentAccount();
-  if (!account) return { ok: false, reason: "signed-out" };
-  return account.emailVerified ? { ok: true, account } : { ok: false, reason: "unverified" };
 }
 
 /**

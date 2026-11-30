@@ -9,21 +9,20 @@ import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import type { SaveWords, StudioControl, StudioWork } from "@scena/studio";
 import type { ClaimAnswer } from "../address/answer.ts";
 import type { AccountPage, DraftToSave, RevisionAnswer, SaveAnswer } from "../drafts/answer.ts";
+import type { Published, PublishingAnswer } from "../publishing/answer.ts";
+import { REVERTED_ASIDE } from "../publishing/messages.ts";
 import { AccountAutosave, LOOK_EVERY_MS, RECORD_KEY, canonical, onReadyMadeScene, readRecord, whichOpens, type Browser, type Failure, type Heard, type InStep } from "../drafts/autosave.ts";
 import { NOTICES, REFUSED_LEAD, WORDS, refusedNotice } from "../drafts/messages.ts";
-import { accountRevision, baseOf, onOwnScene, saveToAccount, whatFailed, type Asking, type DraftQueries } from "../drafts/save.ts";
+import { accountRevision, baseOf, onOwnScene, saveToAccount, whatFailed, type DraftQueries } from "../drafts/save.ts";
+import { OTHER, PAGE, USER, clone, pageRow, signedIn, untouchable } from "./stand-ins.ts";
 
-const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
-const USER = "0b7e7dee-87b4-4a43-9a9a-6f1c0b2d9a11", PAGE = "6f9619ff-8b86-4d01-b42d-00c04fc964ff", OTHER = "11111111-2222-4333-8444-555555555555";
-const pageRow = (over: Partial<Page> = {}): Page => ({ id: PAGE, userId: USER, handle: null, previousHandle: null, handleChangedAt: null, draft: clone(PIA_PAGE), draftRevision: 3, status: "draft", createdAt: new Date(0), updatedAt: new Date(0), ...over });
-const signedIn: Asking = { ok: true, account: { id: USER } };
+/** A page never published, as every answer of the server says it (publishing/answer.ts). */
+const DRAFT: Published = { status: "draft" };
 
-/** Fails whatever touches it: for what must not be asked. */
-const untouchable = <T extends object>(what: string): T => new Proxy({} as T, { get(_, key) { throw new Error(`${what} was asked for ${String(key)}`); } });
 /** Page queries that fail if they are called. */
 const noDatabase = (): Omit<DraftQueries, "who"> => {
   const asked = (what: string) => async (): Promise<never> => { throw new Error(`the database was asked to ${what}`); };
-  return { pageOf: asked("read the page"), create: asked("make a page"), save: asked("save a draft") };
+  return { pageOf: asked("read the page"), published: asked("read what is published"), create: asked("make a page"), save: asked("save a draft") };
 };
 
 /** Queries that answer as told and remember what they were asked. */
@@ -32,6 +31,7 @@ function queries(over: Partial<DraftQueries> = {}) {
   const q: DraftQueries = {
     who: async () => signedIn,
     pageOf: async (userId) => { asked.push(`pageOf ${userId}`); return pageRow(); },
+    published: async () => DRAFT,
     create: async (userId) => { asked.push(`create ${userId}`); return { ok: true, page: pageRow({ draftRevision: 1 }) }; },
     save: async (input) => { asked.push(`save ${input.pageId} ${input.userId} ${input.base}`); return { ok: true, page: pageRow({ draftRevision: 4 }), replaced: false }; },
     ...over,
@@ -52,13 +52,13 @@ describe("what the server decides (drafts/save.ts)", () => {
   test("the person's page is found from the session: an account or a page named in what was sent is not read", async () => {
     const { q, asked } = queries();
     const answer = await saveToAccount(q, { page: clone(PIA_PAGE), base: 3, pageId: OTHER, userId: OTHER });
-    expect(answer).toEqual({ ok: true, pageId: PAGE, revision: 4, replaced: false, address: null });
+    expect(answer).toEqual({ ok: true, pageId: PAGE, revision: 4, replaced: false, address: null, published: DRAFT });
     expect(asked).toEqual([`pageOf ${USER}`, `save ${PAGE} ${USER} 3`]);
   });
 
   test("the first save makes the page, and says so with its id and first revision", async () => {
     const { q, asked } = queries({ pageOf: async () => null });
-    expect(await saveToAccount(q, { page: clone(PIA_PAGE), base: null })).toEqual({ ok: true, pageId: PAGE, revision: 1, replaced: false, address: null });
+    expect(await saveToAccount(q, { page: clone(PIA_PAGE), base: null })).toEqual({ ok: true, pageId: PAGE, revision: 1, replaced: false, address: null, published: DRAFT });
     expect(asked).toEqual([`create ${USER}`]);
   });
 
@@ -133,21 +133,21 @@ describe("what the server decides (drafts/save.ts)", () => {
   });
 
   test("a tab asks for the revision of the person's own page, or hears there is none", async () => {
-    expect(await accountRevision(queries().q)).toEqual({ ok: true, pageId: PAGE, revision: 3, address: null });
-    expect(await accountRevision(queries({ pageOf: async () => null }).q)).toEqual({ ok: true, pageId: null, revision: null, address: null });
+    expect(await accountRevision(queries().q)).toEqual({ ok: true, pageId: PAGE, revision: 3, address: null, published: DRAFT });
+    expect(await accountRevision(queries({ pageOf: async () => null }).q)).toEqual({ ok: true, pageId: null, revision: null, address: null, published: null });
   });
 
   test("every answer says the page's address as it is now: another tab or device may have changed it", async () => {
     const at = queries({ pageOf: async () => pageRow({ handle: "pia" }), save: async () => ({ ok: true, page: pageRow({ handle: "pia-m", draftRevision: 5 }), replaced: false }) }).q;
-    expect(await accountRevision(at)).toEqual({ ok: true, pageId: PAGE, revision: 3, address: "pia" });
-    expect(await saveToAccount(at, { page: clone(PIA_PAGE), base: 4 })).toEqual({ ok: true, pageId: PAGE, revision: 5, replaced: false, address: "pia-m" });
+    expect(await accountRevision(at)).toEqual({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: DRAFT });
+    expect(await saveToAccount(at, { page: clone(PIA_PAGE), base: 4 })).toEqual({ ok: true, pageId: PAGE, revision: 5, replaced: false, address: "pia-m", published: DRAFT });
   });
 });
 
 /** When the account last saved its page, in these tests; and when the work in the browser last changed. */
 const SAVED_AT = Date.UTC(2026, 10, 24, 13, 2), CHANGED_AT = Date.UTC(2026, 10, 27, 9, 41);
 const EMAIL = "pia@piamorandi.it";
-const account = (revision = 3, page: PageDocument = clone(PIA_PAGE), address: string | null = null): AccountPage => ({ pageId: PAGE, revision, page, address, savedAt: SAVED_AT });
+const account = (revision = 3, page: PageDocument = clone(PIA_PAGE), address: string | null = null, published: Published = DRAFT): AccountPage => ({ pageId: PAGE, revision, page, address, savedAt: SAVED_AT, published });
 const edited = (title: string): PageDocument => { const p = clone(PIA_PAGE); p.links.newsletter!.title = title; return p; };
 /** The record of work typed here and not yet sent; `unsent: false` makes it a version the account took. */
 const record = (over: Partial<InStep> = {}): InStep => ({ pageId: PAGE, base: 3, local: canonical(edited("Typed here")), sent: null, unsent: true, ...over });
@@ -266,15 +266,19 @@ function fakeBrowser(respond: (draft: DraftToSave, n: number) => Promise<SaveAns
   const sent: { draft: DraftToSave; at: number }[] = [];
   const looked: number[] = [];
   const claimed: { address: string; at: number; sending: number }[] = [];
-  let revisionAnswer: RevisionAnswer = { ok: true, pageId: PAGE, revision: 3, address: null };
+  let revisionAnswer: RevisionAnswer = { ok: true, pageId: PAGE, revision: 3, address: null, published: DRAFT };
   let failure: Failure = "no-answer";
   let claimAnswer: (address: string) => Promise<ClaimAnswer> | ClaimAnswer = () => ({ ok: false, reason: "unavailable" });
+  const publishing: string[] = [];
+  let publishingAnswer: () => Promise<PublishingAnswer> | PublishingAnswer = () => ({ ok: false, reason: "unavailable" });
   const browser: Browser = {
     save: async (draft) => { sent.push({ draft, at: Date.now() }); return respond(draft, sent.length); },
     failed: () => failure,
     revision: async () => { looked.push(Date.now()); return revisionAnswer; },
     // `sending`: how many saves had gone when the claim went
     claim: async (address) => { claimed.push({ address, at: Date.now(), sending: sent.length }); return claimAnswer(address); },
+    unpublish: async () => { publishing.push("unpublish"); return publishingAnswer(); },
+    publishBefore: async (from) => { publishing.push(`before ${from}`); return publishingAnswer(); },
     storage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); } },
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
@@ -283,11 +287,12 @@ function fakeBrowser(respond: (draft: DraftToSave, n: number) => Promise<SaveAns
     changedHere: () => CHANGED_AT,
     accountHas: vi.fn(),
   };
-  return { browser, sent, looked, claimed, storage, answerRevision: (a: RevisionAnswer) => { revisionAnswer = a; }, failAs: (f: Failure) => { failure = f; }, claimWith: (a: typeof claimAnswer) => { claimAnswer = a; } };
+  return { browser, sent, looked, claimed, storage, publishing, answerRevision: (a: RevisionAnswer) => { revisionAnswer = a; }, failAs: (f: Failure) => { failure = f; }, claimWith: (a: typeof claimAnswer) => { claimAnswer = a; },
+    publishWith: (a: typeof publishingAnswer) => { publishingAnswer = a; } };
 }
 
 const desk = (page: PageDocument = clone(PIA_PAGE)): StudioWork => ({ scene: DESK_SCENE, page });
-const okAnswer = (revision: number, replaced = false, address: string | null = null): SaveAnswer => ({ ok: true, pageId: PAGE, revision, replaced, address });
+const okAnswer = (revision: number, replaced = false, address: string | null = null, published: Published = DRAFT): SaveAnswer => ({ ok: true, pageId: PAGE, revision, replaced, address, published });
 
 /** A person's edit, as the studio makes it: the change at once, the save in this browser 350 ms later. */
 async function edit(keeper: AccountAutosave, studio: ReturnType<typeof fakeStudio>, title: string) {
@@ -619,7 +624,7 @@ describe("the autosave in the browser (AccountAutosave)", () => {
     (await savedToFive(storage)).keeper.detach();
     // the studio again, handed the page as the server sent it at revision 3
     const b = fakeBrowser(() => okAnswer(6), storage);
-    b.answerRevision({ ok: true, pageId: PAGE, revision: 5, address: null });
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 5, address: null, published: DRAFT });
     const back = started(account(3), desk(edited("Two")), b);
     await vi.advanceTimersByTimeAsync(5000);
     expect([back.studio.replaced, back.studio.said, b.sent, back.words(), b.looked.length]).toEqual([[], [], [], WORDS.saved, 1]);
@@ -632,7 +637,7 @@ describe("the autosave in the browser (AccountAutosave)", () => {
 
     // and when the account has moved on since, the answer to that question says so
     const moved = fakeBrowser(() => okAnswer(9), storage);
-    moved.answerRevision({ ok: true, pageId: PAGE, revision: 8, address: null });
+    moved.answerRevision({ ok: true, pageId: PAGE, revision: 8, address: null, published: DRAFT });
     const behind = started(account(3), desk(edited("Three")), moved);
     await vi.advanceTimersByTimeAsync(0);
     expect([behind.studio.replaced, behind.words(), behind.studio.said]).toEqual([[], WORDS.behind, [[NOTICES.behind, "error"]]]);
@@ -668,7 +673,7 @@ describe("the autosave in the browser (AccountAutosave)", () => {
     const storage = new Map<string, string>();
     (await savedToFive(storage)).keeper.detach();
     const b = fakeBrowser(() => okAnswer(3), storage);
-    b.answerRevision({ ok: true, pageId: PAGE, revision: 2, address: null });
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 2, address: null, published: DRAFT });
     const back = started(account(2, edited("An older copy")), desk(edited("Two")), b);
     expect(back.words()).toBe(WORDS.saved); // as the record has it, until the server has answered
     await vi.advanceTimersByTimeAsync(0);
@@ -694,7 +699,7 @@ describe("the autosave in the browser (AccountAutosave)", () => {
 
   test("after a try that got no answer the server is not asked whether the account has moved on: it may have, by this tab's own save", async () => {
     const b = fakeBrowser(() => { throw new Error("no answer"); });
-    b.answerRevision({ ok: true, pageId: PAGE, revision: 4, address: null }); // the try did reach the account
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 4, address: null, published: DRAFT }); // the try did reach the account
     const { keeper, studio, words } = started(account(3), desk(), b);
     await edit(keeper, studio, "Sent, and the answer lost");
     await vi.advanceTimersByTimeAsync(1650);
@@ -814,7 +819,7 @@ describe("the autosave in the browser (AccountAutosave)", () => {
     expect(b.looked).toHaveLength(1);
     expect(words()).toBe(WORDS.saved);
     await vi.advanceTimersByTimeAsync(LOOK_EVERY_MS);
-    b.answerRevision({ ok: true, pageId: PAGE, revision: 7, address: null });
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 7, address: null, published: DRAFT });
     await keeper.looked();
     expect(b.looked).toHaveLength(2);
     expect(words()).toBe(WORDS.behind);
@@ -984,7 +989,7 @@ describe("when the account has the work open here (AccountAutosave, Browser.acco
     const before = told(b);
     t.keeper.heard({ pageId: PAGE, revision: 9, address: "pia" });
     t.keeper.heard({ pageId: PAGE, revision: 10, address: "pia-m", moved: true });
-    b.answerRevision({ ok: true, pageId: PAGE, revision: 12, address: "pia-n" });
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 12, address: "pia-n", published: DRAFT });
     await t.keeper.looked();
     await vi.advanceTimersByTimeAsync(0);
     expect(told(b)).toBe(before);
@@ -1027,7 +1032,7 @@ describe("the page's address, in the autosave (AccountAutosave)", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  const took = (address: string, revision: number, held: { address: string; until: Date } | null = null): ClaimAnswer => ({ ok: true, address, revision, held });
+  const took = (address: string, revision: number, held: { address: string; until: Date } | null = null): ClaimAnswer => ({ ok: true, address, revision, held, published: DRAFT });
   /** The studio's draft taking the address, as it does when the row shows it (StudioProps.address): no edit, so the host is not told. */
   function pin(studio: ReturnType<typeof fakeStudio>, address: string) {
     studio.set({ ...studio.now(), page: { ...studio.now().page, handle: address } });
@@ -1164,12 +1169,12 @@ describe("the page's address, in the autosave (AccountAutosave)", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect([b.sent.length, words()]).toEqual([1, WORDS.saved]);
     // a look's answer at the same revision: released by another's claim, so no address
-    b.answerRevision({ ok: true, pageId: PAGE, revision: 4, address: null });
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 4, address: null, published: DRAFT });
     await vi.advanceTimersByTimeAsync(LOOK_EVERY_MS);
     await keeper.looked();
     expect([keeper.getAddress(), words()]).toEqual([null, WORDS.saved]);
     // and one at a later revision: another device's change, which this tab is behind, and shows
-    b.answerRevision({ ok: true, pageId: PAGE, revision: 6, address: "pia-z" });
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 6, address: "pia-z", published: DRAFT });
     await vi.advanceTimersByTimeAsync(LOOK_EVERY_MS);
     await keeper.looked();
     expect([keeper.getAddress(), words()]).toEqual(["pia-z", WORDS.behind]);
@@ -1201,7 +1206,7 @@ describe("the page's address, in the autosave (AccountAutosave)", () => {
     const at = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
     storage.set(RECORD_KEY, JSON.stringify({ pageId: PAGE, base: 4, local: canonical(at("pia-c")), sent: null, unsent: false, address: "pia-c" }));
     const b = fakeBrowser(() => okAnswer(5, false, "pia-c"), storage);
-    b.answerRevision({ ok: true, pageId: PAGE, revision: 4, address: "pia-c" });
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 4, address: "pia-c", published: DRAFT });
     const back = started(account(3, at("pia-b"), "pia-b"), desk(at("pia-c")), b);
     await vi.advanceTimersByTimeAsync(5000);
     expect([back.keeper.getAddress(), back.words(), back.studio.replaced, back.studio.said, b.sent, b.looked.length]).toEqual(["pia-c", WORDS.saved, [], [], [], 1]);
@@ -1220,7 +1225,7 @@ describe("the page's address, in the autosave (AccountAutosave)", () => {
     keeper.heard({ pageId: PAGE, revision: 6, address: "pia-n", moved: true });
     expect(storage.get(RECORD_KEY)).toBe(before);
     const b2 = fakeBrowser(() => okAnswer(4), storage);
-    b2.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia-o" });
+    b2.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia-o", published: DRAFT });
     const other = started(account(3), desk(), b2);
     const otherBefore = storage.get(RECORD_KEY);
     await other.keeper.looked();
@@ -1272,6 +1277,205 @@ describe("the page's address, in the autosave (AccountAutosave)", () => {
     keeper.subscribe(() => { told++; });
     keeper.changed(desk());
     expect([keeper.getKept(), words(), told]).toEqual([true, WORDS.behind, 1]);
+  });
+});
+
+// What is published of the page (docs/adr/0011-page-revisions.md): the tab compares the work open
+// with it at each change, takes it in from every answer, and goes back to it on "Revert to last
+// published". The server's side is test/publishing.test.ts's; the browser's, tools/publish-checks.ts's.
+describe("what is published, in the autosave (AccountAutosave)", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const LIVE = "11111111-0000-4000-8000-000000000003", BEFORE = "11111111-0000-4000-8000-000000000002";
+  const PUBLISHED_AT = Date.UTC(2026, 10, 24, 13, 2), BEFORE_AT = Date.UTC(2026, 10, 20, 8, 15);
+  /** The desk as it ships, published, with the version before it; the live one's page is `page`. */
+  const live = (page: PageDocument = clone(PIA_PAGE), revision = LIVE): Published => ({ status: "published", revision, at: PUBLISHED_AT, page, before: { revision: BEFORE, at: BEFORE_AT } });
+  /** What the tab says of what is published, and how often it told its listeners. */
+  function watch(keeper: AccountAutosave) {
+    let told = 0;
+    keeper.subscribe(() => { told++; });
+    return { told: () => told, now: () => ({ published: keeper.getPublished(), differs: keeper.getDiffers() }) };
+  }
+
+  test("the work open is compared with the page live at its address at each change, asking nothing: it differs once edited, and is the same again when typed back", async () => {
+    const b = fakeBrowser((_, n) => okAnswer(3 + n, false, null, live()));
+    const { keeper, studio } = started(account(3, clone(PIA_PAGE), "pia", live()), desk(), b);
+    const w = watch(keeper);
+    expect(w.now()).toEqual({ published: live(), differs: false });
+    const title = PIA_PAGE.links.newsletter!.title;
+    keeper.changed({ ...studio.now(), page: edited("Typed") });
+    expect(keeper.getDiffers()).toBe(true);
+    // each key after the first changes nothing the strip reads (nor the indicator, which says Saving…): no word to the listeners
+    const told = w.told();
+    for (const t of ["Typed a", "Typed ab", "Typed abc"]) keeper.changed({ ...studio.now(), page: edited(t) });
+    expect(w.told()).toBe(told);
+    keeper.changed({ ...studio.now(), page: edited(title) });
+    expect([keeper.getDiffers(), w.told()]).toEqual([false, told + 1]);
+    // and none of it asked the server anything
+    expect([b.sent, b.looked]).toEqual([[], []]);
+  });
+
+  test("the address is the account's, and no change of the person's: work that differs from what is live by its handle alone is the same", () => {
+    const { keeper } = started(account(3, { ...clone(PIA_PAGE), handle: "pia-m" }, "pia-m", live({ ...clone(PIA_PAGE), handle: "pia" })), desk({ ...clone(PIA_PAGE), handle: "pia-m" }), fakeBrowser(() => okAnswer(4)));
+    expect(keeper.getDiffers()).toBe(false);
+    keeper.changed(desk({ ...clone(PIA_PAGE), handle: "your-name" }));
+    expect(keeper.getDiffers()).toBe(false);
+  });
+
+  test("nothing differs from a page never published or taken down, nor on drawings of one's own, which are not the account's page", () => {
+    for (const published of [DRAFT, { status: "unpublished" } as const]) {
+      const { keeper } = started(account(3, clone(PIA_PAGE), "pia", published), desk(edited("Typed")), fakeBrowser(() => okAnswer(4)), "opened");
+      keeper.changed(desk(edited("Typed more")));
+      expect([keeper.getPublished(), keeper.getDiffers()]).toEqual([published, false]);
+    }
+    const { keeper } = started(account(3, clone(PIA_PAGE), "pia", live()), desk(), fakeBrowser(() => okAnswer(4)));
+    keeper.changed({ scene: { ...clone(DESK_SCENE), license: "private" as const }, page: edited("On my drawings") });
+    expect(keeper.getDiffers()).toBe(false);
+  });
+
+  test("a tab that has stopped saving to the account says nothing differs: the work open there is not the account's page; one from before a deploy still holds it", async () => {
+    // The account's page is published, and this browser keeps a copy aside already: the account's
+    // page does not open over the other work here, and saving stops ("held-aside").
+    const held = started(account(3, clone(PIA_PAGE), "pia", live()), desk(edited("Other work here")), fakeBrowser(() => okAnswer(4)), "refused");
+    expect(held.words()).toBe(WORDS["held-aside"]);
+    held.keeper.changed(desk(edited("Other work here, and a letter")));
+    expect(held.keeper.getDiffers()).toBe(false);
+    // a tab from before the app was deployed again cannot save until it is reloaded, and what is open is the account's page
+    const old = fakeBrowser(() => Promise.reject(new Error("the server does not know this action")));
+    old.failAs("outdated");
+    const o = started(account(3, clone(PIA_PAGE), "pia", live()), desk(), old);
+    await edit(o.keeper, o.studio, "Typed before the reload");
+    await vi.advanceTimersByTimeAsync(1650);
+    expect([o.words(), o.keeper.getDiffers()]).toEqual([WORDS.outdated, true]);
+    // signed out in place: it stops, and nothing differs any more
+    o.keeper.stop();
+    expect(o.keeper.getDiffers()).toBe(false);
+  });
+
+  test("what is published is taken in from every answer: a save's, a look's, a claim's; one heard writes nothing in this browser", async () => {
+    const storage = new Map<string, string>();
+    const b = fakeBrowser(() => okAnswer(4, false, "pia", live()), storage);
+    b.claimWith(() => ({ ok: true, address: "pia", revision: 5, held: null, published: { status: "unpublished" } }));
+    const { keeper, studio } = started(account(3, clone(PIA_PAGE), "pia", DRAFT), desk(), b);
+    await edit(keeper, studio, "Typed");
+    await vi.advanceTimersByTimeAsync(1650);
+    expect([keeper.getPublished(), keeper.getDiffers()]).toEqual([live(), true]);
+    await vi.advanceTimersByTimeAsync(LOOK_EVERY_MS);
+    // another device points the page back: the tab hears it when it is looked at again, and writes
+    // nothing over the record another tab of this browser has written since
+    const record = JSON.stringify({ ...JSON.parse(storage.get(RECORD_KEY)!), local: canonical(edited("Typed in another tab")) });
+    storage.set(RECORD_KEY, record);
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 4, address: "pia", published: live(clone(PIA_PAGE), BEFORE) });
+    await keeper.looked();
+    expect(keeper.getPublished()).toEqual(live(clone(PIA_PAGE), BEFORE));
+    expect(storage.get(RECORD_KEY)).toBe(record);
+    await keeper.claim("pia-n");
+    expect(keeper.getPublished()).toEqual({ status: "unpublished" });
+    expect(keeper.getDiffers()).toBe(false);
+  });
+
+  test("unpublishing and pointing back take in what is published now, and move nothing of the autosave: an answer that changed nothing is no news of the draft", async () => {
+    const storage = new Map<string, string>();
+    const b = fakeBrowser(() => okAnswer(5, true, "pia", { status: "unpublished" }), storage);
+    const { keeper, studio, words } = started(account(3, clone(PIA_PAGE), "pia", live()), desk(), b);
+    const record = storage.get(RECORD_KEY);
+    // another device unpublished already, and saved: this tab's Unpublish changes nothing
+    b.publishWith(() => ({ ok: true, changed: false, published: { status: "unpublished" } }));
+    expect(await keeper.unpublish()).toEqual({ ok: true, changed: false, published: { status: "unpublished" } });
+    expect([keeper.getPublished(), words(), storage.get(RECORD_KEY)]).toEqual([{ status: "unpublished" }, WORDS.saved, record]);
+    // typed after it: made from the revision this tab had, and said to replace the other device's save
+    await edit(keeper, studio, "Typed after");
+    await vi.advanceTimersByTimeAsync(1650);
+    expect(b.sent.map((s) => s.draft.base)).toEqual([3]);
+    expect(studio.said.at(-1)).toEqual([NOTICES.replaced, ""]);
+    // the version before, refused as moved: what is live now comes with it
+    b.publishWith(() => ({ ok: false, reason: "moved", published: live(clone(PIA_PAGE), BEFORE) }));
+    expect(await keeper.publishBefore(LIVE)).toMatchObject({ ok: false, reason: "moved" });
+    expect(b.publishing).toEqual(["unpublish", `before ${LIVE}`]);
+    expect(keeper.getPublished()).toEqual(live(clone(PIA_PAGE), BEFORE));
+    // no answer at all is could not just now, and changes nothing
+    b.publishWith(() => Promise.reject(new TypeError("Failed to fetch")));
+    expect(await keeper.unpublish()).toEqual({ ok: false, reason: "unavailable" });
+    expect(keeper.getPublished()).toEqual(live(clone(PIA_PAGE), BEFORE));
+    // the session over: saving stops, as at a save
+    b.publishWith(() => ({ ok: false, reason: "signed-out" }));
+    await keeper.unpublish();
+    expect(words()).toBe(WORDS["signed-out"]);
+  });
+
+  test("Revert to last published asks the server what is live first, then opens it in place of the work, which is set aside; the autosave sends it", async () => {
+    const b = fakeBrowser((_, n) => okAnswer(3 + n, false, "pia", live()));
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: live() });
+    const { keeper, studio, words } = started(account(3, edited("Typed since"), "pia", live()), desk(edited("Typed since")), b);
+    expect(keeper.getDiffers()).toBe(true);
+    expect(await keeper.revert(LIVE)).toBe("reverted");
+    expect(b.looked).toHaveLength(1);
+    expect(studio.replaced.map((r) => [r.work.page.links.newsletter!.title, r.why])).toEqual([[PIA_PAGE.links.newsletter!.title, REVERTED_ASIDE]]);
+    expect(studio.aside()?.work.page.links.newsletter!.title).toBe("Typed since");
+    expect(keeper.getDiffers()).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.sent.map((s) => [s.draft.base, s.draft.page.links.newsletter!.title])).toEqual([[3, PIA_PAGE.links.newsletter!.title]]);
+    expect(words()).toBe(WORDS.saved);
+  });
+
+  test("Revert to last published goes back only to the revision the person was shown, and over nothing that is that already", async () => {
+    // published again from another device: the work stays, and the tab shows what is live now
+    const again = fakeBrowser(() => okAnswer(4));
+    again.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: live(edited("Published elsewhere"), "11111111-0000-4000-8000-000000000004") });
+    const a = started(account(3, edited("Typed since"), "pia", live()), desk(edited("Typed since")), again);
+    expect(await a.keeper.revert(LIVE)).toBe("moved");
+    expect([a.studio.replaced, a.keeper.getPublished()]).toEqual([[], live(edited("Published elsewhere"), "11111111-0000-4000-8000-000000000004")]);
+    // taken down from another device
+    const down = fakeBrowser(() => okAnswer(4));
+    down.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: { status: "unpublished" } });
+    const d = started(account(3, edited("Typed since"), "pia", live()), desk(edited("Typed since")), down);
+    expect([await d.keeper.revert(LIVE), d.studio.replaced]).toEqual(["not-published", []]);
+    // another device published this very work: nothing to go back to, nothing set aside
+    const same = fakeBrowser(() => okAnswer(4));
+    same.answerRevision({ ok: true, pageId: PAGE, revision: 4, address: "pia", published: live(edited("Typed since"), "11111111-0000-4000-8000-000000000004") });
+    const s = started(account(3, edited("Typed since"), "pia", live()), desk(edited("Typed since")), same);
+    expect([await s.keeper.revert("11111111-0000-4000-8000-000000000004"), s.studio.replaced, s.keeper.getDiffers()]).toEqual(["same", [], false]);
+    // and that device's save is news, as when the tab is looked at again
+    expect(s.words()).toBe(WORDS.behind);
+    // no answer, or the session over: nothing opens
+    const lost = fakeBrowser(() => okAnswer(4));
+    lost.browser.revision = () => Promise.reject(new TypeError("Failed to fetch"));
+    const l = started(account(3, edited("Typed since"), "pia", live()), desk(edited("Typed since")), lost);
+    expect([await l.keeper.revert(LIVE), l.studio.replaced]).toEqual(["unavailable", []]);
+    const out = fakeBrowser(() => okAnswer(4));
+    out.answerRevision({ ok: false, reason: "signed-out" });
+    const o = started(account(3, edited("Typed since"), "pia", live()), desk(edited("Typed since")), out);
+    expect([await o.keeper.revert(LIVE), o.studio.replaced, o.words()]).toEqual(["signed-out", [], WORDS["signed-out"]]);
+  });
+
+  test("Revert to last published loses nothing: with a copy already kept aside the studio refuses, the work stays and the answer says why; a published page that would not open is not opened", async () => {
+    const b = fakeBrowser(() => okAnswer(4));
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: live() });
+    const kept = started(account(3, edited("Typed since"), "pia", live()), desk(edited("Typed since")), b, "refused");
+    expect(await kept.keeper.revert(LIVE)).toBe("refused");
+    expect([kept.studio.now().page.links.newsletter!.title, kept.keeper.getDiffers()]).toEqual(["Typed since", true]);
+    const broken = clone(PIA_PAGE) as any;
+    broken.theme.palette = "no-such-palette";
+    const odd = fakeBrowser(() => okAnswer(4));
+    odd.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: live(broken) });
+    const u = started(account(3, edited("Typed since"), "pia", live(broken)), desk(edited("Typed since")), odd);
+    expect([await u.keeper.revert(LIVE), u.studio.replaced]).toEqual(["unopenable", []]);
+  });
+
+  test("Revert to last published waits for a save on its way: its answer, and the server's after it, say what is live", async () => {
+    let release: (a: SaveAnswer) => void = () => {};
+    const b = fakeBrowser((_, n) => (n === 1 ? new Promise<SaveAnswer>((r) => { release = r; }) : okAnswer(5, false, "pia", live())));
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 4, address: "pia", published: live() });
+    const { keeper, studio } = started(account(3, clone(PIA_PAGE), "pia", live()), desk(), b);
+    await edit(keeper, studio, "On its way");
+    await vi.advanceTimersByTimeAsync(1650);
+    const reverting = keeper.revert(LIVE);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.looked).toEqual([]);
+    release(okAnswer(4, false, "pia", live()));
+    expect(await reverting).toBe("reverted");
+    expect(b.looked).toHaveLength(1);
   });
 });
 

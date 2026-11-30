@@ -2,8 +2,9 @@
 // Documents are mutated in place by the operations in model.ts; every change bumps
 // `rev`, which is what React components subscribe to. Undo keeps JSON snapshots of
 // both documents: edits within 700 ms share one step, and a drag is one step via
-// checkpoint(). Work is autosaved to localStorage. An app that keeps the work somewhere
-// else as well is told of each change and each save here (host.ts).
+// checkpoint(). Work is autosaved to localStorage 350 ms after a change, and at once if the page
+// goes away first. An app that keeps the work somewhere else as well is told of each change and
+// each save here (host.ts).
 
 import { useSyncExternalStore } from "react";
 import { migrate, validatePage, validateScene, type PageDocument, type SceneDocument } from "@scena/scene";
@@ -54,10 +55,8 @@ export interface StudioState {
   canRedo: boolean;
   /** "not-valid": the documents would not open again, so the last work that does is kept instead. */
   saveStatus: "saved" | "too-big" | "not-valid";
-  /** Saved work that this build could not open is being kept in this browser (see openSaved). */
+  /** Saved work that this build could not open, or that the host set aside, is being kept in this browser (see openSaved, replaceForHost). */
   setAside: boolean;
-  /** Bumps when the host sets the open work aside (replaceForHost), so the dialog that says so opens. */
-  asideN: number;
   focus: FocusRequest | null;
   /**
    * The page's address as a host that gives pages their addresses has it (StudioProps.address):
@@ -167,8 +166,24 @@ class StudioStore {
     const storage = browserStorage();
     const opened = storage ? openSaved(storage) : { docs: null, setAside: false };
     this.setAsideOnLoad = opened.setAside;
-    this.state = { ...(opened.docs || blankDocs()), view: "edit", phone: true, forceMotion: false, zoom: "fit", tab: "layers", playFrames: true, frameAt: 0, framesOpen: true, rev: 0, docRev: 0, canUndo: false, canRedo: false, saveStatus: "saved", setAside: !!asideText(), asideN: 0, focus: null };
+    this.state = { ...(opened.docs || blankDocs()), view: "edit", phone: true, forceMotion: false, zoom: "fit", tab: "layers", playFrames: true, frameAt: 0, framesOpen: true, rev: 0, docRev: 0, canUndo: false, canRedo: false, saveStatus: "saved", setAside: !!asideText(), focus: null };
+    // The page is going away (a reload, a new address, a link that loads another document, the
+    // tab closed) or out of sight (a phone may end a tab it has put away without a word): a save
+    // that is waiting goes now, or the last 350 ms of work would be lost. For as long as the
+    // document lives, as this store does: an app may have shown another of its pages meanwhile.
+    if (typeof addEventListener === "function") {
+      addEventListener("pagehide", this.flush);
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") this.flush(); });
+    }
   }
+
+  /**
+   * Saves now the work a save is waiting for, and nothing when none is: a tab that has only
+   * heard of something (setAddress) has no save waiting, and writes nothing.
+   */
+  flush = (): void => {
+    if (this.saveTimer) this.saveNow();
+  };
 
   /** The saved work that was set aside, with the reasons it does not open, or null when there is none. */
   setAsideWork(): SetAsideWork | null {
@@ -195,13 +210,8 @@ class StudioStore {
    * Opens the host's `work` in place of what is open (StudioControl.replace in host.ts). What is
    * open is kept aside in this browser first, with the host's `why`, unless it holds nothing of
    * the person's or is the same work, or `why` is null: the host has it already. It is never
-   * written over a copy already set aside, which would be lost. There is no undo step: undo
-   * would bring back what was set aside, and the next autosave would write it over what the
-   * host opened.
-   *
-   * What opened is saved in this browser at once, not after the usual wait, so that the copy set
-   * aside, the studio's own saved work and what the host records beside it change in the same
-   * moment: a tab closed just after would otherwise leave the old work both open and aside.
+   * written over a copy already set aside, which would be lost. The host tells the person; the
+   * dialog for set-aside work is in the More menu.
    */
   replaceForHost(work: StudioWork, why: string | null): "opened" | "set-aside" | "refused" {
     let scene: SceneDocument, page: PageDocument;
@@ -226,12 +236,50 @@ class StudioStore {
         return "refused";
       }
     }
+    this.openForHost({ scene, page, sel: null, stash: {} }, keep);
+    return keep ? "set-aside" : "opened";
+  }
+
+  /**
+   * Opens the work set aside in place of what is open, and keeps what was open aside in its
+   * place, with the host's `why` (StudioControl.swap in host.ts): the person chose the work the
+   * host set aside. Its selection and stash come back with it. When this browser refuses the
+   * write, the copy and its reason are put back as they were, and nothing opens.
+   */
+  swapForHost(why: string): "opened" | "refused" {
+    const storage = browserStorage(), raw = asideText();
+    const docs = raw === null ? null : readSaved(raw).docs;
+    if (!storage || raw === null || !docs) return "refused";
+    let before: string | null = null;
+    try { before = storage.getItem(ASIDE_WHY_KEY); } catch { /* read as none */ }
+    const open = this.state;
+    try {
+      storage.setItem(ASIDE_KEY, JSON.stringify({ scene: open.scene, page: open.page, sel: open.sel, stash: open.stash }));
+      storage.setItem(ASIDE_WHY_KEY, why);
+    } catch {
+      try {
+        storage.setItem(ASIDE_KEY, raw);
+        if (before === null) storage.removeItem(ASIDE_WHY_KEY); else storage.setItem(ASIDE_WHY_KEY, before);
+      } catch { /* the storage refuses writes; what it holds is what it held */ }
+      return "refused";
+    }
+    this.openForHost(docs, true);
+    return "opened";
+  }
+
+  /**
+   * Opens what the host chose with no undo step: undo would bring back what was set aside, and
+   * the next autosave would write it over what the host opened. It is saved in this browser at
+   * once, not after the usual wait, so that the copy set aside, the studio's own saved work and
+   * what the host records beside it change in the same moment: a tab closed just after would
+   * otherwise leave the old work both open and aside.
+   */
+  private openForHost(docs: Docs, aside: boolean): void {
     this.past = [];
     this.future = [];
     this.lastEdit = 0;
-    this.emit({ scene, page, sel: null, stash: {}, docRev: this.state.docRev + 1, ...(keep ? { setAside: true, asideN: this.state.asideN + 1 } : {}) });
+    this.emit({ ...docs, docRev: this.state.docRev + 1, ...(aside ? { setAside: true } : {}) });
     this.saveNow();
-    return keep ? "set-aside" : "opened";
   }
 
   getSnapshot = (): StudioState => this.state;
@@ -365,6 +413,7 @@ class StudioStore {
   /** Saves the work in this browser at once, in place of any save that was waiting. */
   private saveNow(): void {
     clearTimeout(this.saveTimer);
+    this.saveTimer = 0; // none is waiting now (flush)
     const { scene, page, sel, stash } = this.state;
     let status: StudioState["saveStatus"] = "saved";
     // Work that would not open again is never written over work that does. The fields keep

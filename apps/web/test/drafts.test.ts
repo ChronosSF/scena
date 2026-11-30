@@ -144,7 +144,10 @@ describe("what the server decides (drafts/save.ts)", () => {
   });
 });
 
-const account = (revision = 3, page: PageDocument = clone(PIA_PAGE), address: string | null = null): AccountPage => ({ pageId: PAGE, revision, page, address });
+/** When the account last saved its page, in these tests; and when the work in the browser last changed. */
+const SAVED_AT = Date.UTC(2026, 10, 24, 13, 2), CHANGED_AT = Date.UTC(2026, 10, 27, 9, 41);
+const EMAIL = "pia@piamorandi.it";
+const account = (revision = 3, page: PageDocument = clone(PIA_PAGE), address: string | null = null): AccountPage => ({ pageId: PAGE, revision, page, address, savedAt: SAVED_AT });
 const edited = (title: string): PageDocument => { const p = clone(PIA_PAGE); p.links.newsletter!.title = title; return p; };
 /** The record of work typed here and not yet sent; `unsent: false` makes it a version the account took. */
 const record = (over: Partial<InStep> = {}): InStep => ({ pageId: PAGE, base: 3, local: canonical(edited("Typed here")), sent: null, unsent: true, ...over });
@@ -225,16 +228,37 @@ describe("which work opens (whichOpens)", () => {
 
 });
 
-/** A studio that holds `work`, opens what it is given, and keeps what it says. */
+/**
+ * A studio that holds `work`, opens what it is given, keeps aside what it sets aside, and keeps
+ * what it says. `saved` is the host's onSaved, which the studio calls as it saves what it opened
+ * at once, inside `replace` and `swap` (store.ts, openForHost).
+ */
 function fakeStudio(work: StudioWork, replace: "opened" | "set-aside" | "refused" = "set-aside") {
-  let open = work;
-  const said: [string, string][] = [], replaced: { work: StudioWork; why: string | null }[] = [];
+  let open = work, aside: { work: StudioWork; why: string } | null = null;
+  const said: [string, string][] = [], replaced: { work: StudioWork; why: string | null }[] = [], swapped: string[] = [];
+  let saved: ((w: StudioWork) => void) | null = null;
   const control: StudioControl = {
     work: () => open,
-    replace: (w, why) => { replaced.push({ work: w, why }); if (replace !== "refused") open = w; return replace; },
+    replace: (w, why) => {
+      replaced.push({ work: w, why });
+      if (replace === "refused") return replace;
+      if (replace === "set-aside" && why !== null) aside = { work: open, why };
+      open = w;
+      saved?.(open);
+      return replace;
+    },
+    swap: (why) => {
+      swapped.push(why);
+      if (!aside) return "refused";
+      const back = aside.work;
+      aside = { work: open, why };
+      open = back;
+      saved?.(open);
+      return "opened";
+    },
     say: (text, tone = "") => { said.push([text, tone]); },
   };
-  return { control, said, replaced, set: (w: StudioWork) => { open = w; }, now: () => open };
+  return { control, said, replaced, swapped, aside: () => aside, drop: () => { aside = null; }, onSaved: (fn: (w: StudioWork) => void) => { saved = fn; }, set: (w: StudioWork) => { open = w; }, now: () => open };
 }
 
 /** The browser and the server, as stand-ins; `respond` answers each save in turn, and `claimWith` each claim. */
@@ -256,6 +280,8 @@ function fakeBrowser(respond: (draft: DraftToSave, n: number) => Promise<SaveAns
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
     now: () => Date.now(),
     signedOut: vi.fn(),
+    changedHere: () => CHANGED_AT,
+    accountHas: vi.fn(),
   };
   return { browser, sent, looked, claimed, storage, answerRevision: (a: RevisionAnswer) => { revisionAnswer = a; }, failAs: (f: Failure) => { failure = f; }, claimWith: (a: typeof claimAnswer) => { claimAnswer = a; } };
 }
@@ -273,8 +299,9 @@ async function edit(keeper: AccountAutosave, studio: ReturnType<typeof fakeStudi
 }
 
 function started(acct: AccountPage | null, here: StudioWork, b: ReturnType<typeof fakeBrowser>, replace?: "opened" | "set-aside" | "refused") {
-  const keeper = new AccountAutosave(acct, b.browser);
+  const keeper = new AccountAutosave(acct, b.browser, EMAIL);
   const studio = fakeStudio(here, replace);
+  studio.onSaved(keeper.saved);
   const told: string[] = [], tells: Heard[] = [];
   keeper.open(studio.control);
   keeper.attach((heard) => { told.push(`${heard.pageId} ${heard.revision}`); tells.push(heard); });
@@ -496,10 +523,10 @@ describe("the autosave in the browser (AccountAutosave)", () => {
 
   test("the account's page opens over other work, which the studio sets aside with the reason; nothing is sent", async () => {
     const b = fakeBrowser(() => okAnswer(4));
-    const { studio, words } = started(account(3, edited("In the account")), desk(edited("In this browser")), b);
-    // and the opening says so, for the host to open nothing over the studio's dialog; one that sets nothing aside does not
-    expect(new AccountAutosave(account(3, edited("In the account")), fakeBrowser(() => okAnswer(4)).browser).open(fakeStudio(desk(edited("In this browser"))).control)).toBe(true);
-    expect(new AccountAutosave(account(3), fakeBrowser(() => okAnswer(4)).browser).open(fakeStudio(desk()).control)).toBe(false);
+    const { keeper, studio, words } = started(account(3, edited("In the account")), desk(edited("In this browser")), b);
+    // and the question is asked, for the host to open nothing over it; an opening that sets nothing aside asks none
+    expect(keeper.getQuestion()).not.toBeNull();
+    expect(started(account(3), desk(), fakeBrowser(() => okAnswer(4))).keeper.getQuestion()).toBeNull();
     expect(studio.replaced.map((r) => [r.work.page.links.newsletter!.title, r.why])).toEqual([["In the account", NOTICES["set-aside"]]]);
     expect(studio.replaced[0]!.work.scene.id).toBe("desk");
     await vi.advanceTimersByTimeAsync(5000);
@@ -813,13 +840,186 @@ describe("the autosave in the browser (AccountAutosave)", () => {
 
   test("nothing is sent while the studio is not on screen", async () => {
     const b = fakeBrowser(() => okAnswer(1));
-    const keeper = new AccountAutosave(null, b.browser);
+    const keeper = new AccountAutosave(null, b.browser, EMAIL);
     keeper.open(fakeStudio(desk(edited("Waiting"))).control);
     await vi.advanceTimersByTimeAsync(5000);
     expect(b.sent).toEqual([]);
     keeper.attach(null);
     await vi.advanceTimersByTimeAsync(0);
     expect(b.sent).toHaveLength(1);
+  });
+});
+
+// docs/adr/0010-try-before-sign-up.md: in place of setting the work here aside without a word,
+// the person is asked which version to keep, and whichever they choose, the other is kept aside.
+describe("which version to keep (AccountAutosave, Question)", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const otherWork = () => started(account(3, edited("In the account")), desk(edited("In this browser")), fakeBrowser((_, n) => okAnswer(3 + n)));
+  const aside = (t: ReturnType<typeof otherWork>) => t.studio.aside()?.work.page.links.newsletter!.title;
+
+  test("asked when the account's page opens over other work: each version with its name, its links and its time; meanwhile the account's page is open, the work here aside, and nothing is sent, however long", async () => {
+    const b = fakeBrowser(() => okAnswer(4));
+    const t = started(account(3, edited("In the account")), desk(edited("In this browser")), b);
+    expect(t.keeper.getQuestion()).toEqual({ account: { name: "Pia Morandi", links: 5, at: SAVED_AT }, here: { name: "Pia Morandi", links: 5, at: CHANGED_AT } });
+    expect([t.studio.now().page.links.newsletter!.title, aside(t), t.studio.aside()?.why]).toEqual(["In the account", "In this browser", NOTICES["set-aside"]]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([b.sent, t.words(), t.studio.said]).toEqual([[], WORDS.saved, []]);
+  });
+
+  test("each version's links are the ones that are on, as the Links list counts them, whether or not they have an address yet", () => {
+    const account3 = edited("In the account");
+    for (const link of Object.values(account3.links)) link.url = "";
+    const here = edited("In this browser");
+    here.links.shop!.enabled = false;
+    const t = started(account(3, account3), desk(here), fakeBrowser(() => okAnswer(4)));
+    expect([t.keeper.getQuestion()?.account.links, t.keeper.getQuestion()?.here.links]).toEqual([5, 4]);
+  });
+
+  test("the page in your account, or Decide later, leaves things as they are, with the work here kept aside; asked once, and not again at the next opening", async () => {
+    for (const choice of ["account", "later"] as const) {
+      const storage = new Map<string, string>();
+      const b = fakeBrowser(() => okAnswer(4), storage);
+      const t = started(account(3, edited("In the account")), desk(edited("In this browser")), b);
+      t.keeper.keep(choice);
+      t.keeper.keep("here"); // the dialog's own close event, after the button's: the question is over
+      expect([t.keeper.getQuestion(), t.studio.swapped, t.studio.now().page.links.newsletter!.title, aside(t)]).toEqual([null, [], "In the account", "In this browser"]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(b.sent).toEqual([]);
+      // the next opening finds the account's page here, as the record says: nothing to ask
+      const next = started(account(3, edited("In the account")), desk(edited("In the account")), fakeBrowser(() => okAnswer(4), storage));
+      expect([next.keeper.getQuestion(), next.studio.replaced]).toEqual([null, []]);
+    }
+  });
+
+  test("the work in this browser: it opens in place of the account's page, which is kept aside for it, and goes to the account at once from the account's revision, saying nothing of a replaced version", async () => {
+    const storage = new Map<string, string>();
+    const b = fakeBrowser(() => okAnswer(4), storage);
+    const t = started(account(3, edited("In the account")), desk(edited("In this browser")), b);
+    t.keeper.keep("here");
+    expect([t.keeper.getQuestion(), t.studio.swapped, t.studio.now().page.links.newsletter!.title, aside(t)]).toEqual([null, [NOTICES.kept], "In this browser", "In the account"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.sent.map((s) => [s.draft.page.links.newsletter!.title, s.draft.base])).toEqual([["In this browser", 3]]);
+    expect([t.words(), t.studio.said]).toEqual([WORDS.saved, []]);
+    // and Back and Forward, the route as the server first sent it: an old copy, not a question
+    t.keeper.detach();
+    const back = started(account(3, edited("In the account")), desk(edited("In this browser")), fakeBrowser(() => okAnswer(5), storage));
+    expect([back.keeper.getQuestion(), back.studio.replaced]).toEqual([null, []]);
+  });
+
+  test("the work chosen could not be opened (another tab discarded it): said, and the account's page stays open", () => {
+    const t = otherWork();
+    t.studio.drop();
+    t.keeper.keep("here");
+    expect([t.studio.now().page.links.newsletter!.title, t.studio.said]).toEqual(["In the account", [[NOTICES["not-kept"], "error"]]]);
+  });
+
+  test("not asked when the work here holds nothing of the person's, nor when the account's page cannot open (a copy is kept aside already)", () => {
+    const nothing = started(account(3, edited("In the account")), desk(), fakeBrowser(() => okAnswer(4)), "opened");
+    expect([nothing.keeper.getQuestion(), nothing.studio.now().page.links.newsletter!.title]).toEqual([null, "In the account"]);
+    const held = started(account(3, edited("In the account")), desk(edited("In this browser")), fakeBrowser(() => okAnswer(4)), "refused");
+    expect([held.keeper.getQuestion(), held.words()]).toEqual([null, WORDS["held-aside"]]);
+  });
+});
+
+// The browser's change time means "changed since the account last had this work": the strip says
+// the work is in this browser only, which must not be said of work the account has.
+describe("when the account has the work open here (AccountAutosave, Browser.accountHas)", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const told = (b: ReturnType<typeof fakeBrowser>) => vi.mocked(b.browser.accountHas).mock.calls.length;
+
+  test("said as the studio opens on the account's page or its very work, and at each answer to this tab's own save that leaves nothing unsent", async () => {
+    const b = fakeBrowser((_, n) => okAnswer(3 + n));
+    const t = started(account(3), desk(), b);
+    expect(told(b)).toBe(1); // the same work as the account's
+    await edit(t.keeper, t.studio, "Typed");
+    expect(told(b)).toBe(1);
+    await vi.advanceTimersByTimeAsync(1650);
+    expect([t.words(), told(b)]).toEqual([WORDS.saved, 2]);
+    // signed out in place with everything saved: the account had it, and nothing else is said
+    t.keeper.stop();
+    await edit(t.keeper, t.studio, "Typed while signed out");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(told(b)).toBe(2);
+  });
+
+  test("not while a change is on its way or waits, nor of work made here and not yet sent, nor of drawings of one's own", async () => {
+    let release: (a: SaveAnswer) => void = () => {};
+    const b = fakeBrowser((_, n) => (n === 1 ? new Promise<SaveAnswer>((r) => { release = r; }) : okAnswer(3 + n)));
+    const t = started(account(3), desk(), b);
+    await edit(t.keeper, t.studio, "First");
+    await vi.advanceTimersByTimeAsync(1650);
+    await edit(t.keeper, t.studio, "Second, while the first is on its way");
+    release(okAnswer(4));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(told(b)).toBe(1); // only the opening: the answer was to work no longer open
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(told(b)).toBe(2);
+    // with no page in the account, the work here opens and is not yet the account's
+    const fresh = fakeBrowser(() => new Promise<SaveAnswer>(() => {}));
+    started(null, desk(edited("Before signing in")), fresh);
+    expect(told(fresh)).toBe(0);
+    // drawings of one's own, which do not go to the account at all
+    const own = fakeBrowser(() => okAnswer(1));
+    const ownT = started(null, { scene: { ...clone(DESK_SCENE), license: "private" as const }, page: clone(PIA_PAGE) }, own);
+    await edit(ownT.keeper, ownT.studio, "On my own drawings");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([own.sent.length, told(own)]).toEqual([0, 0]);
+  });
+
+  test("the question takes the time the work here last changed before the account's page opening says the account has what is open", () => {
+    const b = fakeBrowser(() => okAnswer(4));
+    vi.mocked(b.browser.accountHas).mockImplementation(() => { b.browser.changedHere = () => null; });
+    const t = started(account(3, edited("In the account")), desk(edited("In this browser")), b);
+    // the studio saves the account's page as it opens it, and that save already says so
+    expect(t.keeper.getQuestion()?.here.at).toBe(CHANGED_AT);
+    expect(told(b)).toBeGreaterThan(0);
+  });
+
+  test("never from what this tab only heard: another tab's save or address, or the server's answer to a look", async () => {
+    const b = fakeBrowser(() => okAnswer(4));
+    const t = started(account(3), desk(edited("Typed here")), b, "opened");
+    const before = told(b);
+    t.keeper.heard({ pageId: PAGE, revision: 9, address: "pia" });
+    t.keeper.heard({ pageId: PAGE, revision: 10, address: "pia-m", moved: true });
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 12, address: "pia-n" });
+    await t.keeper.looked();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(told(b)).toBe(before);
+  });
+});
+
+describe("whose account the work went into (AccountAutosave)", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  test("the first save of the work that was here as the person signed in, which makes the account's page, says whose account it went into, once", async () => {
+    const b = fakeBrowser((_, n) => (n === 1 ? Promise.reject(new TypeError("Failed to fetch")) : okAnswer(n - 1)));
+    const t = started(null, desk(edited("Before signing in")), b);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.studio.said).toEqual([[NOTICES.offline, "error"]]); // not before the account has it
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(t.studio.said.slice(1)).toEqual([[NOTICES.made(EMAIL), ""]]);
+    expect(NOTICES.made(EMAIL)).toBe("This page is now saved to your account, pia@piamorandi.it.");
+    await edit(t.keeper, t.studio, "After");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(b.sent).toHaveLength(3);
+    expect(t.studio.said.slice(1)).toEqual([[NOTICES.made(EMAIL), ""]]);
+  });
+
+  test("and nothing of the kind for a page that was in the account already, on drawings of one's own, or from an old copy of the route that went there before", async () => {
+    const had = started(account(3), desk(edited("Typed")), fakeBrowser(() => okAnswer(4)), "opened");
+    await edit(had.keeper, had.studio, "Typed again");
+    await vi.advanceTimersByTimeAsync(2000);
+    const own = started(null, { scene: { ...clone(DESK_SCENE), license: "private" as const }, page: clone(PIA_PAGE) }, fakeBrowser(() => okAnswer(1)));
+    await vi.advanceTimersByTimeAsync(2000);
+    // the record says the work here went to a page already: an old copy from before it was made
+    const storage = new Map([[RECORD_KEY, JSON.stringify(record({ base: 1, local: canonical(edited("Sent before")), unsent: false }))]]);
+    const old = started(null, desk(edited("Sent before")), fakeBrowser(() => okAnswer(2), storage));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect([had.studio.said, own.studio.said, old.studio.said]).toEqual([[], [], []]);
   });
 });
 
@@ -1031,11 +1231,11 @@ describe("the page's address, in the autosave (AccountAutosave)", () => {
   test("an old copy of the route takes the address the record has, before the studio shows anything; a record from before addresses says nothing", () => {
     const storage = new Map<string, string>();
     storage.set(RECORD_KEY, JSON.stringify({ pageId: PAGE, base: 5, local: canonical(PIA_PAGE), sent: null, unsent: false, address: "pia-m" }));
-    expect(new AccountAutosave(account(3, clone(PIA_PAGE), "pia"), fakeBrowser(() => okAnswer(6), storage).browser).getAddress()).toBe("pia-m");
+    expect(new AccountAutosave(account(3, clone(PIA_PAGE), "pia"), fakeBrowser(() => okAnswer(6), storage).browser, EMAIL).getAddress()).toBe("pia-m");
     // the route as it is now, or newer: the route's
-    expect(new AccountAutosave(account(5, clone(PIA_PAGE), "pia"), fakeBrowser(() => okAnswer(6), storage).browser).getAddress()).toBe("pia");
+    expect(new AccountAutosave(account(5, clone(PIA_PAGE), "pia"), fakeBrowser(() => okAnswer(6), storage).browser, EMAIL).getAddress()).toBe("pia");
     storage.set(RECORD_KEY, JSON.stringify({ pageId: PAGE, base: 5, local: canonical(PIA_PAGE), sent: null, unsent: false }));
-    expect(new AccountAutosave(account(3, clone(PIA_PAGE), "pia"), fakeBrowser(() => okAnswer(6), storage).browser).getAddress()).toBe("pia");
+    expect(new AccountAutosave(account(3, clone(PIA_PAGE), "pia"), fakeBrowser(() => okAnswer(6), storage).browser, EMAIL).getAddress()).toBe("pia");
   });
 
   test("a claim that finds the session over stops saving as a save would; one that gets no answer is told as could not just now", async () => {
@@ -1055,7 +1255,7 @@ describe("the page's address, in the autosave (AccountAutosave)", () => {
   test("whether the work open is one the account keeps, for the row: a page on a ready-made scene as it ships", () => {
     const own = { scene: { ...clone(DESK_SCENE), license: "private" as const }, page: clone(PIA_PAGE) };
     // taken to be, until the studio has opened and said otherwise, which the row hears
-    const first = new AccountAutosave(account(3), fakeBrowser(() => okAnswer(4)).browser);
+    const first = new AccountAutosave(account(3), fakeBrowser(() => okAnswer(4)).browser, EMAIL);
     let heard = 0;
     first.subscribe(() => { heard++; });
     expect(first.getKept()).toBe(true);

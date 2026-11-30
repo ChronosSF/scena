@@ -86,9 +86,56 @@ export const NOTICES = {
   replaced: "Saved to your account. It replaced a version saved from another tab or device, which this tab did not have.",
   behind: "This page was just saved from another tab or device, and this tab does not have those changes. Reload to work on the saved version; if you edit here, this tab's version replaces it.",
   "signed-out": "You are not signed in any more, so your work is saved in this browser only. Sign in again to save it to your account.",
-  /** The first sentence of the studio's dialog for work set aside, when the account's page opened in its place. */
-  "set-aside": "Your account has a saved version of this page that is not the one this browser had, so it opened here in its place.",
+  /**
+   * The first sentence of the studio's dialog for work set aside (the More menu), when the
+   * account's page opened in its place: the person was asked which to keep, and kept the
+   * account's or decided later (KEEP).
+   */
+  "set-aside": "This is the work that was in this browser when the page in your account opened in its place.",
+  /** The same, when the person chose the work in this browser, and the account's page was set aside for it. */
+  kept: "This is the page that was in your account: you chose to keep the work in this browser in its place.",
+  /** The work set aside could not be opened when it was chosen (another tab discarded it, say). */
+  "not-kept": "The work that was in this browser could not be opened, so the page in your account stays open. If it is still kept here, the More menu has it: Saved work that did not open.",
+  /** Said once, at the first save that makes the account's page from work that was in this browser at sign-in. */
+  made: (email: string) => `This page is now saved to your account, ${email}.`,
 } as const;
+
+/** The strip under the studio's top bar for a visitor who is not signed in, once they have changed something. */
+export const BAR = {
+  lead: "Your page is saved in this browser only.",
+  text: "Sign in to keep it in your account and publish it.",
+  short: "In this browser only",
+  action: "Sign in to save and publish",
+  actionShort: "Sign in to save",
+} as const;
+
+/** The question of which version to keep, when the account has a page and this browser other work on it. */
+export const KEEP = {
+  title: "Which version do you want to keep?",
+  text: "Your account has a page, and this browser has other work on it.",
+  account: "The page in your account",
+  here: "The work in this browser",
+  note: "The other one is set aside in this browser, where you can save it as files, until you discard it.",
+  later: "Decide later",
+} as const;
+
+/**
+ * A moment as the question says it, in the person's own time zone (the browser's) and in the
+ * words the app writes in: "today, 10:41", "24 November, 14:02", "24 November 2025, 14:02".
+ */
+export function moment(at: number, now: number): string {
+  const d = new Date(at), today = new Date(now);
+  const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+  if (d.toDateString() === today.toDateString()) return `today, ${time}`;
+  const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", ...(d.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) }).format(d);
+  return `${day}, ${time}`;
+}
+
+/** One version's line under its choice: the name on the page, its links, and when it was saved or changed, where that is known. */
+export function versionLine(v: { name: string; links: number; at: number | null }, done: "saved" | "changed", now: number): string {
+  const links = v.links === 0 ? "no links" : v.links === 1 ? "1 link" : `${v.links} links`;
+  return [v.name, links, ...(v.at === null ? [] : [`${done} ${moment(v.at, now)}`])].join(" · ");
+}
 
 /** What is said when the server refused the draft: the validators' messages, after a fixed sentence. */
 export const refusedNotice = (problems: readonly string[]): string => ["Not saved to your account.", ...problems].join(" ");

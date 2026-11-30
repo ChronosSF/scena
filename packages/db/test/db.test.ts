@@ -9,17 +9,17 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { changeHandle, createPage, createUser, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteSeen, saveDraft, writeAudit, RESERVED_HANDLES, type Database, type NewUser, type Page, type PageStatus, type User } from "../src/index.ts";
+import { activationFunnel, changeHandle, createPage, createUser, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, notePublished, noteSeen, noteStep, saveDraft, writeAudit, RESERVED_HANDLES, type Database, type NewUser, type Page, type PageStatus, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
 import { brokenUnique, serverError } from "../src/result.ts";
-import { auditLog, handlesReserved, pages, users } from "../src/schema.ts";
+import { activationSteps, auditLog, handlesReserved, pages, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const draftAt = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
-const TABLES = ["audit_log", "handles_reserved", "pages", "users"];
+const TABLES = ["activation_steps", "audit_log", "handles_reserved", "pages", "users"];
 
 // Vitest's summary counts them as skipped; this says which, and why, where a person reads it.
 // Straight to stderr: the default reporter leaves out what a file of skipped tests logs.
@@ -126,7 +126,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const type = (table: string, column: string) => columns.find((c) => c.table_name === table && c.column_name === column)?.udt_name;
       for (const [table, column] of [["users", "email"], ["pages", "handle"], ["pages", "previous_handle"], ["handles_reserved", "handle"]]) expect(type(table!, column!), `${table}.${column}`).toBe("citext");
       const times = columns.filter((c) => c.column_name.endsWith("_at"));
-      expect(times).toHaveLength(7);
+      expect(times).toHaveLength(8);
       for (const c of times) expect(c.data_type, `${c.table_name}.${c.column_name}`).toBe("timestamp with time zone");
       expect(type("pages", "draft")).toBe("jsonb");
     });
@@ -844,6 +844,69 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     });
   });
 
+  describe("activation steps (docs/adr/0010-try-before-sign-up.md)", () => {
+    const visitor = () => randomUUID();
+    const stepsOf = (id: string) => db.select({ step: activationSteps.step, userId: activationSteps.userId }).from(activationSteps).where(eq(activationSteps.visitor, id)).orderBy(activationSteps.step);
+    /** Puts a step back in time, as if it had been taken `days` ago. */
+    const ago = (id: string, step: "opened" | "changed" | "signed-in" | "published", days: number) =>
+      db.execute(sql`update ${activationSteps} set created_at = now() - make_interval(days => ${days}::int) where visitor = ${id} and step = ${step}`);
+
+    test("with nothing recorded the funnel is all noughts, and its median none", async () => {
+      expect(await activationFunnel(db, { days: 30 })).toEqual({ visits: { opened: 0, changed: 0, signedIn: 0, published: 0 }, signUps: 0, published: 0, medianToPublish: null });
+    });
+
+    test("one row per browser and step: asking twice records once, and the first sign-in from a browser is the one kept", async () => {
+      const [one, two] = [await person(), await person()];
+      const id = visitor();
+      expect(await noteStep(db, { visitor: id, step: "opened" })).toEqual({ ok: true, noted: true });
+      expect(await noteStep(db, { visitor: id, step: "opened" })).toEqual({ ok: true, noted: false });
+      expect(await noteStep(db, { visitor: id, step: "signed-in", userId: one.id })).toEqual({ ok: true, noted: true });
+      expect(await noteStep(db, { visitor: id, step: "signed-in", userId: two.id })).toEqual({ ok: true, noted: false });
+      expect(await stepsOf(id)).toEqual([{ step: "opened", userId: null }, { step: "signed-in", userId: one.id }]);
+      // an account that does not exist is refused
+      expect(await noteStep(db, { visitor: visitor(), step: "signed-in", userId: randomUUID() })).toEqual({ ok: false, reason: "not-found", problems: ["There is no such account."] });
+    });
+
+    test("the publish step's recording: a published step for each browser the account signed in from, once, and none for anyone else's", async () => {
+      const [pia, other] = [await person(), await person()];
+      const [laptop, phone, elsewhere] = [visitor(), visitor(), visitor()];
+      for (const id of [laptop, phone]) await noteStep(db, { visitor: id, step: "signed-in", userId: pia.id });
+      await noteStep(db, { visitor: elsewhere, step: "signed-in", userId: other.id });
+      expect(await notePublished(db, pia.id)).toBe(2);
+      expect(await notePublished(db, pia.id)).toBe(0);
+      expect((await stepsOf(phone)).map((s) => s.step)).toEqual(["signed-in", "published"]);
+      expect((await stepsOf(elsewhere)).map((s) => s.step)).toEqual(["signed-in"]);
+    });
+
+    test("the record of a step outlives the account it names", async () => {
+      const gone = await person();
+      const id = visitor();
+      await noteStep(db, { visitor: id, step: "signed-in", userId: gone.id });
+      await db.delete(users).where(eq(users.id, gone.id));
+      expect(await stepsOf(id)).toEqual([{ step: "signed-in", userId: null }]);
+    });
+
+    test("the funnel: the visits of a range and how far each went, each step with every one before it; the sign-ups of the range, the share that published, and the median time from first visit to first publish", async () => {
+      await db.delete(activationSteps);
+      const [u1, u2, u3] = [await person(), await person(), await person()];
+      const [a, b, c, d, e, f] = [visitor(), visitor(), visitor(), visitor(), visitor(), visitor()];
+      // a: visited, changed, signed up and published; e: u1's second browser, signed in there with
+      // no change; f: u3, who signed up 40 days ago on d, signing in again on another browser lately
+      for (const [id, steps, user] of [[a, ["opened", "changed", "signed-in"], u1], [b, ["opened", "changed"], null], [c, ["opened", "signed-in"], u2], [d, ["opened", "changed", "signed-in"], u3], [e, ["opened", "signed-in"], u1], [f, ["signed-in"], u3]] as const) {
+        for (const step of steps) await noteStep(db, { visitor: id, step, userId: step === "signed-in" ? user!.id : null });
+      }
+      expect(await notePublished(db, u1.id)).toBe(2);
+      for (const [id, step, days] of [[a, "opened", 5], [a, "changed", 5], [a, "signed-in", 4], [a, "published", 3], [e, "published", 3], [b, "opened", 2], [b, "changed", 2], [c, "opened", 1], [c, "signed-in", 1], [e, "opened", 2], [e, "signed-in", 2],
+        [d, "opened", 40], [d, "changed", 40], [d, "signed-in", 40], [f, "signed-in", 2]] as const) await ago(id, step, days);
+      // each step was put back by a statement of its own, a moment apart
+      const twoDays = expect.closeTo(2 * 86_400, 0);
+      expect(await activationFunnel(db, { days: 7 })).toEqual({ visits: { opened: 4, changed: 2, signedIn: 1, published: 1 }, signUps: 2, published: 1, medianToPublish: twoDays });
+      expect(await activationFunnel(db, { days: 90 })).toEqual({ visits: { opened: 5, changed: 3, signedIn: 2, published: 1 }, signUps: 3, published: 1, medianToPublish: twoDays });
+      // nobody visited, or signed up, in the last day but c and u2: no publish, so no median
+      expect(await activationFunnel(db, { days: 1 })).toEqual({ visits: { opened: 0, changed: 0, signedIn: 0, published: 0 }, signUps: 0, published: 0, medianToPublish: null });
+    });
+  });
+
   describe("audit log", () => {
     test("an entry is written, and outlives the account it names", async () => {
       const { user, page } = await pageFor("audited");
@@ -928,7 +991,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         pages: await tx.select().from(pages),
         handlesReserved: await tx.select().from(handlesReserved),
         auditLog: await tx.select().from(auditLog),
-      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [] });
+        activationSteps: await tx.select().from(activationSteps),
+      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [] });
 
       // changes: nothing to change
       expect(await asOutsider(async (tx) => [
@@ -939,7 +1003,9 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         await tx.delete(pages).returning({ id: pages.id }),
         await tx.delete(users).returning({ id: users.id }),
         await tx.delete(auditLog).returning({ id: auditLog.id }),
-      ])).toEqual([[], [], [], [], [], [], []]);
+        await tx.update(activationSteps).set({ step: "published" }).returning({ visitor: activationSteps.visitor }),
+        await tx.delete(activationSteps).returning({ visitor: activationSteps.visitor }),
+      ])).toEqual([[], [], [], [], [], [], [], [], []]);
 
       // inserts: refused by the row-level security check, not by a missing privilege
       const refusedBySecurity = /new row violates row-level security policy/;
@@ -947,6 +1013,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await refusal(asOutsider((tx) => tx.insert(pages).values({ userId: user.id, handle: "intruder", draft: checked() })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(handlesReserved).values({ handle: "intruder" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(auditLog).values({ action: "forged", target: "nothing" })))).toMatch(refusedBySecurity);
+      expect(await refusal(asOutsider((tx) => tx.insert(activationSteps).values({ visitor: randomUUID(), step: "opened" })))).toMatch(refusedBySecurity);
 
       // and the owner still sees everything it had
       expect((await getPageByUser(db, user.id))!.handle).toBe("private-page");

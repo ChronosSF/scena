@@ -11,8 +11,8 @@
 // was); taken, with free ones to press, kept for the site, and against the rule; the claim, the
 // row, the frame label and the export after it, and the last-seen time; two tabs, neither told
 // of a version it does not have; Not now, and the picker from the row, with the focus back on the
-// row's button; not over work set aside at sign-in, but at the next opening; a change, and the
-// address left held
+// row's button; not over the question of which version to keep at sign-in, but once it is
+// answered; a change, and the address left held
 // until a day in the person's own time zone; Back and Forward; another device's change; the
 // claim sent again with no session; no answer, and the session ended, with the dialog open; a
 // phone with its keyboard, and laptop widths with a 30-character address; the round trip.
@@ -395,7 +395,8 @@ export async function addressChecks({ chrome, origin, stack, check, out }: Addre
 
     // ── signed in where the account's page opens over other work ──────────────────────────
     // Another browser, which has not put the picker off, with work typed signed out: at sign-in
-    // that work is set aside, and the dialog that says so is the one open.
+    // that work is set aside, and the question of which version to keep is the one open
+    // (docs/adr/0010-try-before-sign-up.md). The picker comes once it is answered.
     const leeElsewhere = await person();
     await leeElsewhere.page.goto(`${origin}/studio`);
     await studioReady(leeElsewhere);
@@ -403,19 +404,15 @@ export async function addressChecks({ chrome, origin, stack, check, out }: Addre
     await h.typeTitle(leeElsewhere, "Typed in another browser");
     await settled(() => h.savedHere(leeElsewhere), (t) => t === "Typed in another browser");
     await h.signIn(leeElsewhere, leeAddress, false, true);
-    const asideWhy = 'dialog[open] [data-ui="aside-why"]';
-    await settled(() => leeElsewhere.page.call<boolean>(`(selector) => !!document.querySelector(selector)`, asideWhy), (ok) => ok, 10_000);
+    const question = 'dialog[open] [data-ui="keep-dialog"]';
+    await settled(() => leeElsewhere.page.call<boolean>(`(selector) => !!document.querySelector(selector)`, question), (ok) => ok, 10_000);
     await sleep(800); // not a wait for something to happen: time for a dialog that should not open
-    const overAside = { aside: await leeElsewhere.page.call<boolean>(`(selector) => !!document.querySelector(selector)`, asideWhy), open: await leeElsewhere.page.eval<number>(`document.querySelectorAll("dialog[open]").length`), picker: !!(await picker(leeElsewhere)) };
-    await leeElsewhere.keys.clickOn('dialog[open] [data-ui="aside-close"]');
-    await sleep(800); // not a wait for something to happen: time for a dialog that should not open
-    const afterAside = !!(await picker(leeElsewhere));
-    await leeElsewhere.page.goto(`${origin}/studio`);
-    await studioReady(leeElsewhere);
-    const nextOpening = await settled(() => picker(leeElsewhere), (d) => !!d && d.kind !== "checking", 10_000);
-    check("signed in where the account's page opens over work in this browser: the dialog that says the work was set aside is the only one open, the picker opens neither over it nor after it, and opens by itself at the next opening",
-      overAside.aside && overAside.open === 1 && !overAside.picker && !afterAside && nextOpening?.title === DIALOG.first.title, { ...overAside, afterAside, next: nextOpening?.title });
-    if (nextOpening) await leeElsewhere.keys.clickOn('[data-ui="address-close"]');
+    const overQuestion = { asked: await leeElsewhere.page.call<boolean>(`(selector) => !!document.querySelector(selector)`, question), open: await leeElsewhere.page.eval<number>(`document.querySelectorAll("dialog[open]").length`), picker: !!(await picker(leeElsewhere)) };
+    await leeElsewhere.keys.clickOn('dialog[open] [data-ui="keep-later"]');
+    const afterQuestion = await settled(async () => ({ picker: await picker(leeElsewhere), open: await leeElsewhere.page.eval<number>(`document.querySelectorAll("dialog[open]").length`) }), (s) => !!s.picker && s.picker.kind !== "checking", 10_000);
+    check("signed in where the account's page opens over work in this browser: the question of which version to keep is the only one open, and the picker opens by itself once it is answered, alone",
+      overQuestion.asked && overQuestion.open === 1 && !overQuestion.picker && afterQuestion.picker?.title === DIALOG.first.title && afterQuestion.open === 1, { ...overQuestion, after: { picker: afterQuestion.picker?.title, open: afterQuestion.open } });
+    if (afterQuestion.picker) await leeElsewhere.keys.clickOn('[data-ui="address-close"]');
 
     // ── just signed in, with no page in the account yet ───────────────────────────────────
     // No save has got through when the address is chosen (they fail in the page, as with no

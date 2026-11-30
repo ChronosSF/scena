@@ -7,7 +7,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { CloudOff } from "lucide-react";
 import { DESK_SCENE } from "@scena/scenes";
+import { NoticeBar } from "../src/components/NoticeBar.tsx";
 import { SaveIndicator } from "../src/components/TopBar.tsx";
 import { TooltipProvider } from "../src/components/ui.tsx";
 import { hostHooks, type SaveWords, type StudioWork } from "../src/host.ts";
@@ -73,6 +75,23 @@ describe("the host is told", () => {
     expect(saved).toHaveLength(1);
   });
 
+  test("of a save made at once as the page goes away, when one is waiting; and of none, with nothing written, when none is", () => {
+    const saved: string[] = [];
+    hostHooks.saved = (w) => saved.push(w.page.links.newsletter!.title);
+    store.change(({ page }) => { page.links.newsletter!.title = "Typed and gone"; });
+    store.flush(); // the page goes away inside the 350 ms
+    expect([saved, JSON.parse(s.items.get(KEY)!).page.links.newsletter.title]).toEqual([["Typed and gone"], "Typed and gone"]);
+    vi.advanceTimersByTime(400);
+    expect(saved).toHaveLength(1); // the waiting save went then, not twice
+    // a tab that only heard of something has no save waiting: it writes nothing over another tab's work
+    const before = s.items.get(KEY);
+    s.items.set(KEY, "another tab's work");
+    store.setAddress("pia-m");
+    store.flush();
+    expect([s.items.get(KEY), saved]).toEqual(["another tab's work", ["Typed and gone"]]);
+    s.items.set(KEY, before!);
+  });
+
   test("of nothing without a host, and the studio saves in this browser as before", () => {
     store.change(({ page }) => { page.links.newsletter!.title = "Alone"; });
     vi.advanceTimersByTime(400);
@@ -86,11 +105,11 @@ describe("the host's work opens in place of what is open", () => {
   test("work of the person's is set aside first, with the host's reason, and there is no undo back to it", () => {
     store.change(({ page }) => { page.links.newsletter!.title = "Typed here"; });
     vi.advanceTimersByTime(400);
-    const before = s.items.get(KEY)!, asideN = store.getSnapshot().asideN;
+    const before = s.items.get(KEY)!;
     expect(store.replaceForHost(accounts(), "Your account has another version.")).toBe("set-aside");
     const now = store.getSnapshot();
     expect(now.page.links.newsletter!.title).toBe("From the account");
-    expect([now.setAside, now.asideN, now.canUndo]).toEqual([true, asideN + 1, false]);
+    expect([now.setAside, now.canUndo]).toEqual([true, false]);
     expect(JSON.parse(s.items.get(ASIDE)!).page.links.newsletter.title).toBe("Typed here");
     expect(canonicalJson(JSON.parse(s.items.get(ASIDE)!).page)).toBe(canonicalJson(JSON.parse(before).page));
     expect(s.items.get(WHY)).toBe("Your account has another version.");
@@ -122,20 +141,18 @@ describe("the host's work opens in place of what is open", () => {
     store.change(({ page }) => { page.links.newsletter!.title = "Saved to the account before"; });
     vi.advanceTimersByTime(400);
     s.items.set(ASIDE, "an earlier copy");
-    const asideN = store.getSnapshot().asideN;
     expect(store.replaceForHost(accounts(), null)).toBe("opened");
     expect(store.getSnapshot().page.links.newsletter!.title).toBe("From the account");
-    expect([s.items.get(ASIDE), s.items.has(WHY), store.getSnapshot().asideN]).toEqual(["an earlier copy", false, asideN]);
+    expect([s.items.get(ASIDE), s.items.has(WHY)]).toEqual(["an earlier copy", false]);
     expect(JSON.parse(s.items.get(KEY)!).page.links.newsletter.title).toBe("From the account");
   });
 
   test("nothing is set aside when what is open is the same work, in any order of its keys, or holds nothing of the person's", () => {
-    const asideN = store.getSnapshot().asideN; // the store is one for the whole file
     const same = JSON.parse(canonicalJson(store.work())) as StudioWork; // the keys sorted, as a database may keep them
     expect(store.replaceForHost(same, "unused")).toBe("opened");
     // a ready-made scene with nothing typed on its page holds no work, whatever order its keys are in
     expect(store.replaceForHost(accounts(), "unused")).toBe("opened");
-    expect([s.items.has(ASIDE), store.getSnapshot().asideN]).toEqual([false, asideN]);
+    expect([s.items.has(ASIDE), store.getSnapshot().setAside]).toEqual([false, false]);
   });
 
   test("it is refused, and nothing changes, when a copy is set aside already, or the host's work would not open", () => {
@@ -150,6 +167,40 @@ describe("the host's work opens in place of what is open", () => {
     expect(store.replaceForHost(broken, "unused")).toBe("refused");
     expect(store.getSnapshot().page.links.newsletter!.title).toBe("Typed here");
     expect(s.items.has(ASIDE)).toBe(false);
+  });
+
+  test("swapped back: the work set aside opens in place of what is open, with its selection and stash, and what was open goes aside with the host's reason, saved at once, with no undo", () => {
+    store.change(({ page }) => { page.links.newsletter!.title = "Typed here"; });
+    store.select("envelope");
+    store.change(() => ({ stash: { cup: { opacity: 0.5 } } }));
+    vi.advanceTimersByTime(400);
+    expect(store.replaceForHost(accounts(), "Opened in its place.")).toBe("set-aside");
+    const told: string[] = [];
+    hostHooks.saved = (w) => told.push(`${w.page.links.newsletter!.title} / ${JSON.parse(s.items.get(KEY)!).page.links.newsletter.title}`);
+    expect(store.swapForHost("Kept for the work here.")).toBe("opened");
+    const now = store.getSnapshot();
+    expect([now.page.links.newsletter!.title, now.sel, now.stash, now.setAside, now.canUndo]).toEqual(["Typed here", "envelope", { cup: { opacity: 0.5 } }, true, false]);
+    expect([JSON.parse(s.items.get(ASIDE)!).page.links.newsletter.title, s.items.get(WHY)]).toEqual(["From the account", "Kept for the work here."]);
+    // in this browser at once, and the host told in the same moment
+    expect(told).toEqual(["Typed here / Typed here"]);
+    expect(store.undo()).toBe(false);
+  });
+
+  test("a swap is refused, and nothing changes, with nothing set aside, a copy that would not open, or a storage that refuses the write", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    store.change(({ page }) => { page.links.newsletter!.title = "Open here"; });
+    expect(store.swapForHost("unused")).toBe("refused");
+    s.items.set(ASIDE, "not a page");
+    expect(store.swapForHost("unused")).toBe("refused");
+    expect([store.getSnapshot().page.links.newsletter!.title, s.items.get(ASIDE)]).toEqual(["Open here", "not a page"]);
+    // a copy that opens, and a storage that takes the copy but not its reason: both put back
+    const copy = JSON.stringify({ ...accounts(), sel: null, stash: {} });
+    s.items.set(ASIDE, copy);
+    s.items.set(WHY, "the host's first reason");
+    const setItem = s.setItem;
+    s.setItem = (k, v) => { if (k === WHY) throw new Error("QuotaExceededError"); setItem(k, v); };
+    expect(store.swapForHost("unused")).toBe("refused");
+    expect([store.getSnapshot().page.links.newsletter!.title, s.items.get(ASIDE), s.items.get(WHY)]).toEqual(["Open here", copy, "the host's first reason"]);
   });
 
   test("work this build could not open is set aside with its own reasons, not a host's", () => {
@@ -197,6 +248,21 @@ describe("the save indicator", () => {
     expect(html).toContain("Not saved: something here would not open again");
     // said through the studio's live region as it comes (an effect), not by the indicator
     expect(html).not.toMatch(/role="status"|aria-live/);
+  });
+});
+
+// StudioProps.notice: a strip of the host's under the top bar (the web app's "sign in to save and
+// publish"). When it shows, and that it moves nothing under a pointer or a typing person, is
+// checked in a browser (tools/try-checks.ts).
+describe("the host's strip under the top bar", () => {
+  test("draws the host's words, the whole of them where there is room and the few on a phone, its control, and an X; it is no live region and takes no focus", () => {
+    const notice = { icon: CloudOff, lead: "Saved here only.", text: "Sign in to keep it.", short: "Here only", action: createElement("a", { href: "/sign-in" }, "Sign in"), onHide: () => {} };
+    const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(NoticeBar, { notice })));
+    expect(html).toContain('<b class="hide-narrow">Saved here only.</b><span class="hide-narrow"> Sign in to keep it.</span><b class="show-narrow">Here only</b>');
+    expect(html).toContain('<a href="/sign-in">Sign in</a>');
+    expect(html).toMatch(/<button type="button" aria-label="Hide" class="icon-btn"[^>]*data-ui="notice-hide"/);
+    // said once through the studio's live region as it appears (an effect), not by itself
+    expect(html).not.toMatch(/aria-live|role="status"|autofocus/i);
   });
 });
 

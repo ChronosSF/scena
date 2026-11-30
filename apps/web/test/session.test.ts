@@ -132,7 +132,7 @@ describe("a page", () => {
 
   test("that saves the person's own data (whoIsAsking) tells no one signed in from Supabase Auth or the database not answering", async () => {
     const profile = { id: USER.id, email: USER.email, displayName: null, locale: "en", isAdmin: false, createdAt: new Date("2026-11-20T09:58:08Z") };
-    const page = { id: "6f9619ff-8b86-4d01-b42d-00c04fc964ff", draftRevision: 4, draft: { handle: "pia" }, handle: "pia" };
+    const page = { id: "6f9619ff-8b86-4d01-b42d-00c04fc964ff", draftRevision: 4, draft: { handle: "pia" }, handle: "pia", updatedAt: new Date(Date.UTC(2026, 10, 24, 13, 2)) };
     let user: () => Response = () => Response.json(USER), cookie: string | null = cookieValue(session(600)), read: () => Promise<unknown> = async () => profile;
     vi.stubGlobal("fetch", async (input: string | URL | Request) => {
       const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
@@ -172,11 +172,12 @@ describe("a page", () => {
       vi.resetModules();
       expect(await (await import("../auth/server.ts")).currentAccount()).toBeNull();
       expect(fetched).toBe(0);
-      // and the studio route hands the browser the person's page with its revision and its address
+      // and the studio route hands the browser the person's page with its revision, its address,
+      // and when the account saved it (which the question of which version to keep says)
       cookie = cookieValue(session(600));
       read = async () => profile;
       vi.resetModules();
-      const opened = { signIn: true, signedIn: { email: USER.email }, saved: { pageId: page.id, revision: 4, page: page.draft, address: "pia" } };
+      const opened = { signIn: true, signedIn: { email: USER.email }, saved: { pageId: page.id, revision: 4, page: page.draft, address: "pia", savedAt: Date.UTC(2026, 10, 24, 13, 2) } };
       expect(await (await import("../auth/server.ts")).studioAccount()).toEqual(opened);
       // the studio opening counts as the person being seen, from the profile just read: no second read
       expect(seen).toEqual([profile]);

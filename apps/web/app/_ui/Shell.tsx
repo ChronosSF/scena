@@ -13,7 +13,8 @@ interface WayBack {
   words: string;
 }
 
-export function Shell({ children, back }: { children: ReactNode; back?: WayBack | undefined }) {
+/** `wide`: a card with room for a table of numbers (/admin's), where a form's would be cramped. */
+export function Shell({ children, back, wide = false }: { children: ReactNode; back?: WayBack | undefined; wide?: boolean }) {
   return (
     <main className={`${styles.page} page-scale`}>
       <span className={styles.brand}>
@@ -24,7 +25,7 @@ export function Shell({ children, back }: { children: ReactNode; back?: WayBack 
         </svg>
         Scena
       </span>
-      <div className={styles.card}>{children}</div>
+      <div className={wide ? `${styles.card} ${styles.wide}` : styles.card}>{children}</div>
       {back ? <Link className={styles.back} href={back.href} prefetch={false}>← {back.words}</Link> : null}
     </main>
   );

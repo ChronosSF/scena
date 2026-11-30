@@ -19,7 +19,11 @@
 //   two seconds, or with no connection): then it opens and goes at once. Or whether it is a
 //   version the account took, with nothing typed since, when the account has moved on from
 //   another device: then the account's opens, and nothing is set aside or said, since nothing
-//   of the person's is only here. Work the record does not vouch for is never dropped quietly.
+//   of the person's is only here. Work the record does not vouch for is never dropped quietly:
+//   the account's page opens, that work is set aside, and the person is asked which of the two
+//   to keep (Question), and whichever they choose, the other is kept aside.
+// - The first save of work that was here as the person signed in, with no page in the account
+//   yet, makes the page, and says whose account it went into.
 // - Two tabs: the last write wins. A tab learns that another tab or device has saved since it
 //   last did, and says so: at once from another tab of this browser (BroadcastChannel), when it
 //   is looked at again (one question to the server, at most every 15 seconds), and from the
@@ -102,7 +106,38 @@ export interface Browser {
   now(): number;
   /** Asks the page to read again who is signed in (the router's refresh). */
   signedOut(): void;
+  /** When the work in this browser last changed since the account last had it (activation/visitor.ts), or null. */
+  changedHere(): number | null;
+  /**
+   * The account has the work open here, as this tab knows from its own save's answer or its own
+   * opening: nothing of it is only in this browser (activation/visitor.ts, accountHas).
+   */
+  accountHas(): void;
 }
+
+/** A version of the page, as the question of which to keep shows it (messages.ts, versionLine). */
+export interface Version {
+  name: string;
+  /** The links that are on, as the studio's list of them counts them. */
+  links: number;
+  /** When it was saved to the account, or last changed in this browser; null when that is not known. */
+  at: number | null;
+}
+
+/** The question of which version to keep: the account's page, open now, and the work that was here, set aside for it. */
+export interface Question {
+  account: Version;
+  here: Version;
+}
+
+/** What the person answered: the account's page, the work that was here, or neither yet (as the account's). */
+export type Keep = "account" | "here" | "later";
+
+const versionOf = (page: PageDocument, at: number | null): Version => ({
+  name: page.profile.displayName,
+  links: Object.values(page.links).filter((l) => l.enabled).length,
+  at,
+});
 
 /** JSON with every object's keys in order: the database keeps a page's keys in an order of its own. */
 export function canonical(v: unknown): string {
@@ -166,7 +201,10 @@ export type Opening =
    * stays, at the revision the record has, and the server is asked what the account has now.
    */
   | "newer"
-  /** Anything else: the account's page opens, and the work here is set aside, kept, and said to be. */
+  /**
+   * Anything else: the account's page opens, the work here is set aside and kept, and the person
+   * is asked which of the two to keep (AccountAutosave.open, Question).
+   */
   | "account";
 
 /**
@@ -174,9 +212,10 @@ export type Opening =
  * work here is sent over the account's page only when the record says it was made from that
  * page as it is now; the account's page opens over the work here quietly only when the record
  * says this very work was the account's version with nothing unsent, and otherwise only with
- * that work set aside first. Work the record does not describe (typed while signed out, or
- * saved here by another tab after the record was written) is in that last case, whatever its
- * text: the record alone can say nothing was typed since. Asking which to keep is issue 16.
+ * that work set aside first, and a question of which to keep. Work the record does not describe
+ * (typed while signed out, or saved here by another tab after the record was written) is in that
+ * last case, whatever its text: the record alone can say nothing was typed since, and on a
+ * shared computer it may be someone else's. docs/adr/0010-try-before-sign-up.md
  */
 export function whichOpens(account: AccountPage | null, here: PageDocument, record: InStep | null): Opening {
   if (!account) return "browser";
@@ -260,13 +299,23 @@ export class AccountAutosave {
   private heldBack = false;
   /** The save on its way, until its answer has been taken in. */
   private sending: Promise<void> | null = null;
+  /** Which version to keep, while that is asked (open, keep). */
+  private question: Question | null = null;
+  /**
+   * The work that opened is the one that was here as the person signed in, and the account has
+   * no page yet: its first save makes the page, and says whose account it went into, once.
+   */
+  private making = false;
 
   private readonly account: AccountPage | null;
   private readonly browser: Browser;
+  /** The signed-in person's address, which the first save of the work here names (making). */
+  private readonly email: string;
 
-  constructor(account: AccountPage | null, browser: Browser) {
+  constructor(account: AccountPage | null, browser: Browser, email: string) {
     this.account = account;
     this.browser = browser;
+    this.email = email;
     this.pageId = account?.pageId ?? null;
     this.base = account?.revision ?? null;
     this.acked = account ? canonical(account.page) : null;
@@ -283,6 +332,8 @@ export class AccountAutosave {
   getAddress = (): string | null => this.address;
   /** Whether the work open is one the account keeps: a page on a ready-made scene, as it ships. */
   getKept = (): boolean => this.readyMade;
+  /** Which version to keep, while that is asked (MountedStudio.tsx draws it: KeepDialog.tsx). */
+  getQuestion = (): Question | null => this.question;
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
     return () => { this.listeners.delete(fn); };
@@ -305,6 +356,15 @@ export class AccountAutosave {
     this.tries = 0;
     this.warned = null;
     this.settle();
+    this.owned();
+  }
+  /**
+   * Tells this browser when the account has the work open here (Browser.accountHas): the version
+   * this tab knows the account took, with nothing on its way and no try unanswered. Only from what
+   * this tab did, its opening and its own saves' answers, never from news of another tab or device.
+   */
+  private owned(): void {
+    if (!this.stopped && this.local !== null && this.local === this.acked && this.onItsWay === null && !this.unsure) this.browser.accountHas();
   }
   /** The words for where things stand now, once nothing is on its way. */
   private settle(): void {
@@ -317,14 +377,16 @@ export class AccountAutosave {
 
   // ── the studio's seam (StudioSaving) ──────────────────────────────────────────────────
   /**
-   * The studio is on screen: decide which work opens (whichOpens), once. Answers whether the work
-   * here was set aside for the account's, whose dialog the studio then shows (MountedStudio.tsx
-   * opens nothing else over it).
+   * The studio is on screen: decide which work opens (whichOpens), once. When it asks which
+   * version to keep (getQuestion), MountedStudio.tsx opens nothing else over that question, and the
+   * address picker only once it is answered.
    */
-  open = (studio: StudioControl): boolean => {
-    if (this.studio) return false; // React calls an effect twice in development
+  open = (studio: StudioControl): void => {
+    if (this.studio) return; // React calls an effect twice in development
     this.studio = studio;
-    const here = studio.work();
+    // the work here, and when it last changed: read before anything opens, since the studio saves
+    // what opens at once, and that save may find the account has it (owned)
+    const here = studio.work(), changedHere = this.browser.changedHere();
     const record = readRecord(this.browser.storage);
     const opening = whichOpens(this.account, here.page, record);
     // The page handed in is an old copy (Opening, "newer"): the record, not that page, says
@@ -341,7 +403,6 @@ export class AccountAutosave {
     // before the page was made, or another person's account. The work goes either way, and its
     // save says nothing of replacing a version, which would be this browser's own.
     if (!this.account && record && workOf(record.local) === workOf(here.page)) this.unsure = true;
-    let setAside = false;
     if (opening === "account" || opening === "moved-on") {
       const page = this.account!.page, ready = shipped.get(page.scene.id);
       // checked here, so that a refusal from the studio can only mean a copy already kept aside
@@ -355,9 +416,13 @@ export class AccountAutosave {
         this.show(WORDS[held]);
         // said as well, in the warning tone: on a narrow window the indicator is an icon alone
         studio.say(NOTICES[held], "error");
-        return false;
+        return;
       }
-      setAside = done === "set-aside";
+      // The work here was set aside, and the person is asked which version to keep. Until they
+      // answer, the account's page is open, as "Decide later" leaves it, and the work here is
+      // kept aside: a tab closed meanwhile loses nothing, and nothing here differs from the
+      // account, so nothing is sent over it.
+      if (done === "set-aside") this.question = { account: versionOf(page, this.account!.savedAt), here: versionOf(here.page, changedHere) };
     }
     // what is open now: the account's page, or the work here
     const open = studio.work();
@@ -366,11 +431,30 @@ export class AccountAutosave {
     if (opening === "same") this.acked = this.local;
     this.keeps(onReadyMadeScene(open.scene));
     this.record();
+    // the work that was here as the person signed in makes the account's page; an old copy from
+    // before the page was made (unsure) went there already
+    this.making = opening === "browser" && !this.unsure && this.readyMade;
     if (opening === "browser" || opening === "ahead" || (opening === "newer" && this.local !== this.acked)) this.schedule(0);
     this.settle();
+    // the account's page opened here, or the work here is the account's: none of it is only here
+    // (after the question took the time the work here last changed)
+    this.owned();
     // an old copy says nothing of what the account has now: the server is asked at once
     if (oldCopy) void this.looked();
-    return setAside;
+  };
+
+  /**
+   * The person answered which version to keep. The account's page is open, and the work that was
+   * here is set aside: kept as it is, unless they chose that work, which then opens in its place,
+   * with the account's page set aside for it (StudioControl.swap), and goes to the account at once
+   * as the studio saves it (saved). Anything after the first answer is the same question closing.
+   */
+  keep = (choice: Keep): void => {
+    if (!this.question) return;
+    this.question = null;
+    this.notify();
+    if (choice !== "here" || !this.studio) return;
+    if (this.studio.swap(NOTICES.kept) === "refused") this.studio.say(NOTICES["not-kept"], "error");
   };
 
   /** The documents changed: the indicator says so at once, and the two seconds start again. */
@@ -556,12 +640,17 @@ export class AccountAutosave {
       // After a try that got no answer, the version this one replaced may be that try's own,
       // which this tab did have: nothing is said, rather than something that may be untrue.
       else if (answer.replaced && !this.unsure) this.studio?.say(NOTICES.replaced);
+      // the page is made from the work that was here as the person signed in: whose account it
+      // went into, once (a link signs in whoever opens it, docs/adr/0006-sign-in.md)
+      else if (this.making) this.studio?.say(NOTICES.made(this.email));
+      this.making = false;
       this.unsure = false;
       this.record();
       this.tell?.({ pageId: answer.pageId, revision: answer.revision, address: answer.address });
       // changed while it was on its way: that goes too, two seconds after the change
       if (this.local !== json) this.schedule(this.lastChange + SAVE_AFTER_MS - this.browser.now());
       this.settle();
+      this.owned();
       return;
     }
     switch (answer.reason) {

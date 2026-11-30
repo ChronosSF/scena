@@ -56,6 +56,7 @@
   --ui-h-control: 28px;
   --ui-h-page: 40px;
   --ui-h-bar: 48px;
+  --ui-h-note: 40px;
   --ui-w-left: 256px;
   --ui-w-right: 296px;
   --ui-ease: cubic-bezier(0.2, 0, 0, 1);
@@ -162,6 +163,27 @@ svg.lucide { flex: none; }
 .field-row { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-3); }
 .field-row > .field-label { margin: 0; }
 
+/* ------------------------------------------------------------------ segmented control */
+/* Native radios (the studio's Segmented), buttons that say which is pressed (Edit and Preview),
+   or links that say which is the current one (the range of /admin's numbers). */
+.seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--ui-r); background: var(--ui-field); border: 1px solid var(--ui-line); }
+.seg-item { position: relative; display: inline-flex; }
+.seg-item input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.seg-item span, .seg > :is(button, a) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 28px; height: 22px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent;
+  color: var(--ui-text-2); font-weight: 500; font-size: var(--ui-sm); white-space: nowrap; text-decoration: none; cursor: pointer;
+  transition: background var(--ui-fast) var(--ui-ease), color var(--ui-fast) var(--ui-ease);
+}
+.seg-item span .lucide, .seg > button .lucide { width: 14px; height: 14px; }
+.seg-item:hover span, .seg > :is(button, a):hover { color: var(--ui-text); }
+.seg-item input:checked + span, .seg > :is(button[aria-pressed="true"], a[aria-current="true"]) { background: var(--ui-panel); color: var(--ui-text); box-shadow: var(--ui-shadow-xs), 0 0 0 1px var(--ui-control); }
+.seg-item input:focus-visible + span { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+.seg.full { display: flex; }
+.seg.full .seg-item { flex: 1; }
+.seg.full .seg-item span { width: 100%; padding: 0 6px; }
+.seg.icon-only .seg-item span, .seg.icon-only > button { padding: 0 7px; }
+
 /* ------------------------------------------------------------------ news and problems */
 /* A block of its own, with an icon as well as colour: the information circle for news, the alert
    circle for a problem. The app pages' Message (apps/web/app/_ui/Shell.tsx), and the note in the
@@ -176,7 +198,7 @@ svg.lucide { flex: none; }
    the controls above are taller, and the type a step larger. The studio never uses it. */
 .page-scale { --ui-h-control: var(--ui-h-page); font-size: var(--ui-lg); line-height: var(--ui-lg-lh); }
 .page-scale .input { padding: 0 var(--ui-3); }
-.page-scale :is(.field-label, .field-msg) { font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+.page-scale :is(.field-label, .field-msg, .seg > a) { font-size: var(--ui-md); line-height: var(--ui-md-lh); }
 .page-scale .field-label { color: var(--ui-text); }
 .page-scale .field-msg .lucide { width: 16px; height: 16px; margin-top: 2px; }
 .page-scale .message { gap: 10px; padding: 10px var(--ui-3); font-size: var(--ui-md); line-height: var(--ui-md-lh); }

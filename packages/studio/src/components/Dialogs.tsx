@@ -121,8 +121,9 @@ export function ResetDialog({ open, onClose }: { open: boolean; onClose: () => v
  * learns why, gets the files, or lets it go.
  */
 export function SetAsideDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { setAside, asideN } = useStudio();
-  const work = useMemo(() => (open && setAside ? store.setAsideWork() : null), [open, setAside, asideN]);
+  const { setAside } = useStudio();
+  // read as it opens: the copy may have changed since it last was (the host's swap, host.ts)
+  const work = useMemo(() => (open && setAside ? store.setAsideWork() : null), [open, setAside]);
   const problems = work?.problems || [];
   const asFiles = !!work && !!work.scene && !!work.page;
   return (
@@ -130,7 +131,7 @@ export function SetAsideDialog({ open, onClose }: { open: boolean; onClose: () =
       <div className="dlg-body">
         <h2 className="dlg-title" id="aside-h">Saved work did not open</h2>
         {work?.why
-          ? <p className="dlg-text" data-ui="aside-why">{work.why} Nothing was deleted: the work that was in this browser is kept here until you discard it. To bring it back, download it and import it.</p>
+          ? <p className="dlg-text" data-ui="aside-why">{work.why} Nothing was deleted: it is kept in this browser until you discard it. To bring it back, download it and import it.</p>
           : <p className="dlg-text">This version of the studio could not open the work saved in this browser, so it started with an empty canvas. Nothing was deleted: the saved work is kept here until you discard it. To bring it back, download it, correct it and import it.</p>}
         {problems.length ? (
           <ul className="errors">

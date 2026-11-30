@@ -16,16 +16,22 @@
 kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; margin-left: var(--ui-2); }
 
 /* ------------------------------------------------------------------ app layout */
+/* Under the bar, a row for a host's strip (StudioProps.notice, NoticeBar.tsx), which is empty and
+   takes no room while there is none. What is above the workspace, the bar and the strip while it
+   is shown, places the Preview's frame and the toast (--ui-h-above); the toast is one of the
+   app's following siblings. */
+:root { --ui-h-above: var(--ui-h-bar); }
+.app[data-notice], .app[data-notice] ~ * { --ui-h-above: calc(var(--ui-h-bar) + var(--ui-h-note)); }
 .app {
   display: grid;
   height: 100vh; height: 100dvh;
   grid-template-columns: var(--ui-w-left) minmax(0, 1fr) var(--ui-w-right);
-  grid-template-rows: var(--ui-h-bar) minmax(0, 1fr);
-  grid-template-areas: "bar bar bar" "left work right";
+  grid-template-rows: var(--ui-h-bar) auto minmax(0, 1fr);
+  grid-template-areas: "bar bar bar" "note note note" "left work right";
   overflow: hidden;
 }
 /* Preview: the page, with the inspector beside it so a tapped drawing's link can be edited there */
-.app[data-view="preview"] { grid-template-columns: minmax(0, 1fr) var(--ui-w-right); grid-template-areas: "bar bar" "work right"; }
+.app[data-view="preview"] { grid-template-columns: minmax(0, 1fr) var(--ui-w-right); grid-template-areas: "bar bar" "note note" "work right"; }
 .app[data-view="preview"] .panel-left, .app[data-view="preview"] .tabs { display: none; }
 .panel-left { grid-area: left; border-right: 1px solid var(--ui-line); }
 .panel-right { grid-area: right; border-left: 1px solid var(--ui-line); }
@@ -73,6 +79,13 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 .save-words > * { grid-area: 1 / 1; transition: none; }
 .save-room { visibility: hidden; }
 
+/* the host's strip (NoticeBar.tsx): the bar's panel and hairline, no accent, no shadow; its words on one line */
+.notice-bar { grid-area: note; height: var(--ui-h-note); display: flex; align-items: center; gap: var(--ui-2); min-width: 0; padding: 0 var(--ui-2) 0 var(--ui-3); background: var(--ui-panel); border-bottom: 1px solid var(--ui-line); color: var(--ui-text-2); }
+.notice-bar > .lucide { width: 16px; height: 16px; color: var(--ui-text-3); }
+.notice-bar > .btn { flex: none; }
+.notice-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice-words b { font-weight: 500; color: var(--ui-text); }
+
 /* ------------------------------------------------------------------ icon buttons (.btn is in theme.css) */
 .icon-btn {
   display: inline-grid; place-items: center; flex: none;
@@ -88,25 +101,6 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 .icon-btn.sm { width: 24px; height: 24px; }
 .icon-btn .lucide { width: 16px; height: 16px; }
 .icon-btn.sm .lucide { width: 14px; height: 14px; }
-
-/* segmented control */
-.seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--ui-r); background: var(--ui-field); border: 1px solid var(--ui-line); }
-.seg-item { position: relative; display: inline-flex; }
-.seg-item input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
-.seg-item span, .seg > button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-width: 28px; height: 22px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent;
-  color: var(--ui-text-2); font-weight: 500; font-size: var(--ui-sm); white-space: nowrap; cursor: pointer;
-  transition: background var(--ui-fast) var(--ui-ease), color var(--ui-fast) var(--ui-ease);
-}
-.seg-item span .lucide, .seg > button .lucide { width: 14px; height: 14px; }
-.seg-item:hover span, .seg > button:hover { color: var(--ui-text); }
-.seg-item input:checked + span, .seg > button[aria-pressed="true"] { background: var(--ui-panel); color: var(--ui-text); box-shadow: var(--ui-shadow-xs), 0 0 0 1px var(--ui-control); }
-.seg-item input:focus-visible + span { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
-.seg.full { display: flex; }
-.seg.full .seg-item { flex: 1; }
-.seg.full .seg-item span { width: 100%; padding: 0 6px; }
-.seg.icon-only .seg-item span, .seg.icon-only > button { padding: 0 7px; }
 
 /* switch */
 .switch { position: relative; display: inline-flex; flex: none; width: 28px; height: 16px; cursor: pointer; }
@@ -356,8 +350,8 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 /* ------------------------------------------------------------------ preview */
 .preview { display: grid; place-items: center; min-height: 100%; padding: var(--ui-8) var(--ui-6); }
 .device { background: #0B0B0D; border-radius: 46px; padding: 11px; box-shadow: var(--ui-shadow-page), inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
-.device iframe { display: block; width: 375px; max-width: calc(100vw - 72px); height: min(780px, calc(100dvh - var(--ui-h-bar) - 88px)); border: 0; border-radius: 36px; background: #fff; }
-.browser { width: 100%; max-width: 1180px; height: calc(100dvh - var(--ui-h-bar) - 64px); display: grid; grid-template-rows: 36px 1fr; border-radius: var(--ui-r-lg); overflow: hidden; background: var(--ui-panel); box-shadow: var(--ui-shadow-page); }
+.device iframe { display: block; width: 375px; max-width: calc(100vw - 72px); height: min(780px, calc(100dvh - var(--ui-h-above) - 88px)); border: 0; border-radius: 36px; background: #fff; }
+.browser { width: 100%; max-width: 1180px; height: calc(100dvh - var(--ui-h-above) - 64px); display: grid; grid-template-rows: 36px 1fr; border-radius: var(--ui-r-lg); overflow: hidden; background: var(--ui-panel); box-shadow: var(--ui-shadow-page); }
 .browser-bar { display: flex; align-items: center; gap: var(--ui-3); padding: 0 var(--ui-3); border-bottom: 1px solid var(--ui-line); }
 .browser-dots { display: flex; gap: 6px; }
 .browser-dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--ui-line); }
@@ -478,7 +472,7 @@ dialog.picker[open] { display: flex; flex-direction: column; }
 
 /* toast */
 .toast {
-  position: fixed; left: 50%; top: calc(var(--ui-h-bar) + var(--ui-3)); z-index: 70;
+  position: fixed; left: 50%; top: calc(var(--ui-h-above) + var(--ui-3)); z-index: 70;
   display: flex; align-items: flex-start; gap: var(--ui-2);
   max-width: min(440px, calc(100% - 32px)); padding: 10px 14px; border-radius: var(--ui-r-lg);
   background: var(--ui-ink); color: var(--ui-on-ink); box-shadow: var(--ui-shadow-pop);
@@ -497,13 +491,13 @@ dialog.picker[open] { display: flex; flex-direction: column; }
 @media (max-width: 899.98px) {
   .app {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: var(--ui-h-bar) minmax(0, 1fr) 40px minmax(0, 44dvh);
-    grid-template-areas: "bar" "work" "tabs" "sheet";
+    grid-template-rows: var(--ui-h-bar) auto minmax(0, 1fr) 40px minmax(0, 44dvh);
+    grid-template-areas: "bar" "note" "work" "tabs" "sheet";
   }
   /* Preview: the page pinned on top at 40% of the height, the form scrolling under it. The pane
      leaves the top of the form, where the Page settings row stays and a tapped drawing's title
      goes under it, above the on-screen keyboard. */
-  .app[data-view="preview"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--ui-h-bar) 40dvh minmax(0, 1fr); grid-template-areas: "bar" "work" "sheet"; }
+  .app[data-view="preview"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--ui-h-bar) auto 40dvh minmax(0, 1fr); grid-template-areas: "bar" "note" "work" "sheet"; }
   .panel-left, .panel-right { grid-area: sheet; border: 0; }
   .app[data-view="preview"] .panel-right { border-top: 1px solid var(--ui-line); }
   /* the panel takes the focus when Page settings brings the page back; here it meets the screen's edges, so the ring is inside */

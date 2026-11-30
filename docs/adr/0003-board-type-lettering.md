@@ -114,7 +114,8 @@ face. The list lives in `@scena/scene` as `TYPEFACES`:
 - **Validation:** the family must be in the list, because the renderer builds a URL from it. An
   unknown family is an error, and so is a weight the face does not come in.
 - **Fonts stay on Google Fonts for now.** The plan's self-hosted subsets come with publishing.
-  The studio loads all six faces in one request for its previews.
+  The studio loads all six faces in one request for its previews. They are self-hosted in
+  [ADR 0012](0012-self-hosted-typefaces.md).
 
 **`editable.font?: boolean`** (default false) is in the format, but the studio does not set it.
 In bring-your-own-drawings the author edits `theme.font` directly. The flag is for presets, where
@@ -201,4 +202,4 @@ desk scene itself is untouched.
 - **A background per palette.** Today a background has one dark variant, not one per palette. A
   drawn background in the sentinel colours already recolours, which covers most cases.
 - **Self-hosted fonts.** With publishing, the six faces should become self-hosted Latin subsets,
-  per the plan's font budget.
+  per the plan's font budget. Answered by [ADR 0012](0012-self-hosted-typefaces.md).

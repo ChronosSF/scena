@@ -9,7 +9,7 @@
 // The surface it replaced is remembered in the stash, so "Over the mat" or "Use as drawing"
 // can bring it back.
 
-import { LETTERING, isUploadedBackground, layerAssets, typeface, type ArtLayer, type BackgroundFit, type Layer, type PageDocument, type SceneDocument, type Transform } from "@scena/scene";
+import { LETTERING, faceFont, isUploadedBackground, layerAssets, typeface, type ArtLayer, type BackgroundFit, type Layer, type PageDocument, type SceneDocument, type Transform } from "@scena/scene";
 import { fitTransform, layerBBox } from "@scena/renderer";
 import { BACKGROUND_SAMPLES } from "@scena/scenes";
 import { cloneSampleAssets, currentSurface, freshId, getLayer, makeDecor, round, setSurface, type Stash, type Surface } from "./model.ts";
@@ -138,7 +138,7 @@ export function useAsDrawing(scene: SceneDocument, stash: Record<string, Stash>,
 export function setTypeface(scene: SceneDocument, family: string): boolean {
   const face = typeface(family);
   if (!face) return false;
-  scene.theme.font = { family: face.family, weights: [...face.weights], fallback: face.fallback };
+  scene.theme.font = faceFont(face);
   return true;
 }
 

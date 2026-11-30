@@ -39,6 +39,29 @@ export const drawingInFrame = (page: Page, slot: string, { index, scroll = true 
     return [r.x + r.width / 2, r.y + r.height / 2];
   }`, slot, scroll);
 
+/**
+ * The faces an element's text is drawn in, as the browser names them (a variable face by its
+ * default instance: "Shantell Sans Light"), in a page or a child frame: `send` is page.send, or a
+ * frame's frameSend. Empty when nothing matches, and for an element not laid out since it was
+ * added: the browser does not lay the page out to answer.
+ */
+export async function facesOf(send: Page["send"], selector: string): Promise<string[]> {
+  await send("DOM.enable");
+  await send("CSS.enable");
+  const { root } = await send("DOM.getDocument", { depth: 0 });
+  const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector });
+  if (!nodeId) return [];
+  return (await send("CSS.getPlatformFontsForNode", { nodeId })).fonts.map((f: { familyName: string }) => f.familyName);
+}
+/**
+ * An address's origin, parsed, or "" for one that does not parse. Addresses are compared by it, not
+ * by how their text begins: a longer host name begins the same way.
+ */
+export const originOf = (u: string): string => { try { return new URL(u).origin; } catch { return ""; } };
+
+/** Whether a face the browser names is the family's own, or one of its instances. */
+export const isFace = (name: string, family: string) => name === family || name.startsWith(`${family} `);
+
 /** `check` prints PASS or FAIL with its detail, and `failed()` says how many did not pass. */
 export function checks() {
   let failures = 0;

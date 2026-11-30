@@ -12,9 +12,10 @@ import * as actions from "../actions.ts";
  * opens its panel in the page, as it does for a visitor, and brings up that link's form in the
  * inspector (development plan 2.3). On a narrow screen the page fills a pane pinned above the
  * form, without a device around it: the screen is the phone. The device and appearance
- * controls live in the top bar.
+ * controls live in the top bar. Its typeface comes from where the host serves the files, when
+ * it does (`fonts`, StudioProps.fonts), and from Google Fonts otherwise, as the export's does.
  */
-export function Preview() {
+export function Preview({ fonts }: { fonts?: string }) {
   const studio = useStudio();
   const { scene, page, docRev, sel, phone, forceMotion } = studio;
   const shown = addressOf(studio);
@@ -36,8 +37,8 @@ export function Preview() {
   const settled = useDebounced(docRev, 120);
   const html = useMemo(() => {
     const kept = tapped.current && tapped.current.layer === store.getSnapshot().sel ? tapped.current.slot : undefined;
-    return renderPage(scene, page, { demo: true, forceMotion, editorPreview: true, ...(kept ? { selected: kept } : {}) }).html;
-  }, [settled, forceMotion, narrow, phone]);
+    return renderPage(scene, page, { demo: true, forceMotion, editorPreview: true, fonts, ...(kept ? { selected: kept } : {}) }).html;
+  }, [settled, forceMotion, narrow, phone, fonts]);
 
   // The page in the frame says which drawing was tapped. The frame shows documents a person
   // supplied, so the message is checked first (preview-message.ts): it has to come from this

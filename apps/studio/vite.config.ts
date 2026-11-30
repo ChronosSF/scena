@@ -69,7 +69,9 @@ function demoDesk(): Plugin {
 
 /**
  * The document's typeface stylesheets, written from the addresses the studio names
- * (@scena/studio/fonts). The web app links the same two, so there is one source for both.
+ * (@scena/studio/fonts). The web app links the theme's face from the same module, and serves
+ * the six page faces itself (docs/adr/0012-self-hosted-typefaces.md); this build has no origin
+ * of its own to serve them from.
  * The second set is only previewed in the Typeface cards: it loads as a print stylesheet, so
  * it never holds up first paint, and main.tsx switches it to the screen (an inline onload
  * would be blocked by the build's policy).

@@ -2,7 +2,8 @@
 // branch of the page runtime's boil control (development plan section 8.2): capability
 // gate, lite mode, slow-frame fallback, Save-Data, reduced motion, offscreen, hidden tab
 // and the 45 s idle pause. Then demo-frames.html for frame-flip animation (ADR 0002): frames
-// flip, hold frame 1 for reduced motion and Save-Data, and pause with the boil. Run `pnpm build` first.
+// flip, hold frame 1 for reduced motion and Save-Data, and pause with the boil. Then a page rendered
+// for publishing, served with its typefaces from one origin (tools/typeface-checks.ts). Run `pnpm build` first.
 //   pnpm verify:runtime
 import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,6 +12,7 @@ import { renderPage } from "@scena/renderer";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { launch, sleep, type Page } from "./cdp.ts";
 import { checks, drawingInFrame, settled } from "./checks.ts";
+import { typefaceChecks } from "./typeface-checks.ts";
 
 const distPath = (f: string) => join(dirname(fileURLToPath(import.meta.url)), "..", "apps/studio/dist", f);
 const dist = (f: string) => pathToFileURL(distPath(f)).href;
@@ -230,6 +232,9 @@ check("only the studio preview's page scrolls itself, to its open panel; a page 
   placed.published.scrolled === 0 && !placed.published.open && placed.selected.scrolled === 0 && placed.selected.open && !inView(placed.selected)
   && placed.preview.scrolled > 0 && placed.preview.open && placed.preview.title === "Envelope" && inView(placed.preview), placed);
 await p.close();
+
+// ---------------------------------------------------------------- a published page's typefaces, from its own origin
+await typefaceChecks({ chrome, check });
 
 await chrome.close();
 process.exit(failed() ? 1 : 0);

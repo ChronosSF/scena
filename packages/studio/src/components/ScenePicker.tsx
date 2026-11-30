@@ -25,7 +25,8 @@ import { Button, IconButton } from "./ui.tsx";
 /** The screen the frame shows the page on, in CSS pixels: a small phone. */
 const PHONE = { width: 375, height: 667 };
 
-function SceneCard({ entry }: { entry: BuiltInScene }) {
+/** `fonts`: where the typefaces are served from, for the card's page (StudioProps.fonts). */
+function SceneCard({ entry, fonts }: { entry: BuiltInScene; fonts?: string }) {
   const id = useId();
   const { scene, sample } = entry;
   // read here, not in the picker: a card exists only while the picker is open
@@ -46,14 +47,14 @@ function SceneCard({ entry }: { entry: BuiltInScene }) {
     measure();
     return () => ro.disconnect();
   }, []);
-  // Until the page paints (its typeface comes over the network first), the frame is the colour of its paper.
+  // Until the page paints (with Google Fonts, its typeface's stylesheet comes over the network first), the frame is the colour of its paper.
   const dark = usePrefersDark();
   const mode = sample.theme.mode === "auto" ? (dark ? "dark" : "light") : sample.theme.mode;
   const paper = resolvePalette(scene, sample)[mode].paper;
   const words = slotWords(scene);
   const audience = audienceWords(scene.audience);
   // The exported page, as in Preview: its links say where they would go instead of leaving.
-  const html = useMemo(() => renderPage(scene, sample, { demo: true, forceMotion }).html, [scene, sample, forceMotion]);
+  const html = useMemo(() => renderPage(scene, sample, { demo: true, forceMotion, fonts }).html, [scene, sample, forceMotion, fonts]);
   return (
     <li className="scene-card" data-scene={scene.id}>
       <div className="scene-card-head">
@@ -78,7 +79,7 @@ function SceneCard({ entry }: { entry: BuiltInScene }) {
   );
 }
 
-export function ScenePicker() {
+export function ScenePicker({ fonts }: { fonts?: string }) {
   const { picker } = useUi();
   const heading = useRef<HTMLHeadingElement>(null);
   const open = !!picker;
@@ -100,7 +101,7 @@ export function ScenePicker() {
           </div>
           <ul className="scene-cards" aria-label="Ready-made scenes" data-ui="scene-cards">
             {scenes.map((entry) => (
-              <SceneCard key={entry.scene.id} entry={entry} />
+              <SceneCard key={entry.scene.id} entry={entry} fonts={fonts} />
             ))}
           </ul>
         </>

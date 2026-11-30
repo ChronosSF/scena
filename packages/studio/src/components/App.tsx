@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { pageCss, resolvePalette } from "@scena/renderer";
+import { fontFaces, pageCss, resolvePalette } from "@scena/renderer";
+import { TYPEFACES } from "@scena/scene";
 import { store, useStudio, type Tab } from "../store.ts";
 import { hostHooks, type StudioAddress, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "../host.ts";
 import { toast } from "../ui.ts";
@@ -64,6 +65,16 @@ export interface StudioProps {
    * what they do are the host's. The single-file build leaves it out, and the menu is as it was.
    */
   menu?: StudioMenuItem[];
+  /**
+   * Where the host serves the curated typefaces' files, as an absolute address ending in "/" (the
+   * web app: its own /fonts/). The studio then takes the six faces from there wherever a page's
+   * typeface shows: the canvas and the Typeface cards, from @font-face rules in this document;
+   * the Preview and the scene picker's cards, whose sandboxed frames have no origin of their own,
+   * from that address, which their pages' policy names (RenderOptions.fonts). The single-file
+   * build leaves it out: its document links the faces from Google Fonts, and so do the pages it
+   * shows and exports. docs/adr/0012-self-hosted-typefaces.md
+   */
+  fonts?: string;
 }
 
 /** What the host may ask of the studio (host.ts). */
@@ -74,7 +85,7 @@ const control: StudioControl = {
   say: (text, tone = "") => toast(text, tone),
 };
 
-export function App({ account, saving, address, notice, menu }: StudioProps = {}) {
+export function App({ account, saving, address, notice, menu, fonts }: StudioProps = {}) {
   const { sel, view, rev, forceMotion, tab, scene, page } = useStudio();
 
   // The host's callbacks, for the store to call (host.ts). The latest props are read each time,
@@ -112,6 +123,12 @@ export function App({ account, saving, address, notice, menu }: StudioProps = {}
     () => pageCss(scene, resolvePalette(scene, page), { root: ".stage", body: ".stage", scope: ".stage ", editor: !locked, forceMotion }),
     [rev, forceMotion, locked], // documents are mutated in place
   );
+  // The six faces, from where the host serves them, for the canvas and the Typeface cards. A face
+  // is fetched only once text is set in it, so the ones no card shows cost nothing. They have a
+  // <style> of their own: a browser makes a document's faces again whenever the text of the
+  // element that holds their rules changes, and the stage's CSS changes with the scene, the
+  // palette and the motion switch.
+  const faces = useMemo(() => (fonts ? TYPEFACES.map((f) => fontFaces(f, fonts)).join("\n") : ""), [fonts]);
 
   // On a phone, picking a drawing on the canvas brings its settings up; picking it in the list stays in the list.
   const prevSel = useRef(sel);
@@ -184,6 +201,7 @@ export function App({ account, saving, address, notice, menu }: StudioProps = {}
 
   return (
     <TooltipProvider delayDuration={400} skipDelayDuration={200}>
+      {faces ? <style>{faces}</style> : null}
       <style>{stageCss}</style>
       <div className={`app${dropping ? " dropping" : ""}`} data-view={view} data-notice={shownNotice ? "" : undefined}>
         <a className="skip" href="#stage">Skip to the canvas</a>
@@ -194,7 +212,7 @@ export function App({ account, saving, address, notice, menu }: StudioProps = {}
         {locked
           ? <LinksPanel hidden={narrow && tab !== "layers"} tabbed={narrow} />
           : <LayersPanel hidden={narrow && tab !== "layers"} tabbed={narrow} />}
-        <Workspace />
+        <Workspace fonts={fonts} />
         {narrow && view === "edit" ? (
           <div className="tabs" role="tablist" aria-label="Panels" onKeyDown={onTabKey}>
             {tabs.map((t) => (
@@ -220,7 +238,7 @@ export function App({ account, saving, address, notice, menu }: StudioProps = {}
       <SetAsideDialog open={setAsideOpen} onClose={() => setSetAsideOpen(false)} />
       <ImportErrorsDialog problems={problems} onClose={() => setProblems([])} />
       <FramesChoiceDialog />
-      <ScenePicker />
+      <ScenePicker fonts={fonts} />
       <ReplaceDialog />
       <Feedback />
     </TooltipProvider>

@@ -152,8 +152,10 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
     const use = 'dialog.picker[open] [data-scene="desk"] [data-ui="scene-use"]';
     await settled(() => p.keys.center(use), (now, before) => !!now && JSON.stringify(now) === JSON.stringify(before), 10_000);
     await p.keys.clickOn(use);
-    // every canvas this is used on holds nothing, so the studio asks nothing first
-    await settled(() => p.page.eval<string>(`sceneStudio.store.getSnapshot().scene.license`), (l) => l === "builtin");
+    // Every canvas this is used on holds nothing, so the studio asks nothing first. Waited for
+    // until it is saved in this browser, 350 ms after the change: a person who leaves sooner, as
+    // a check that goes straight on to the sign-in page does, comes back to the work from before.
+    await settled(() => p.page.eval<string | null>(`JSON.parse(localStorage.getItem("scene-studio/v1") || "null")?.scene.license ?? null`), (l) => l === "builtin");
   }
   /** Types the newsletter link's title, as a person would, and says when the last key went in (the page's clock). */
   async function typeTitle(p: Person, title: string): Promise<number> {

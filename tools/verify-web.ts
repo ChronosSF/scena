@@ -7,14 +7,15 @@
 // The studio itself is checked end to end in the single-file build (tools/verify-studio.ts).
 // This check is about what the web app adds: the server, the policy, loading the studio in the
 // browser only, sign-in (tools/sign-in-checks.ts), a signed-in person's draft saved to their
-// account (tools/autosave-checks.ts), and their page's address (tools/address-checks.ts).
+// account (tools/autosave-checks.ts), their page's address (tools/address-checks.ts), and trying
+// the studio before signing up, with the activation funnel (tools/try-checks.ts).
 // Screenshots go to tools/out/.
 //
 // Sign-in needs the local stack (pnpm stack:start), with the app's migrations applied to its
 // database (stack:start applies them; after a new one, pnpm db:migrate with the stack's
-// DATABASE_URL). Without it, the sign-in, autosave and address checks are reported as skipped,
-// with the reason, and the rest run against a server that has no sign-in; on CI a missing stack
-// fails the run instead, since CI starts one.
+// DATABASE_URL). Without it, the sign-in, autosave, address and try-first checks are reported as
+// skipped, with the reason, and the rest run against a server that has no sign-in; on CI a
+// missing stack fails the run instead, since CI starts one.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,7 +28,8 @@ import { addressChecks } from "./address-checks.ts";
 import { autosaveChecks } from "./autosave-checks.ts";
 import { signInChecks } from "./sign-in-checks.ts";
 import { appEnv, stackStatus, type Stack } from "./stack.ts";
-import { answers, serveWeb, type WebServer } from "./web-server.ts";
+import { tryChecks } from "./try-checks.ts";
+import { NO_SIGN_IN, answers, serveWeb, type WebServer } from "./web-server.ts";
 
 const out = join(repoRoot, "tools", "out");
 mkdirSync(out, { recursive: true });
@@ -51,7 +53,7 @@ if (stack) {
 }
 if ("why" in found) {
   if (process.env.CI) console.log(`FAIL  sign-in needs the local stack, which CI starts: ${found.why}`);
-  else console.log(`SKIP  the sign-in, autosave and address checks: ${found.why}`);
+  else console.log(`SKIP  the sign-in, autosave, address and try-first checks: ${found.why}`);
 }
 const stackMissingOnCi = !stack && !!process.env.CI;
 
@@ -62,7 +64,7 @@ if (!given) {
   // is never half set up by a variable left over from something else.
   const signIn: Record<string, string> = stack
     ? { ...appEnv(stack, origin), SCENA_GOOGLE_SIGN_IN: google ? "on" : "off" }
-    : { SUPABASE_URL: "", SUPABASE_PUBLISHABLE_KEY: "", SCENA_SITE_URL: "", SCENA_GOOGLE_SIGN_IN: "" };
+    : NO_SIGN_IN;
   try { server = await serveWeb(PORT, signIn); } catch (e) {
     console.error((e as Error).message);
     process.exit(1);
@@ -357,12 +359,14 @@ if (!signInSkipped) {
   await autosaveChecks({ chrome, origin, stack, check, out });
   console.log("NOTE  the page's address, chosen by its owner");
   await addressChecks({ chrome, origin, stack, check, out });
+  console.log("NOTE  trying the studio before signing up, and the activation funnel");
+  await tryChecks({ chrome, origin, stack, check, out });
 } else if (stack) {
-  console.log(`SKIP  the sign-in, autosave and address checks: ${origin} has no sign-in set up for the local stack (pnpm stack:env)`);
+  console.log(`SKIP  the sign-in, autosave, address and try-first checks: ${origin} has no sign-in set up for the local stack (pnpm stack:env)`);
 }
 
 await chrome.close();
 stop();
 const failures = failed() + (stackMissingOnCi ? 1 : 0);
-console.log(failures ? `\n${failures} check(s) failed` : `\nall checks passed${signInSkipped ? ", and the sign-in, autosave and address checks were skipped" : ""}`);
+console.log(failures ? `\n${failures} check(s) failed` : `\nall checks passed${signInSkipped ? ", and the sign-in, autosave, address and try-first checks were skipped" : ""}`);
 process.exit(failures ? 1 : 0);

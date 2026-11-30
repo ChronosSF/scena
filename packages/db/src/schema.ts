@@ -1,5 +1,6 @@
 // The database schema: the four tables of the plan's data model that milestone M1 needs
-// (docs/development-plan.md §5), in plain Postgres. drizzle-kit writes migrations/ from this
+// (docs/development-plan.md §5), and the activation steps Gate 1 is measured by (§9.2), in plain
+// Postgres. drizzle-kit writes migrations/ from this
 // file (`pnpm db:generate`), and `pnpm db:check` fails when the two disagree. Why each column
 // is the way it is: docs/adr/0005-database-package.md.
 //
@@ -12,7 +13,7 @@
 // outside it cannot write a table directly, around the checks in the queries.
 
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, customType, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { HANDLE_PATTERN } from "@scena/scene";
 import type { CheckedDraft } from "./draft.ts";
 
@@ -111,4 +112,26 @@ export const auditLog = pgTable("audit_log", {
 }, (t) => [
   // Lookups by person, and a deleted account's entries are found without reading the table.
   index("audit_log_user_id").on(t.userId),
+]).enableRLS();
+
+export const activationStep = pgEnum("activation_step", ["opened", "changed", "signed-in", "published"]);
+
+/**
+ * The steps from a first visit to a publish, for the founder's funnel (plan §9.2, Gate 1):
+ * activation.ts writes and reads them. `visitor` is a random id a browser made and keeps in its
+ * own storage on the app's origin, never a cookie, and nothing else of the browser is kept: no
+ * address, no user agent. Only a step taken signed in names the account. docs/adr/0010-try-before-sign-up.md
+ */
+export const activationSteps = pgTable("activation_steps", {
+  visitor: uuid("visitor").notNull(),
+  step: activationStep("step").notNull(),
+  // The record of a step outlives the account it names, as the audit log's does.
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: at("created_at").notNull().defaultNow(),
+}, (t) => [
+  // One row per browser and step at most: asking twice records once.
+  primaryKey({ name: "activation_steps_pkey", columns: [t.visitor, t.step] }),
+  // the visits of a range, and an account's sign-ins and publishes
+  index("activation_steps_step_created_at").on(t.step, t.createdAt),
+  index("activation_steps_user_id").on(t.userId),
 ]).enableRLS();

@@ -109,7 +109,7 @@ export async function studioAccount(): Promise<StudioAccount> {
     const account = await currentAccount();
     if (!account) return { signIn: true, signedIn: null, saved: null };
     const [page] = await Promise.all([getPageByUser(database(), account.id), seen(account.profile)]);
-    return { signIn: true, signedIn: { email: account.email }, saved: page ? { pageId: page.id, revision: page.draftRevision, page: page.draft, address: page.handle } : null };
+    return { signIn: true, signedIn: { email: account.email }, saved: page ? { pageId: page.id, revision: page.draftRevision, page: page.draft, address: page.handle, savedAt: page.updatedAt.getTime() } : null };
   } catch (e) {
     console.error(`studio: sign-in is left out of the top bar: ${whatFailed(e)}`);
     return { signIn: false, signedIn: null, saved: null };

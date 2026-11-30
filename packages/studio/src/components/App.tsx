@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { pageCss, resolvePalette } from "@scena/renderer";
 import { store, useStudio, type Tab } from "../store.ts";
-import { hostHooks, type StudioAddress, type StudioControl, type StudioSaving } from "../host.ts";
+import { hostHooks, type StudioAddress, type StudioControl, type StudioNotice, type StudioSaving } from "../host.ts";
 import { toast } from "../ui.ts";
 import * as actions from "../actions.ts";
 import { useNarrow } from "../hooks.ts";
@@ -14,6 +14,7 @@ import { Inspector } from "./Inspector.tsx";
 import { ExportDialog, FramesChoiceDialog, ImportErrorsDialog, ReplaceDialog, ResetDialog, SetAsideDialog } from "./Dialogs.tsx";
 import { ScenePicker } from "./ScenePicker.tsx";
 import { Feedback } from "./Feedback.tsx";
+import { NoticeBar, useShownQuietly } from "./NoticeBar.tsx";
 import { TooltipProvider, hasFiles } from "./ui.tsx";
 
 const inField = (t: EventTarget | null) => !!(t as Element | null)?.closest?.("input, textarea, select, [contenteditable]");
@@ -48,17 +49,26 @@ export interface StudioProps {
    * draft's handle being the address, as it always was.
    */
   address?: StudioAddress;
+  /**
+   * A strip under the top bar with the host's news and its control (the web app: "sign in to
+   * save and publish", for a visitor who is not signed in, once they have changed something).
+   * The host decides when there is one, and takes it away when its X is pressed; the studio shows
+   * it at a moment that moves nothing under the person's hands (host.ts, StudioNotice). The
+   * single-file build leaves it out.
+   */
+  notice?: StudioNotice;
 }
 
 /** What the host may ask of the studio (host.ts). */
 const control: StudioControl = {
   work: () => store.work(),
   replace: (work, why) => store.replaceForHost(work, why),
+  swap: (why) => store.swapForHost(why),
   say: (text, tone = "") => toast(text, tone),
 };
 
-export function App({ account, saving, address }: StudioProps = {}) {
-  const { sel, view, rev, forceMotion, tab, scene, page, asideN } = useStudio();
+export function App({ account, saving, address, notice }: StudioProps = {}) {
+  const { sel, view, rev, forceMotion, tab, scene, page } = useStudio();
 
   // The host's callbacks, for the store to call (host.ts). The latest props are read each time,
   // so the host may hand in new ones with each render; with no host there are none.
@@ -82,16 +92,10 @@ export function App({ account, saving, address }: StudioProps = {}) {
   const narrow = useNarrow();
   const [exportOpen, setExportOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
-  const [setAsideOpen, setSetAsideOpen] = useState(store.setAsideOnLoad); // said once, as soon as it happens; the More menu has it after that
-  // The same when the host sets the open work aside to open its own (host.ts, replace): once,
-  // as the count goes up. The store outlives this component (an app may show another of its
-  // pages and come back), so the count seen as it mounts is not news.
-  const asideSeen = useRef(asideN);
-  useEffect(() => {
-    if (asideN === asideSeen.current) return;
-    asideSeen.current = asideN;
-    setSetAsideOpen(true);
-  }, [asideN]);
+  // Said once, as soon as it happens; the More menu has it after that. Work the host set aside
+  // to open its own (host.ts, replace) is the host's to tell of.
+  const [setAsideOpen, setSetAsideOpen] = useState(store.setAsideOnLoad);
+  const noticeShown = useShownQuietly(!!notice);
   const [problems, setProblems] = useState<string[]>([]);
   const [dropping, setDropping] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
@@ -174,10 +178,11 @@ export function App({ account, saving, address }: StudioProps = {}) {
   return (
     <TooltipProvider delayDuration={400} skipDelayDuration={200}>
       <style>{stageCss}</style>
-      <div className={`app${dropping ? " dropping" : ""}`} data-view={view}>
+      <div className={`app${dropping ? " dropping" : ""}`} data-view={view} data-notice={notice && noticeShown ? "" : undefined}>
         <a className="skip" href="#stage">Skip to the canvas</a>
         <a className="skip" href="#inspector">Skip to the inspector</a>
         <TopBar onExport={() => setExportOpen(true)} onImport={() => importInput.current?.click()} onReset={() => setResetOpen(true)} onSetAside={() => setSetAsideOpen(true)} account={account} saving={saving?.words ?? null} />
+        {notice && noticeShown ? <NoticeBar notice={notice} /> : null}
         {locked
           ? <LinksPanel hidden={narrow && tab !== "layers"} tabbed={narrow} />
           : <LayersPanel hidden={narrow && tab !== "layers"} tabbed={narrow} />}

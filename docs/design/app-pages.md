@@ -27,7 +27,7 @@ Principles:
 
 The screenshots come from `pnpm shots`, from the web app's build with the local stack's sign-in:
 the email step in light, the code step as it arrives in dark, and a code of the wrong shape on
-a phone.
+a phone; and `/admin`, with whatever the local stack has recorded.
 
 ## The page scale
 
@@ -52,14 +52,39 @@ field with a larger size of its own (the code, at 20 px) keeps it.
 
 - the product mark and "Scena", above one card in the middle of the window;
 - the card: `--ui-panel`, radius `--ui-r-xl` (12, the dialogs'), `--ui-shadow-page`, 400 px at
-  most, 32 px inside and 20 px between its parts; on a phone (480 px and under), 20 px inside
-  and 16 between, with 16 px gutters;
+  most (640 for a page of numbers, `Shell wide`: `/admin`), 32 px inside and 20 px between its
+  parts; on a phone (480 px and under), 20 px inside and 16 between, with 16 px gutters;
 - in the card, the title (`--ui-xl`), the lead in `--ui-text-2` close under it, then the page's
   content: a form at 12 px between its parts, full-width buttons, two buttons side by side a
   step smaller (one above the other where they do not fit), "or" between two ways in, and a
   closing note in `--ui-text-3`;
 - under the card, where a page has one, the way back: a link in `--ui-accent-text` with an
   arrow. It comes after the card in the tab order too, as it is seen.
+
+## /admin: Activation
+
+For whoever has the admin flag, the four steps from a visit to a publish, for Gate 1 (plan §9.2;
+[ADR 0010](../adr/0010-try-before-sign-up.md)), in the wide card under "Signed in as …":
+
+<img src="app-admin.png" alt="/admin with the activation funnel and Gate 1's two facts" width="560">
+
+- A hairline, then "Activation" (`--ui-lg` at 600) and the range: 7, 30 or 90 days, the theme's
+  segmented control (`.seg`) as three links, the current one `aria-current`, its words a step up
+  at the page scale (13 px). 30 days when the address names no other.
+- Four rows at 13 / 20: "Opened the studio", "Changed something", "Signed in", "Published", each
+  with a bar on an 8 px track in `--ui-field` (radius 4), the bar in `--ui-text-2`, never the
+  accent, as wide as its count is of the first's; the count at 500 in tabular figures; and its
+  share of the step before in `--ui-text-3` at 12 / 16 ("65% of visits", "45% of drafts",
+  "61% of sign-ins"). A share of nothing is not shown; a share above nothing never reads 0%.
+  "Published" stays at 0 until publishing is built (milestone M2).
+- Two facts, each in a box with a `--ui-line` border and radius 8: its name in `--ui-text-2`,
+  its value at `--ui-xl` 600 in tabular figures, and Gate 1's target in the theme's field
+  message, with an icon as well as colour: the check in `--ui-ok` when it is met, the warning
+  triangle and the words in `--ui-warn` when not, and a quiet hint, with "–" for the value,
+  when there is nothing to go by. "Sign-ups that publish" (60% or more) and "Median time, first
+  visit to publish" (under 15 minutes).
+- On a phone a row's name and numbers share a line and its bar goes under them, and the facts
+  stand one above the other. The numbers could not be read: the news block says so.
 
 ## What is said
 
@@ -99,3 +124,8 @@ the workspace.
    "You have signed out".
 3. **The home placeholder says "Scena" twice**, above the card and as its title, because it
    keeps its words and takes the same shell. It goes when the dashboard replaces it.
+4. **/admin's facts.** The approved sheet drew their values at 20 px, which is no size of the
+   type scale; they are at `--ui-xl` (24 / 30). It coloured a target's words green or amber; the
+   target is the theme's field message, with the check or the warning triangle as well as the
+   colour, as everything here says what it means with an icon too. Their names and targets are
+   at the page scale's 13 px where the sheet drew 12.

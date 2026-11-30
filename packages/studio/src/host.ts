@@ -2,10 +2,12 @@
 // (StudioProps.saving). The studio knows nothing of servers or accounts: it keeps saving the
 // work in this browser as it always has, tells the host when the work changes and when it has
 // saved it here, shows the host's words in its save indicator, and lets the host open other
-// work in place of what is open, keeping that aside. The single-file build has no host and
-// leaves all of this out. docs/adr/0007-server-autosave.md
+// work in place of what is open, keeping that aside. The host may also put a strip of its own
+// under the top bar (StudioProps.notice). The single-file build has no host and leaves all of
+// this out. docs/adr/0007-server-autosave.md
 
 import type { ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
 import type { PageDocument, SceneDocument } from "@scena/scene";
 
 /** What the studio holds: the scene and the page on it. */
@@ -36,13 +38,15 @@ export interface SaveWords {
 }
 
 /**
- * A host's second place for the work (the web app: the person's account). Each callback is
- * called with the documents as they are, which the host must not change.
+ * A host's second place for the work (the web app: the person's account), or a host that only
+ * hears of the work (the web app, for a visitor who is not signed in: when it first changes, and
+ * when it last did). Each callback is called with the documents as they are, which the host must
+ * not change.
  */
 export interface StudioSaving {
   /**
    * What the save indicator says. Null leaves it to the studio's own words ("Saved in this
-   * browser"). The studio's own warnings (work that would not open again, or is too big for
+   * browser"), as without a host. The studio's own warnings (work that would not open again, or is too big for
    * this browser) are shown before the host's, since nothing was saved anywhere then.
    *
    * With a host the indicator is not a live region: a change of its words is not read out, and a
@@ -69,14 +73,21 @@ export interface StudioControl {
   /**
    * Opens `work` in place of what is open, with no undo step, and saves it in this browser at
    * once. When what was open holds work of the person's that `work` does not, it is set aside in
-   * this browser first, kept until they discard it, and the studio's dialog for set-aside work
-   * opens with `why` as its first sentence. A `why` of null says the host keeps what is open
-   * already (the account took that version, and nothing was changed since): nothing is set aside,
-   * and nothing is said.
+   * this browser first, kept until they discard it, with `why` as the first sentence of the
+   * studio's dialog for set-aside work (the More menu opens it). The host says that it did: the
+   * web app asks which version to keep. A `why` of null says the host keeps what is open
+   * already (the account took that version, and nothing was changed since): nothing is set aside.
    * Answers "opened", "set-aside" (opened, and what was open kept aside), or "refused": nothing
    * changed, because `work` would not open, or other work is already set aside and would be lost.
    */
   replace(work: StudioWork, why: string | null): "opened" | "set-aside" | "refused";
+  /**
+   * Opens the work set aside in place of what is open, and keeps what was open aside in its
+   * place, with `why`: the person chose the work that `replace` set aside. As `replace`, with no
+   * undo step and saved in this browser at once. Answers "refused", and nothing changes, when
+   * nothing is set aside, it would not open, or this browser refuses the write.
+   */
+  swap(why: string): "opened" | "refused";
   /** Says `text` once, as the studio says its own news: a toast, and the live region. */
   say(text: string, tone?: "" | "error"): void;
 }
@@ -97,6 +108,29 @@ export interface StudioAddress {
   hint: string;
   /** The host's control beside it (a button that opens its picker, a link to sign in), or none. */
   action: ReactNode;
+}
+
+/**
+ * A strip under the top bar with the host's news and its control (StudioProps.notice; the web
+ * app's "sign in to save and publish" bar). The words and the control are the host's, and the
+ * host decides when there is one; the studio draws it in its own style, shows it at the first
+ * moment the person is not in the middle of something (a pointer down, or typing in a field),
+ * since it moves what is under it, says it once in its live region as it appears, and offers an
+ * X that calls `onHide`. docs/adr/0010-try-before-sign-up.md
+ */
+export interface StudioNotice {
+  /** Its icon, before the words. */
+  icon: LucideIcon;
+  /** Its first sentence, in the text colour. */
+  lead: string;
+  /** What follows it, where the bar has room for both. */
+  text: string;
+  /** All a phone has room for, in place of both. */
+  short: string;
+  /** The host's control after the words: a link or a button, which may give way on a phone (.hide-narrow, .show-narrow). */
+  action: ReactNode;
+  /** The X was pressed: the host takes the notice away. */
+  onHide(): void;
 }
 
 /**

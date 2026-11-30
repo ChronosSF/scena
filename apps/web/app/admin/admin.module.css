@@ -1,0 +1,26 @@
+/* /admin's Activation section (page.tsx; docs/design/app-pages.md): the steps as rows of a name, a
+   neutral bar, a count and its share of the step before, then Gate 1's two facts. Layout, with
+   the theme's tokens alone; the range choice is the theme's segmented control. */
+.section { display: grid; gap: var(--ui-5); padding-top: var(--ui-5); border-top: 1px solid var(--ui-line); }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-3); }
+.heading { font-size: var(--ui-lg); line-height: var(--ui-lg-lh); font-weight: 600; }
+
+.funnel { display: grid; gap: var(--ui-3); margin: 0; padding: 0; list-style: none; font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+.step { display: grid; grid-template-columns: 150px minmax(0, 1fr) 56px 130px; align-items: center; gap: var(--ui-3); }
+.track { height: 8px; border-radius: var(--ui-r-sm); background: var(--ui-field); overflow: hidden; }
+.bar { display: block; height: 100%; border-radius: var(--ui-r-sm); background: var(--ui-text-2); }
+.count { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
+.of { color: var(--ui-text-3); font-size: var(--ui-sm); line-height: var(--ui-sm-lh); font-variant-numeric: tabular-nums; }
+
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-3); }
+.fact { display: grid; align-content: start; gap: var(--ui-1); padding: var(--ui-3); border: 1px solid var(--ui-line); border-radius: var(--ui-r-lg); }
+.factTitle { color: var(--ui-text-2); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+.value { font-size: var(--ui-xl); line-height: var(--ui-xl-lh); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* a phone: a step's name and numbers on one line, its bar under them; the facts one above the other */
+@media (max-width: 480px) {
+  .step { grid-template-columns: minmax(0, 1fr) auto auto; row-gap: 6px; }
+  .label { grid-column: 1; }
+  .track { grid-column: 1 / -1; grid-row: 2; }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+}

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { HANDLE_HOLD_DAYS, HANDLE_MAX, HANDLE_RULE, validatePage } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { changeHandle, createPage, createUser, handleAvailability, handleProblem, heldHandle, noteSeen, RESERVED_HANDLES, saveDraft, type Database } from "../src/index.ts";
+import { activationFunnel, changeHandle, createPage, createUser, handleAvailability, handleProblem, heldHandle, notePublished, noteSeen, noteStep, RESERVED_HANDLES, saveDraft, type Database } from "../src/index.ts";
 import { checkDraft, DRAFT_MAX_BYTES, DRAFT_MAX_DEPTH, withHandle } from "../src/draft.ts";
 import { claimOn, HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 
@@ -283,6 +283,24 @@ describe("a draft is validated before the database is asked anything", () => {
       "email: expected an email address",
       "locale: expected a language tag such as en or it-IT",
     ] });
+  });
+
+  test("an activation step is a browser's id and one of its three steps, a sign-in naming its account and nothing else naming one, checked before the database is asked", async () => {
+    const VISITOR = "11111111-2222-4333-8444-555555555555";
+    const refused = (problem: string) => ({ ok: false, reason: "invalid", problems: [problem] });
+    expect(await noteStep(untouchable, { visitor: "not-a-uuid", step: "opened" })).toEqual(refused("visitor: expected the id the browser made (a uuid)"));
+    for (const step of ["published", "Opened", "", "visited"]) {
+      expect(await noteStep(untouchable, { visitor: VISITOR, step: step as "opened" }), step).toEqual(refused("step: expected opened, changed or signed-in"));
+    }
+    const named = refused("userId: a sign-in names its account, and only a sign-in does");
+    expect(await noteStep(untouchable, { visitor: VISITOR, step: "signed-in" })).toEqual(named);
+    expect(await noteStep(untouchable, { visitor: VISITOR, step: "signed-in", userId: "nope" })).toEqual(named);
+    expect(await noteStep(untouchable, { visitor: VISITOR, step: "opened", userId: USER_ID })).toEqual(named);
+    expect(await noteStep(untouchable, { visitor: VISITOR, step: "changed", userId: USER_ID })).toEqual(named);
+    // the publish step's recording, for an id that is no account's: nothing asked, nothing written
+    expect(await notePublished(untouchable, "nope")).toBe(0);
+    // a range is whole days, up to a year
+    for (const days of [0, -7, 1.5, 367, Number.NaN]) await expect(activationFunnel(untouchable, { days }), String(days)).rejects.toThrow("days: expected a whole number of days from 1 to 366");
   });
 
   test("an address with a character no address has is refused, not sent to the database to fail there", async () => {

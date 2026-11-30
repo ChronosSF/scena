@@ -13,7 +13,7 @@
 // validators' message on the page; the studio's own warning is said aloud; the save action
 // called without a session writes nothing; two tabs, the last write wins, and the tab that lost
 // says so; another device learns it has fallen behind when it is looked at again; signing in
-// where the account has another version sets the work here aside and says so; switching
+// where the account has another version sets the work here aside and asks which to keep; switching
 // devices back and forth opens the newer version quietly; the top bar with the indicator's words
 // at the widths between a phone and a wide window, and its centre still between Saving… and Saved.
 
@@ -50,6 +50,9 @@ const RECORD_ACTIONS = `(() => { if (window.__actions) return; window.__actions 
   window.fetch = function (resource, init) { const h = new Headers((init && init.headers) || {});
     if (h.has("next-action")) window.__actions.push({ at: performance.now(), headers: Object.fromEntries(h), body: typeof init.body === "string" ? init.body : null });
     return send.apply(this, arguments); }; })()`;
+
+/** What closes a dialog that should not have opened, the question of which version to keep or the one for work set aside, so that the checks after go on. */
+const CLOSE_DIALOG = 'dialog[open] [data-ui="keep-later"], dialog[open] [data-ui="aside-close"]';
 
 /**
  * Puts the address picker off in this person's browser ("Not now"), as a person who did so before
@@ -122,12 +125,13 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
     from pages p join users u on u.id = p.user_id where u.email = ${address}`)[0] ?? null;
 
   /**
-   * Signs in by the code, from the sign-in page, and comes back to the studio. Unless `picker`,
-   * the person put the address picker off in this browser before ("Not now"), so that it does
-   * not open by itself over the studio: these checks are about other things.
+   * Signs in by the code, from the sign-in page, and comes back to the studio: from the studio by
+   * its top bar's link (`fromStudio` true) or another link of it (a selector), or by going to the
+   * page. Unless `picker`, the person put the address picker off in this browser before ("Not
+   * now"), so that it does not open by itself over the studio: these checks are about other things.
    */
-  async function signIn(p: Person, address: string, fromStudio = false, picker = false): Promise<void> {
-    if (fromStudio) await p.keys.clickOn('[data-ui="sign-in"]'); else await p.page.goto(`${origin}/sign-in?next=%2Fstudio`);
+  async function signIn(p: Person, address: string, fromStudio: boolean | string = false, picker = false): Promise<void> {
+    if (fromStudio) await p.keys.clickOn(typeof fromStudio === "string" ? fromStudio : '[data-ui="sign-in"]'); else await p.page.goto(`${origin}/sign-in?next=%2Fstudio`);
     await settled(() => p.page.eval<boolean>(`!!document.querySelector('[data-ui="email-form"] #email')`), (ok) => ok);
     if (!picker) await putPickerOff(p.page);
     await p.keys.typeInto("#email", address);
@@ -191,7 +195,7 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
     await disconnect(db);
   };
 
-  return { sql, newAddress, person, studioReady, where, indicator, indicatorAt, announced, actionsSent, savesSent, titleIn, savedHere, pageOf, signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument, errors, done };
+  return { db, sql, newAddress, person, studioReady, where, indicator, indicatorAt, announced, actionsSent, savesSent, titleIn, savedHere, pageOf, signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument, errors, done };
 }
 
 export async function autosaveChecks({ chrome, origin, stack, check, out }: AutosaveRun): Promise<void> {
@@ -209,8 +213,10 @@ export async function autosaveChecks({ chrome, origin, stack, check, out }: Auto
     // Not a wait for something to happen: past the two seconds a signed-in person's save waits,
     // to see that nothing is sent then either.
     await sleep(2500);
-    const visitorSees = { indicator: await indicator(visitor), actions: (await actionsSent(visitor)).length, cookies: (await chrome.cookies(visitor.context)).length };
-    check("a visitor who is not signed in has the studio as before: saved in this browser alone, the quiet check hidden on a phone, and nothing sent",
+    // The browser's activation steps go (tools/try-checks.ts): an id and a step each, nothing of the work.
+    const step = /^\[\{"visitor":"[0-9a-f-]{36}","step":"(?:opened|changed)"\}\]$/;
+    const visitorSees = { indicator: await indicator(visitor), actions: (await actionsSent(visitor)).filter((a) => !step.test(a.body ?? "")).length, cookies: (await chrome.cookies(visitor.context)).length };
+    check("a visitor who is not signed in has the studio as before: saved in this browser alone, the quiet check hidden on a phone, and nothing of the work sent",
       !!visitorSees.indicator && visitorSees.indicator.save === "saved" && visitorSees.indicator.saving === "" && visitorSees.indicator.tip === "Saved in this browser" && visitorSees.indicator.narrow
       && visitorSees.actions === 0 && visitorSees.cookies === 0, visitorSees);
 
@@ -376,17 +382,19 @@ export async function autosaveChecks({ chrome, origin, stack, check, out }: Auto
     await signIn(shared, patAddress, true);
     const setAside = await settled(async () => ({
       title: await titleIn(shared),
-      dialog: await shared.page.eval<string>(`(document.querySelector('dialog[open] [data-ui="aside-why"]') || {}).textContent || ""`),
+      // asked which version to keep (docs/adr/0010-try-before-sign-up.md, tools/try-checks.ts)
+      asked: await shared.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="keep-dialog"]')`),
       kept: await shared.page.eval<string | null>(`(() => { const a = JSON.parse(localStorage.getItem("scene-studio/v1/set-aside") || "null"); return a && a.page.links.newsletter.title; })()`),
+      why: await shared.page.eval<string | null>(`localStorage.getItem("scene-studio/v1/set-aside/why")`),
       saying: (await indicator(shared))?.saving,
-    }), (s) => s.title === "From tab B" && !!s.dialog, 10_000);
+    }), (s) => s.title === "From tab B" && s.asked, 10_000);
     await sleep(2500); // not a wait for something to happen: past the two seconds, to see that nothing was sent over the account's page
     const afterSetAside = await pageOf(patAddress);
     writeFileSync(join(out, "web-autosave-set-aside.png"), await shared.page.screenshot());
-    check("signing in where the account has another version: the account's opens, the work here is set aside and said to be, and nothing is sent over it",
-      setAside.title === "From tab B" && setAside.dialog.startsWith(NOTICES["set-aside"]) && setAside.kept === "Typed before signing in" && setAside.saying === "saved"
-      && afterSetAside?.revision === revisionAtSignIn && afterSetAside.title === "From tab B", { ...setAside, dialog: setAside.dialog.slice(0, 60), revision: [revisionAtSignIn, afterSetAside?.revision] });
-    await shared.keys.clickOn('dialog[open] [data-ui="aside-close"]');
+    check("signing in where the account has another version: the account's opens, the work here is set aside with its reason and the person asked which to keep, and nothing is sent over it",
+      setAside.title === "From tab B" && setAside.asked && setAside.why === NOTICES["set-aside"] && setAside.kept === "Typed before signing in" && setAside.saying === "saved"
+      && afterSetAside?.revision === revisionAtSignIn && afterSetAside.title === "From tab B", { ...setAside, revision: [revisionAtSignIn, afterSetAside?.revision] });
+    await shared.keys.clickOn('dialog[open] [data-ui="keep-later"]');
 
     // ── switching devices: laptop, phone, laptop ──────────────────────────────────────────
     // One person, two browsers. Work the account took, with nothing typed since, gives way to the
@@ -422,7 +430,7 @@ export async function autosaveChecks({ chrome, origin, stack, check, out }: Auto
         revision: [revision, (await pageOf(leeAddress))!.revision],
       };
       // a dialog that should not have opened is closed, so that the checks after this go on
-      if (found.dialog) await p.keys.clickOn('dialog[open] [data-ui="aside-close"]');
+      if (found.dialog) await p.keys.clickOn(CLOSE_DIALOG);
       return found;
     };
     const quiet = (r: Awaited<ReturnType<typeof reopen>>, title: string) =>
@@ -462,16 +470,16 @@ export async function autosaveChecks({ chrome, origin, stack, check, out }: Auto
       afterBack.sameDocument && afterBack.title === "Typed before going back" && afterBack.saying === "saved" && !afterBack.dialog && afterBack.aside === null && afterBack.said === ""
       && afterBack.saves === 0 && afterBack.revision[0] === afterBack.revision[1], afterBack);
 
-    // The dialog for work set aside opens once, as the work is set aside: not again when the
-    // studio comes back from another page of the app, though the copy is still kept. The work
-    // here is changed where the record cannot say so, so the account's page opens over it.
+    // The question of which version to keep is asked once, as the work is set aside: not again
+    // when the studio comes back from another page of the app, though the copy is still kept. The
+    // work here is changed where the record cannot say so, so the account's page opens over it.
     await leePhone.page.goto(origin);
     await leePhone.page.eval(`(() => { const s = JSON.parse(localStorage.getItem("scene-studio/v1")); s.page.links.newsletter.title = "Typed where the record cannot say"; localStorage.setItem("scene-studio/v1", JSON.stringify(s)); window.__sameDocument = true; })()`);
     await leePhone.keys.clickOn('a[href="/studio"]');
     await settled(() => where(leePhone), (path) => path === "/studio", 10_000);
     await studioReady(leePhone);
-    const toldOnce = await settled(() => leePhone.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="aside-why"]')`), (ok) => ok, 10_000);
-    if (toldOnce) await leePhone.keys.clickOn('dialog[open] [data-ui="aside-close"]');
+    const toldOnce = await settled(() => leePhone.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="keep-dialog"]')`), (ok) => ok, 10_000);
+    if (toldOnce) await leePhone.keys.clickOn('dialog[open] [data-ui="keep-later"]');
     await backAndForward(leePhone);
     await settled(() => indicator(leePhone), (i) => i?.saving === "saved", 10_000);
     await sleep(500); // not a wait for something to happen: time for a dialog that should not open
@@ -482,9 +490,9 @@ export async function autosaveChecks({ chrome, origin, stack, check, out }: Auto
       kept: await leePhone.page.eval<boolean>(`!!localStorage.getItem("scene-studio/v1/set-aside")`),
       title: await titleIn(leePhone),
     };
-    check("the dialog for work set aside opens once: not again when the studio comes back from another page of the app, with the copy still kept",
+    check("the question of which version to keep is asked once: not again when the studio comes back from another page of the app, with the copy still kept",
       cameBackTo.toldOnce && cameBackTo.sameDocument && !cameBackTo.dialog && cameBackTo.kept && cameBackTo.title === "Typed before going back", cameBackTo);
-    if (cameBackTo.dialog) await leePhone.keys.clickOn('dialog[open] [data-ui="aside-close"]');
+    if (cameBackTo.dialog) await leePhone.keys.clickOn(CLOSE_DIALOG);
 
     // ── the top bar with the indicator's words ────────────────────────────────────────────
     // Signed in, at a phone's width and between 900 px and a wide window, editing and

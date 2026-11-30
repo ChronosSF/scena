@@ -1,0 +1,3 @@
+/* Which version to keep (KeepDialog.tsx). The dialog, its choice rows, the button and the note's
+   quiet type are the studio's and the theme's; this places the note under the rows. */
+.note { margin-top: var(--ui-3); }

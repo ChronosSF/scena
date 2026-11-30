@@ -22,7 +22,8 @@ Principles:
 
 The screenshots come from `pnpm shots` (headless Chrome, Pia's desk with the envelope selected;
 then the scene picker over it; then, in the web app signed in against the local stack, the
-address picker and the inspector's address row).
+address picker and the inspector's address row; then a visitor's strip under the top bar, and
+the question of which version to keep as they sign in).
 
 ## Tokens
 
@@ -109,7 +110,8 @@ Weights: 400 for text, 500 for controls and labels that need weight, 600 for tit
   Dialogs use 12 (`--ui-r-xl`), as does the card of the app's own pages; the phone frame uses its
   own device radius.
 - Controls are 28 px high (`--ui-h-control`), and 40 px at the app pages' scale (`--ui-h-page`);
-  the bar is 48 px; the Layers panel is 256 px and the Inspector 296 px.
+  the bar is 48 px, and a host's strip under it 40 px (`--ui-h-note`); the Layers panel is 256 px
+  and the Inspector 296 px.
 - Shadows only on floating surfaces: `--ui-shadow-pop` for menus, popovers, the toast, the zoom
   control and the selection toolbar, and `--ui-shadow-page` for the page and the device frame.
 
@@ -164,8 +166,9 @@ the preview only, never to the export.
     could not be opened it also has "Saved work that did not open…": a dialog that gives the
     reasons, offers the work as files in the export dialog's rows, and can discard it. The same
     dialog opens by itself once, on the load where the work was set aside. In the web app it
-    also opens when a signed-in person's account had another version of the page, which opened
-    in place of the work in the browser; its first sentence then says so.
+    also holds the version the person did not keep when asked which to keep (see "Trying the
+    studio first" below), and its first sentence then says which one it is; the question has
+    told them, so it does not open by itself then.
 - **Layers.** Upload, a Samples menu with thumbnails of Pia's sketches, and a dashed drop target.
   Under them, "Paint in three colours" shows the three sentinel swatches as a compact row; it
   opens a popover that maps each swatch to the palette colour it becomes.
@@ -279,8 +282,8 @@ the preview only, never to the export.
   - **The picker**, a dialog over the studio in its own dialog style (the web app's, with the
     studio's `Dialog` and `Button` and the theme's field, field messages and message block, at
     the studio's scale). It opens by itself once after sign-in when the page has no address
-    (not over the dialog for work just set aside, but at the next opening; Not now, Escape or a
-    press outside put it off in this browser), and from the row's button.
+    (not over the question of which version to keep, but once it is answered; Not now, Escape or
+    a press outside put it off in this browser), and from the row's button.
 
     <img src="studio-address.png" alt="The address picker, with an address that is taken and three free ones" width="560">
 
@@ -308,6 +311,52 @@ the preview only, never to the export.
     - The focus goes into the field when it opens, and back to the row's button when it closes.
       On a phone or a tablet (below 900 px) it sits at the top of the screen, 16 px down, so the
       field, the line and the buttons stay above the on-screen keyboard.
+- **Trying the studio first** (the web app on a server with sign-in;
+  [ADR 0010](../adr/0010-try-before-sign-up.md)). A visitor edits before giving an email.
+  - **The strip.** For a visitor who is not signed in, once the work in this browser has
+    changed since the account last had it (never before the first change, and not after signing
+    out with everything saved), a strip under the top bar
+    (`StudioProps.notice`): the bar's own `--ui-panel` and `--ui-line` hairline, 40 px, no
+    accent and no shadow. The cloud with a stroke through it in `--ui-text-3`, "Your page is
+    saved in this browser only." in `--ui-text` at 500, then "Sign in to keep it in your
+    account and publish it." in `--ui-text-2`, on one line from 900 px; an outline button,
+    "Sign in to save and publish", a link the router follows in this document as the top bar's
+    is; and an X ("Hide") that hides it until the next visit (the tab's session). On a phone,
+    "In this browser only", "Sign in to save" and the X. The studio draws it; its words and its
+    link are the host's.
+
+    <img src="studio-try-bar.png" alt="The studio with the strip under its top bar" width="560">
+
+  - It takes a row of the layout, so what is under it moves down 40 px as it comes and back as
+    it goes (the Preview's device and window are 40 px shorter, so they still fit; the toast
+    drops in under it). So it comes only at a moment the person is not in the middle of
+    something: not while a pointer is down (a drawing dragged, a number scrubbed) nor while the
+    focus is in a field that takes text; then as the pointer comes up or the focus leaves the
+    field. It takes no focus and has no field, so no phone raises its keyboard for it. It is
+    reached by Tab just after the top bar, and said once, politely, in the studio's live region
+    as it appears, never at a change.
+  - **The question.** After sign-in, or at any opening, when the account has a page and this
+    browser other work on it: "Which version do you want to keep?", "Your account has a page,
+    and this browser has other work on it.", then two of the export dialog's choice rows, "The
+    page in your account" (a cloud) and "The work in this browser" (a laptop), each with the
+    name on the page, how many of its links are on (as the Links list counts them) and when it
+    was saved or changed, in the person's own time zone;
+    under them, in `--ui-text-3` at 12 / 16, "The other one is set aside in this browser, where
+    you can save it as files, until you discard it."; and one button, "Decide later". The web
+    app's own dialog, with the studio's `Dialog` and `Button`.
+
+    <img src="studio-try-question.png" alt="Which version do you want to keep, over the studio" width="560">
+
+  - Behind it the account's page is open and the browser's work already set aside, which is
+    what "Decide later", Escape and a press outside leave. "The work in this browser" brings
+    that work back and sets the account's page aside in its place (`StudioControl.swap`). The
+    heading takes the focus as it opens, as the scene picker's does, so a key held on the way
+    in cannot choose. The address picker never opens over it: it comes once the question is
+    answered. Not asked when the work here holds nothing of the person's, nor when a copy is
+    already set aside (the account's page then does not open, as before).
+  - **Whose account.** When the account has no page yet, the work in this browser becomes its
+    page without a question, and the toast says so once: "This page is now saved to your
+    account, pia@piamorandi.it."
 - **Links-only mode** (a scene with `license: "builtin"`; the plan's phase 1). The scene is
   filled in, not designed, so the tool takes away everything that changes a drawing and keeps
   the same places for what is left:
@@ -339,7 +388,9 @@ the preview only, never to the export.
 - **Saving.** Autosave checks the documents first. Work that would not open again is not
   written over work that does: the indicator in the bar turns to a warning that says so, and the
   last saved work stays. Work saved under older rules is brought in line when it is opened, so
-  it is not turned away for something the studio itself allowed.
+  it is not turned away for something the studio itself allowed. A save waits 350 ms after a
+  change, and goes at once if the page goes away or out of sight first (`pagehide`, and
+  `visibilitychange` to hidden), so a change made just before a reload or a closed tab is kept.
 - **Opening another scene.** A scene chosen in the picker and "Open Pia's finished desk"
   replace what is on the canvas, so when there is work there (a drawing, a background,
   lettering, or words typed on the page) a small dialog asks first, with Cancel and "Open it".
@@ -451,7 +502,8 @@ Thin wrappers in `packages/studio/src/components/ui.tsx`, so every surface looks
 - `Button` (default outline, `primary` ink, `ghost`, `danger`) and `IconButton` (28 or 24 px,
   always with a tooltip and an accessible name).
 - `Segmented`: native radios in a `radiogroup`, so the arrow keys work. The selected item is a
-  raised chip in the panel colour with a control-coloured border.
+  raised chip in the panel colour with a control-coloured border. Its rule (`.seg`) is the
+  theme's, so the app's pages draw a choice of links with it too (`/admin`'s range).
 - `Switch`: a native checkbox with `role="switch"`.
 - `TextField`, `SelectField` and `NumberField`, with counters and inline messages. Errors and
   warnings carry an icon as well as colour. In a `NumberField`, the prefix icon or letter scrubs

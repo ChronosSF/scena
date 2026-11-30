@@ -2,25 +2,33 @@
 // The studio from @scena/studio, the same component the single-file build mounts
 // (apps/studio/src/main.tsx). The web app fills the places the studio leaves for it when sign-in
 // is set up on this server: the account slot in the top bar; for a signed-in person, the saving
-// of their draft to their account (StudioProps.saving, drafts/autosave.ts); and the page's
+// of their draft to their account (StudioProps.saving, drafts/autosave.ts), with the question of
+// which version to keep when the account and this browser differ (KeepDialog.tsx); the page's
 // address (StudioProps.address), which the inspector shows in place of its "Page address" field,
-// with the picker that chooses it (AddressDialog.tsx, docs/adr/0008-handles.md). A visitor who is
-// not signed in gets the studio as the single-file build has it, but for that row, which says
-// that signing in gives the page an address: the work is saved in this browser, and nothing is
-// sent anywhere.
+// with the picker that chooses it (AddressDialog.tsx, docs/adr/0008-handles.md); and the
+// activation steps of this browser (activation/visitor.ts). A visitor who is not signed in gets
+// the studio as the single-file build has it, but for that row, which says that signing in gives
+// the page an address, and a strip under the top bar once they have changed something, which says
+// the work is in this browser only (StudioProps.notice): the work is saved in this browser, and
+// nothing of it is sent anywhere. docs/adr/0010-try-before-sign-up.md
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { unstable_isUnrecognizedActionError as isUnknownAction, useRouter } from "next/navigation";
+import { CloudOff } from "lucide-react";
 import { suggestHandle } from "@scena/scene";
-import { Button, Studio, exposeForChecks, showMoreFaces, type StudioAddress, type StudioControl, type StudioSaving } from "@scena/studio";
+import { Button, Studio, exposeForChecks, showMoreFaces, type StudioAddress, type StudioControl, type StudioNotice, type StudioSaving } from "@scena/studio";
+import { noteSignIn, noteVisit } from "../../activation/actions.ts";
+import { VISITOR_LOCK, Visitor } from "../../activation/visitor.ts";
 import { checkAddress, claimAddress } from "../../address/actions.ts";
 import { ROW, claimed } from "../../address/messages.ts";
 import { AddressPicker, notePutOff, putOff } from "../../address/picker.ts";
 import type { AccountPage } from "../../drafts/answer.ts";
 import { accountDraftRevision, saveDraftToAccount } from "../../drafts/actions.ts";
-import { AccountAutosave, CHANNEL, type Heard } from "../../drafts/autosave.ts";
+import { AccountAutosave, CHANNEL, type Heard, type Keep } from "../../drafts/autosave.ts";
+import { BAR } from "../../drafts/messages.ts";
 import { AccountSlot, SIGN_IN, type SignedIn } from "./AccountSlot.tsx";
 import { AddressDialog, type Taken } from "./AddressDialog.tsx";
+import { KeepDialog } from "./KeepDialog.tsx";
 
 export interface MountedStudioProps {
   /** Whether this server has sign-in at all; without it the slot stays empty, and the address is the draft's own. */
@@ -32,6 +40,9 @@ export interface MountedStudioProps {
 
 const browserStorage = (): Storage | null => {
   try { return localStorage; } catch { return null; } // a browser may refuse access outright
+};
+const sessionStore = (): Storage | null => {
+  try { return sessionStorage; } catch { return null; }
 };
 
 /** The browser's timers, for the autosave and the picker. */
@@ -50,11 +61,31 @@ function heardFrom(data: unknown): Heard | null {
 }
 
 /**
+ * This browser's activation steps, on a server with sign-in, signed in or not: the studio's first
+ * opening here, the first change, and the first sign-in; and the strip for a visitor. Its id is
+ * made once for all the tabs of the browser, under a lock of the browser's where it has one.
+ */
+function useVisitor(signIn: boolean, signedIn: boolean): Visitor | null {
+  const [visitor] = useState(() => (signIn ? new Visitor({
+    storage: browserStorage(),
+    session: sessionStore(),
+    alone: (fn) => (typeof navigator.locks?.request === "function" ? navigator.locks.request(VISITOR_LOCK, fn) : Promise.resolve().then(fn)),
+    newId: () => crypto.randomUUID(),
+    now: () => Date.now(),
+    visit: (sent) => noteVisit(sent),
+    signedIn: (sent) => noteSignIn(sent),
+  }) : null));
+  useEffect(() => { void visitor?.opened(signedIn); }, [visitor, signedIn]);
+  return visitor;
+}
+
+/**
  * The autosave to the account, for a person signed in when the studio opened. It lives as long
  * as the studio does: someone who signs out stays here, and saving to the account stops. It
- * also keeps the page's address as the server last said it, and makes the claims of one.
+ * also keeps the page's address as the server last said it, and makes the claims of one. A
+ * visitor who is not signed in has the studio's own words, and this browser hears of each change.
  */
-function useAccountSaving(signedIn: boolean, saved: AccountPage | null, studio: { current: StudioControl | null }, setAside: { current: boolean }) {
+function useAccountSaving(signedIn: SignedIn | null, saved: AccountPage | null, studio: { current: StudioControl | null }, visitor: Visitor | null) {
   const router = useRouter();
   const [keeper] = useState(() => (signedIn ? new AccountAutosave(saved, {
     save: (draft) => saveDraftToAccount(draft),
@@ -68,7 +99,9 @@ function useAccountSaving(signedIn: boolean, saved: AccountPage | null, studio: 
     ...timers,
     now: () => Date.now(),
     signedOut: () => router.refresh(),
-  }) : null));
+    changedHere: () => visitor?.changedHere() ?? null,
+    accountHas: () => visitor?.accountHas(),
+  }, signedIn.email) : null));
   const words = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getWords ?? noWords, noWords);
 
   // what the browser says: another tab saved, the tab is looked at again, the connection is back
@@ -95,8 +128,8 @@ function useAccountSaving(signedIn: boolean, saved: AccountPage | null, studio: 
   useEffect(() => { if (keeper && !signedIn) keeper.stop(); }, [keeper, signedIn]);
 
   const saving: StudioSaving | undefined = keeper && signedIn
-    ? { words, onChange: keeper.changed, onSaved: keeper.saved, onOpen: (control) => { studio.current = control; setAside.current ||= keeper.open(control); } }
-    : undefined;
+    ? { words, onChange: (work) => { visitor?.changed(); keeper.changed(work); }, onSaved: keeper.saved, onOpen: (control) => { studio.current = control; keeper.open(control); } }
+    : visitor ? { words: null, onChange: visitor.changed } : undefined;
   return { keeper, saving };
 }
 
@@ -104,6 +137,7 @@ const noSubscribe = () => () => {};
 const noWords = () => null;
 const noAddress = () => null;
 const noKept = () => false;
+const noQuestion = () => null;
 
 /**
  * The inspector's "Page address" row (StudioProps.address): left out on a server with no sign-in,
@@ -119,17 +153,38 @@ function addressRow(signIn: boolean, keeper: AccountAutosave | null, address: st
   return { handle: address, none: ROW.none, hint: address ? ROW.hint : ROW.noneHint, action: <Button onClick={pick} data-ui="address-pick">{address ? ROW.change : ROW.choose}</Button> };
 }
 
+/**
+ * The strip for a visitor who is not signed in, on a server with sign-in, once the work in this
+ * browser has changed since the account last had it, until they hide it for this visit: the work
+ * is in this browser only, and signing in keeps it in their account. Only a server with sign-in
+ * has a Visitor (useVisitor), which is what says the work has changed. "Sign in" is a link the
+ * router follows inside this document, as the top bar's is (AccountSlot.tsx).
+ */
+function signInBar(signedIn: boolean, changed: boolean, hidden: boolean, hide: () => void): StudioNotice | undefined {
+  if (signedIn || !changed || hidden) return undefined;
+  return {
+    icon: CloudOff, lead: BAR.lead, text: BAR.text, short: BAR.short, onHide: hide,
+    action: (
+      <Link className="btn" href={SIGN_IN} prefetch={false} data-ui="bar-sign-in">
+        <span className="hide-narrow">{BAR.action}</span><span className="show-narrow">{BAR.actionShort}</span>
+      </Link>
+    ),
+  };
+}
+
 export default function MountedStudio({ signIn, signedIn, saved }: MountedStudioProps) {
   useEffect(() => {
     showMoreFaces();
     exposeForChecks();
   }, []);
   const studio = useRef<StudioControl | null>(null);
-  // the studio's dialog for work set aside is open over it (AccountAutosave.open)
-  const setAside = useRef(false);
-  const { keeper, saving } = useAccountSaving(signIn && !!signedIn, saved, studio, setAside);
+  const visitor = useVisitor(signIn, !!signedIn);
+  const { keeper, saving } = useAccountSaving(signIn ? signedIn : null, saved, studio, visitor);
   const address = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getAddress ?? noAddress, noAddress);
   const kept = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getKept ?? noKept, noKept);
+  const question = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getQuestion ?? noQuestion, noQuestion);
+  const changed = useSyncExternalStore(visitor?.subscribe ?? noSubscribe, visitor?.getChanged ?? noKept, noKept);
+  const hidden = useSyncExternalStore(visitor?.subscribe ?? noSubscribe, visitor?.getHidden ?? noKept, noKept);
 
   // the picker while it is open, and the address the page had when it opened; the ref is the
   // same, for the handlers, which may run before the next render
@@ -155,18 +210,26 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
     else if (was.current === null) notePutOff(browserStorage());
   };
 
-  // Once by itself, after sign-in, when the person's page has no address yet (plan §2.1, step 5),
-  // unless it was put off in this browser. The studio has opened by now (its effects run first):
-  // the address is the newest this browser knows, and the work open is the one the account keeps.
-  // Not over work just set aside, whose dialog is open: the picker opens by itself at the next
-  // opening, and the row opens it meanwhile.
-  useEffect(() => {
-    if (keeper && signedIn && keeper.getAddress() === null && keeper.getKept() && !setAside.current && !putOff(browserStorage())) pick();
-  }, [keeper]);
+  // Once by itself, when the person's page has no address yet (plan §2.1, step 5), unless it was
+  // put off in this browser. Not over the question of which version to keep: once that is
+  // answered, with the work the person kept open, since the address is the page's either way.
+  const pickIfDue = () => {
+    if (keeper && signedIn && keeper.getAddress() === null && keeper.getKept() && !keeper.getQuestion() && !putOff(browserStorage())) pick();
+  };
+  // The studio has opened by now (its effects run first): the address is the newest this browser
+  // knows, and the work open is the one the account keeps, or the question is open.
+  useEffect(() => { pickIfDue(); }, [keeper]);
+  const keep = (choice: Keep) => {
+    if (!keeper?.getQuestion()) return; // answered already: the dialog's own close event follows the button's
+    keeper.keep(choice);
+    pickIfDue();
+  };
 
   return (
     <>
-      <Studio account={signIn ? <AccountSlot signedIn={signedIn} /> : undefined} saving={saving} address={addressRow(signIn, signedIn ? keeper : null, address, kept, pick)} />
+      <Studio account={signIn ? <AccountSlot signedIn={signedIn} /> : undefined} saving={saving} address={addressRow(signIn, signedIn ? keeper : null, address, kept, pick)}
+        notice={signInBar(!!signedIn, changed, hidden, () => visitor?.hide())} />
+      {keeper ? <KeepDialog question={question} onKeep={keep} /> : null}
       {keeper ? <AddressDialog picker={picking?.picker ?? null} current={picking?.current ?? null} onClose={close} /> : null}
     </>
   );

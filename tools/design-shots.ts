@@ -10,7 +10,9 @@
 // the local stack's sign-in (pnpm stack:start); without either, those shots are skipped. It is
 // shown at the email step in light, at the code step with its news in dark, and on a phone with
 // a code that is not the right shape. Then the address picker over the studio, signed in, with an
-// address someone else has, and the inspector's address row once the page has one.
+// address someone else has, and the inspector's address row once the page has one; then a
+// visitor's strip under the top bar, the question of which version to keep as they sign in to
+// that account, and /admin's activation funnel.
 
 import { writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -144,6 +146,38 @@ if (server) {
       const { data } = await pia.page.send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 2 } });
       writeFileSync(join(out, "studio-address-row.png"), Buffer.from(data, "base64"));
       console.log("wrote docs/design/studio-address-row.png");
+
+      // ── trying the studio first: the strip, the question, and /admin's funnel ─────────────
+      // A visitor on another computer, with the desk and a name typed: the strip under the top bar
+      // (docs/adr/0010-try-before-sign-up.md). Then they sign in to Pia's account, which has a
+      // page: the question of which version to keep.
+      const shot1280 = async (p: typeof pia, name: string) => {
+        await sleep(400); // past the colours' transitions
+        writeFileSync(join(out, name), await p.page.screenshot());
+        console.log(`wrote docs/design/${name}`);
+      };
+      const visitor = await h.person();
+      await visitor.page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await visitor.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
+      await visitor.page.goto(`${server.origin}/studio`);
+      await h.studioReady(visitor);
+      await h.chooseDesk(visitor);
+      await visitor.keys.typeInto('#inspector [name="display-name"]', "Pia M.");
+      await visitor.page.eval(`document.activeElement?.blur()`);
+      await settled(() => visitor.page.eval<boolean>(`!!document.querySelector('[data-ui="notice"]')`), (ok) => ok, 5000);
+      await sleep(3800); // the toast has gone
+      await shot1280(visitor, "studio-try-bar.png");
+      await h.signIn(visitor, "shots-pia@example.com");
+      await settled(() => visitor.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="keep-dialog"]')`), (ok) => ok, 10_000);
+      await shot1280(visitor, "studio-try-question.png");
+      await visitor.keys.clickOn('dialog[open] [data-ui="keep-later"]');
+      // /admin, for Pia made an admin by hand, with the local stack's numbers, whatever they are
+      await h.sql`update users set is_admin = true where email = 'shots-pia@example.com'`;
+      await visitor.page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false });
+      await visitor.page.goto(`${server.origin}/admin`);
+      await settled(() => visitor.page.eval<boolean>(`!!document.querySelector('[data-ui="activation"]')`), (ok) => ok, 10_000);
+      await visitor.page.eval(`document.fonts.ready`);
+      await shot1280(visitor, "app-admin.png");
     } finally {
       await h.done();
     }

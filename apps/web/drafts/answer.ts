@@ -12,6 +12,8 @@ export interface AccountPage {
   page: PageDocument;
   /** The page's address, or null while it has none: the draft's own handle is then text, and no address (docs/adr/0008-handles.md). */
   address: string | null;
+  /** When the account last saved it, in milliseconds: what the question of which version to keep says of it. */
+  savedAt: number;
 }
 
 /** What the browser sends: the page, and the draft revision it was made from (null: it has seen none). */

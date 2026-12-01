@@ -9,13 +9,20 @@ import { createTestHarness, unstable_getDevCompatibilityDate } from "wrangler";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-/** The bindings, as the checks fill them the way the publish pipeline will. */
+/**
+ * The bindings, as the checks fill them the way the publish pipeline does, and as the stand-ins
+ * for Cloudflare's APIs write into them (tools/outside.ts), which read them back too.
+ */
 export interface LocalBindings {
   POINTERS: {
     put(key: string, value: string): Promise<void>;
+    get(key: string): Promise<string | null>;
+    delete(key: string): Promise<void>;
   };
   FILES: {
-    put(key: string, value: string | Uint8Array, options?: { customMetadata?: Record<string, string> }): Promise<unknown>;
+    put(key: string, value: string | Uint8Array, options?: { customMetadata?: Record<string, string>; httpMetadata?: { contentType?: string; cacheControl?: string } }): Promise<unknown>;
+    head(key: string): Promise<{ customMetadata?: Record<string, string>; httpMetadata?: { contentType?: string; cacheControl?: string } } | null>;
+    get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
     delete(key: string): Promise<void>;
   };
 }

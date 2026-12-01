@@ -31,7 +31,8 @@ where two publishes in one moment or a clock moved back would make `published_at
 `(page_id, id)`, so a page can point at none of another page's revisions, and a check that a page
 is `published` exactly while it points at one.
 
-**`html_sha256`, `r2_key` and `og_r2_key` are not there.** A row is never changed (Decision 2),
+**`html_sha256`, `r2_key` and `og_r2_key` are not there** (item 10 added `html_sha256`, and left
+the other two out: [ADR 0014](0014-publish-pipeline.md), Decision 9). A row is never changed (Decision 2),
 so a column added now could never be filled in for the rows written before the pipeline exists:
 nullable, it would say "a revision may have no HTML" for good, a thing the schema could not back
 (ADR 0005 kept `published_revision_id` out for the same reason). The keys follow from the ids
@@ -178,8 +179,19 @@ in, asks nothing more: the server has just read for it.
 - **Two messages at once**: when Revert finds another device's save, "Changed elsewhere" and the
   revert's sentence are said together, and the live region says the last; the save then says it
   replaced the other version.
-- **On laptop windows near 900 px** the strip's second sentence may end in an ellipsis with a long
-  address; its first is whole, and the whole of it is said.
+- **On laptop windows near 900 px** the strip's second sentence ended in an ellipsis with a long
+  address. **Settled** (the founder's answer, 1 December 2026: "Shorter button"): below a width the
+  strip's button says "Revert", with no icon, as it does on a phone, by the same two class names
+  (`hide-narrow`, `show-narrow`) under a wider media query of the host's
+  (`app/studio/publish.module.css`). The width is measured: the whole sentence with the longest
+  date the strip can show ("30 September 2025, 04:44", another year's, in the theme's Inter) and a
+  30-character address of ordinary letters needs 1093.2 px beside "Revert to last published" and
+  965.6 px beside "Revert", so the button says "Revert" from 900 to 1093 px. With that address and
+  date the sentence is whole from 966 px; at 900 px, where it cannot fit beside either button, its
+  date is still cut, its first sentence whole and the whole of it said. An address of 30 of the
+  widest letter ("m") needs 1257 px beside the long words and 1130 beside "Revert"; with it the
+  date is cut below 1130 px, and between 1094 and 1257 px beside the long words. With an address
+  of 12 characters the whole sentence fits from 900 px. `tools/publish-checks.ts` checks both.
 - **A fresh visit to the studio by the home page's link** shows what this document heard last until
   the server's answer, which may be older than the route when another device changed it meanwhile.
 - **Revisions are never removed** while the page lives: a row per publish, up to 64 KB each.
@@ -187,11 +199,16 @@ in, asks nothing more: the server has just read for it.
 ## Open questions
 
 - How long revisions are kept, and whether a person may choose among them.
-- Where item 10 renders and uploads: inside `publishPage`'s transaction, holding the page's row
-  (its saves wait, up to the pipeline's 3 s), or before it, with the revision's id made beforehand
-  and the row inserted once the files exist. Either way the row is written whole.
+- ~~Where item 10 renders and uploads.~~ Settled by [ADR 0014](0014-publish-pipeline.md),
+  Decision 1: before the transaction, with the revision's id made beforehand (`publishPage`'s
+  `made`), and the row written whole with it and the HTML's hash (`html_sha256`, Decision 9 there);
+  the pointers are written inside the transaction, under the page's lock, by every operation
+  here (`TellEdge`).
 - Whether "Revert to last published" should be in the audit log.
-- Whether "Not published." is the founder's words for a page taken down.
+- ~~Whether "Not published." is the founder's words for a page taken down.~~ Confirmed by the
+  founder on 1 December 2026, over "Not published yet.". So is "Publish the version before" as it
+  is: it goes by the order of publishing, one step further back at each press.
+- ~~What gives way in the strip near 900 px.~~ The button's words (Costs, above).
 
 ## Checks
 

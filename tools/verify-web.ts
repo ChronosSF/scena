@@ -8,15 +8,19 @@
 // This check is about what the web app adds: the server, the policy, loading the studio in the
 // browser only, sign-in (tools/sign-in-checks.ts), a signed-in person's draft saved to their
 // account (tools/autosave-checks.ts), their page's address (tools/address-checks.ts), trying
-// the studio before signing up, with the activation funnel (tools/try-checks.ts), and what follows
-// from their page being published (tools/publish-checks.ts).
+// the studio before signing up, with the activation funnel (tools/try-checks.ts), what follows
+// from their page being published (tools/publish-checks.ts), and publishing it from the editor,
+// to the edge Worker run locally with stand-ins for R2, KV and Safe Browsing
+// (tools/pipeline-checks.ts).
 // Screenshots go to tools/out/.
 //
 // Sign-in needs the local stack (pnpm stack:start), with the app's migrations applied to its
 // database (stack:start applies them; after a new one, pnpm db:migrate with the stack's
 // DATABASE_URL). Without it, the sign-in, autosave, address, try-first and publishing checks are
 // reported as skipped, with the reason, and the rest run against a server that has no sign-in; on
-// CI a missing stack fails the run instead, since CI starts one.
+// CI a missing stack fails the run instead, since CI starts one. The pipeline's checks need the
+// server this starts, which it gives the stand-ins' addresses: with a server that was given they
+// are skipped.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -29,6 +33,7 @@ import { launch, repoRoot, sleep } from "./cdp.ts";
 import { checks, drawingInFrame, facesOf, input, isFace, originOf, settled } from "./checks.ts";
 import { addressChecks } from "./address-checks.ts";
 import { autosaveChecks } from "./autosave-checks.ts";
+import { pipelineChecks, startPublishing, type PublishingHere } from "./pipeline-checks.ts";
 import { publishChecks } from "./publish-checks.ts";
 import { signInChecks } from "./sign-in-checks.ts";
 import { appEnv, stackStatus, type Stack } from "./stack.ts";
@@ -65,13 +70,19 @@ const stackMissingOnCi = !stack && !!process.env.CI;
 
 // ── the server ──────────────────────────────────────────────────────────────────────────
 let server: WebServer | null = null;
+// the edge Worker, its KV and R2 filled by the stand-ins the server publishes to, for a server of this check's own with sign-in
+let here: PublishingHere | null = null;
 if (!given) {
   // Sign-in on, against the stack, or off: whatever the shell has set is replaced, so the server
   // is never half set up by a variable left over from something else.
   const signIn: Record<string, string> = stack
     ? { ...appEnv(stack, origin), SCENA_GOOGLE_SIGN_IN: google ? "on" : "off" }
     : NO_SIGN_IN;
-  try { server = await serveWeb(PORT, signIn); } catch (e) {
+  try {
+    if (stack) here = await startPublishing(origin);
+    server = await serveWeb(PORT, { ...signIn, ...here?.env });
+  } catch (e) {
+    await here?.close();
     console.error((e as Error).message);
     process.exit(1);
   }
@@ -88,7 +99,7 @@ if (!given) {
     process.exit(1);
   }
 }
-const stop = () => server?.stop();
+const stop = async () => { server?.stop(); await here?.close(); };
 
 // ── what the server sends ───────────────────────────────────────────────────────────────
 const get = async (path: string, headers: Record<string, string> = {}) => {
@@ -514,14 +525,18 @@ if (!signInSkipped) {
   await addressChecks({ chrome, origin, stack, check, out });
   console.log("NOTE  trying the studio before signing up, and the activation funnel");
   await tryChecks({ chrome, origin, stack, check, out });
-  console.log("NOTE  what follows from a page being published");
-  await publishChecks({ chrome, origin, stack, check, out });
+  if (here) {
+    console.log("NOTE  what follows from a page being published");
+    await publishChecks({ chrome, origin, stack, check, out, outside: here.outside });
+    console.log("NOTE  publishing from the editor, to the edge Worker in workerd, with stand-ins for R2, KV and Safe Browsing");
+    await pipelineChecks({ chrome, origin, stack, check, out, here });
+  } else console.log("SKIP  the publishing checks: they need the server this check starts, with the stand-ins' addresses");
 } else if (stack) {
   console.log(`SKIP  the sign-in, autosave, address, try-first and publishing checks: ${origin} has no sign-in set up for the local stack (pnpm stack:env)`);
 }
 
 await chrome.close();
-stop();
+await stop();
 const failures = failed() + (stackMissingOnCi ? 1 : 0);
 console.log(failures ? `\n${failures} check(s) failed` : `\nall checks passed${signInSkipped ? ", and the sign-in, autosave, address, try-first and publishing checks were skipped" : ""}`);
 process.exit(failures ? 1 : 0);

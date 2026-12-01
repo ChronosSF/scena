@@ -83,7 +83,9 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 .notice-bar { grid-area: note; height: var(--ui-h-note); display: flex; align-items: center; gap: var(--ui-2); min-width: 0; padding: 0 var(--ui-2) 0 var(--ui-3); background: var(--ui-panel); border-bottom: 1px solid var(--ui-line); color: var(--ui-text-2); }
 .notice-bar > .lucide { width: 16px; height: 16px; color: var(--ui-text-3); }
 .notice-bar > .btn { flex: none; }
-.notice-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a few pixels above and below the line, so that a link's focus ring is not cut off with what runs past the end */
+.notice-words { flex: 1; min-width: 0; padding-block: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice-words a { color: var(--ui-text); text-decoration: underline; text-underline-offset: 2px; border-radius: var(--ui-r-sm); }
 .notice-words b { font-weight: 500; color: var(--ui-text); }
 
 /* ------------------------------------------------------------------ icon buttons (.btn is in theme.css) */
@@ -268,6 +270,12 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 .addr > * { flex: none; }
 .addr > .addr-value { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .addr-host, .addr-none { color: var(--ui-text-3); }
+/* Once the host says where it leads (StudioAddress.href): a link to the page, which opens a new
+   tab, with the icon that says so after the address, which is what is cut short. */
+.addr-link { display: inline-flex; align-items: center; gap: var(--ui-1); color: inherit; text-decoration: none; border-radius: var(--ui-r-sm); }
+.addr-link:hover .addr-text { text-decoration: underline; text-underline-offset: 2px; }
+.addr-link .addr-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.addr-link > .lucide { flex: none; width: 14px; height: 14px; color: var(--ui-text-3); }
 .empty-insp { padding: var(--ui-4); }
 .empty-insp p { color: var(--ui-text-2); font-size: var(--ui-sm); line-height: var(--ui-sm-lh); }
 .kbd-list { list-style: none; margin: var(--ui-3) 0 0; padding: 0; display: grid; gap: 6px; font-size: var(--ui-sm); color: var(--ui-text-3); }
@@ -525,6 +533,14 @@ dialog.picker[open] { display: flex; flex-direction: column; }
 @media (min-width: 900px) and (max-width: 1179.98px) {
   .app[data-view="preview"] .bar .squeeze { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .app[data-view="preview"] .bar .btn:has(.squeeze) { width: var(--ui-h-control); padding: 0; justify-content: center; }
+}
+/* With the host's Publish in the bar (StudioProps.publish) Export is an ordinary button beside it,
+   and in Preview, whose centre has two more controls, Export's word gives way to its icon up to
+   1280 px: measured with a signed-in person's bar, the groups ran together by 8 px at 900 px and by
+   30 px at 1180 px, where the account's and the indicator's words come back. */
+@media (min-width: 900px) and (max-width: 1279.98px) {
+  .app[data-view="preview"] .bar[data-publish] [data-ui="export"] { width: var(--ui-h-control); padding: 0; justify-content: center; }
+  .app[data-view="preview"] .bar[data-publish] [data-ui="export"] > span { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 /* The host app's part of the bar (StudioProps.account). What there is room for depends on what
    this bar holds, so the widths are here, with the bar's own, and not in the host's stylesheet:

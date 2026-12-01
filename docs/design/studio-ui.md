@@ -269,7 +269,9 @@ the preview only, never to the export.
   - **The row**, in Profile, under "Page address": the address (`scena.example/` in
     `--ui-text-3`, then the handle) and a Change button; a long address is cut short with an
     ellipsis, and the button keeps its room. Its hint says whether the page is published (see "A
-    published page" below). With no
+    published page" below); while it is, the address is a link that opens the live page in a new
+    tab, the external-link icon after it in `--ui-text-3`, underlined on hover
+    (`StudioAddress.href`). With no
     address yet, "No address yet" in `--ui-text-3` and Choose, with the hint "Your page needs one
     before it can be published." Signed out, "Sign in to choose one" and a Sign in link, with the
     same hint. On drawings of one's own, which the account does not keep, "Not in your account",
@@ -359,23 +361,54 @@ the preview only, never to the export.
   - **Whose account.** When the account has no page yet, the work in this browser becomes its
     page without a question, and the toast says so once: "This page is now saved to your
     account, pia@piamorandi.it."
+- **Publish** (the web app, signed in, on a page the account keeps; sheet G and the upper row of
+  sheet I; [ADR 0014](../adr/0014-publish-pipeline.md)). One button in the top bar after Export
+  (`StudioProps.publish`), one width across its three faces, so nothing in the bar moves: the globe
+  and "Publish", the bar's one primary, while the page is not published or the work has changed
+  since; the same, dimmed, "Publishing…" while it publishes (`aria-disabled`, so the focus stays);
+  an outline "Published" with a check in `--ui-ok` while the work is what is live, which opens
+  "Your page is live". Export becomes an ordinary button (in Preview from 900 to 1279 px, its icon
+  alone, as Import's is up to 1180 px, since Preview's centre holds two more controls); on a phone
+  it goes into the More menu,
+  after Import, and Publish keeps its word without its icon (the middle face, too, says "Publish",
+  dimmed, and the budget's dot leaves the bar: the phone's bar has room for a button as wide as
+  "Published", beside Undo and Redo, and no more). With no address yet, Publish opens the
+  address picker first and goes on once the page has one. Signed out, or on drawings of one's own,
+  there is no Publish, and Export is the primary, as before.
+  - **"Your page is live"**: the heading taking the focus, "Anyone with the address can see it
+    now.", the address in the theme's field with `scena.example/` in `--ui-text-3` and Copy beside
+    it (which says "Copied" in its place for two seconds, its width kept), "Put it in your bio" and
+    the two steps for Instagram and TikTok under a hairline, then Done and the primary View page,
+    a link to the address in a new tab.
+  - **"This page cannot be published yet"**: one dialog for everything that stops a publish. A
+    sentence of how many links need something first (or that one leads somewhere Google lists as
+    unsafe), then a row for each cause, a bordered row with the alert in `--ui-danger`, the link's
+    name at 500, what is wrong, and a chevron; pressing one closes the dialog and brings that link
+    up, the focus in its title. Too many publishes, no connection, and the rest are its sentence
+    alone, with no rows. Close.
+  - **The More menu** gains "View published page" (an arrow out of a box) before "Publish the
+    version before…" and "Unpublish…".
 - **A published page** (the web app, signed in; [ADR 0011](../adr/0011-page-revisions.md)). What
-  follows from the page being published; the Publish button itself, "Your page is live" and "View
-  published page" come with the pipeline that serves the page. Nothing here is the studio's own
-  but the strip's drawing and the menu's place: the words and the controls are the host's.
+  follows from the page being published. Nothing here is the studio's own but the strip's drawing
+  and the menu's place: the words and the controls are the host's.
   - **The strip.** While the work open differs from the page live at its address (compared without
     the address, which is the account's, so work typed back to the published text is the same
     again), the strip of "Trying the studio first", through the same seam: the bar's `--ui-panel`
     and hairline, 40 px, no accent, no shadow, **and no X**: it says how things are, and goes when
     the work is what is published again. A pen in `--ui-text-3`, "You have unpublished changes."
     in `--ui-text` at 500, then "scena.example/pia shows the page as published on 24 November,
-    14:02." in `--ui-text-2` (the address is text until the page is served), and one outline
+    14:02." in `--ui-text-2`, the address a link to the live page in `--ui-text`, underlined,
+    opening a new tab (`StudioNotice.link`), and one outline
     button, "Revert to last published" with the history icon. On a phone, "Unpublished changes"
-    and "Revert", with no icon. It comes **and goes** at a quiet moment, as the sign-in bar comes:
-    never under a pointer that is down nor while the focus is in a field that takes text, since
-    either way the page moves 40 px. Said once, politely, as it appears. It never shows with the
-    sign-in bar, which is a signed-out person's. Near 900 px a long address can cut the end of its
-    second sentence with an ellipsis; its first is always whole.
+    and "Revert", with no icon; and "Revert", with no icon, beside both sentences from 900 to
+    1093 px, where the whole sentence with a 30-character address and the longest date does not
+    fit beside the long words (the founder's choice: the button gives way, not the sentence;
+    [ADR 0011](../adr/0011-page-revisions.md), Costs). It comes **and goes** at a quiet moment, as
+    the sign-in bar comes: never under a pointer that is down nor while the focus is in a field
+    that takes text, since either way the page moves 40 px. Said once, politely, as it appears. It
+    never shows with the sign-in bar, which is a signed-out person's. At 900 px a 30-character
+    address with a date of another year can still cut the end of the second sentence with an
+    ellipsis; the first is always whole.
 
     <img src="studio-publish-strip.png" alt="The studio with the unpublished-changes strip under its top bar" width="560">
 

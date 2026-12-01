@@ -3,12 +3,14 @@
 // gives the person's page its address or moves it. Each is a POST to the studio's own page,
 // which Next.js accepts only from this origin, and each takes what it is sent as if anyone had
 // sent it: who is asking comes from the session, and their page from that, never from the
-// request. The decisions are in choose.ts; this file gives them the session and the database.
+// request. The decisions are in choose.ts; this file gives them the session, the database, and
+// what tells the edge where publishing is set up (publishing/env.ts).
 
 import { changeHandle, getPageByUser, handleAvailability } from "@scena/db";
 import { database } from "../auth/db.ts";
 import { whoIsAsking } from "../auth/server.ts";
 import { publishedPage } from "../publishing/decide.ts";
+import { publishingOutside } from "../publishing/env.ts";
 import type { CheckAnswer, ClaimAnswer } from "./answer.ts";
 import { addressCheck, addressClaim, type AddressQueries } from "./choose.ts";
 
@@ -17,7 +19,8 @@ const queries = (): AddressQueries => ({
   pageOf: (userId) => getPageByUser(database(), userId),
   published: (page) => publishedPage(database(), page),
   availability: (userId, handle) => handleAvailability(database(), { userId, handle }),
-  change: (input) => changeHandle(database(), input),
+  change: (input, tell) => changeHandle(database(), input, tell),
+  edge: publishingOutside(),
 });
 
 /** Whether the signed-in person may take the address they typed (an AddressQuestion), and free ones near it when not. */

@@ -1,0 +1,49 @@
+/* The Publish button and its two dialogs (PublishButton.tsx, PublishDialog.tsx; sheets G and I of
+   the approved design), and the unpublished-changes strip's button (MountedStudio.tsx, sheet H):
+   the studio's tokens and its dialog's parts, and these few of their own. */
+
+/* The strip's button gives way before its sentence does (the founder's choice, 1 December 2026;
+   docs/adr/0011-page-revisions.md): up to the widest window at which the whole sentence, with the
+   longest date it can show ("30 September 2025, 04:44") and a 30-character address of ordinary
+   letters, does not fit beside "Revert to last published" (1093.2 px needed, measured with the
+   theme's own Inter), it has the phone's word and no icon, by the same two class names as below
+   900 px; from 1094 px the long words fit. */
+@media (min-width: 900px) and (max-width: 1093.98px) {
+  .revert :global(.hide-narrow) { display: none !important; }
+  .revert :global(.show-narrow) { display: inline !important; }
+}
+
+/* three faces laid over each other, each its icon and words, centred: the button is as wide as the widest */
+.faces { display: inline-grid; }
+/* they change places at once (the theme's reduced-motion rule would give visibility a transition) */
+.face { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: none; }
+/* the faces not shown keep their room */
+.room { visibility: hidden; }
+.ok { color: var(--ui-ok); }
+.publish[aria-disabled="true"], .publish[aria-disabled="true"]:hover { opacity: 0.45; cursor: default; }
+
+/* "Your page is live": the address with Copy beside it, then the two steps for a bio under a hairline */
+/* a grid item of the field: it may be narrower than what is in it, and the address gives way, not Copy */
+.address { display: flex; gap: var(--ui-2); min-width: 0; }
+.address > :global(.input) { flex: 1; min-width: 0; }
+.address > :global(.btn) { flex: none; }
+.live :global(.field) { margin-top: var(--ui-4); }
+.steps { display: grid; gap: var(--ui-2); margin-top: var(--ui-4); padding-top: var(--ui-3); border-top: 1px solid var(--ui-line); }
+.steps h3 { margin: 0; font-size: var(--ui-sm); line-height: var(--ui-sm-lh); font-weight: 500; color: var(--ui-text-2); }
+.steps p { margin: 0; font-size: var(--ui-sm); line-height: var(--ui-sm-lh); color: var(--ui-text-2); }
+.steps b { font-weight: 500; color: var(--ui-text); }
+
+/* "This page cannot be published yet": a row for each cause, which takes the person to the link */
+.stops { display: grid; gap: 6px; margin: var(--ui-3) 0 0; padding: 0; list-style: none; }
+.stop {
+  display: grid; grid-template-columns: 16px 1fr 16px; align-items: center; gap: var(--ui-2);
+  width: 100%; padding: var(--ui-2) 10px; border: 1px solid var(--ui-line); border-radius: var(--ui-r);
+  background: transparent; color: var(--ui-text-2); text-align: left;
+}
+button.stop { cursor: pointer; transition: background var(--ui-fast) var(--ui-ease); }
+button.stop:hover { background: var(--ui-hover); }
+.stop > :global(.lucide) { width: 16px; height: 16px; }
+.stop > :global(.lucide):first-child { color: var(--ui-danger); }
+.stop > :global(.lucide):last-child { color: var(--ui-text-3); }
+.stop b { font-weight: 500; color: var(--ui-text); }
+.what { min-width: 0; overflow-wrap: anywhere; }

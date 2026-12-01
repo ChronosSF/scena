@@ -7,7 +7,7 @@
 // unchecked, and no answer sets a cookie. Nothing is asked of anything but the bindings, so the
 // pages keep serving whatever state the app is in.
 import { isHandle } from "@scena/scene";
-import { FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, fontKey, handleKey, hostKey, pageKey, readPointer, type Pointer } from "./contract.ts";
+import { FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, fontKey, handleKey, hostKey, pageKey, readPointer, type Pointer } from "./contract.ts";
 import { noticePage, type NoticeName } from "./pages.ts";
 
 /** What the Worker is given (wrangler.jsonc), and only what it uses of KV and R2. */
@@ -40,8 +40,6 @@ export const POINTERS_KEPT = 1000;
 
 /** A published page: a visitor's browser asks again after a minute, the address may point elsewhere by then. */
 const PAGE_CACHE = "public, max-age=60, stale-while-revalidate=600";
-/** What the edge cache keeps of an object, whose key changes with its bytes. */
-const OBJECT_CACHE = "public, max-age=31536000, immutable";
 /** The Worker's own answers, its two pages among them. */
 const OWN_CACHE = "public, max-age=300";
 

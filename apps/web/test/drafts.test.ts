@@ -257,6 +257,7 @@ function fakeStudio(work: StudioWork, replace: "opened" | "set-aside" | "refused
       return "opened";
     },
     say: (text, tone = "") => { said.push([text, tone]); },
+    select: () => {},
   };
   return { control, said, replaced, swapped, aside: () => aside, drop: () => { aside = null; }, onSaved: (fn: (w: StudioWork) => void) => { saved = fn; }, set: (w: StudioWork) => { open = w; }, now: () => open };
 }
@@ -277,6 +278,7 @@ function fakeBrowser(respond: (draft: DraftToSave, n: number) => Promise<SaveAns
     revision: async () => { looked.push(Date.now()); return revisionAnswer; },
     // `sending`: how many saves had gone when the claim went
     claim: async (address) => { claimed.push({ address, at: Date.now(), sending: sent.length }); return claimAnswer(address); },
+    publish: async (revision) => { publishing.push(`publish ${revision}`); return publishingAnswer(); },
     unpublish: async () => { publishing.push("unpublish"); return publishingAnswer(); },
     publishBefore: async (from) => { publishing.push(`before ${from}`); return publishingAnswer(); },
     storage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); } },
@@ -1394,14 +1396,56 @@ describe("what is published, in the autosave (AccountAutosave)", () => {
     expect(await keeper.publishBefore(LIVE)).toMatchObject({ ok: false, reason: "moved" });
     expect(b.publishing).toEqual(["unpublish", `before ${LIVE}`]);
     expect(keeper.getPublished()).toEqual(live(clone(PIA_PAGE), BEFORE));
-    // no answer at all is could not just now, and changes nothing
+    // no answer at all may or may not have gone through, and changes nothing here; an answer that was an error is could not just now
     b.publishWith(() => Promise.reject(new TypeError("Failed to fetch")));
+    expect(await keeper.unpublish()).toEqual({ ok: false, reason: "offline" });
+    b.failAs("error");
     expect(await keeper.unpublish()).toEqual({ ok: false, reason: "unavailable" });
     expect(keeper.getPublished()).toEqual(live(clone(PIA_PAGE), BEFORE));
     // the session over: saving stops, as at a save
     b.publishWith(() => ({ ok: false, reason: "signed-out" }));
     await keeper.unpublish();
     expect(words()).toBe(WORDS["signed-out"]);
+  });
+
+  test("Publish: the work open goes to the account first, then the publish, with the revision the account took; the answer moves nothing of the autosave", async () => {
+    const storage = new Map<string, string>();
+    const b = fakeBrowser((_, n) => okAnswer(3 + n, false, "pia", DRAFT), storage);
+    const { keeper, studio, words } = started(account(3, clone(PIA_PAGE), "pia", DRAFT), desk(), b);
+    await edit(keeper, studio, "Typed just before Publish");
+    // pressed inside the two seconds: the save goes now, and the publish is of what it saved
+    b.publishWith(() => ({ ok: true, changed: true, published: live(edited("Typed just before Publish")) }));
+    const answer = await keeper.publish();
+    expect([answer.ok, b.sent.map((s) => s.draft.page.links.newsletter!.title), b.publishing]).toEqual([true, ["Typed just before Publish"], ["publish 4"]]);
+    const record = storage.get(RECORD_KEY);
+    expect([keeper.getPublished(), keeper.getDiffers(), words()]).toEqual([live(edited("Typed just before Publish")), false, WORDS.saved]);
+    // a publish that changed nothing (another device published it a moment before, and has saved
+    // since): the answer carries no draft revision, so the tab takes none, and its next save is
+    // said to replace the other device's version
+    b.publishWith(() => ({ ok: true, changed: false, published: live(edited("Typed just before Publish")) }));
+    expect(await keeper.publish()).toMatchObject({ ok: true, changed: false });
+    expect([b.publishing, storage.get(RECORD_KEY)]).toEqual([["publish 4", "publish 4"], record]);
+    await edit(keeper, studio, "Typed after");
+    await vi.advanceTimersByTimeAsync(1650);
+    expect(b.sent.map((s) => s.draft.base)).toEqual([3, 4]);
+  });
+
+  test("Publish with work the account has not taken: no connection, or a draft refused, publishes nothing and says why; a draft saved elsewhere since is the server's moved", async () => {
+    const b = fakeBrowser(() => Promise.reject(new TypeError("Failed to fetch")));
+    const { keeper, studio } = started(account(3, clone(PIA_PAGE), "pia", DRAFT), desk(), b);
+    await edit(keeper, studio, "Typed offline");
+    expect(await keeper.publish()).toEqual({ ok: false, reason: "offline" });
+    expect(b.publishing).toEqual([]);
+    const refused = fakeBrowser(() => ({ ok: false, reason: "invalid", problems: ["links[\"newsletter\"].title: 61 characters, the limit is 60"] }));
+    const r = started(account(3, clone(PIA_PAGE), "pia", DRAFT), desk(), refused);
+    await edit(r.keeper, r.studio, "Typed and refused");
+    expect(await r.keeper.publish()).toEqual({ ok: false, reason: "unsaved" });
+    expect(refused.publishing).toEqual([]);
+    const moved = fakeBrowser(() => okAnswer(4));
+    moved.publishWith(() => ({ ok: false, reason: "moved", published: DRAFT }));
+    const m = started(account(3, clone(PIA_PAGE), "pia", DRAFT), desk(), moved);
+    expect(await m.keeper.publish()).toEqual({ ok: false, reason: "moved", published: DRAFT });
+    expect(moved.publishing).toEqual(["publish 3"]);
   });
 
   test("Revert to last published asks the server what is live first, then opens it in place of the work, which is set aside; the autosave sends it", async () => {

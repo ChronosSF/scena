@@ -7,9 +7,12 @@
 #           prototype, the page runtime's boil control, and the studio end to end. The web
 #           app is served by its own server: the studio inside it, under its policy, and
 #           sign-in against the local Supabase stack (supabase/config.toml), which this job
-#           starts in Docker with the pinned Supabase CLI (tools/stack.ts). Then the edge
-#           Worker (apps/edge) in workerd, through Wrangler's Miniflare, with KV and R2 of its
-#           own. Nothing deploys it yet (docs/adr/0013-edge-worker.md, Decision 11).
+#           starts in Docker with the pinned Supabase CLI (tools/stack.ts); and publishing from
+#           the studio, to the edge Worker run in workerd, through local stand-ins for R2, KV and
+#           Safe Browsing (tools/outside.ts) that write into its own KV and R2. Then the edge
+#           Worker (apps/edge) alone, with KV and R2 of its own. Nothing deploys it yet, and
+#           nothing reaches Cloudflare or Google (docs/adr/0013-edge-worker.md, Decision 11;
+#           docs/adr/0014-publish-pipeline.md).
 name: CI
 
 on:
@@ -73,6 +76,17 @@ jobs:
     # the stack's first start pulls its images, a minute or two on a runner
     timeout-minutes: 25
     steps:
+      # The local stack's ports (supabase/config.toml: the database's shadow 54420, the gateway
+      # 54421, the database 54422, the mail catcher 54424) lie inside the range Linux takes a
+      # port from for each outgoing connection (32768 to 60999), so a connection the runner has
+      # open as the stack starts, an image pull among them, can hold one, and the stack then
+      # fails to bind it ("address already in use"). Reserved here, first, before anything the
+      # job does connects anywhere; a port that is reserved can still be bound by asking for it,
+      # as the stack does. The job's other fixed ports lie below the range and need nothing: the
+      # web server's 3190 and 3191, and Chrome's debugging ports, 9336 to 9351. The stand-ins
+      # for R2, KV and Safe Browsing, and the edge Worker, take a free port the system chooses.
+      - name: Keep the local stack's ports out of the range for outgoing connections
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54420-54422,54424
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -96,6 +110,7 @@ jobs:
         run: google-chrome --version
       - run: pnpm verify:runtime
       - run: pnpm verify:studio
+      # publishing included: its republish and unpublish are watched for the Worker's minute
       - run: pnpm verify:web
       # the edge Worker in workerd, with local KV and R2; nothing reaches Cloudflare
       - run: pnpm verify:edge

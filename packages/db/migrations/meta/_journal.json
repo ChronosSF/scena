@@ -71,6 +71,13 @@
       "when": 1796036477087,
       "tag": "0009_revisions_immutable",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796130458332,
+      "tag": "0010_publish_pipeline",
+      "breakpoints": true
     }
   ]
 }

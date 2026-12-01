@@ -1,9 +1,10 @@
 // The checks of tools/verify-web.ts for what follows from a page being published
 // (docs/adr/0011-page-revisions.md), against the local stack, in headless Chrome. The people are
 // tools/autosave-checks.ts's (accountPeople): each in a browser context of their own, signing in
-// by the code, with the database read through the stack's Postgres. Nothing in the studio
-// publishes yet (the Publish button is milestone M2's item 10): a page is published here as
-// another device would publish it, by calling @scena/db's operation from the check.
+// by the code, with the database read through the stack's Postgres. A page is published here as
+// another device would publish it, by calling @scena/db's operation from the check, its revision
+// made ready by the pipeline's own upload and the local edge told; the Publish button itself is
+// tools/pipeline-checks.ts's.
 //
 // What is checked, in order: a page with an address and nothing published, whose row says so
 // and whose menu has nothing of publishing; published from another device, what the row and the
@@ -16,16 +17,18 @@
 // unpublished in between, with what the tab says and sends then; one dialog at a time, with the
 // question of which version to keep; Back and Forward; another tab, which writes nothing in this
 // browser for what it hears; the dates in two time zones; where the page is as the strip comes and
-// goes, at 375, 1024, 1280 and 1440 px, in Edit and in Preview; a phone and laptop widths; and no
-// error logged.
+// goes, at 375, 1024, 1280 and 1440 px, in Edit and in Preview; a phone and laptop widths; the
+// strip's sentence at its longest, with its button giving way below a width; and no error logged.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { publishPage, publishVersionBefore, saveDraft, unpublishPage, type Published as Done } from "@scena/db";
-import type { PageDocument } from "@scena/scene";
-import { at } from "../apps/web/address/messages.ts";
+import { changeHandle, publishPage, publishVersionBefore, unpublishPage, type Published as Done } from "@scena/db";
+import { at, publicUrl } from "../apps/web/address/messages.ts";
 import { NOTICES, dayAndTime } from "../apps/web/drafts/messages.ts";
 import { CONFIRM, HINT, MENU, REVERTED_ASIDE, STRIP, revertSaid, said } from "../apps/web/publishing/messages.ts";
+import { upload } from "../apps/web/publishing/decide.ts";
+import { teller } from "../apps/web/publishing/edge.ts";
+import type { Outside } from "../apps/web/publishing/outside.ts";
 import type { Browser } from "./cdp.ts";
 import { FIELD, ROW_NOW, type Row } from "./address-checks.ts";
 import { HEAR, accountPeople, type Notice, type Place } from "./autosave-checks.ts";
@@ -38,6 +41,8 @@ export interface PublishRun {
   stack: Stack;
   check: (label: string, ok: boolean, detail?: unknown) => void;
   out: string;
+  /** The pipeline's storage and pointers, as the server has them: the local edge's stand-ins (tools/pipeline-checks.ts, startPublishing). */
+  outside: Outside;
 }
 
 /** A confirmation of a way back from the published page, while it is open. */
@@ -50,6 +55,21 @@ const CONFIRMING_NOW = `(() => { const d = document.querySelector('dialog[open] 
 /** The More menu's items while it is open: each one's data-ui and its words, and whether all are in the window. */
 const MENU_NOW = `(() => { const m = document.querySelector('[role="menu"]'); if (!m) return null; const r = m.getBoundingClientRect();
   return { items: [...m.querySelectorAll('[role="menuitem"]')].map((i) => i.dataset.ui + " " + i.querySelector(".menu-text").textContent), inside: r.left >= 0 && r.right <= innerWidth }; })()`;
+
+/**
+ * The live page's two links, the strip's address and the row's, each where it is drawn (null where
+ * it is not): where it leads, how it opens, and whether it has its icon. With `words`, whether the
+ * strip's words are as wide as they would be with no link in them.
+ */
+interface LiveLink { href: string | null; target: string; rel: string; icon: boolean }
+const LINKS_NOW = `(() => { const one = (a) => !a || !a.getClientRects().length ? null : { href: a.getAttribute("href"), target: a.target, rel: a.rel, icon: !!a.querySelector("svg") };
+  const w = document.querySelector(".notice-words"), a = w && w.querySelector("a");
+  let same = null;
+  // the words' own width, a range over them, with the link and with plain text in its place
+  const wide = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().width; };
+  if (a && a.getClientRects().length) { const plain = w.cloneNode(true); plain.querySelector("a").replaceWith(a.textContent); plain.style.position = "absolute"; plain.style.visibility = "hidden";
+    w.after(plain); same = Math.abs(wide(plain) - wide(w)) < 0.01; plain.remove(); }
+  return { strip: one(a), row: one(document.querySelector('[data-ui="address-link"]')), same }; })()`;
 
 /**
  * Holds the question a tab asks the server when it is looked at again, or opens again in its
@@ -73,9 +93,9 @@ function inZone(ms: number, zone: string): string {
   return `${day}, ${time}`;
 }
 
-export async function publishChecks({ chrome, origin, stack, check, out }: PublishRun): Promise<void> {
+export async function publishChecks({ chrome, origin, stack, check, out, outside }: PublishRun): Promise<void> {
   const h = accountPeople({ chrome, origin, stack });
-  const { db, sql, person, studioReady, actionsSent, savesSent, titleIn, chooseDesk, typeTitle } = h;
+  const { db, sql, person, studioReady, actionsSent, savesSent, titleIn, chooseDesk, typeTitle, stored, revisionsOf, saveElsewhere, savedAs } = h;
   const { notice, place, topBar, dialogs, heard, toast, aside, focused, counted, toStudio, pressBeside } = h;
   type Person = Awaited<ReturnType<typeof person>>;
   const run = Date.now().toString(36);
@@ -105,28 +125,47 @@ export async function publishChecks({ chrome, origin, stack, check, out }: Publi
     return settled(() => confirming(p), (c) => !!c && c.heading, 5000);
   };
   const confirmGo = async (p: Person) => { await p.keys.clickOn('dialog[open] [data-ui="confirm-go"]'); await settled(() => confirming(p), (c) => !c, 10_000); };
+  /**
+   * Puts the focus on what comes before `selector` in the keyboard's order and presses Tab: whether
+   * the focus is then on it, shown (:focus-visible, an outline), with no box that cuts off what runs
+   * past it cutting the ring off; and, Enter pressed on it, the address it follows and the target it
+   * opens (the click it makes is held, so that no tab opens). Null when there is nothing to tab from.
+   */
+  async function byKeyboard(p: Person, selector: string) {
+    const ready = await p.page.call<boolean>(`(sel) => { const t = document.querySelector(sel); if (!t || !t.getClientRects().length) return false;
+      const all = [...document.querySelectorAll("a[href], button, input, select, textarea, [tabindex]")].filter((e) => e.tabIndex >= 0 && !e.disabled && e.getClientRects().length && getComputedStyle(e).visibility !== "hidden");
+      const i = all.indexOf(t); if (i < 1) return false; all[i - 1].focus(); return document.activeElement === all[i - 1]; }`, selector);
+    if (!ready) return null;
+    await p.keys.keyWith("Tab", "Tab", 0, 9);
+    const focus = await p.page.call<{ on: boolean; shown: boolean; clear: boolean }>(`(sel) => { const a = document.querySelector(sel), s = getComputedStyle(a), r = a.getBoundingClientRect();
+      const e = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth);
+      let clear = true;
+      for (let b = a.parentElement; b; b = b.parentElement) { const bs = getComputedStyle(b); if (bs.overflowX === "visible" && bs.overflowY === "visible") continue;
+        const q = b.getBoundingClientRect(), left = q.left + b.clientLeft, top = q.top + b.clientTop;
+        if (r.left - e < left - 0.5 || r.top - e < top - 0.5 || r.right + e > left + b.clientWidth + 0.5 || r.bottom + e > top + b.clientHeight + 0.5) clear = false; }
+      return { on: document.activeElement === a, shown: a.matches(":focus-visible") && s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2, clear }; }`, selector);
+    await p.page.eval(`document.addEventListener("click", (e) => { const a = e.target.closest && e.target.closest("a"); if (a) { window.__followed = { href: a.getAttribute("href"), target: a.target }; e.preventDefault(); } }, { capture: true, once: true })`);
+    await p.keys.pressEnter();
+    const followed = await settled(() => p.page.eval<{ href: string; target: string } | null>(`window.__followed || null`), (f) => !!f, 3000);
+    await p.page.eval(`window.__followed = null`);
+    return { ...focus, followed };
+  }
 
   // ── the database, as another device has it ─────────────────────────────────────────────
-  type Stored = { id: string; user: string; revision: number; handle: string | null; status: string; live: string | null; title: string | null; draft: PageDocument };
-  const stored = async (email: string) => (await sql<Stored[]>`select p.id::text as id, p.user_id::text as user, p.draft_revision as revision, p.handle, p.status::text as status,
-    p.published_revision_id::text as live, p.draft->'links'->'newsletter'->>'title' as title, p.draft from pages p join users u on u.id = p.user_id where u.email = ${email}`)[0]!;
-  const revisionsOf = async (pageId: string) => [...await sql<{ id: string; number: number; at: number; title: string }[]>`select id::text as id, number, (extract(epoch from published_at) * 1000)::float8 as at,
-    document->'links'->'newsletter'->>'title' as title from page_revisions where page_id = ${pageId} order by number`];
   const entriesOf = async (pageId: string) => [...await sql<{ action: string }[]>`select action from audit_log where target = ${`page:${pageId}`} order by id`].map((e) => e.action);
   const ok = (r: Done) => { if (!r.ok) throw new Error(r.problems.join("; ")); return r; };
-  /** Publishes the person's page as another device would: the operation itself, from the draft the account has now. */
-  const publishElsewhere = async (email: string) => { const s = await stored(email); return ok(await publishPage(db, { pageId: s.id, userId: s.user, revision: s.revision })).publication.live!; };
-  const unpublishElsewhere = async (email: string) => { const s = await stored(email); ok(await unpublishPage(db, { pageId: s.id, userId: s.user })); };
-  const backElsewhere = async (email: string) => { const s = await stored(email); ok(await publishVersionBefore(db, { pageId: s.id, userId: s.user, from: s.live! })); };
-  /** Saves the person's draft with this newsletter title, as another device would. */
-  const saveElsewhere = async (email: string, title: string) => {
+  // Another device, by the operations themselves, telling the local edge as the pipeline does
+  // (tools/pipeline-checks.ts checks the pipeline whole). A page on the desk starts with no
+  // addresses for its links, which a publish from the studio would stop at; these checks are
+  // about what the studio shows of a published page, so the draft is rendered and uploaded as it is.
+  const tell = teller(outside);
+  /** Publishes the person's page as another device would: the revision made ready by the pipeline's own upload, from the draft the account has now. */
+  const publishElsewhere = async (email: string) => {
     const s = await stored(email);
-    s.draft.links.newsletter!.title = title;
-    const r = await saveDraft(db, { pageId: s.id, userId: s.user, draft: s.draft, base: s.revision });
-    if (!r.ok) throw new Error(r.problems.join("; "));
+    return ok(await publishPage(db, { pageId: s.id, userId: s.user, revision: s.revision, made: await upload(outside, s.id, s.draft) }, tell)).publication.live!;
   };
-  /** Waits until the account has the title the tab typed: its save has gone and been answered. */
-  const savedAs = (p: Person, email: string, title: string) => settled(async () => ({ stored: (await stored(email)).title, saying: (await h.indicator(p))?.saving }), (s) => s.stored === title && s.saying === "saved", 10_000);
+  const unpublishElsewhere = async (email: string) => { const s = await stored(email); ok(await unpublishPage(db, { pageId: s.id, userId: s.user }, tell)); };
+  const backElsewhere = async (email: string) => { const s = await stored(email); ok(await publishVersionBefore(db, { pageId: s.id, userId: s.user, from: s.live! }, tell)); };
   /** The tab is looked at again: it asks the server what the account has now (at most once in 15 seconds). */
   const lookAgain = (p: Person) => p.page.eval(`document.dispatchEvent(new Event("visibilitychange"))`);
   /** Types `title` into the newsletter link's title, and leaves the field. */
@@ -146,8 +185,9 @@ export async function publishChecks({ chrome, origin, stack, check, out }: Publi
     const unpublishedRow = await settled(() => row(pia), (r) => r?.value === at(handle), 10_000);
     const firstMenu = await menu(pia);
     const original = (await stored(piaAddress)).title!;
-    check("a page with an address and nothing published: the row's hint says it is not published yet, and the More menu has nothing of publishing",
-      unpublishedRow?.hint === HINT.draft && publishing(firstMenu.items).length === 0 && !(await notice(pia)), { hint: unpublishedRow?.hint, menu: firstMenu.items });
+    const unpublishedLinks = await pia.page.eval<{ strip: LiveLink | null; row: LiveLink | null }>(LINKS_NOW);
+    check("a page with an address and nothing published: the row's hint says it is not published yet, its address is no link, and the More menu has nothing of publishing",
+      unpublishedRow?.hint === HINT.draft && !unpublishedLinks.row && publishing(firstMenu.items).length === 0 && !(await notice(pia)), { hint: unpublishedRow?.hint, links: unpublishedLinks, menu: firstMenu.items });
 
     // ── published from another device ─────────────────────────────────────────────────────
     const r1 = await publishElsewhere(piaAddress);
@@ -158,6 +198,11 @@ export async function publishChecks({ chrome, origin, stack, check, out }: Publi
     check("published from another device: the row says when, in the person's own time zone, the More menu offers Unpublish and no version before (there is one revision), and there is no strip",
       publishedRow?.hint === HINT.published(r1At, Date.now()) && JSON.stringify(publishing(oneMenu.items)) === JSON.stringify([`menu-unpublish ${MENU.unpublish}`]) && !(await notice(pia)),
       { hint: publishedRow?.hint, menu: oneMenu.items });
+    const liveLink: LiveLink = { href: publicUrl(handle), target: "_blank", rel: "noopener noreferrer", icon: true };
+    const rowLinked = { link: (await pia.page.eval<{ row: LiveLink | null }>(LINKS_NOW)).row, keys: await byKeyboard(pia, '[data-ui="address-link"]'), value: (await row(pia))?.value };
+    check("published: the row's address is a link to the live page, opening a new tab with no opener and no referrer, its icon after it; Tab reaches it, its focus ring whole, and Enter follows it",
+      JSON.stringify(rowLinked.link) === JSON.stringify(liveLink) && rowLinked.value === at(handle) && !!rowLinked.keys?.on && rowLinked.keys.shown && rowLinked.keys.clear
+      && rowLinked.keys.followed?.href === publicUrl(handle) && rowLinked.keys.followed.target === "_blank", rowLinked);
 
     // ── the strip, as the person types ────────────────────────────────────────────────────
     await pia.page.eval(HEAR);
@@ -511,14 +556,87 @@ export async function publishChecks({ chrome, origin, stack, check, out }: Publi
       widths[width] = { notice: n, ...bar, menu: m.inside && publishing(m.items).length === 2, dialog: !!c && c.inside, icon, items: m.items.join(", "), leadWhole };
     }
     await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-    // At 900 px, with this check's address (12 characters), the second sentence ends in an ellipsis:
-    // the first is whole, and the whole of it is said (docs/adr/0011-page-revisions.md, Costs).
-    check("on a phone the strip says its few words and Revert, with no icon; from 900 px both sentences, the first always whole, and from 1024 px the whole of it on one line; the menu and the confirmation fit, nothing runs off, and the top bar's groups keep apart",
+    // Up to 1093 px the strip's button says Revert, as on a phone (the founder's choice; ADR 0011):
+    // with this check's address (12 characters) the whole of it is on one line from 900 px.
+    check("on a phone the strip says its few words and Revert, with no icon; from 900 px both sentences, whole and on one line, beside Revert with no icon up to 1093 px and the long words with the icon from there; the menu and the confirmation fit, nothing runs off, and the top bar's groups keep apart",
       widths[375]!.notice?.words === STRIP.short && widths[375]!.notice.action === STRIP.actionShort && !widths[375]!.icon
-      && [900, 1024, 1180, 1280, 1366].every((w) => widths[w]!.notice?.words.startsWith(STRIP.lead) && widths[w]!.leadWhole && widths[w]!.notice!.action === STRIP.action && widths[w]!.icon)
-      && [1024, 1180, 1280, 1366].every((w) => !widths[w]!.notice!.cut)
+      && [900, 1024, 1180, 1280, 1366].every((w) => widths[w]!.notice?.words.startsWith(STRIP.lead) && widths[w]!.leadWhole && !widths[w]!.notice!.cut)
+      && [900, 1024].every((w) => widths[w]!.notice!.action === STRIP.actionShort && !widths[w]!.icon)
+      && [1180, 1280, 1366].every((w) => widths[w]!.notice!.action === STRIP.action && widths[w]!.icon)
       && Object.values(widths).every((w) => !!w.notice && w.notice.inside && w.notice.height === 40 && w.over <= 0 && w.apart && w.menu && w.dialog),
       Object.fromEntries(Object.entries(widths).map(([w, v]) => [w, `${v.notice?.words.slice(0, 28)}${v.notice?.cut ? " (cut)" : ""} | ${v.notice?.action} over ${v.over}${v.apart ? "" : " (run together)"}${v.menu ? "" : ` (menu: ${v.items})`}${v.dialog ? "" : " (dialog)"}`])));
+
+    // ── the two links to the live page, at each width, by the keyboard ────────────────────
+    const linked: Record<number, { strip: LiveLink | null; row: LiveLink | null; same: boolean | null; stripKeys: Awaited<ReturnType<typeof byKeyboard>>; rowKeys: Awaited<ReturnType<typeof byKeyboard>> }> = {};
+    for (const width of [375, 900, 1024, 1180, 1280, 1366, 1440]) {
+      await pia.page.send("Emulation.setDeviceMetricsOverride", { width, height: width === 375 ? 812 : 900, deviceScaleFactor: 1, mobile: width === 375 });
+      await settled(() => notice(pia), (now, before) => !!now && JSON.stringify(now) === JSON.stringify(before), 3000);
+      // a phone shows the inspector in its own tab
+      if (width === 375) await pia.keys.clickOn("#tab-inspect");
+      await row(pia);
+      const links = await pia.page.eval<{ strip: LiveLink | null; row: LiveLink | null; same: boolean | null }>(LINKS_NOW);
+      linked[width] = { ...links, stripKeys: await byKeyboard(pia, '[data-ui="notice-link"]'), rowKeys: await byKeyboard(pia, '[data-ui="address-link"]') };
+    }
+    await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    const keyed = (k: Awaited<ReturnType<typeof byKeyboard>>) => !!k?.on && k.shown && k.clear && k.followed?.href === publicUrl(handle) && k.followed.target === "_blank";
+    check("the strip's address is a link to the live page from 900 to 1440 px, in the sentence as wide as without it, opening a new tab with no opener and no referrer; a phone's few words have none; the row's is one at every width; Tab reaches each, its focus ring whole, and Enter follows it",
+      !linked[375]!.strip && !linked[375]!.stripKeys && JSON.stringify(linked[375]!.row) === JSON.stringify(liveLink) && keyed(linked[375]!.rowKeys)
+      && [900, 1024, 1180, 1280, 1366, 1440].every((w) => JSON.stringify(linked[w]!.strip) === JSON.stringify({ ...liveLink, icon: false }) && linked[w]!.same === true && keyed(linked[w]!.stripKeys)
+        && JSON.stringify(linked[w]!.row) === JSON.stringify(liveLink) && keyed(linked[w]!.rowKeys)),
+      Object.fromEntries(Object.entries(linked).map(([w, v]) => [w, `strip ${v.strip ? `${v.strip.href}${v.same ? "" : " (wider)"}` : "none"} ${v.stripKeys ? `${v.stripKeys.on ? "tabbed" : "not tabbed"}${v.stripKeys.clear ? "" : " (ring cut)"}${v.stripKeys.followed ? "" : " (not followed)"}` : ""}`
+        + ` | row ${v.row ? v.row.href : "none"} ${v.rowKeys ? `${v.rowKeys.on ? "tabbed" : "not tabbed"}${v.rowKeys.clear ? "" : " (ring cut)"}${v.rowKeys.followed ? "" : " (not followed)"}` : ""}`])));
+
+    // ── the strip's sentence at its longest ───────────────────────────────────────────────
+    // A 30-character address of ordinary letters, and the longest date the strip can show: a
+    // revision published in another year, on the day and at the time whose words are the widest
+    // ("30 September 2025, 04:44", read in UTC here). Written into the database as a publish of a
+    // year ago would have left it; nothing serves it, and nothing here needs it served.
+    const long = `pia-morandi-illustrat-${run}`;
+    await savedAs(pia, piaAddress, "Differs, for the widths");
+    const sNow = await stored(piaAddress);
+    const movedTo = await changeHandle(db, { pageId: sNow.id, userId: sNow.user, handle: long });
+    const longAgo = Date.UTC(2025, 8, 30, 4, 44);
+    const document = { ...sNow.draft, handle: long, links: { ...sNow.draft.links, newsletter: { ...sNow.draft.links.newsletter!, title: "Published a year ago" } } };
+    const [old] = await sql<{ id: string }[]>`insert into page_revisions (page_id, number, scene_id, scene_version, document, published_at, published_by, html_sha256)
+      values (${sNow.id}, (select max(number) + 1 from page_revisions where page_id = ${sNow.id}), ${document.scene.id}, ${document.scene.version}, ${JSON.stringify(document)}::jsonb, ${new Date(longAgo).toISOString()}, ${sNow.user}, ${"0".repeat(64)}) returning id::text as id`;
+    await sql`update pages set published_revision_id = ${old!.id}, status = 'published' where id = ${sNow.id}`;
+    await pia.page.send("Emulation.setTimezoneOverride", { timezoneId: "UTC" });
+    const longest: Record<number, { words: string; cut: boolean; action: string; icon: boolean; inside: boolean; apart: boolean; longFits: boolean }> = {};
+    for (const width of [375, 900, 1024, 1180, 1280, 1366]) {
+      await pia.page.send("Emulation.setDeviceMetricsOverride", { width, height: width === 375 ? 812 : 900, deviceScaleFactor: 1, mobile: width === 375 });
+      await toStudio(pia);
+      const n = await settled(() => notice(pia), (now, before) => !!now && JSON.stringify(now) === JSON.stringify(before), 5000);
+      // whether the long words would fit beside the whole sentence at this width: the strip's own
+      // parts, the sentence at its whole width, and the button with its long words and icon
+      const fit = await pia.page.call<{ longFits: boolean; apart: boolean; icon: boolean }>(`(long) => {
+        const bar = document.querySelector('[data-ui="notice"]'), w = bar.querySelector(".notice-words"), b = bar.querySelector('[data-ui="bar-revert"]'), s = getComputedStyle(bar);
+        const probe = b.cloneNode(true);
+        probe.querySelectorAll(".hide-narrow, .show-narrow").forEach((e) => e.remove());
+        probe.insertAdjacentHTML("beforeend", '<svg width="16" height="16"></svg><span></span>');
+        probe.lastChild.textContent = long;
+        probe.style.position = "absolute"; probe.style.visibility = "hidden";
+        bar.append(probe);
+        const longW = probe.getBoundingClientRect().width;
+        probe.remove();
+        const icon = bar.querySelector(":scope > svg").getBoundingClientRect().width;
+        const needed = parseFloat(s.paddingLeft) + parseFloat(s.paddingRight) + icon + 2 * parseFloat(s.columnGap) + w.scrollWidth + longW;
+        const svg = b.querySelector("svg");
+        return { longFits: needed <= innerWidth, apart: w.getBoundingClientRect().right <= b.getBoundingClientRect().left, icon: !!svg && getComputedStyle(svg).display !== "none" };
+      }`, STRIP.action);
+      longest[width] = { words: n?.words ?? "", cut: !!n?.cut, action: n?.action ?? "", inside: !!n?.inside, ...fit };
+    }
+    await pia.page.send("Emulation.setTimezoneOverride", { timezoneId: "" });
+    await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    // as the page says it in UTC: the moment whose local time here is that UTC time
+    const asInUtc = longAgo + new Date(longAgo).getTimezoneOffset() * 60_000;
+    const whole = `${STRIP.lead} ${STRIP.text(long, asInUtc, Date.now())}`;
+    // At 900 px this sentence needs 966 px even beside Revert (measured): its date is cut there, and
+    // only there, the first sentence whole and the whole of it said (ADR 0011, Costs).
+    check(`the strip's sentence at its longest (a 30-character address, "${STRIP.text(long, asInUtc, Date.now()).split(" on ")[1]}"): whole at 1024, 1180, 1280 and 1366 px, beside Revert up to 1093 px and the long words with their icon wherever they fit, nothing overlapping; at 900 px, where it cannot fit even beside Revert, only its date is cut; a phone as it was`,
+      movedTo.ok && long.length === 30 && longest[375]!.words === STRIP.short && longest[375]!.action === STRIP.actionShort && !longest[375]!.icon
+      && [900, 1024, 1180, 1280, 1366].every((w) => longest[w]!.words === whole && longest[w]!.inside && longest[w]!.apart && (longest[w]!.action === STRIP.action) === longest[w]!.longFits && longest[w]!.icon === longest[w]!.longFits)
+      && [1024, 1180, 1280, 1366].every((w) => !longest[w]!.cut) && longest[900]!.cut,
+      Object.fromEntries(Object.entries(longest).map(([w, v]) => [w, `${v.cut ? "cut" : "whole"} | ${v.action}${v.longFits ? " (the long words fit)" : ""}${v.apart && v.inside ? "" : " (overlapping)"}${v.words === whole || w === "375" ? "" : ` (other words: ${v.words})`}`])));
 
     const logged = h.errors();
     check("no page of these checks logged an error, or anything the policy had to refuse", logged.length === 0, logged.join(" | ").slice(0, 600));

@@ -19,7 +19,8 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { connect, disconnect } from "@scena/db";
+import { connect, disconnect, saveDraft } from "@scena/db";
+import type { PageDocument } from "@scena/scene";
 import { LATER_KEY } from "../apps/web/address/messages.ts";
 import { NOTICES, REFUSED_LEAD, WORDS } from "../apps/web/drafts/messages.ts";
 import { sleep, type Browser, type Page } from "./cdp.ts";
@@ -91,12 +92,19 @@ const TOP_BAR = `(() => { const boxes = (s) => [...document.querySelector(s).chi
   const a = boxes(".bar-start"), c = boxes(".bar-center"), e = boxes(".bar-end"), l = (b) => Math.min(...b.map((r) => r.left)), r = (b) => Math.max(...b.map((r) => r.right));
   return { over: document.documentElement.scrollWidth - innerWidth, apart: l(c) >= r(a) && l(e) >= r(c) }; })()`;
 
+/** A person's page as the database has it (accountPeople, pageOf). */
+export type Stored = {
+  id: string; user: string; revision: number; handle: string | null; status: string; live: string | null; sha: string | null;
+  scene: string; title: string | null; wish: string; draft: PageDocument;
+};
+
 /**
  * What the checks of a signed-in person share (this file's, tools/address-checks.ts,
- * tools/try-checks.ts and tools/publish-checks.ts): the mail catcher, a person in a browser of
- * their own, signing in by the code, the studio as a check drives and reads it (its strip, where
- * the page is, its dialogs, its live region, its toast, the work set aside), and the person's page
- * as the database has it. `done` closes what they opened.
+ * tools/try-checks.ts, tools/publish-checks.ts and tools/pipeline-checks.ts): the mail catcher, a
+ * person in a browser of their own, signing in by the code, the studio as a check drives and reads
+ * it (its strip, where the page is, its dialogs, its live region, its toast, the work set aside),
+ * and the person's page as the database has it, with a save from another device. `done` closes
+ * what they opened.
  */
 export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chrome" | "origin" | "stack">) {
   const db = connect(stack.dbUrl, { max: 2 });
@@ -179,10 +187,30 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
   const savesSent = async (p: Person) => (await actionsSent(p)).filter((a) => !!a.body?.includes('"base"'));
   const titleIn = (p: Person) => p.page.eval<string | null>(`(() => { const l = sceneStudio.store.getSnapshot().page.links.newsletter; return l ? l.title : null; })()`);
   const savedHere = (p: Person) => p.page.eval<string | null>(`(() => { const s = JSON.parse(localStorage.getItem("scene-studio/v1") || "null"); return s && s.page.links.newsletter ? s.page.links.newsletter.title : null; })()`);
-  /** The person's page as the database has it. */
-  const pageOf = async (address: string) => (await sql<{ id: string; revision: number; handle: string | null; scene: string; title: string | null; wish: string }[]>`
-    select p.id, p.draft_revision as revision, p.handle, p.draft->'scene'->>'id' as scene, p.draft->'links'->'newsletter'->>'title' as title, p.draft->>'handle' as wish
-    from pages p join users u on u.id = p.user_id where u.email = ${address}`)[0] ?? null;
+  /**
+   * The person's page as the database has it, or null for none: its row (the newsletter link's
+   * title, the scene and the handle the draft asks for, read out), the draft whole, and the live
+   * revision's file hash.
+   */
+  const pageOf = async (address: string) => (await sql<Stored[]>`
+    select p.id::text as id, p.user_id::text as user, p.draft_revision as revision, p.handle, p.status::text as status, p.published_revision_id::text as live, r.html_sha256 as sha,
+      p.draft->'scene'->>'id' as scene, p.draft->'links'->'newsletter'->>'title' as title, p.draft->>'handle' as wish, p.draft
+    from pages p join users u on u.id = p.user_id left join page_revisions r on r.id = p.published_revision_id where u.email = ${address}`)[0] ?? null;
+  /** The same, of a person who has a page. */
+  const stored = async (address: string): Promise<Stored> => { const s = await pageOf(address); if (!s) throw new Error(`${address} has no page`); return s; };
+  /** The page's revisions, oldest first: each with when it was published, and its newsletter link's title. */
+  const revisionsOf = async (pageId: string) => [...await sql<{ id: string; number: number; at: number; title: string }[]>`select id::text as id, number, (extract(epoch from published_at) * 1000)::float8 as at,
+    document->'links'->'newsletter'->>'title' as title from page_revisions where page_id = ${pageId} order by number`];
+  /** Saves the person's draft with this newsletter title, as another device would. */
+  const saveElsewhere = async (address: string, title: string) => {
+    const s = await stored(address);
+    s.draft.links.newsletter!.title = title;
+    const r = await saveDraft(db, { pageId: s.id, userId: s.user, draft: s.draft, base: s.revision });
+    if (!r.ok) throw new Error(r.problems.join("; "));
+  };
+  /** Waits until the account has the title the tab typed, and the tab says so: its save has gone and been answered. */
+  const savedAs = (p: Person, address: string, title: string) =>
+    settled(async () => ({ stored: (await pageOf(address))?.title, saying: (await indicator(p))?.saving }), (s) => s.stored === title && s.saying === "saved", 10_000);
 
   /**
    * Signs in by the code, from the sign-in page, and comes back to the studio: from the studio by
@@ -255,8 +283,8 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
     await disconnect(db);
   };
 
-  return { db, sql, newAddress, person, counted, studioReady, toStudio, where, indicator, indicatorAt, announced, actionsSent, savesSent, titleIn, savedHere, pageOf, signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument,
-    notice, place, topBar, dialogs, heard, toast, aside, focused, pressBeside, errors, done };
+  return { db, sql, newAddress, person, counted, studioReady, toStudio, where, indicator, indicatorAt, announced, actionsSent, savesSent, titleIn, savedHere, pageOf, stored, revisionsOf, saveElsewhere, savedAs,
+    signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument, notice, place, topBar, dialogs, heard, toast, aside, focused, pressBeside, errors, done };
 }
 
 export async function autosaveChecks({ chrome, origin, stack, check, out }: AutosaveRun): Promise<void> {

@@ -32,7 +32,7 @@ pipeline will write. A package of its own was the other way: one more package fo
 
 | Where | Key | Value |
 |---|---|---|
-| KV | `h:{handle}` (`handleKey`) | JSON, one of: `{"pageId", "revisionId"}` (published), `{"pageId", "revisionId": null}` (claimed and never published, or unpublished), `{"movedTo": "<handle>", "until": "<ISO 8601>"}` (an address the page left, `until` being `heldHandle(page, now).until` from `@scena/db`) |
+| KV | `h:{handle}` (`handleKey`) | JSON, one of: `{"pageId", "revisionId"}` (published), `{"pageId", "revisionId": null}` (unpublished; an address claimed and never published has no key, since ADR 0014), `{"movedTo": "<handle>", "until": "<ISO 8601>"}` (an address the page left, `until` being `heldHandle(page, now).until` from `@scena/db`) |
 | KV | `d:{hostname}` (`hostKey`), the hostname as a URL's `hostname` gives it: lowercase, punycode, no port | the first two shapes; a `movedTo` there leads nowhere |
 | R2 | `p/{pageId}/{revisionId}.html` (`pageKey`) | the page as `renderPage(scene, page, { fonts: "/fonts/" })` writes it, never replaced; custom metadata `script-sha256` (`SCRIPT_SHA256`): the page's script's SHA-256 in base64, as `RUNTIME_SHA256` was when it was rendered |
 | R2 | `fonts/{name}` (`fontKey`) | the bytes of `fonts/{name}`, for each name of `FONT_FILES` (`fontFile` over `TYPEFACES`, sixteen today), never replaced |
@@ -41,6 +41,16 @@ pipeline will write. A package of its own was the other way: one more package fo
 into an R2 key), `movedTo` follows the handle rule, `until` parses as a time, and anything else
 points nowhere. No HTTP metadata is required of an object: the Worker writes every header it
 sends (Decision 5), and reads none from R2.
+
+**Settled by the pipeline** ([ADR 0014](0014-publish-pipeline.md)): every object is put with
+`Cache-Control: public, max-age=31536000, immutable`, which is now the contract's `OBJECT_CACHE`
+(the Worker's, and `FONT_HEADERS`'s, as before), and only where its key has none
+(`If-None-Match: *`); pointers are written from a page's first publish on: an address claimed
+and never published has none, and answers "No page here" as an address no one has does, and a
+page taken down has the first of the two page pointers, with no revision ("Nothing here yet");
+and every operation that changes what a published page's addresses show writes its pointers
+inside its transaction, whether it changed them or not. The pipeline deletes a pointer only to
+mend one it wrote for an operation that was then undone.
 
 ## Decision 2: what each address answers, and what it asks of KV
 
@@ -221,15 +231,15 @@ KB, which the package's index brings with it). Workers allow 3 MB gzipped on the
    to that account and the public zone: *Workers Scripts: Edit*, *Workers KV Storage: Edit*,
    *Workers R2 Storage: Edit*, *Account Settings: Read*, and on the zone *Workers Routes: Edit*;
    kept as the repository's secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The
-   pipeline (item 10) needs a token of its own, for KV and R2 writes alone, and later Cloudflare
-   for SaaS's custom hostnames.
+   pipeline (item 10) needs credentials of its own, for KV and R2 writes alone, and later
+   Cloudflare for SaaS's custom hostnames: [ADR 0014](0014-publish-pipeline.md) lists them.
 7. For custom domains: Cloudflare for SaaS on the public zone, its fallback origin, and the Worker
    route for custom hostnames (`*/*` on that zone); creating the hostnames is not part of this.
 
 ## Not built
 
 The analytics beacons (405 for now), Analytics Engine and the nightly rollup; the pipeline's
-writes; deleting a pointer whose hold has ended (it answers "No page here" and is harmless);
+writes (since built: ADR 0014); deleting a pointer whose hold has ended (it answers "No page here" and is harmless);
 revalidation by `ETag` (a browser fetches the page again after its minute); a favicon (each first
 visit to a page asks `/favicon.ico` of the Worker and is answered by "No page here": a page could
 declare none, which is the renderer's to change); serving a stale pointer when KV fails (the

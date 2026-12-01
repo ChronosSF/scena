@@ -21,7 +21,8 @@ sign-ups publish, with a median time from first visit to publish under 15 minute
 ## Decision 1: the strip is the studio's, its words and its link the host's
 
 `StudioProps.notice` (`StudioNotice` in `host.ts`): an icon, a first sentence, the rest, a
-phone's few words, the host's control, and `onHide`. The studio draws the strip in its own style
+phone's few words, the host's control, and `onHide` (and, since ADR 0014, `link`: words of the
+rest that are a link, which the studio draws, opening a new tab). The studio draws the strip in its own style
 (`NoticeBar.tsx`), as a row of the layout under the top bar, with its own X (`IconButton`,
 "Hide"); the single-file build leaves the prop out and its layout is as it was. The web app gives
 it (`MountedStudio.tsx`) on a server with sign-in, to a person who is not signed in, once the

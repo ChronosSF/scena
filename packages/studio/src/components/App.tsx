@@ -66,6 +66,15 @@ export interface StudioProps {
    */
   menu?: StudioMenuItem[];
   /**
+   * The host's Publish control, put in the top bar after Export (the web app: one button of three
+   * faces, for a signed-in person whose page the account keeps). With it, Publish is the bar's one
+   * primary: Export becomes an ordinary button, and on a phone it goes into the More menu, so that
+   * Publish keeps its words there. The control is the host's, words and all; it keeps one width
+   * across what it says, so that nothing in the bar moves. The single-file build leaves it out,
+   * and Export stays the primary, as it always was. docs/adr/0014-publish-pipeline.md
+   */
+  publish?: ReactNode;
+  /**
    * Where the host serves the curated typefaces' files, as an absolute address ending in "/" (the
    * web app: its own /fonts/). The studio then takes the six faces from there wherever a page's
    * typeface shows: the canvas and the Typeface cards, from @font-face rules in this document;
@@ -83,9 +92,16 @@ const control: StudioControl = {
   replace: (work, why) => store.replaceForHost(work, why),
   swap: (why) => store.swapForHost(why),
   say: (text, tone = "") => toast(text, tone),
+  select: (slot) => {
+    const drawing = store.getSnapshot().scene.slots.find((s) => s.id === slot)?.objectId;
+    if (!drawing) return;
+    // as a press on its row in the Links list does: the link's form, on a phone on its tab
+    store.set({ tab: "inspect" });
+    actions.editLink(drawing);
+  },
 };
 
-export function App({ account, saving, address, notice, menu, fonts }: StudioProps = {}) {
+export function App({ account, saving, address, notice, menu, publish, fonts }: StudioProps = {}) {
   const { sel, view, rev, forceMotion, tab, scene, page } = useStudio();
 
   // The host's callbacks, for the store to call (host.ts). The latest props are read each time,
@@ -206,7 +222,7 @@ export function App({ account, saving, address, notice, menu, fonts }: StudioPro
       <div className={`app${dropping ? " dropping" : ""}`} data-view={view} data-notice={shownNotice ? "" : undefined}>
         <a className="skip" href="#stage">Skip to the canvas</a>
         <a className="skip" href="#inspector">Skip to the inspector</a>
-        <TopBar onExport={() => setExportOpen(true)} onImport={() => importInput.current?.click()} onReset={() => setResetOpen(true)} onSetAside={() => setSetAsideOpen(true)} account={account} saving={saving?.words ?? null} menu={menu} />
+        <TopBar onExport={() => setExportOpen(true)} onImport={() => importInput.current?.click()} onReset={() => setResetOpen(true)} onSetAside={() => setSetAsideOpen(true)} account={account} saving={saving?.words ?? null} menu={menu} publish={publish} />
         {/* a strip of other news is a new one, said as it appears */}
         {shownNotice ? <NoticeBar key={shownNotice.lead} notice={shownNotice} /> : null}
         {locked

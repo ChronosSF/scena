@@ -5,6 +5,7 @@
 // is down or while they type, and it takes no focus. docs/adr/0010-try-before-sign-up.md
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { safeHref } from "@scena/scene";
 import type { StudioNotice } from "../host.ts";
 import { announce } from "../ui.ts";
 import { IconButton, focusMoreButton } from "./ui.tsx";
@@ -59,12 +60,19 @@ export function useShownQuietly(notice: StudioNotice | undefined): StudioNotice 
   return shown ? notice ?? last.current : undefined;
 }
 
+/** `text`, with the part of it that is `link`'s words drawn as a link that opens a new tab; `text` alone without one. */
+function Linked({ text, link }: Pick<StudioNotice, "text" | "link">) {
+  const href = safeHref(link?.href), at = link && href ? text.indexOf(link.words) : -1;
+  if (!link || at < 0 || !link.words) return <>{text}</>;
+  return <>{text.slice(0, at)}<a href={href} target="_blank" rel="noopener noreferrer" data-ui="notice-link">{link.words}</a>{text.slice(at + link.words.length)}</>;
+}
+
 /**
  * The strip, while it is shown. Said once, politely, in the studio's live region, as it appears;
  * App.tsx draws a strip of other news (another first sentence) as a new one, which is said too.
  */
 export function NoticeBar({ notice }: { notice: StudioNotice }) {
-  const { icon: Icon, lead, text, short, action, onHide } = notice;
+  const { icon: Icon, lead, text, link, short, action, onHide } = notice;
   useEffect(() => { announce(`${lead} ${text}`); }, []);
   // The focus may be in the strip as it goes (its X, pressed by the keyboard): before the strip
   // leaves the page, it goes to the More button, not to the top of the page.
@@ -75,7 +83,7 @@ export function NoticeBar({ notice }: { notice: StudioNotice }) {
       <Icon aria-hidden="true" strokeWidth={1.75} />
       {/* both sentences on one line from 900 px, where the layout is a desktop's; a phone has the few words */}
       <span className="notice-words">
-        <b className="hide-narrow">{lead}</b><span className="hide-narrow"> {text}</span>
+        <b className="hide-narrow">{lead}</b><span className="hide-narrow"> <Linked text={text} link={link} /></span>
         <b className="show-narrow">{short}</b>
       </span>
       {action}

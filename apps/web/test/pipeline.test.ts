@@ -1,0 +1,581 @@
+// The publish pipeline (docs/adr/0014-publish-pipeline.md): its configuration (publishing/config.ts),
+// the requests it sends to R2, KV and Safe Browsing (publishing/outside.ts) as local stand-ins that
+// answer as the services are documented to receive them (tools/outside.ts), what stops a publish
+// (publishing/rules.ts), the pointers it writes (publishing/edge.ts), and the pipeline itself
+// (publishing/decide.ts), at each place it can stop: with an account of the test's own whose
+// operations keep to @scena/db's (telling the edge inside, a throw undoing them), and, with
+// DATABASE_URL, with @scena/db's own on Postgres. The HTML it uploads is held to a stored snapshot,
+// as the renderer's pages are. The studio's part is in tools/pipeline-checks.ts.
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { changeHandle, createPage, createUser, getPageByUser, heldHandle, publicationOf, publishPage, publishVersionBefore, takePublishTurn, unpublishPage, type AtTheEdge, type Database, type Made, type Page, type TellEdge } from "@scena/db";
+import { OBJECT_CACHE, SCRIPT_SHA256, handleKey, pageKey, readPointer } from "@scena/edge/contract";
+import { RUNTIME_SHA256, renderPage } from "@scena/renderer";
+import { HANDLE_HOLD_DAYS, LIMITS } from "@scena/scene";
+import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
+import { migrate } from "../../../packages/db/src/migrate.ts";
+import { createTestDatabase, DATABASE_URL, type TestDatabase } from "../../../packages/db/test/database.ts";
+import { stored } from "../../../packages/renderer/test/stored.ts";
+import { memoryStore, startOutside, type StandIns } from "../../../tools/outside.ts";
+import { publishedOf } from "../publishing/answer.ts";
+import { PUBLISH_VARIABLES, readPublishConfig } from "../publishing/config.ts";
+import { publishFor, unpublishFor, versionBeforeFor, type PublishingQueries } from "../publishing/decide.ts";
+import { addressClaim, type AddressQueries } from "../address/choose.ts";
+import { publicUrl } from "../address/messages.ts";
+import { pointersOf, teller } from "../publishing/edge.ts";
+import { THREATS, outsideOf, type Outside } from "../publishing/outside.ts";
+import { STOPPED, said } from "../publishing/messages.ts";
+import { addressesToCheck, stopsOf } from "../publishing/rules.ts";
+import { USER, clone } from "./stand-ins.ts";
+
+const sha256 = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
+const config = (env: Record<string, string>) => { const s = readPublishConfig(env); if (!s?.ok) throw new Error(JSON.stringify(s)); return s.config; };
+
+let stand: StandIns, mem: ReturnType<typeof memoryStore>, outside: Outside;
+beforeAll(async () => { mem = memoryStore(); stand = await startOutside(mem.store); outside = outsideOf(config(stand.env)); });
+afterAll(async () => { await stand.close(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  stand.fail.r2 = stand.fail.kv = stand.fail.safeBrowsing = undefined;
+  stand.unsafe.clear();
+});
+
+describe("the configuration (publishing/config.ts)", () => {
+  const all = Object.fromEntries(PUBLISH_VARIABLES.map((n) => [n, n === "SCENA_R2_BUCKET" ? "scena-files" : `${n.toLowerCase().replace(/_/g, "")}`]));
+  test("none of it set: not set up; all of it: the services' own addresses, https", () => {
+    expect(readPublishConfig({})).toBeNull();
+    expect(readPublishConfig({ SCENA_R2_URL: "http://127.0.0.1:1" })).toBeNull();
+    const c = config(all);
+    expect([c.r2.url, c.kv.url, c.safeBrowsing.url]).toEqual([
+      `https://${all.SCENA_CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com/scena-files`,
+      `https://api.cloudflare.com/client/v4/accounts/${all.SCENA_CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${all.SCENA_KV_NAMESPACE_ID}/values`,
+      "https://safebrowsing.googleapis.com",
+    ]);
+  });
+  test("half of it, an address that is not https off this machine, or an id with other characters: not set up, saying what is wrong by name and never a value", () => {
+    const half = readPublishConfig({ SCENA_SAFE_BROWSING_KEY: "AIza-secret" });
+    expect(half).toEqual({ ok: false, problems: PUBLISH_VARIABLES.filter((n) => n !== "SCENA_SAFE_BROWSING_KEY").map((n) => `${n} is not set`) });
+    expect(readPublishConfig({ ...all, SCENA_R2_URL: "http://r2.example" })).toEqual({ ok: false, problems: ["SCENA_R2_URL must use https (plain http is accepted for this machine alone)"] });
+    expect(readPublishConfig({ ...all, SCENA_SAFE_BROWSING_URL: "https://user:pw@sb.example" })).toMatchObject({ ok: false });
+    expect(readPublishConfig({ ...all, SCENA_CLOUDFLARE_ACCOUNT_ID: "a/../b" })).toEqual({ ok: false, problems: ["SCENA_CLOUDFLARE_ACCOUNT_ID has characters an id or a bucket name does not"] });
+    expect(JSON.stringify(half)).not.toContain("AIza-secret");
+    // this machine's stand-ins, by plain http
+    expect(readPublishConfig({ ...all, SCENA_R2_URL: "http://127.0.0.1:4000/r2", SCENA_CLOUDFLARE_API_URL: "http://localhost:4000/client/v4" })).toMatchObject({ ok: true });
+  });
+});
+
+describe("the wire (publishing/outside.ts), against stand-ins that answer as the services are documented to", () => {
+  test("R2: a signed PutObject with the payload's hash, the immutable cache header, the type and the custom metadata; a key that has an object is never replaced", async () => {
+    const key = `p/${randomUUID()}/${randomUUID()}.html`;
+    expect(await outside.put(key, "<!DOCTYPE html><title>A</title>", "text/html; charset=utf-8", { [SCRIPT_SHA256]: RUNTIME_SHA256 })).toBe("written");
+    const sent = stand.seen.at(-1)!;
+    expect([sent.method, sent.path, sent.headers["if-none-match"], sent.headers["cache-control"], sent.headers["x-amz-content-sha256"], sent.headers[`x-amz-meta-${SCRIPT_SHA256}`]])
+      .toEqual(["PUT", `/r2/scena-files/${key}`, "*", OBJECT_CACHE, sha256("<!DOCTYPE html><title>A</title>"), RUNTIME_SHA256]);
+    expect(sent.headers.authorization).toMatch(new RegExp(`^AWS4-HMAC-SHA256 Credential=${stand.env.SCENA_R2_ACCESS_KEY_ID}/\\d{8}/auto/s3/aws4_request, SignedHeaders=[a-z0-9;-]*if-none-match[a-z0-9;-]*, Signature=[0-9a-f]{64}$`));
+    expect(mem.files.get(key)).toMatchObject({ customMetadata: { [SCRIPT_SHA256]: RUNTIME_SHA256 }, httpMetadata: { contentType: "text/html; charset=utf-8", cacheControl: OBJECT_CACHE } });
+    // again, with other bytes: R2 answers 412, and the object is as it was
+    expect(await outside.put(key, "<!DOCTYPE html><title>B</title>", "text/html; charset=utf-8")).toBe("there");
+    expect(mem.files.get(key)!.body.toString()).toBe("<!DOCTYPE html><title>A</title>");
+  });
+
+  test("R2: a request signed with another secret is refused, as is one that fails; neither error says the key, the secret or the address", async () => {
+    const wrong = outsideOf(config({ ...stand.env, SCENA_R2_SECRET_ACCESS_KEY: "not-the-secret" }));
+    const log: string[] = [];
+    await wrong.put("p/x/y.html", "x", "text/html").catch((e: Error) => log.push(e.message));
+    stand.fail.r2 = 503;
+    await outside.put("p/x/z.html", "x", "text/html").catch((e: Error) => log.push(e.message));
+    const closed = outsideOf(config({ ...stand.env, SCENA_R2_URL: "http://127.0.0.1:9/r2" }));
+    await closed.put("p/x/z.html", "x", "text/html").catch((e: Error) => log.push(e.message));
+    expect(log).toEqual(["R2 answered 403", "R2 answered 503", "R2 did not answer (TypeError)"]);
+    for (const secret of [stand.env.SCENA_R2_SECRET_ACCESS_KEY, stand.env.SCENA_R2_ACCESS_KEY_ID, stand.origin]) expect(log.join(" ")).not.toContain(secret);
+  });
+
+  test("KV: a PUT of the pointer's JSON under its key, with the token; a wrong token, or a failure, throws without saying it", async () => {
+    await outside.point(handleKey("pia"), { pageId: randomUUID(), revisionId: null });
+    const sent = stand.seen.at(-1)!;
+    expect([sent.method, sent.path, sent.headers.authorization, sent.headers["content-type"]]).toEqual(["PUT",
+      `/client/v4/accounts/${stand.env.SCENA_CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${stand.env.SCENA_KV_NAMESPACE_ID}/values/h%3Apia`, `Bearer ${stand.env.SCENA_KV_API_TOKEN}`, "application/octet-stream"]);
+    expect(readPointer(JSON.parse(mem.pointers.get("h:pia")!))).toEqual(JSON.parse(sent.body));
+    const log: string[] = [];
+    await outsideOf(config({ ...stand.env, SCENA_KV_API_TOKEN: "not-the-token" })).point("h:pia", { movedTo: "pia", until: new Date().toISOString() }).catch((e: Error) => log.push(e.message));
+    stand.fail.kv = 500;
+    await outside.point("h:pia", { movedTo: "pia", until: new Date().toISOString() }).catch((e: Error) => log.push(e.message));
+    expect(log).toEqual(["KV answered 403", "KV answered 500"]);
+    expect(log.join(" ")).not.toContain(stand.env.SCENA_KV_API_TOKEN);
+  });
+
+  test("Safe Browsing: one POST to the Lookup API with the key in the query, the four threats on any platform, and the addresses as they are; a match names one; none is {}", async () => {
+    stand.unsafe.add("https://cheap-prints.example/win");
+    const asked = ["https://piamorandi.shop", "https://cheap-prints.example/win"];
+    expect(await outside.unsafe(asked)).toEqual(new Map([["https://cheap-prints.example/win", ["SOCIAL_ENGINEERING"]]]));
+    const sent = stand.seen.at(-1)!;
+    expect([sent.method, sent.path, sent.query]).toEqual(["POST", "/v4/threatMatches:find", `?key=${stand.env.SCENA_SAFE_BROWSING_KEY}`]);
+    // exactly what is sent to Google: the client's name, the threats, and the addresses, nothing of the person's
+    expect(JSON.parse(sent.body)).toEqual({ client: { clientId: "scena", clientVersion: "1" }, threatInfo: { threatTypes: [...THREATS], platformTypes: ["ANY_PLATFORM"], threatEntryTypes: ["URL"], threatEntries: asked.map((url) => ({ url })) } });
+    expect(await outside.unsafe(["https://piamorandi.shop"])).toEqual(new Map());
+    const before = stand.seen.length;
+    expect(await outside.unsafe([])).toEqual(new Map());
+    expect(stand.seen.length).toBe(before);
+  });
+
+  test("Safe Browsing: a wrong key or a failure throws, and the error says neither the key nor the address", async () => {
+    const log: string[] = [];
+    await outsideOf(config({ ...stand.env, SCENA_SAFE_BROWSING_KEY: "AIza-wrong" })).unsafe(["https://a.example"]).catch((e: Error) => log.push(e.message));
+    stand.fail.safeBrowsing = 503;
+    await outside.unsafe(["https://a.example"]).catch((e: Error) => log.push(e.message));
+    expect(log).toEqual(["Safe Browsing answered 400", "Safe Browsing answered 503"]);
+    expect(log.join(" ")).not.toMatch(/AIza|key=/);
+  });
+});
+
+describe("what stops a publish (publishing/rules.ts)", () => {
+  const page = () => clone(PIA_PAGE);
+  test("every link the page shows has a title and an address; a link turned off needs neither; the rows name the link as the person knows it", () => {
+    expect(stopsOf(page())).toEqual([]);
+    const p = page();
+    p.links.shop!.url = "";
+    p.links.portfolio!.title = " ";
+    p.links.newsletter = { ...p.links.newsletter!, enabled: false, url: "", title: "" };
+    expect(stopsOf(p)).toEqual([
+      { kind: "no-title", slot: "portfolio", name: "Sketchbook" },
+      { kind: "no-address", slot: "shop", name: "Framed print" },
+    ]);
+    // a slot the page has no link for yet shows the slot's own wording, and has no address
+    delete p.links.social;
+    expect(stopsOf(p)).toContainEqual({ kind: "no-address", slot: "social", name: "Pencil cup" });
+  });
+  test("texts are held to the limits the scene package has: a rule broken names the link it is about, in the validator's words", () => {
+    const p = page();
+    p.links.shop!.description = "x".repeat(LIMITS.description + 1);
+    p.profile.bio = "y".repeat(LIMITS.bio + 1);
+    expect(stopsOf(p)).toEqual([
+      { kind: "rule", slot: null, name: null, problem: `profile.bio: ${LIMITS.bio + 1} characters, the limit is ${LIMITS.bio}` },
+      { kind: "rule", slot: "shop", name: "Framed print", problem: `links["shop"].description: ${LIMITS.description + 1} characters, the limit is ${LIMITS.description}` },
+    ]);
+    expect(STOPPED.row(stopsOf(p)[1]!)).toEqual({ name: "Framed print", text: ` description: ${LIMITS.description + 1} characters, the limit is ${LIMITS.description}.` });
+  });
+  test("Safe Browsing is asked about the web addresses the page's links open, each once: not an email address, nor a link turned off", () => {
+    const p = page();
+    p.links.social!.url = p.links.portfolio!.url;
+    p.links.shop = { ...p.links.shop!, enabled: false };
+    expect(addressesToCheck(p)).toEqual(["https://www.behance.net/piamorandi", "https://piamorandi.substack.com"]);
+  });
+  test("the addresses asked about are the web addresses the published page opens: its anchors and the links its script opens", () => {
+    const changes: ((p: ReturnType<typeof page>) => void)[] = [
+      () => {},
+      (p) => { p.links.shop!.enabled = false; },
+      (p) => { p.links.shop!.url = "http://plain.example/shop"; },
+      (p) => { p.links.shop!.url = "  HTTPS://CAPS.example/a?b=1&c=2  "; },
+      (p) => { delete p.links.social; },
+      (p) => { p.links.ghost = { ...p.links.shop!, url: "https://ghost.example/" }; },
+    ];
+    for (const change of changes) {
+      // the badge's link is Scena's own
+      const p = page(); p.badge = false; change(p);
+      const html = renderPage(DESK_SCENE, p, { fonts: "/fonts/" }).html;
+      const opened = new Set([...html.matchAll(/\bhref="(https?:[^"]*)"/gi)].map((m) => m[1]!.replaceAll("&amp;", "&")));
+      const data = JSON.parse(/<script type="application\/json" id="sd">([\s\S]*?)<\/script>/.exec(html)![1]!) as { links: Record<string, { u: string }> };
+      for (const l of Object.values(data.links)) if (/^https?:/i.test(l.u)) opened.add(l.u);
+      expect(addressesToCheck(p).toSorted()).toEqual([...opened].toSorted());
+    }
+  });
+  test("the dialog's words: how many links, and whether it is Google's list", () => {
+    const shop = { kind: "no-address", slot: "shop", name: "Shop" } as const, third = { kind: "no-title", slot: "x", name: "The third drawing" } as const;
+    const unsafe = { kind: "unsafe", slot: "shop", name: "Shop", url: "https://cheap-prints.example/win" } as const;
+    expect([STOPPED.lead([shop, third]), STOPPED.lead([unsafe]), STOPPED.lead([shop])]).toEqual(["Two links need something first. Nothing was published.",
+      "One link leads somewhere Google lists as unsafe. Nothing was published.", "One link needs something first. Nothing was published."]);
+    expect([STOPPED.row(shop), STOPPED.row(third), STOPPED.row(unsafe)]).toEqual([{ name: "Shop", text: " has no address to open." }, { name: "The third drawing", text: " has no title." },
+      { name: "Shop", text: " opens cheap-prints.example/win, which is on Google's Safe Browsing list. Change or remove it." }]);
+  });
+});
+
+describe("the pointers (publishing/edge.ts)", () => {
+  const page = (over: Partial<AtTheEdge>): AtTheEdge => ({ id: randomUUID(), handle: "pia", previousHandle: null, handleChangedAt: null, status: "published", publishedRevisionId: null, ...over });
+  test("published, taken down, a page that left an address, one never published, and one with no address", () => {
+    const rev = randomUUID(), changed = new Date(), until = new Date(changed.getTime() + HANDLE_HOLD_DAYS * 86_400_000);
+    const p = page({ publishedRevisionId: rev, previousHandle: "pia-old", handleChangedAt: changed });
+    expect(pointersOf(p, new Date())).toEqual([["h:pia", { pageId: p.id, revisionId: rev }], ["h:pia-old", { movedTo: "pia", until: until.toISOString() }]]);
+    expect(pointersOf(page({ id: p.id, status: "unpublished" }), new Date())).toEqual([["h:pia", { pageId: p.id, revisionId: null }]]);
+    // never published: no pointer, for its address nor for the one it left
+    expect(pointersOf({ ...p, status: "draft", publishedRevisionId: null }, new Date())).toEqual([]);
+    // the hold over, the address it left is no longer its to point
+    expect(pointersOf(p, new Date(until.getTime() + 1))).toHaveLength(1);
+    expect(pointersOf(page({ handle: null }), new Date())).toEqual([]);
+    // each is a pointer the Worker reads as one
+    for (const [, pointer] of pointersOf(p, new Date())) expect(readPointer(pointer)).toEqual(pointer);
+    expect(heldHandle(p, new Date())?.until).toEqual(until);
+  });
+  test("a page never published: telling the edge asks nothing of KV, so that KV failing fails nothing", async () => {
+    stand.fail.kv = 500;
+    const seen = stand.seen.length;
+    await teller(outside)(page({ status: "draft", previousHandle: "pia-old", handleChangedAt: new Date() }));
+    expect(stand.seen.length).toBe(seen);
+    await expect(teller(outside)(page({ status: "unpublished" }))).rejects.toThrow("KV answered 500");
+  });
+  test("the Worker answers at the host of the addresses the app gives: its configuration's PUBLIC_HOST is publicUrl's (ADDRESS_PREFIX)", () => {
+    // wrangler.jsonc: JSON with comments on lines of their own
+    const text = readFileSync(new URL("../../edge/wrangler.jsonc", import.meta.url), "utf8");
+    const worker = JSON.parse(text.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n")) as { vars: { PUBLIC_HOST: string } };
+    expect(publicUrl("pia")).toBe(`https://${worker.vars.PUBLIC_HOST}/pia`);
+  });
+});
+
+/**
+ * An account of the test's own, with one page, whose operations keep to @scena/db's: a refusal
+ * when the draft moved on or the page has no address; nothing written, the edge told again, when
+ * the draft is live; a revision written whole from `made`; the edge told inside, before the
+ * change counts, so that a throw from it undoes the change. One at a time, as the page's lock.
+ */
+let accounts = 0;
+function account(start: Partial<Page> = {}) {
+  // an address of its own, as the edge's pointers are by address
+  const page: Page = { id: randomUUID(), userId: USER, handle: `pia-${++accounts}`, previousHandle: null, handleChangedAt: null, draft: clone(PIA_PAGE), draftRevision: 3,
+    status: "draft", publishedRevisionId: null, createdAt: new Date(0), updatedAt: new Date(0), ...start };
+  const revisions: { id: string; number: number; document: Page["draft"]; htmlSha256: string; at: Date }[] = [];
+  const asked: string[] = [];
+  let lock = Promise.resolve();
+  const alone = <T>(fn: () => Promise<T>): Promise<T> => { const run = lock.then(fn); lock = run.then(() => {}, () => {}); return run; };
+  const publication = () => {
+    const i = revisions.findIndex((r) => r.id === page.publishedRevisionId), live = revisions[i];
+    return { status: page.status, live: live ? { id: live.id, number: live.number, sceneId: "desk", sceneVersion: "1.0.0", document: live.document, publishedAt: live.at, publishedBy: USER, htmlSha256: live.htmlSha256 } : null,
+      before: i > 0 ? { id: revisions[i - 1]!.id, number: revisions[i - 1]!.number, publishedAt: revisions[i - 1]!.at } : null };
+  };
+  const ok = (changed: boolean) => ({ ok: true as const, changed, publication: publication() });
+  /** The change happens on a copy, and counts once the edge has been told. */
+  const commit = async (change: Partial<Page>, tell: TellEdge) => { await tell({ ...page, ...change }); Object.assign(page, change); };
+  const q: PublishingQueries = {
+    who: async () => ({ ok: true, account: { id: USER, emailVerified: true } }),
+    pageOf: async () => ({ ...page }),
+    published: async () => publishedOf(publication()),
+    publish: (input, tell) => alone(async () => {
+      asked.push("publish");
+      if (input.revision !== page.draftRevision) return { ok: false, reason: "moved", problems: ["moved"] };
+      if (page.handle === null) return { ok: false, reason: "no-address", problems: ["no address"] };
+      const live = revisions.find((r) => r.id === page.publishedRevisionId);
+      if (live && JSON.stringify(live.document) === JSON.stringify(page.draft)) { await tell(page); return ok(false); }
+      if (!input.made) throw new Error("no revision of it was made ready");
+      const made: Made = input.made;
+      await commit({ publishedRevisionId: made.id, status: "published" }, tell);
+      revisions.push({ id: made.id, number: revisions.length + 1, document: clone(page.draft), htmlSha256: made.htmlSha256, at: new Date() });
+      return ok(true);
+    }),
+    unpublish: (_input, tell) => alone(async () => {
+      if (page.publishedRevisionId === null) { await tell(page); return ok(false); }
+      await commit({ publishedRevisionId: null, status: "unpublished" }, tell);
+      return ok(true);
+    }),
+    before: (input, tell) => alone(async () => {
+      const i = revisions.findIndex((r) => r.id === page.publishedRevisionId);
+      if (page.publishedRevisionId !== input.from) return { ok: false, reason: "moved", problems: ["moved"] };
+      if (i < 1) return { ok: false, reason: "no-earlier", problems: ["no earlier"] };
+      await commit({ publishedRevisionId: revisions[i - 1]!.id }, tell);
+      return ok(true);
+    }),
+    notePublished: async () => { asked.push("notePublished"); return 1; },
+    turn: async () => { asked.push("turn"); return true; },
+    outside,
+  };
+  /** The pointer the edge has for the page's address now. */
+  const pointer = () => { const v = mem.pointers.get(handleKey(page.handle!)); return v ? JSON.parse(v) : null; };
+  return { page, revisions, asked, q, pointer };
+}
+
+describe("the publish pipeline (publishing/decide.ts), at each place it can stop", () => {
+  const sent = (a: ReturnType<typeof account>) => ({ revision: a.page.draftRevision });
+  const keysFor = (a: ReturnType<typeof account>) => [...mem.files.keys()].filter((k) => k.startsWith(`p/${a.page.id}/`));
+  const quiet = () => vi.spyOn(console, "error").mockImplementation(() => {});
+
+  test("a publish: checked, its links asked about, rendered with the typefaces at /fonts/, uploaded under a new revision with its script's hash, written whole, and the pointer told", async () => {
+    const a = account();
+    const started = performance.now();
+    const answer = await publishFor(a.q, sent(a));
+    const took = performance.now() - started;
+    expect(answer).toMatchObject({ ok: true, changed: true, published: { status: "published" } });
+    const [rev] = a.revisions;
+    const key = pageKey(a.page.id, rev!.id);
+    expect(keysFor(a)).toEqual([key]);
+    const html = mem.files.get(key)!.body.toString();
+    expect(html).toBe(renderPage(DESK_SCENE, PIA_PAGE, { fonts: "/fonts/" }).html);
+    expect(rev!.htmlSha256).toBe(sha256(html));
+    expect(mem.files.get(key)!.customMetadata).toEqual({ [SCRIPT_SHA256]: RUNTIME_SHA256 });
+    expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: rev!.id });
+    expect(a.asked).toEqual(["turn", "publish", "notePublished"]);
+    // the order on the wire: Safe Browsing, then R2, then KV
+    expect(stand.seen.slice(-3).map((s) => s.service)).toEqual(["safe-browsing", "r2", "kv"]);
+    // with local stand-ins this is the pipeline's own time: rendering, hashing, the requests and the account
+    expect(took).toBeLessThan(3000);
+  });
+
+  test("snapshot: the HTML the publish function uploads, as stored, apart from the runtime", async () => {
+    const a = account();
+    await publishFor(a.q, sent(a));
+    await expect(stored(mem.files.get(pageKey(a.page.id, a.revisions[0]!.id))!.body.toString())).toMatchFileSnapshot("./__snapshots__/published-pia.html");
+  });
+
+  test("not set up, signed out, not verified, the draft moved on, no address: refused before anything is asked outside or noted", async () => {
+    for (const [over, page, reason] of [
+      [{ outside: null }, {}, "not-set-up"],
+      [{ who: async () => ({ ok: false, reason: "signed-out" }) }, {}, "signed-out"],
+      [{ who: async () => ({ ok: true, account: { id: USER, emailVerified: false } }) }, {}, "unverified"],
+      [{}, { draftRevision: 4 }, "moved"],
+      [{}, { handle: null }, "no-address"],
+    ] as const) {
+      const a = account(page as Partial<Page>), seen = stand.seen.length;
+      const answer = await publishFor({ ...a.q, ...(over as Partial<PublishingQueries>) }, { revision: 3 });
+      expect(answer.ok || answer.reason).toBe(reason);
+      expect([stand.seen.length - seen, a.asked, a.revisions.length]).toEqual([0, [], 0]);
+    }
+  });
+
+  test("the page's own rules stop it: the rows, and nothing asked outside, nothing noted against the limit", async () => {
+    const a = account();
+    a.page.draft.links.shop!.url = "";
+    const seen = stand.seen.length;
+    expect(await publishFor(a.q, sent(a))).toEqual({ ok: false, reason: "stopped", stops: [{ kind: "no-address", slot: "shop", name: "Framed print" }] });
+    expect([stand.seen.length - seen, a.asked]).toEqual([0, []]);
+  });
+
+  test("too many publishes in a short time: refused before anything is asked outside", async () => {
+    const a = account(), seen = stand.seen.length;
+    expect(await publishFor({ ...a.q, turn: async () => false }, sent(a))).toEqual({ ok: false, reason: "limited" });
+    expect([stand.seen.length - seen, a.revisions.length, keysFor(a)]).toEqual([0, 0, []]);
+  });
+
+  test("a link on Google's unsafe list: refused with the link and its address named; nothing uploaded, nothing written, no pointer", async () => {
+    const a = account();
+    a.page.draft.links.shop!.url = "https://cheap-prints.example/win";
+    stand.unsafe.add("https://cheap-prints.example/win");
+    const answer = await publishFor(a.q, sent(a));
+    expect(answer).toEqual({ ok: false, reason: "stopped", stops: [{ kind: "unsafe", slot: "shop", name: "Framed print", url: "https://cheap-prints.example/win" }] });
+    expect(said("publish", answer, "pia", Date.now())).toBe("One link leads somewhere Google lists as unsafe. Nothing was published.");
+    expect([keysFor(a), a.revisions.length, a.pointer()]).toEqual([[], 0, null]);
+  });
+
+  test("Safe Browsing does not answer, or answers with an error: nothing is published unchecked", async () => {
+    const log = quiet();
+    for (const failing of [503, 400] as const) {
+      const a = account();
+      stand.fail.safeBrowsing = failing;
+      expect(await publishFor(a.q, sent(a))).toEqual({ ok: false, reason: "unchecked" });
+      expect([keysFor(a), a.revisions.length, a.pointer()]).toEqual([[], 0, null]);
+    }
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["publishing: the links could not be checked: Safe Browsing answered 503", "publishing: the links could not be checked: Safe Browsing answered 400"]);
+  });
+
+  test("R2 fails: nothing is written and no pointer told; the next publish goes through", async () => {
+    const log = quiet();
+    const a = account();
+    stand.fail.r2 = 500;
+    expect(await publishFor(a.q, sent(a))).toEqual({ ok: false, reason: "unavailable" });
+    expect([a.revisions.length, a.pointer(), a.asked]).toEqual([0, null, ["turn"]]);
+    expect(String(log.mock.calls[0]?.[0])).toBe("publishing: the page could not be published: R2 answered 500");
+    stand.fail.r2 = undefined;
+    expect(await publishFor(a.q, sent(a))).toMatchObject({ ok: true, changed: true });
+    expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: a.revisions[0]!.id });
+  });
+
+  test("KV fails: the publish is undone, the page as it was; KV took the pointer and lost its answer: the edge is told again what the database says", async () => {
+    const log = quiet();
+    const a = account();
+    await publishFor(a.q, sent(a));
+    const first = a.revisions[0]!.id;
+    a.page.draft.links.newsletter!.title = "Letters";
+    a.page.draftRevision = 4;
+    // KV refuses: nothing changes anywhere
+    stand.fail.kv = 500;
+    expect(await publishFor(a.q, sent(a))).toEqual({ ok: false, reason: "unavailable" });
+    expect([a.page.publishedRevisionId, a.revisions.length, a.pointer()]).toEqual([first, 1, { pageId: a.page.id, revisionId: first }]);
+    // KV writes, and its answer is lost: the publish is undone, and the pointer put back
+    stand.fail.kv = "after";
+    const point = outside.point;
+    let calls = 0;
+    const once: Outside = { ...outside, point: async (k, p) => { calls++; if (calls > 1) stand.fail.kv = undefined; return point(k, p); } };
+    expect(await publishFor({ ...a.q, outside: once }, sent(a))).toEqual({ ok: false, reason: "unavailable" });
+    expect([a.page.publishedRevisionId, a.revisions.length, a.pointer()]).toEqual([first, 1, { pageId: a.page.id, revisionId: first }]);
+    expect(calls).toBe(2);
+    // the object uploaded for the publish that was undone is in R2 under an id no row has, and is never served
+    expect(keysFor(a)).toHaveLength(3);
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["publishing: the edge could not be told again what the page shows: KV answered 500", "publishing: the page could not be published: KV answered 500", "publishing: the page could not be published: KV answered 500"]);
+    // and the next publish goes through
+    expect(await publishFor(a.q, sent(a))).toMatchObject({ ok: true, changed: true });
+    expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: a.revisions[1]!.id });
+  });
+
+  test("the database fails after the pointer was told: the edge is told again what the database says, and a first publish's pointers are deleted", async () => {
+    const log = quiet();
+    const a = account({ previousHandle: "pia-left", handleChangedAt: new Date() });
+    const lost: PublishingQueries["publish"] = async (input, tell) => { await tell({ ...a.page, publishedRevisionId: input.made!.id, status: "published" }); throw new Error("connection lost"); };
+    expect(await publishFor({ ...a.q, publish: lost }, sent(a))).toEqual({ ok: false, reason: "unavailable" });
+    // never published, as the database says: no pointer, for its address nor the one it left
+    expect([a.pointer(), mem.pointers.has(handleKey("pia-left"))]).toEqual([null, false]);
+    expect(stand.seen.slice(-2).map((s) => `${s.service} ${s.method}`)).toEqual(["kv DELETE", "kv DELETE"]);
+    expect(String(log.mock.calls[0]?.[0])).toBe("publishing: the page could not be published: connection lost");
+    // published once, it fails again: the edge is told the revision live, and nothing is deleted
+    await publishFor(a.q, sent(a));
+    const first = a.revisions[0]!.id;
+    a.page.draft.links.newsletter!.title = "Letters";
+    a.page.draftRevision = 4;
+    const seen = stand.seen.length;
+    expect(await publishFor({ ...a.q, publish: lost }, sent(a))).toEqual({ ok: false, reason: "unavailable" });
+    expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: first });
+    expect(stand.seen.slice(seen).filter((s) => s.service === "kv").map((s) => s.method)).toEqual(["PUT", "PUT", "PUT", "PUT"]);
+  });
+
+  test("a publish naming no draft revision is refused as the database would refuse it, before anything is asked outside or noted", async () => {
+    const log = quiet();
+    for (const sentNow of [{}, { revision: "3" }, { revision: 2.5 }, { revision: 0 }, { revision: Number.MAX_SAFE_INTEGER + 1 }, null]) {
+      const a = account(), seen = stand.seen.length;
+      expect(await publishFor(a.q, sentNow)).toEqual({ ok: false, reason: "unavailable" });
+      expect([stand.seen.length - seen, a.asked, a.revisions.length]).toEqual([0, [], 0]);
+    }
+    expect(String(log.mock.calls[0]?.[0])).toBe("publishing: the page was not published (invalid): revision: the draft revision the person was looking at, a whole number");
+  });
+
+  test("the same publish sent twice: the second finds it live, asks Google nothing, uploads nothing, and tells the edge again; two at once, one revision", async () => {
+    const a = account();
+    await publishFor(a.q, sent(a));
+    mem.pointers.delete(handleKey(a.page.handle!)); // an edge that was not told
+    const seen = stand.seen.length;
+    expect(await publishFor(a.q, sent(a))).toMatchObject({ ok: true, changed: false });
+    expect(stand.seen.slice(seen).map((s) => s.service)).toEqual(["kv"]);
+    expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: a.revisions[0]!.id });
+    expect(said("publish", { ok: true, changed: false, published: { status: "draft" } }, "pia", 0)).toBe("Your page is published as it is already: nothing has changed since.");
+    const b = account();
+    const both = await Promise.all([publishFor(b.q, sent(b)), publishFor(b.q, sent(b))]);
+    expect(both.map((r) => r.ok && r.changed).sort()).toEqual([false, true]);
+    expect(b.revisions).toHaveLength(1);
+    expect(b.pointer()).toEqual({ pageId: b.page.id, revisionId: b.revisions[0]!.id });
+  });
+
+  test("unpublish tells the edge the page is there and not published; the version before, the revision before; each again tells it again", async () => {
+    const a = account();
+    await publishFor(a.q, sent(a));
+    a.page.draft.links.newsletter!.title = "Second";
+    a.page.draftRevision = 4;
+    await publishFor(a.q, sent(a));
+    const [r1, r2] = a.revisions;
+    expect(await versionBeforeFor(a.q, { from: r2!.id })).toMatchObject({ ok: true, changed: true });
+    expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: r1!.id });
+    expect(await unpublishFor(a.q)).toMatchObject({ ok: true, changed: true });
+    expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: null });
+    mem.pointers.set(handleKey(a.page.handle!), JSON.stringify({ pageId: a.page.id, revisionId: r1!.id }));
+    expect(await unpublishFor(a.q)).toMatchObject({ ok: true, changed: false });
+    expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: null });
+    // without publishing set up, neither is done
+    expect(await unpublishFor({ ...a.q, outside: null })).toEqual({ ok: false, reason: "not-set-up" });
+    expect(await versionBeforeFor({ ...a.q, outside: null }, { from: r1!.id })).toEqual({ ok: false, reason: "not-set-up" });
+  });
+
+  test("nothing secret reaches an answer or a log line", async () => {
+    const log = quiet();
+    const a = account();
+    stand.fail.r2 = 500;
+    const answers = [await publishFor(a.q, sent(a))];
+    stand.fail.r2 = undefined;
+    answers.push(await publishFor(a.q, sent(a)));
+    const said = JSON.stringify([answers, log.mock.calls]);
+    for (const name of ["SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_ACCESS_KEY_ID", "SCENA_KV_API_TOKEN", "SCENA_SAFE_BROWSING_KEY"]) expect(said).not.toContain(stand.env[name]);
+  });
+});
+
+if (!DATABASE_URL) process.stderr.write("apps/web/test/pipeline.test.ts: the pipeline's tests on Postgres are skipped, because DATABASE_URL is not set (see .env.example)\n");
+
+describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operations, on Postgres (needs DATABASE_URL)", () => {
+  let t: TestDatabase, db: Database;
+  beforeAll(async () => { t = await createTestDatabase(); db = t.db; await migrate(db); }, 60_000);
+  afterAll(async () => { await t?.drop(); }, 60_000);
+
+  /** The publishing queries of @scena/db, for the account `userId`. */
+  const queriesOf = (userId: string, verified = true): PublishingQueries => ({
+    who: async () => ({ ok: true, account: { id: userId, emailVerified: verified } }),
+    pageOf: (u) => getPageByUser(db, u),
+    published: async (p) => publishedOf(await publicationOf(db, p)),
+    publish: (input, tell) => publishPage(db, input, tell),
+    unpublish: (input, tell) => unpublishPage(db, input, tell),
+    before: (input, tell) => publishVersionBefore(db, input, tell),
+    notePublished: async () => 0,
+    turn: (u) => takePublishTurn(db, u),
+    outside,
+  });
+
+  /** An account with a page on Pia's draft, `handle` not yet claimed. */
+  async function unclaimed(handle: string) {
+    const made = await createUser(db, { id: randomUUID(), email: `${handle}@example.com` });
+    if (!made.ok) throw new Error(made.problems.join("; "));
+    const page = await createPage(db, { userId: made.user.id, draft: { ...clone(PIA_PAGE), handle } });
+    if (!page.ok) throw new Error(page.problems.join("; "));
+    return { userId: made.user.id, pageId: page.page.id };
+  }
+
+  async function someone(handle: string, verified = true) {
+    const { userId, pageId } = await unclaimed(handle);
+    const claim = await changeHandle(db, { pageId, userId, handle }, teller(outside));
+    if (!claim.ok) throw new Error(claim.problems.join("; "));
+    return { userId, pageId, q: queriesOf(userId, verified), revision: async () => (await getPageByUser(db, userId))!.draftRevision };
+  }
+
+  test("a claimed address of a page never published has no pointer; a publish writes the revision whole and points at it; the database says what the edge says", async () => {
+    const pia = await someone(`pg-pia-${Date.now().toString(36)}`);
+    const page = await getPageByUser(db, pia.userId);
+    expect(mem.pointers.has(handleKey(page!.handle!))).toBe(false);
+    const answer = await publishFor(pia.q, { revision: await pia.revision() });
+    expect(answer).toMatchObject({ ok: true, changed: true });
+    const now = await getPageByUser(db, pia.userId);
+    expect(JSON.parse(mem.pointers.get(handleKey(now!.handle!))!)).toEqual({ pageId: pia.pageId, revisionId: now!.publishedRevisionId });
+    const html = mem.files.get(pageKey(pia.pageId, now!.publishedRevisionId!))!.body.toString();
+    const [row] = [...await db.$client<{ html_sha256: string }[]>`select html_sha256 from page_revisions where id = ${now!.publishedRevisionId}`];
+    expect(row!.html_sha256).toBe(sha256(html));
+  });
+
+  test("KV refuses inside the transaction: Postgres writes nothing, and the edge keeps what the database says", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const pia = await someone(`pg-kv-${Date.now().toString(36)}`);
+    const before = await getPageByUser(db, pia.userId);
+    stand.fail.kv = 500;
+    expect(await publishFor(pia.q, { revision: await pia.revision() })).toEqual({ ok: false, reason: "unavailable" });
+    stand.fail.kv = undefined;
+    const after = await getPageByUser(db, pia.userId);
+    expect([after!.status, after!.publishedRevisionId, after!.updatedAt]).toEqual([before!.status, null, before!.updatedAt]);
+    expect([...await db.$client`select 1 from page_revisions where page_id = ${pia.pageId}`]).toHaveLength(0);
+    // never published, as the database says: no pointer
+    expect(mem.pointers.has(handleKey(after!.handle!))).toBe(false);
+    log.mockRestore();
+  });
+
+  test("a page never published: its claim and its change of address ask nothing of KV, failing or not; its first publish points the address and the one it left; unpublish leaves the address with no revision", async () => {
+    const handle = `pg-first-${Date.now().toString(36)}`;
+    const { userId, pageId } = await unclaimed(handle);
+    // the address picker's claim as the app makes it (address/choose.ts), with KV failing throughout
+    const claims: AddressQueries = {
+      who: async () => ({ ok: true, account: { id: userId } }), pageOf: (u) => getPageByUser(db, u), published: async () => ({ status: "draft" }),
+      availability: async () => ({ ok: true, state: "free" }), change: (input, tell) => changeHandle(db, input, tell), edge: outside,
+    };
+    stand.fail.kv = 500;
+    const seen = stand.seen.length;
+    expect(await addressClaim(claims, { address: handle })).toMatchObject({ ok: true, address: handle });
+    expect(await addressClaim(claims, { address: `${handle}-2` })).toMatchObject({ ok: true, address: `${handle}-2`, held: { address: handle } });
+    expect(stand.seen.length).toBe(seen);
+    stand.fail.kv = undefined;
+    expect([mem.pointers.has(handleKey(handle)), mem.pointers.has(handleKey(`${handle}-2`))]).toEqual([false, false]);
+    // the first publish: the address, and the one it left while the page holds it
+    const q = queriesOf(userId);
+    expect(await publishFor(q, { revision: (await getPageByUser(db, userId))!.draftRevision })).toMatchObject({ ok: true, changed: true });
+    const live = await getPageByUser(db, userId);
+    expect(JSON.parse(mem.pointers.get(handleKey(`${handle}-2`))!)).toEqual({ pageId, revisionId: live!.publishedRevisionId });
+    expect(JSON.parse(mem.pointers.get(handleKey(handle))!)).toEqual({ movedTo: `${handle}-2`, until: heldHandle(live!, new Date())!.until.toISOString() });
+    // taken down: the address is still the page's, with no revision ("Nothing here yet")
+    expect(await unpublishFor(q)).toMatchObject({ ok: true, changed: true });
+    expect(JSON.parse(mem.pointers.get(handleKey(`${handle}-2`))!)).toEqual({ pageId, revisionId: null });
+  });
+
+  test("a change of address points the new address at the page and the old one at the new, until the hold's end", async () => {
+    const handle = `pg-move-${Date.now().toString(36)}`;
+    const pia = await someone(handle);
+    await publishFor(pia.q, { revision: await pia.revision() });
+    const moved = await changeHandle(db, { pageId: pia.pageId, userId: pia.userId, handle: `${handle}-m` }, teller(outside));
+    if (!moved.ok) throw new Error("not moved");
+    expect(JSON.parse(mem.pointers.get(handleKey(`${handle}-m`))!)).toEqual({ pageId: pia.pageId, revisionId: moved.page.publishedRevisionId });
+    expect(JSON.parse(mem.pointers.get(handleKey(handle))!)).toEqual({ movedTo: `${handle}-m`, until: heldHandle(moved.page, new Date())!.until.toISOString() });
+  });
+});

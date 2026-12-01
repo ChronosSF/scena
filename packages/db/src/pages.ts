@@ -49,6 +49,20 @@ export interface Page {
   updatedAt: Date;
 }
 
+/** What decides what a page's addresses show: its handle, the one it left, whether it was ever published, and the revision live. */
+export type AtTheEdge = Pick<Page, "id" | "handle" | "previousHandle" | "handleChangedAt" | "status" | "publishedRevisionId">;
+
+/**
+ * Tells the edge what a page's addresses show now (the publish pipeline's pointers in KV, in the
+ * web app: docs/adr/0014-publish-pipeline.md, which writes none for a page never published).
+ * An operation that changes what they show calls it
+ * inside its transaction, after its writes and before it commits, with the page's row as written,
+ * and calls it too when it changes nothing, with the row as it is, so that doing it again mends
+ * an edge that was not told. The page's row is locked meanwhile, so what two operations tell
+ * arrives in the order they changed the row. A throw undoes the operation.
+ */
+export type TellEdge = (page: AtTheEdge) => Promise<void>;
+
 export const notFound = (): Refusal => refuse("not-found", "There is no such page on this account.");
 // A page with no address keeps its draft's own handle, so that one has to be a handle.
 const noHandle = (): Refusal => refuse("invalid", `handle: ${HANDLE_RULE}`);
@@ -183,9 +197,11 @@ const HANDLE_LOCKS = 0x68616e64; // "hand"
  *
  * The handle may be one the page still holds, so its owner can go back to it, or another page's
  * unused address (claimOn), which that page then loses in the same transaction. The audit log
- * gets an entry for each, in that transaction too.
+ * gets an entry for each, in that transaction too. `tell`, when given, is told what the page's
+ * addresses show (TellEdge): the new one and the one it left; a page that lost its unused address
+ * has none, and the new owner's pointer takes the address's place.
  */
-export async function changeHandle(db: Database, input: { pageId: string; userId: string; handle: string }): Promise<Result<{ page: Page }>> {
+export async function changeHandle(db: Database, input: { pageId: string; userId: string; handle: string }, tell?: TellEdge): Promise<Result<{ page: Page }>> {
   const bad = handleProblem(input.handle);
   if (bad) return bad;
   if (!isUuid(input.pageId) || !isUuid(input.userId)) return notFound();
@@ -205,7 +221,10 @@ export async function changeHandle(db: Database, input: { pageId: string; userId
       const found = await claimants(tx, input.handle, input);
       const current = found.find(({ page }) => page.id === input.pageId && page.userId === input.userId)?.page;
       if (!current) return notFound();
-      if (current.handle === input.handle) return { ok: true, page: toPage(current) };
+      if (current.handle === input.handle) {
+        await tell?.(current);
+        return { ok: true, page: toPage(current) };
+      }
       if (await reservedInDatabase(tx, input.handle)) return reservedRefusal(input.handle);
       const { answer, release } = claimOn(found, input.handle, (page) => page.id === current.id);
       if (!answer.ok) return answer;
@@ -224,6 +243,7 @@ export async function changeHandle(db: Database, input: { pageId: string; userId
       await writeAudit(tx, current.handle === null
         ? { userId: input.userId, action: "handle.choose", target: `page:${current.id}`, meta: { to: input.handle } }
         : { userId: input.userId, action: "handle.change", target: `page:${current.id}`, meta: { from: current.handle, to: input.handle } });
+      await tell?.(row!);
       return { ok: true, page: toPage(row!) };
     });
   } catch (e) {

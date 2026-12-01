@@ -11,7 +11,8 @@ const ICON = { ok: CircleCheck, warn: TriangleAlert, error: CircleX } as const;
 const WORD = { ok: "Good", warn: "Check", error: "Over budget" } as const;
 
 /** The performance and accessibility budget (development plan section 8.1), as a status pill. */
-export function BudgetPill() {
+/** The page budget's pill in the top bar; `hideNarrow`: not on a phone, where the host's Publish takes its room (TopBar.tsx). */
+export function BudgetPill({ hideNarrow = false }: { hideNarrow?: boolean }) {
   const { scene, page, rev } = useStudio();
   const checks = useMemo(() => [...lintScene(scene).checks, ...lintPage(scene, page)], [rev]); // documents are mutated in place
   const weight = usePageWeight();
@@ -23,7 +24,7 @@ export function BudgetPill() {
     <Popover>
       <Tip label="Page budget">
         <PopoverTrigger asChild>
-          <button type="button" className="pill" data-ui="budget" aria-label={`Page budget: ${summary}`}>
+          <button type="button" className={hideNarrow ? "pill hide-narrow" : "pill"} data-ui="budget" aria-label={`Page budget: ${summary}`}>
             <span className={`dot ${level}`} aria-hidden="true" />
             <span className="hide-narrow squeeze">{summary}</span>
           </button>

@@ -1,0 +1,654 @@
+// The checks of tools/verify-web.ts for the publish pipeline and the Publish button
+// (docs/adr/0014-publish-pipeline.md), against the local stack, the local stand-ins for R2, KV and
+// Safe Browsing (tools/outside.ts) and the edge Worker run in workerd (apps/edge/local.ts), whose
+// KV and R2 the stand-ins write into: a page published from the editor is then asked of the
+// Worker at its address, as curl asks, and opened in Chrome there. Chrome is given the public host
+// (https://scena.example, ADDRESS_PREFIX's) through the DevTools protocol: each request it makes
+// there is answered with the Worker's own answer, headers and all; nothing goes to the network.
+// The people are tools/autosave-checks.ts's (accountPeople), each in a browser of their own.
+// Checks wait for what they are about to assert, never for a time; a republish and an unpublish
+// are watched at the address for the isolate's minute, which is what they are checked against.
+//
+// What is checked, in order: the typefaces' files put into R2 by the production tool, and not
+// replaced when it runs again; Publish with no address yet, which opens the address picker first
+// and goes on; "Your page is live", Copy, View page and Done; the page at its address, byte for
+// byte what the function rendered, with the Worker's headers, and in Chrome (its script, its
+// typeface from /fonts/, nothing elsewhere); the time a publish takes; a change and a republish,
+// seen within the isolate's minute; a link on Google's unsafe list, a link with no address, and a
+// draft an older studio stored with a link with no title, each a row that brings the link up; too
+// many publishes; Publish pressed twice; the connection cut on the way there, and on the way back;
+// two tabs; another device, and a publish that changes nothing while another device has saved;
+// Back and Forward; an address claimed and never published, which has no pointer and whose claim
+// asks nothing of KV; the version before and unpublish, each at the address; a change of address,
+// the old one leading to the new; the More menu's View published page; the button's three faces
+// in one place, at laptop widths from 900 to 1366 px and at 1440; a phone; signed out and on
+// drawings of one's own, no Publish; no secret of the configuration in what a browser gets; and
+// no error logged.
+
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { join } from "node:path";
+import { getPageByUser, publishPage, publishVersionBefore, takePublishTurn, unpublishPage, PUBLISH_LIMIT } from "@scena/db";
+import { renderPage, RUNTIME_SHA256 } from "@scena/renderer";
+import { ADDRESS_PREFIX } from "@scena/scene";
+import { DESK_SCENE } from "@scena/scenes";
+import { startEdge, type LocalWorker } from "../apps/edge/local.ts";
+import { FONT_FILES, SCRIPT_SHA256, handleKey, pageKey } from "../apps/edge/src/contract.ts";
+import { pageHeaders } from "../apps/edge/src/worker.ts";
+import { publicUrl } from "../apps/web/address/messages.ts";
+import { NOTICES } from "../apps/web/drafts/messages.ts";
+import { publishedPage, publishFor, type PublishingQueries } from "../apps/web/publishing/decide.ts";
+import { readPublishConfig } from "../apps/web/publishing/config.ts";
+import { BUTTON, LIVE, MENU, STOPPED, said } from "../apps/web/publishing/messages.ts";
+import { outsideOf, type Outside } from "../apps/web/publishing/outside.ts";
+import { repoRoot, type Browser, type Page } from "./cdp.ts";
+import { FIELD } from "./address-checks.ts";
+import { accountPeople, type Stored } from "./autosave-checks.ts";
+import { facesOf, isFace, originOf, settled } from "./checks.ts";
+import { startOutside, workerStore, type StandIns } from "./outside.ts";
+import type { Stack } from "./stack.ts";
+import { FONTS_DIR } from "./typefaces.ts";
+import { uploadFonts } from "./upload-fonts.ts";
+
+/** The public host, as the studio writes its addresses (ADDRESS_PREFIX): the local Worker is given it, and Chrome is answered there. */
+const PUBLIC_HOST = new URL(publicUrl("x")).host;
+/** How long the isolate keeps a pointer, as the plan says it: the check's own number. */
+const MINUTE = 60_000;
+/** How long a watch asks before it gives up on the new answer: the minute, and half a minute for a slow machine. */
+const WATCHED = MINUTE + 30_000;
+
+export interface Answer { status: number; headers: Record<string, string>; body: Buffer }
+
+/** The edge as the checks have it: the Worker in workerd, the stand-ins writing into its KV and R2, and the pipeline's configuration for them. */
+export interface PublishingHere {
+  env: Record<string, string>;
+  stand: StandIns;
+  edge: LocalWorker;
+  outside: Outside;
+  /** The production tool's two runs, the second over what the first put. */
+  fonts: { written: string[]; there: string[] }[];
+  /** What the Worker asked of anything but its bindings. */
+  outbound: string[];
+  /** A request of the Worker, as curl sends one, to the public host by default. */
+  ask(path: string, options?: { method?: string; host?: string }): Promise<Answer>;
+  close(): Promise<void>;
+}
+
+/** Starts the Worker (its landing page at `app`), the stand-ins, and puts the typefaces' files into its R2 by the production tool, twice. */
+export async function startPublishing(app: string): Promise<PublishingHere> {
+  const outbound: string[] = [];
+  const edge = await startEdge({ PUBLIC_HOST, APP_ORIGIN: app }, (u) => outbound.push(u));
+  const stand = await startOutside(workerStore(edge.bindings));
+  const setup = readPublishConfig(stand.env);
+  if (!setup?.ok) throw new Error("the stand-ins' configuration is not one");
+  const outside = outsideOf(setup.config);
+  const fonts = [await uploadFonts(outside), await uploadFonts(outside)];
+  const port = Number(new URL(edge.origin).port);
+  const ask = (path: string, { method = "GET", host = PUBLIC_HOST } = {}) => new Promise<Answer>((done, fail) => {
+    const req = request({ host: "127.0.0.1", port, path, method, headers: { host } }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => done({ status: res.statusCode!, headers: Object.fromEntries(Object.entries(res.headers).map(([k, v]) => [k, String(v)])), body: Buffer.concat(chunks) }));
+    });
+    req.on("error", fail);
+    req.end();
+  });
+  return { env: stand.env, stand, edge, outside, fonts, outbound, ask, close: async () => { await stand.close(); await edge.close(); } };
+}
+
+export interface PipelineRun {
+  chrome: Browser;
+  origin: string;
+  stack: Stack;
+  check: (label: string, ok: boolean, detail?: unknown) => void;
+  out: string;
+  here: PublishingHere;
+}
+
+/** The Publish button, as a person sees it: its face, the words shown, whether it is the primary, whether its icon shows, and where it is. */
+interface Button { face: string; words: string; primary: boolean; icon: boolean; dimmed: boolean; box: string }
+const BUTTON_NOW = `(() => { const b = document.querySelector('[data-ui="publish"]'); if (!b) return null; const shown = [...b.querySelectorAll("span span")].find((s) => getComputedStyle(s).visibility !== "hidden");
+  const icon = shown && shown.querySelector("svg"), r = b.getBoundingClientRect();
+  return { face: b.dataset.face, words: shown ? shown.innerText : "", primary: b.classList.contains("btn-primary"), icon: !!icon && getComputedStyle(icon).display !== "none",
+    dimmed: getComputedStyle(b).opacity === "0.45", box: [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 2) / 2).join(" ") }; })()`;
+
+/** Where each part of the top bar's end is, and whether Export is the primary and in the bar at all. */
+const BAR_NOW = `(() => { const e = document.querySelector(".bar-end"); const parts = [...e.children].filter((c) => c.getBoundingClientRect().width > 0);
+  const x = document.querySelector('[data-ui="export"]'), xs = x && getComputedStyle(x);
+  return { parts: parts.map((c) => { const r = c.getBoundingClientRect(); return (c.dataset.ui || c.className.split(" ")[0] || c.tagName) + "@" + [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 2) / 2).join(","); }),
+    exportShown: !!x && xs.display !== "none", exportPrimary: !!x && x.classList.contains("btn-primary"), primaries: document.querySelectorAll(".bar .btn-primary").length,
+    over: document.documentElement.scrollWidth - innerWidth }; })()`;
+
+/** The dialog a publish ends in, while it is open. */
+interface Shown { kind: string; reason: string | null; title: string; text: string; heading: boolean; rows: { kind: string; slot: string | null; text: string; button: boolean }[];
+  address: string; prefix: string; copy: string; copied: boolean; view: { href: string; target: string; rel: string } | null; steps: string; inside: boolean; open: number }
+const SHOWN_NOW = `(() => { const d = document.querySelector('dialog[open] [data-ui="live-dialog"], dialog[open] [data-ui="stopped-dialog"]'); if (!d) return null;
+  const v = d.querySelector('[data-ui="live-view"]'), c = d.querySelector('[data-ui="live-copy"]'), r = d.closest("dialog").getBoundingClientRect(), input = d.querySelector('[data-ui="live-address"]');
+  const visible = (b) => b ? [...b.querySelectorAll("span span")].filter((s) => getComputedStyle(s).visibility !== "hidden").map((s) => s.textContent).join("") : "";
+  return { kind: d.dataset.ui, reason: d.dataset.reason || null, title: d.querySelector(".dlg-title").textContent, text: d.querySelector(".dlg-text").textContent,
+    heading: document.activeElement === d.querySelector(".dlg-title"),
+    rows: [...d.querySelectorAll('[data-ui="stop"]')].map((s) => ({ kind: s.dataset.kind, slot: s.dataset.slot || null, text: s.textContent, button: s.tagName === "BUTTON" })),
+    address: input ? input.value : "", prefix: input ? input.previousElementSibling.textContent : "", copy: visible(c), copied: !!c && c.dataset.copied === "true",
+    view: v ? { href: v.getAttribute("href"), target: v.getAttribute("target"), rel: v.getAttribute("rel") } : null,
+    steps: (d.querySelector("h3") || {}).textContent ? [...d.querySelectorAll("h3, h3 ~ p")].map((p) => p.textContent).join(" | ") : "",
+    inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight + 1 && document.documentElement.scrollWidth <= innerWidth
+      && [...d.querySelectorAll("*")].every((e) => { const b = e.getBoundingClientRect(); return b.width === 0 || (b.left >= r.left - 0.5 && b.right <= r.right + 0.5); }), open: document.querySelectorAll("dialog[open]").length }; })()`;
+
+/**
+ * Holds the publish action this page sends next (its body names a revision) until `__letItGo()`,
+ * so that what shows while it is on its way can be read. Next.js sends its server actions one at
+ * a time, so nothing else is sent meanwhile.
+ */
+const HOLD_PUBLISH = `(() => { const send = window.fetch; let release = () => {}; const held = new Promise((r) => { release = r; }); window.__heldPublish = 0;
+  window.__letItGo = () => release();
+  window.fetch = function (resource, init) {
+    const publish = !!init && typeof init.body === "string" && init.body.includes('"revision"') && new Headers(init.headers || {}).has("next-action");
+    if (!publish) return send.apply(this, arguments);
+    window.__heldPublish++;
+    const args = arguments;
+    window.fetch = send;
+    return held.then(() => send.apply(this, args)); }; })()`;
+
+const sha256 = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
+
+export async function pipelineChecks({ chrome, origin, stack, check, out, here }: PipelineRun): Promise<void> {
+  const h = accountPeople({ chrome, origin, stack });
+  const { db, sql, person, toStudio, chooseDesk, typeTitle, pressBeside, actionsSent, savesSent, newAddress, stored, saveElsewhere, savedAs } = h;
+  const revisionsOf = async (pageId: string) => (await h.revisionsOf(pageId)).length;
+  type Person = Awaited<ReturnType<typeof person>>;
+  const run = Date.now().toString(36);
+  const { ask } = here;
+
+  // ── the database, the edge, and another device ──────────────────────────────────────────
+  const objectOf = async (key: string) => { const o = await here.edge.bindings.FILES.get(key); return o ? Buffer.from(await o.arrayBuffer()) : null; };
+  const r2Puts = () => here.stand.seen.filter((s) => s.service === "r2").length;
+  const asked = () => here.stand.seen.length;
+  /** Another device of the person's, by the pipeline's own functions on the stack's database, with its rate limit left out: the checks publish more often than a person does. */
+  const elsewhere = (s: Stored): PublishingQueries => ({
+    who: async () => ({ ok: true, account: { id: s.user, emailVerified: true } }),
+    pageOf: (userId) => getPageByUser(db, userId), published: (page) => publishedPage(db, page),
+    publish: (input, tell) => publishPage(db, input, tell), unpublish: (input, tell) => unpublishPage(db, input, tell), before: (input, tell) => publishVersionBefore(db, input, tell),
+    notePublished: async () => 0, turn: async () => true, outside: here.outside,
+  });
+  const publishElsewhere = async (email: string) => { const s = await stored(email); const a = await publishFor(elsewhere(s), { revision: s.revision }); if (!a.ok) throw new Error(`not published elsewhere: ${a.reason}`); return a; };
+  /** The attempts the rate limit counts, taken away: the checks publish more often than a person does, and the limit is checked on its own. */
+  const forgetAttempts = (email: string) => sql`delete from publish_attempts where user_id = (select id from users where email = ${email})`;
+
+  // ── the studio ──────────────────────────────────────────────────────────────────────────
+  const button = (p: Person) => p.page.eval<Button | null>(BUTTON_NOW);
+  const bar = (p: Person) => p.page.eval<{ parts: string[]; exportShown: boolean; exportPrimary: boolean; primaries: number; over: number }>(BAR_NOW);
+  const shown = (p: Person) => p.page.eval<Shown | null>(SHOWN_NOW);
+  const faceIs = (p: Person, face: string, ms = 10_000) => settled(() => button(p), (b) => b?.face === face, ms);
+  /** Presses Publish, and waits for the dialog the publish ends in. */
+  const publishNow = async (p: Person) => {
+    const from = Date.now();
+    await p.keys.clickOn('[data-ui="publish"]');
+    const s = await settled(() => shown(p), (d) => !!d && d.heading, 15_000);
+    return { shown: s, ms: Date.now() - from };
+  };
+  const closeShown = async (p: Person) => {
+    const close = await p.page.eval<string>(`document.querySelector('dialog[open] [data-ui="live-done"]') ? "live-done" : "stopped-close"`);
+    await p.keys.clickOn(`dialog[open] [data-ui="${close}"]`);
+    await settled(() => shown(p), (d) => !d, 5000);
+  };
+  /** Types `title` into the newsletter link, leaves the field, and waits until the account has it. */
+  const change = async (p: Person, email: string, title: string) => { await typeTitle(p, title); await pressBeside(p); await savedAs(p, email, title); };
+  const typeUrl = async (p: Person, slot: string, url: string) => {
+    await p.keys.clickOn(`[data-link-row="${slot}"] .layer-main`);
+    await p.keys.typeInto('#inspector [name="url"]', url);
+    await pressBeside(p);
+  };
+  /** Gives every link an address of its own, through the studio's store, as typing them would: a page on a ready-made scene starts with none. */
+  const fillLinks = (p: Person) => p.page.call(`() => { document.activeElement?.blur(); sceneStudio.store.change(({ page }) => { for (const [id, l] of Object.entries(page.links)) l.url = "https://example.com/" + id; }); }`);
+  const selected = (p: Person) => p.page.eval<{ sel: string | null; focus: string }>(`({ sel: sceneStudio.store.getSnapshot().sel, focus: document.activeElement?.getAttribute("name") || document.activeElement?.dataset?.ui || "" })`);
+  const drawingOf = (slot: string) => DESK_SCENE.slots.find((s) => s.id === slot)!.objectId;
+  /** The page the Worker serves at `handle`, once `done` holds of it (a pointer is kept a minute, so this waits at most that, and half a minute more). */
+  const atAddress = (handle: string, done: (a: Answer) => boolean) => settled(() => ask(`/${handle}`), done, WATCHED);
+
+  /** A page of the public host opened in Chrome, in a browser of its own: every request to that host answered by the Worker, as it answers curl. */
+  async function visit(url: string) {
+    const context = await chrome.newContext();
+    const page: Page = await chrome.newPage(context);
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+    await page.send("Network.enable");
+    const off = page.on("Fetch.requestPaused", (p: { requestId: string; request: { url: string; method: string } }) => {
+      const u = new URL(p.request.url);
+      // not waited for: the page may have gone by the time the Worker answers; a request left
+      // unanswered shows as a page that does not load, which the check waiting for it sees
+      void ask(u.pathname + u.search, { method: p.request.method }).then((a) => page.send("Fetch.fulfillRequest", {
+        requestId: p.requestId, responseCode: a.status, body: a.body.toString("base64"),
+        responseHeaders: Object.entries(a.headers).filter(([k]) => !/^(content-length|transfer-encoding|connection|keep-alive)$/.test(k)).map(([name, value]) => ({ name, value })),
+      })).catch(() => {});
+    });
+    await page.send("Fetch.enable", { patterns: [{ urlPattern: `https://${PUBLIC_HOST}/*`, requestStage: "Request" }] });
+    await page.send("Page.navigate", { url });
+    await settled(() => page.call<boolean>(`(href) => location.href === href && document.readyState === "complete" && !!document.documentElement.dataset.boil`, url).catch(() => false), (ready) => ready, 15_000);
+    await page.call(`() => document.fonts.ready`);
+    return { page, close: async () => { off(); await chrome.closeContext(context); } };
+  }
+
+  try {
+    // ── the typefaces' files, by the production tool ──────────────────────────────────────
+    const [first, again] = here.fonts;
+    const served = await Promise.all([...FONT_FILES].map(async (name) => ({ name, r: await ask(`/fonts/${name}`) })));
+    check(`the typefaces' files go into R2 by the production tool (pnpm fonts:upload), ${FONT_FILES.size} of them; run again it writes none, R2 answering 412 for a key that has an object; the Worker serves each, byte for byte the repository's`,
+      first!.written.length === FONT_FILES.size && first!.there.length === 0 && again!.written.length === 0 && again!.there.length === FONT_FILES.size
+      && served.every(({ name, r }) => r.status === 200 && r.body.equals(readFileSync(join(FONTS_DIR, name)))), { first: [first!.written.length, first!.there.length], again: [again!.written.length, again!.there.length] });
+
+    // ── Publish with no address yet ───────────────────────────────────────────────────────
+    const pia = await h.counted(), piaAddress = newAddress("pipe-pia"), handle = `pp-${run}`;
+    await toStudio(pia);
+    await chooseDesk(pia);
+    await h.signIn(pia, piaAddress); // the picker put off before: it does not open by itself
+    await fillLinks(pia);
+    await settled(async () => (await h.pageOf(piaAddress))?.revision ?? 0, (r) => r > 1, 10_000);
+    await h.indicatorAt(pia, "saved");
+    const before = { button: await button(pia), bar: await bar(pia) };
+    await pia.page.eval(`(() => { navigator.clipboard.writeText = async (text) => { window.__copied = text; }; })()`);
+    await pia.keys.clickOn('[data-ui="publish"]');
+    const picker = await settled(() => pia.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="address-dialog"]')`), (o) => o, 10_000);
+    await pia.keys.typeInto(FIELD, handle);
+    await settled(() => pia.page.eval<string>(`(document.querySelector('[data-ui="address-line"]') || {}).dataset?.line || ""`), (l) => l === "free", 10_000);
+    await pia.keys.clickOn('[data-ui="address-take"]');
+    const live = await settled(() => shown(pia), (d) => !!d && d.heading, 15_000);
+    const s1 = await stored(piaAddress);
+    check("Publish with no address yet opens the address picker first, and once the page has one the publish goes on: \"Your page is live\", its heading taking the focus, the page's public address, Copy, the two steps for a bio, Done and View page",
+      before.button?.face === "publish" && before.button.primary && before.bar.exportShown && !before.bar.exportPrimary && before.bar.primaries === 1 && picker
+      && !!live && live.kind === "live-dialog" && live.title === LIVE.title && live.text === LIVE.text && live.address === handle && live.prefix === ADDRESS_PREFIX && live.copy === LIVE.copy
+      && live.steps === [LIVE.bio, ...LIVE.steps.map((s) => `${s.where} ${s.how}`)].join(" | ") && live.view?.href === publicUrl(handle) && live.view.target === "_blank" && live.view.rel === "noopener noreferrer"
+      && live.open === 1 && s1.status === "published" && s1.handle === handle, { before, live, stored: { status: s1.status, handle: s1.handle } });
+    writeFileSync(join(out, "web-pipeline-live.png"), await pia.page.screenshot());
+
+    // Copy says "Copied" in its place for a moment, with the address in the clipboard, and is Copy again
+    const copyBox = await pia.page.eval<string>(`JSON.stringify(document.querySelector('[data-ui="live-copy"]').getBoundingClientRect())`);
+    await pia.keys.clickOn('dialog[open] [data-ui="live-copy"]');
+    const copied = await settled(() => shown(pia), (d) => !!d?.copied, 5000);
+    const clip = await pia.page.eval<string>(`window.__copied || ""`);
+    const copyBoxAfter = await pia.page.eval<string>(`JSON.stringify(document.querySelector('[data-ui="live-copy"]').getBoundingClientRect())`);
+    const back = await settled(() => shown(pia), (d) => d?.copy === LIVE.copy, 5000);
+    await pia.keys.clickOn('dialog[open] [data-ui="live-done"]');
+    await settled(() => shown(pia), (d) => !d, 5000);
+    const afterDone = { button: await button(pia), focus: await h.focused(pia) };
+    check("Copy puts the page's address, as a browser opens it, in the clipboard and says \"Copied\" in its place, its width kept, then Copy again; Done closes the dialog, the focus back on the button, now \"Published\"",
+      copied?.copy === LIVE.copied && clip === publicUrl(handle) && copyBox === copyBoxAfter && back?.copy === LIVE.copy && afterDone.button?.face === "published" && !afterDone.button.primary && afterDone.button.words === BUTTON.published && afterDone.focus === "publish",
+      { copied: copied?.copy, clip, back: back?.copy, afterDone });
+
+    // ── the page at its address ───────────────────────────────────────────────────────────
+    const key = pageKey(s1.id, s1.live!);
+    const object = await objectOf(key), meta = await here.edge.bindings.FILES.head(key);
+    const rendered = renderPage(DESK_SCENE, s1.draft, { fonts: "/fonts/" }).html;
+    const at1 = await ask(`/${handle}`);
+    const headers = Object.fromEntries(Object.entries(pageHeaders(RUNTIME_SHA256)).map(([k, v]) => [k.toLowerCase(), v]));
+    check("the page at its address is, byte for byte, what the function rendered of the draft with the typefaces at /fonts/, the object R2 has under its revision with its script's hash as metadata and the immutable cache header, and the hash the database wrote; with the Worker's headers",
+      !!object && object.equals(Buffer.from(rendered)) && at1.status === 200 && at1.body.equals(object) && s1.sha === sha256(object) && meta?.customMetadata?.[SCRIPT_SHA256] === RUNTIME_SHA256
+      && meta?.httpMetadata?.cacheControl === "public, max-age=31536000, immutable" && Object.entries(headers).every(([k, v]) => at1.headers[k] === v) && at1.headers["cache-control"] === "public, max-age=60, stale-while-revalidate=600" && !("set-cookie" in at1.headers),
+      { status: at1.status, bytes: at1.body.length, same: !!object && at1.body.equals(object), sha: s1.sha === (object && sha256(object)), meta, csp: at1.headers["content-security-policy"] });
+    const opened = await visit(publicUrl(handle));
+    const inChrome = await opened.page.call<{ boil: string; title: string }>(`() => ({ boil: document.documentElement.dataset.boil || "", title: document.title })`);
+    const faces = await facesOf(opened.page.send, "h1");
+    const elsewhereAsked = opened.page.requests.filter((u) => new URL(u).protocol !== "data:" && originOf(u) !== `https://${PUBLIC_HOST}`);
+    const fontsAsked = opened.page.requests.filter((u) => new URL(u).pathname.startsWith("/fonts/"));
+    const errors = opened.page.logs.filter((l) => /^(error|exception)/i.test(l));
+    writeFileSync(join(out, "web-pipeline-at-address.png"), await opened.page.screenshot());
+    await opened.close();
+    check("opened in Chrome at its address, the page runs its script under the Worker's policy, its name in its typeface from /fonts/ of its own host, nothing asked of another origin, no error",
+      !!inChrome.boil && faces.some((n) => isFace(n, "Shantell Sans")) && fontsAsked.length > 0 && elsewhereAsked.length === 0 && errors.length === 0, { inChrome, faces, fontsAsked, elsewhereAsked, errors });
+
+    // ── the three faces in one place, at each width ───────────────────────────────────────
+    const piaPage = s1.id, piaUser = s1.user, original = s1.draft.links.newsletter!.title;
+    const facesAt: Record<string, { publish: string[]; published: string[]; publishing?: string[]; button: Button[]; primaries: number; over: number }> = {};
+    for (const width of [900, 1024, 1180, 1280, 1366, 1440]) {
+      await pia.page.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      await faceIs(pia, "published");
+      const published = await settled(() => bar(pia), (now, b) => JSON.stringify(now) === JSON.stringify(b), 3000);
+      const b1 = (await button(pia))!;
+      await pia.page.call(`(title) => { document.activeElement?.blur(); sceneStudio.store.change(({ page }) => { page.links.newsletter.title = title; }); }`, `Differs at ${width}`);
+      await faceIs(pia, "publish");
+      const publish = await settled(() => bar(pia), (now, b) => JSON.stringify(now) === JSON.stringify(b), 3000);
+      const b2 = (await button(pia))!;
+      let publishing: string[] | undefined, b3: Button | undefined;
+      if (width === 900 || width === 1440) {
+        // the middle face: the publish held on its way, read, then let go
+        await savedAs(pia, piaAddress, `Differs at ${width}`);
+        await forgetAttempts(piaAddress);
+        await pia.page.eval(HOLD_PUBLISH);
+        await pia.keys.clickOn('[data-ui="publish"]');
+        await settled(() => pia.page.eval<number>(`window.__heldPublish`), (n) => n > 0, 10_000);
+        await faceIs(pia, "publishing");
+        publishing = (await bar(pia)).parts;
+        b3 = (await button(pia))!;
+        await pia.page.eval(`window.__letItGo()`);
+        await settled(() => shown(pia), (d) => !!d, 15_000);
+        await closeShown(pia);
+      } else {
+        await pia.page.call(`(title) => { sceneStudio.store.change(({ page }) => { page.links.newsletter.title = title; }); }`, (await stored(piaAddress)).draft.links.newsletter!.title);
+      }
+      facesAt[width] = { publish: publish.parts, published: published.parts, publishing, button: [b1, b2, ...(b3 ? [b3] : [])], primaries: publish.primaries, over: Math.max(publish.over, published.over) };
+    }
+    await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    check("the button's three faces are one slot of one width: at 900, 1024, 1180, 1280, 1366 and 1440 px nothing in the top bar moves as it goes from Publish to Published and back, nor (at 900 and 1440) to Publishing…, dimmed; Publish is the one primary, its words and icon shown; nothing runs off",
+      Object.values(facesAt).every((f) => JSON.stringify(f.publish) === JSON.stringify(f.published) && (!f.publishing || JSON.stringify(f.publishing) === JSON.stringify(f.publish))
+        && f.button.every((b) => b.box === f.button[0]!.box && b.icon) && f.button[1]!.primary && f.button[1]!.words === BUTTON.publish && f.button[0]!.words === BUTTON.published
+        && (!f.button[2] || (f.button[2].dimmed && f.button[2].words === BUTTON.publishing && f.button[2].primary)) && f.primaries === 1 && f.over <= 0),
+      Object.fromEntries(Object.entries(facesAt).map(([w, f]) => [w, `${f.button.map((b) => `${b.face} ${b.box}`).join(" / ")}${JSON.stringify(f.publish) === JSON.stringify(f.published) ? "" : " (moved)"}`])));
+
+    // ── a change and a republish, seen at the address within the isolate's minute ─────────
+    await forgetAttempts(piaAddress);
+    await change(pia, piaAddress, "Republished within the minute");
+    const lastRead = Date.now();
+    const old = await ask(`/${handle}`);
+    const republished = await publishNow(pia);
+    const s2 = await stored(piaAddress);
+    console.log(`NOTE  a publish from the press of the button to "Your page is live": ${republished.ms} ms (local stand-ins for Google and Cloudflare)`);
+    const newObject = (await objectOf(pageKey(piaPage, s2.live!)))!;
+    // watched while the checks below go on, which publish again: the first answer that is not the old page; a failure is kept for the check that reads it
+    const watch = atAddress(handle, (a) => a.status === 200 && !a.body.equals(old.body)).then((a) => ({ at: Date.now(), ok: a.status === 200 && !a.body.equals(old.body) }), () => ({ at: Date.now(), ok: false }));
+    await closeShown(pia);
+
+    // ── a link on Google's unsafe list ────────────────────────────────────────────────────
+    const unsafe = "https://cheap-prints.example/win";
+    here.stand.unsafe.add(unsafe);
+    // a title a person typed, with markup in it: the row says it as text
+    const marked = `Prints <img src=x onerror="window.__xss=1">`;
+    await pia.page.call(`(title) => { sceneStudio.store.change(({ page }) => { page.links.shop.title = title; }); }`, marked);
+    await typeUrl(pia, "shop", unsafe);
+    await savedAs(pia, piaAddress, "Republished within the minute");
+    await settled(async () => (await stored(piaAddress)).draft.links.shop?.url, (u) => u === unsafe, 10_000);
+    const liveBefore = (await stored(piaAddress)).live, putsBefore = r2Puts(), sbBefore = here.stand.seen.filter((s) => s.service === "safe-browsing").length;
+    const refused = (await publishNow(pia)).shown;
+    const markup = await pia.page.eval<{ img: boolean; ran: boolean }>(`({ img: !!document.querySelector("dialog[open] img"), ran: window.__xss === 1 })`);
+    const sbAsked = here.stand.seen.filter((s) => s.service === "safe-browsing").slice(sbBefore);
+    writeFileSync(join(out, "web-pipeline-unsafe.png"), await pia.page.screenshot());
+    await pia.keys.clickOn('dialog[open] [data-ui="stop"][data-slot="shop"]');
+    const onShop = await settled(() => selected(pia), (s) => s.sel === drawingOf("shop") && s.focus === "link-title", 5000);
+    const sbBody = sbAsked.length ? JSON.parse(sbAsked[0]!.body) : null;
+    check("a link on Google's unsafe list: \"This page cannot be published yet\", one row naming the link (its title as typed, markup said as text) and the address it opens; nothing uploaded or published; Google was asked about the page's web addresses alone; pressing the row closes the dialog and brings the link up, the focus in its title",
+      refused?.reason === "stopped" && refused.title === STOPPED.title && refused.text === "One link leads somewhere Google lists as unsafe. Nothing was published."
+      && JSON.stringify(refused.rows) === JSON.stringify([{ kind: "unsafe", slot: "shop", text: `${marked} opens cheap-prints.example/win, which is on Google's Safe Browsing list. Change or remove it.`, button: true }])
+      && !markup.img && !markup.ran
+      && r2Puts() === putsBefore && (await stored(piaAddress)).live === liveBefore && sbAsked.length === 1
+      && JSON.stringify(sbBody?.threatInfo.threatEntries.map((e: { url: string }) => e.url).sort()) === JSON.stringify([unsafe, ...Object.keys(s1.draft.links).filter((id) => id !== "shop").map((id) => `https://example.com/${id}`)].sort())
+      && !(await shown(pia)) && onShop.sel === drawingOf("shop"), { rows: refused?.rows, text: refused?.text, markup, asked: sbBody?.threatInfo.threatEntries, onShop });
+
+    // ── a link with no address ────────────────────────────────────────────────────────────
+    await typeUrl(pia, "shop", "");
+    await settled(async () => (await stored(piaAddress)).draft.links.shop?.url, (u) => u === "", 10_000);
+    const askedBefore = asked();
+    const noAddress = (await publishNow(pia)).shown;
+    await pia.keys.clickOn('dialog[open] [data-ui="stop"][data-slot="shop"]');
+    const onShopAgain = await settled(() => selected(pia), (s) => s.sel === drawingOf("shop") && s.focus === "link-title", 5000);
+    check("a link with no address to open: a row that says so, by the link's name; nothing was asked of Google or Cloudflare, nor counted against the limit; the row brings the link up",
+      noAddress?.reason === "stopped" && noAddress.text === "One link needs something first. Nothing was published." && JSON.stringify(noAddress.rows) === JSON.stringify([{ kind: "no-address", slot: "shop", text: `${marked} has no address to open.`, button: true }])
+      && asked() === askedBefore && onShopAgain.sel === drawingOf("shop"), { rows: noAddress?.rows, onShopAgain });
+    await typeUrl(pia, "shop", "https://example.com/shop");
+    await settled(async () => (await stored(piaAddress)).draft.links.shop?.url, (u) => u === "https://example.com/shop", 10_000);
+
+    // ── a link with no title, in a draft an older studio stored ───────────────────────────
+    // The studio keeps a link's title when the field is emptied, and the server refuses a draft
+    // with an empty one; a draft stored before either rule is what the check's own rule is for.
+    // The work open differs from what is live, so that the button says Publish.
+    await change(pia, piaAddress, "With a title missing");
+    await sql`update pages set draft = jsonb_set(draft, '{links,portfolio,title}', '""') where id = ${piaPage}`;
+    const noTitle = (await publishNow(pia)).shown;
+    await pia.keys.clickOn('dialog[open] [data-ui="stop"][data-slot="portfolio"]');
+    const onPortfolio = await settled(() => selected(pia), (s) => s.sel === drawingOf("portfolio") && s.focus === "link-title", 5000);
+    await sql`update pages set draft = jsonb_set(draft, '{links,portfolio,title}', ${JSON.stringify(s1.draft.links.portfolio!.title)}::jsonb) where id = ${piaPage}`;
+    check("a link with no title (a draft an older studio stored): a row naming it by its drawing's label; the row brings it up",
+      noTitle?.reason === "stopped" && JSON.stringify(noTitle.rows) === JSON.stringify([{ kind: "no-title", slot: "portfolio", text: "Sketchbook has no title.", button: true }]) && onPortfolio.sel === drawingOf("portfolio"),
+      { rows: noTitle?.rows, onPortfolio });
+
+    // ── too many publishes in a short time ────────────────────────────────────────────────
+    await change(pia, piaAddress, "Too many");
+    await forgetAttempts(piaAddress);
+    for (let i = 0; i < PUBLISH_LIMIT.publishes; i++) await takePublishTurn(db, piaUser);
+    const askedBeforeLimit = asked();
+    const limited = (await publishNow(pia)).shown;
+    check(`too many publishes in a short time (${PUBLISH_LIMIT.publishes} in ${PUBLISH_LIMIT.minutes} minutes): a sentence in the same dialog, with no rows; nothing asked of Google or Cloudflare`,
+      limited?.reason === "limited" && limited.title === STOPPED.title && limited.text === said("publish", { ok: false, reason: "limited" }, handle, Date.now()) && limited.rows.length === 0 && asked() === askedBeforeLimit,
+      { limited });
+    await closeShown(pia);
+    await forgetAttempts(piaAddress);
+
+    // ── Publish pressed twice ─────────────────────────────────────────────────────────────
+    const sentBefore = (await actionsSent(pia)).length, revs = await revisionsOf(piaPage);
+    const at2 = await pia.keys.center('[data-ui="publish"]');
+    await pia.page.click(at2![0], at2![1]);
+    await pia.page.click(at2![0], at2![1]);
+    await settled(() => shown(pia), (d) => !!d, 15_000);
+    const publishes = (await actionsSent(pia)).slice(sentBefore).filter((a) => a.body?.includes('"revision"'));
+    check("Publish pressed twice: the second press finds it Publishing…, and one publish goes", publishes.length === 1 && (await revisionsOf(piaPage)) === revs + 1, { sent: publishes.length });
+    await closeShown(pia);
+
+    // ── the connection cut ────────────────────────────────────────────────────────────────
+    // on the way there: nothing reaches the server
+    await change(pia, piaAddress, "Cut on the way there");
+    await pia.page.send("Network.enable");
+    await pia.page.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    const cut = (await publishNow(pia)).shown;
+    await pia.page.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    const cutRevs = await revisionsOf(piaPage);
+    await closeShown(pia);
+    check("the connection cut on the way there: a sentence that it may not have gone through, no rows; nothing was published, and the button still says Publish",
+      cut?.reason === "offline" && cut.text === said("publish", { ok: false, reason: "offline" }, handle, Date.now()) && cut.rows.length === 0 && cutRevs === revs + 1 && (await button(pia))?.face === "publish", { cut });
+    // on the way back: the server publishes, and its answer is lost; the tab learns at its next answer
+    await pia.page.send("Fetch.enable", { patterns: [{ urlPattern: `${origin}/studio*`, requestStage: "Response" }] });
+    const offFetch = pia.page.on("Fetch.requestPaused", (p: { requestId: string; request: { method: string; postData?: string } }) => {
+      // not waited for, and the request may have gone with its page: what the tab then shows is checked
+      if (p.request.method === "POST" && p.request.postData?.includes('"revision"')) void pia.page.send("Fetch.failRequest", { requestId: p.requestId, errorReason: "ConnectionClosed" }).catch(() => {});
+      else void pia.page.send("Fetch.continueRequest", { requestId: p.requestId }).catch(() => {});
+    });
+    const lost = (await publishNow(pia)).shown;
+    offFetch();
+    await pia.page.send("Fetch.disable");
+    await closeShown(pia);
+    const lostRevs = await revisionsOf(piaPage), lostFace = (await button(pia))?.face;
+    await toStudio(pia);
+    const learnt = await faceIs(pia, "published");
+    check("the connection cut on the way back: the page was published, the tab says it may not have gone through, and says Published at the server's next answer (here, the route sent again)",
+      lost?.reason === "offline" && lostRevs === cutRevs + 1 && lostFace === "publish" && learnt?.face === "published", { lost: lost?.reason, lostRevs, lostFace, learnt: learnt?.face });
+
+    // ── the republish, seen at the address ────────────────────────────────────────────────
+    const seen = await watch;
+    check("a change and a republish: the address shows the new page within the isolate's minute of the last read before it",
+      old.status === 200 && !old.body.equals(newObject) && seen.ok && seen.at - lastRead <= WATCHED, { secondsAfterTheLastRead: (seen.at - lastRead) / 1000, ok: seen.ok });
+
+    // ── two tabs ──────────────────────────────────────────────────────────────────────────
+    await change(pia, piaAddress, "Two tabs at once");
+    const tab = await h.counted(pia.context);
+    await toStudio(tab);
+    await faceIs(tab, "publish");
+    await forgetAttempts(piaAddress);
+    const revsTwo = await revisionsOf(piaPage);
+    const [ta, tb] = await Promise.all([publishNow(pia), publishNow(tab)]);
+    check("two tabs press Publish at once: one revision is written, the other finds it live; both say the page is live",
+      ta.shown?.kind === "live-dialog" && tb.shown?.kind === "live-dialog" && (await revisionsOf(piaPage)) === revsTwo + 1, { a: ta.shown?.kind, b: tb.shown?.kind });
+    await closeShown(pia);
+    await closeShown(tab);
+    await tab.page.close();
+
+    // ── another device ────────────────────────────────────────────────────────────────────
+    await change(pia, piaAddress, "Published on the phone");
+    await publishElsewhere(piaAddress);
+    await toStudio(pia);
+    const heardOfPhone = await faceIs(pia, "published");
+    // the phone saves and publishes another version; this tab, which has not heard, publishes what it has
+    await change(pia, piaAddress, "Typed on the laptop");
+    const tabRevision = (await stored(piaAddress)).revision;
+    await saveElsewhere(piaAddress, "Saved on the phone");
+    await publishElsewhere(piaAddress);
+    const revsMoved = await revisionsOf(piaPage);
+    const moved = (await publishNow(pia)).shown;
+    await closeShown(pia);
+    const savesBefore = (await savesSent(pia)).length;
+    await typeTitle(pia, "Typed on the laptop, again");
+    await pressBeside(pia);
+    const replaced = await settled(() => h.toast(pia), (t) => t.text === NOTICES.replaced, 10_000);
+    const laptopSaves = (await savesSent(pia)).slice(savesBefore);
+    check("another device: a publish there shows here as Published at the server's next answer; once it has saved and published since, this tab's publish is refused as moved, nothing published, and the tab's next save is said to replace the other version, made from the revision it had",
+      heardOfPhone?.face === "published" && moved?.reason === "moved" && moved.text === said("publish", { ok: false, reason: "moved", published: { status: "draft" } }, handle, Date.now())
+      && (await revisionsOf(piaPage)) === revsMoved && replaced.text === NOTICES.replaced && laptopSaves.length > 0 && laptopSaves.every((s) => s.body!.includes(`"base":${tabRevision}`)),
+      { heardOfPhone: heardOfPhone?.face, moved: moved?.reason, replaced: replaced.text, bases: laptopSaves.map((s) => /"base":(\d+|null)/.exec(s.body ?? "")?.[1]) });
+    // a publish that changes nothing, while the phone has published exactly this: it says the page is live, and takes no revision for the tab's own
+    await savedAs(pia, piaAddress, "Typed on the laptop, again");
+    await publishElsewhere(piaAddress);
+    const sameRevs = await revisionsOf(piaPage), myRevision = (await stored(piaAddress)).revision;
+    const same = (await publishNow(pia)).shown;
+    await closeShown(pia);
+    const savesNoop = (await savesSent(pia)).length;
+    await typeTitle(pia, "Typed after a publish that changed nothing");
+    await pressBeside(pia);
+    await savedAs(pia, piaAddress, "Typed after a publish that changed nothing");
+    const noopSaves = (await savesSent(pia)).slice(savesNoop);
+    check("a publish that changes nothing (the phone published this very work): the page is live, no revision written, and the tab's next save is made from its own revision, not one the publish could have given it",
+      same?.kind === "live-dialog" && (await revisionsOf(piaPage)) === sameRevs && noopSaves.length > 0 && noopSaves[0]!.body!.includes(`"base":${myRevision}`), { same: same?.kind, bases: noopSaves.map((s) => /"base":(\d+|null)/.exec(s.body ?? "")?.[1]) });
+
+    // ── Back and Forward ──────────────────────────────────────────────────────────────────
+    await h.viaHome(pia);
+    await change(pia, piaAddress, "Before Back and Forward");
+    await forgetAttempts(piaAddress);
+    await publishNow(pia);
+    await closeShown(pia);
+    await h.backAndForward(pia);
+    const afterBF = await faceIs(pia, "published", 5000);
+    check("Back and Forward bring the studio's route back as the server first sent it, before this publish: the button says Published all the same", (await h.sameDocument(pia)) && afterBF?.face === "published", afterBF);
+
+    // ── the More menu's View published page ───────────────────────────────────────────────
+    await pia.page.eval(`(() => { window.__opened = []; window.open = (url, target, features) => { window.__opened.push([url, target, features]); return null; }; })()`);
+    await pia.keys.clickOn('[data-ui="more"]');
+    const items = await settled(() => pia.page.eval<string[]>(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((i) => i.dataset.ui)`), (i) => i.length > 0);
+    await pia.keys.clickOn('[role="menu"] [data-ui="menu-view"]');
+    const viewed = await settled(() => pia.page.eval<string[][]>(`window.__opened`), (o) => o.length > 0, 3000);
+    check("the More menu, once the page is published, has View published page first of its three, which opens the public address in a new tab",
+      items.slice(items.indexOf("menu-view"), items.indexOf("menu-view") + 3).join(" ") === "menu-view menu-publish-before menu-unpublish" && JSON.stringify(viewed) === JSON.stringify([[publicUrl(handle), "_blank", "noopener,noreferrer"]]),
+      { items, viewed, label: MENU.view });
+
+    // ── a phone ───────────────────────────────────────────────────────────────────────────
+    await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+    await toStudio(pia);
+    const phoneButton = await faceIs(pia, "published"), phoneBar = await bar(pia);
+    await pia.keys.clickOn('[data-ui="more"]');
+    const phoneItems = await settled(() => pia.page.eval<string[]>(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((i) => i.dataset.ui)`), (i) => i.length > 0);
+    await pia.keys.keyWith("Escape", "Escape", 0, 27);
+    await settled(() => pia.page.eval<boolean>(`!document.querySelector('[role="menu"]')`), (gone) => gone);
+    await pia.keys.clickOn('[data-ui="publish"]');
+    const phoneLive = await settled(() => shown(pia), (d) => !!d && d.heading, 5000);
+    writeFileSync(join(out, "web-pipeline-375.png"), await pia.page.screenshot());
+    await closeShown(pia);
+    const phoneTop = await h.topBar(pia);
+    // the other two faces: the work changed, then a publish held on its way
+    await pia.page.call(`(title) => { sceneStudio.store.change(({ page }) => { page.links.newsletter.title = title; }); }`, "Changed on the phone");
+    const phonePublish = await faceIs(pia, "publish");
+    await savedAs(pia, piaAddress, "Changed on the phone");
+    await forgetAttempts(piaAddress);
+    await pia.page.eval(HOLD_PUBLISH);
+    await pia.keys.clickOn('[data-ui="publish"]');
+    await settled(() => pia.page.eval<number>(`window.__heldPublish`), (n) => n > 0, 10_000);
+    const phonePublishing = await faceIs(pia, "publishing"), phoneTopPublishing = await h.topBar(pia);
+    await pia.page.eval(`window.__letItGo()`);
+    await settled(() => shown(pia), (d) => !!d, 15_000);
+    await closeShown(pia);
+    check("on a phone Publish keeps its word, without its icon, in one slot across its faces (the middle one keeps the word Publish, dimmed), the top bar's groups apart; Export is not in the bar but in the More menu, after Import; \"Your page is live\" fits, all of it",
+      phoneButton?.words === BUTTON.published && !phoneButton.icon && phonePublish?.words === BUTTON.publish && !phonePublish.icon && phonePublishing?.words === BUTTON.publish && phonePublishing.dimmed
+      && phoneButton.box === phonePublish.box && phonePublish.box === phonePublishing.box && phoneTop.apart && phoneTop.over <= 0 && phoneTopPublishing.apart
+      && !phoneBar.exportShown && phoneBar.over <= 0 && phoneItems.indexOf("menu-export") === phoneItems.indexOf("menu-import") + 1 && !!phoneLive?.inside,
+      { phoneButton, phonePublish, phonePublishing, phoneTop, phoneBar, phoneItems, inside: phoneLive?.inside });
+    await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
+    // ── the version before and unpublish, at the address; a change of address ─────────────
+    const kim = await h.counted(), kimAddress = newAddress("pipe-kim"), kimHandle = `pk-${run}`;
+    await toStudio(kim);
+    await chooseDesk(kim);
+    await h.signIn(kim, kimAddress, false, true);
+    await fillLinks(kim);
+    await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="address-dialog"]')`), (o) => o, 15_000);
+    await kim.keys.typeInto(FIELD, kimHandle);
+    await settled(() => kim.page.eval<string>(`(document.querySelector('[data-ui="address-line"]') || {}).dataset?.line || ""`), (l) => l === "free", 10_000);
+    const kvBeforeClaim = here.stand.seen.filter((s) => s.service === "kv").length;
+    await kim.keys.clickOn('[data-ui="address-take"]');
+    await settled(async () => (await stored(kimAddress)).handle, (hd) => hd === kimHandle, 10_000);
+    const claimedAt = await ask(`/${kimHandle}`), kvAtClaim = here.stand.seen.filter((s) => s.service === "kv").length - kvBeforeClaim;
+    check("an address claimed and never published has no pointer, and its claim asked nothing of KV: \"No page here\", a 404", claimedAt.status === 404 && claimedAt.body.toString().includes("No page here") && kvAtClaim === 0, { status: claimedAt.status, kvAtClaim });
+    await publishNow(kim);
+    await closeShown(kim);
+    const k1 = await stored(kimAddress);
+    await change(kim, kimAddress, "Kim's second");
+    await publishNow(kim);
+    await closeShown(kim);
+    await kim.keys.clickOn('[data-ui="more"]');
+    await kim.keys.clickOn('[data-ui="menu-publish-before"]');
+    await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
+    await kim.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
+    await settled(async () => (await stored(kimAddress)).live, (l) => l === k1.live, 10_000);
+    const kimBefore = await atAddress(kimHandle, (a) => a.status === 200);
+    const k1Object = (await objectOf(pageKey(k1.id, k1.live!)))!;
+    check("the version before: the address shows the revision before, as it was rendered then", kimBefore.status === 200 && kimBefore.body.equals(k1Object), { status: kimBefore.status });
+    await kim.keys.clickOn('[data-ui="more"]');
+    await kim.keys.clickOn('[data-ui="menu-unpublish"]');
+    await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
+    await kim.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
+    await settled(async () => (await stored(kimAddress)).status, (s) => s === "unpublished", 10_000);
+    const unpublishedFrom = Date.now();
+    const kimDown = atAddress(kimHandle, (a) => a.status === 404).catch((): Answer => ({ status: 0, headers: {}, body: Buffer.alloc(0) }));
+    // a change of address, for a page whose addresses nobody has asked for yet
+    const lee = await h.counted(), leeAddress = newAddress("pipe-lee"), leeHandle = `pl-${run}`;
+    await toStudio(lee);
+    await chooseDesk(lee);
+    await h.signIn(lee, leeAddress);
+    await fillLinks(lee);
+    await settled(async () => (await h.pageOf(leeAddress))?.revision ?? 0, (r) => r > 1, 10_000);
+    await h.indicatorAt(lee, "saved");
+    await lee.keys.clickOn('[data-ui="publish"]');
+    await settled(() => lee.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="address-dialog"]')`), (o) => o, 10_000);
+    await lee.keys.typeInto(FIELD, leeHandle);
+    await settled(() => lee.page.eval<string>(`(document.querySelector('[data-ui="address-line"]') || {}).dataset?.line || ""`), (l) => l === "free", 10_000);
+    await lee.keys.clickOn('[data-ui="address-take"]');
+    await settled(() => shown(lee), (d) => !!d?.heading, 15_000);
+    await closeShown(lee);
+    await lee.page.eval(`sceneStudio.store.select(null)`);
+    await lee.keys.clickOn('[data-ui="address-pick"]');
+    await settled(() => lee.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="address-dialog"]')`), (o) => o, 10_000);
+    await lee.keys.typeInto(FIELD, `${leeHandle}-m`);
+    await settled(() => lee.page.eval<string>(`(document.querySelector('[data-ui="address-line"]') || {}).dataset?.line || ""`), (l) => l === "free", 10_000);
+    await lee.keys.clickOn('[data-ui="address-take"]');
+    await settled(async () => (await stored(leeAddress)).handle, (hd) => hd === `${leeHandle}-m`, 10_000);
+    const l1 = await stored(leeAddress);
+    const [leeNew, leeOld] = [await ask(`/${leeHandle}-m`), await ask(`/${leeHandle}`)];
+    const leeObject = (await objectOf(pageKey(l1.id, l1.live!)))!;
+    check("a change of address: the new address shows the page, and the one it left leads there, by a redirect nothing keeps, while it is held",
+      leeNew.status === 200 && leeNew.body.equals(leeObject) && leeOld.status === 302 && leeOld.headers.location === `/${leeHandle}-m` && leeOld.headers["cache-control"] === "no-store"
+      && JSON.parse((await here.edge.bindings.POINTERS.get(handleKey(leeHandle)))!).movedTo === `${leeHandle}-m`, { new: leeNew.status, old: [leeOld.status, leeOld.headers.location] });
+    const down = await kimDown;
+    check("unpublish: the address says \"Nothing here yet\", within the isolate's minute of the last read",
+      down.status === 404 && down.body.toString().includes("Nothing here yet") && Date.now() - unpublishedFrom <= WATCHED, { status: down.status, seconds: (Date.now() - unpublishedFrom) / 1000 });
+
+    // ── signed out, and drawings of one's own: no Publish ────────────────────────────────
+    await kim.keys.clickOn('[data-ui="more"]');
+    await kim.keys.clickOn('[data-ui="menu-reset"]');
+    await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open]')`), (o) => o, 5000);
+    await kim.keys.clickOn('dialog[open] [data-ui="reset-blank"]');
+    await settled(() => kim.page.eval<string>(`sceneStudio.store.getSnapshot().scene.license`), (l) => l !== "builtin", 5000);
+    const own = { button: await button(kim), bar: await bar(kim) };
+    const signedOut = await h.counted();
+    await toStudio(signedOut);
+    const out1 = { button: await button(signedOut), bar: await bar(signedOut) };
+    check("on drawings of one's own, and signed out, there is no Publish, and Export stays the primary, as before",
+      !own.button && own.bar.exportPrimary && own.bar.exportShown && !out1.button && out1.bar.exportPrimary, { own, signedOut: out1 });
+
+    // ── what the browser gets ─────────────────────────────────────────────────────────────
+    const secrets = ["SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_ACCESS_KEY_ID", "SCENA_KV_API_TOKEN", "SCENA_SAFE_BROWSING_KEY", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_KV_NAMESPACE_ID"].map((n) => here.env[n]!);
+    const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : [join(dir, f)]);
+    const bundle = files(join(repoRoot, "apps", "web", ".next", "static")).filter((f) => /\.(js|css|html|json)$/.test(f));
+    const inBundle = bundle.filter((f) => { const text = readFileSync(f, "utf8"); return secrets.some((s) => text.includes(s)); });
+    const studioHtml = await pia.page.eval<string>(`document.documentElement.outerHTML`);
+    const actionBodies = JSON.stringify(await actionsSent(pia));
+    check("none of the configuration's values reaches a browser: not the client bundle's files, the studio's document, nor what its actions send",
+      bundle.length > 0 && inBundle.length === 0 && !secrets.some((s) => studioHtml.includes(s) || actionBodies.includes(s)), { files: bundle.length, inBundle });
+    check("the Worker asked nothing of the network meanwhile", here.outbound.length === 0, here.outbound);
+
+    const logged = h.errors().filter((l) => !/ERR_CONNECTION_CLOSED|Failed to fetch|ERR_FAILED/.test(l));
+    check("no page of these checks logged an error, or anything the policy had to refuse (but the requests these checks cut on purpose)", logged.length === 0, logged.join(" | ").slice(0, 600));
+  } finally {
+    await h.done();
+  }
+}

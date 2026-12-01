@@ -9,18 +9,27 @@
 //   answer is the one that counts, whatever the check said.
 // - An address that cannot be taken comes back with up to FREE_MAX free ones near it, made from
 //   the name on the page and from what was typed; one check asks about NEAR_MAX at most.
+// - A claim changes what addresses show, so it tells the edge, inside its transaction, as the
+//   publishing operations do (publishing/edge.ts), once the page has been published: the new
+//   address leads to the page, and the one it left to the new one while it is held. A page never
+//   published has no pointers, and its claim asks nothing of KV. On a server where publishing is
+//   not set up there is no edge to tell, and the claim is the database's alone.
 //
-// docs/adr/0008-handles.md
+// docs/adr/0008-handles.md, docs/adr/0014-publish-pipeline.md
 
-import { heldHandle, type HandleAvailability, type Page, type Result } from "@scena/db";
+import { heldHandle, type HandleAvailability, type Page, type Result, type TellEdge } from "@scena/db";
 import { HANDLE_MAX, isHandle, suggestHandle } from "@scena/scene";
 import { isObject, whatFailed, type DraftQueries } from "../drafts/save.ts";
+import { told } from "../publishing/edge.ts";
+import type { Outside } from "../publishing/outside.ts";
 import type { AddressQuestion, CheckAnswer, ClaimAnswer, NotTakeable } from "./answer.ts";
 
 /** What the decisions need: who is asking, and the address queries of @scena/db on the app's database. */
 export interface AddressQueries extends Pick<DraftQueries, "who" | "pageOf" | "published"> {
   availability(userId: string, handle: string): Promise<HandleAvailability>;
-  change(input: { pageId: string; userId: string; handle: string }): Promise<Result<{ page: Page }>>;
+  change(input: { pageId: string; userId: string; handle: string }, tell: TellEdge | undefined): Promise<Result<{ page: Page }>>;
+  /** Where the edge is told what the page's addresses show (KV, publishing/edge.ts), or null where publishing is not set up. */
+  edge: Pick<Outside, "point" | "forget"> | null;
 }
 
 /** The most addresses near one that cannot be taken that a single check asks about. */
@@ -108,7 +117,8 @@ export async function addressClaim(q: AddressQueries, sent: unknown): Promise<Cl
     if (!page) return { ok: false, reason: "no-page" };
     // read before the change, which does not change it: a read that fails then changes nothing
     const published = await q.published(page);
-    const changed = await q.change({ pageId: page.id, userId, handle: address });
+    const input = { pageId: page.id, userId, handle: address };
+    const changed = q.edge ? await told(q.pageOf, userId, q.edge, (tell) => q.change(input, tell)) : await q.change(input, undefined);
     if (!changed.ok) return notTakeable(changed.reason) ? { ok: false, reason: changed.reason } : notAnswered("changed", changed.reason, changed.problems);
     const held = heldHandle(changed.page, new Date());
     return { ok: true, address: changed.page.handle ?? address, revision: changed.page.draftRevision, held: held && { address: held.handle, until: held.until }, published };

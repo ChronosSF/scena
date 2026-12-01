@@ -15,10 +15,13 @@
 // Revert's confirmation; then a visitor's strip under the top bar, the question of which version
 // to keep as they sign in to that account, and /admin's activation funnel.
 
+import { createHash, randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { publishPage, unpublishPage } from "@scena/db";
+import { renderPage } from "@scena/renderer";
+import { DESK_SCENE } from "@scena/scenes";
 import { fixture, launch, sleep } from "./cdp.ts";
 import { input, settled } from "./checks.ts";
 import { accountPeople } from "./autosave-checks.ts";
@@ -150,17 +153,19 @@ if (server) {
       console.log("wrote docs/design/studio-address-row.png");
 
       // ── a published page: the strip, the row's hint, the More menu, Revert's confirmation ──
-      // Pia's page published twice as another device would publish it (nothing in the studio
-      // publishes yet: docs/adr/0011-page-revisions.md), with a change between, so that there is a
-      // version before; then a change typed since.
-      const ownPage = async () => (await h.sql<{ id: string; user: string; revision: number }[]>`select p.id::text as id, p.user_id::text as user, p.draft_revision as revision from pages p join users u on u.id = p.user_id where u.email = 'shots-pia@example.com'`)[0]!;
+      // Pia's page published twice as another device would publish it, with a change between, so
+      // that there is a version before; then a change typed since. Its revisions are written as the
+      // pipeline writes them, with the hash of the page rendered from the draft; these pictures need
+      // no edge, so nothing is uploaded (docs/adr/0014-publish-pipeline.md).
+      const ownPage = async () => (await h.sql<{ id: string; user: string; revision: number; draft: Parameters<typeof renderPage>[1] }[]>`select p.id::text as id, p.user_id::text as user, p.draft_revision as revision, p.draft from pages p join users u on u.id = p.user_id where u.email = 'shots-pia@example.com'`)[0]!;
+      const made = (draft: Parameters<typeof renderPage>[1]) => ({ id: randomUUID(), htmlSha256: createHash("sha256").update(renderPage(DESK_SCENE, draft, { fonts: "/fonts/" }).html).digest("hex") });
       const own = await ownPage();
-      await publishPage(h.db, { pageId: own.id, userId: own.user, revision: own.revision });
+      await publishPage(h.db, { pageId: own.id, userId: own.user, revision: own.revision, made: made(own.draft) });
       await pia.page.goto(`${server.origin}/studio`);
       await h.studioReady(pia);
       await h.typeTitle(pia, "Letters from the desk");
       const saved = await settled(ownPage, (p) => p.revision > own.revision, 10_000);
-      await publishPage(h.db, { pageId: saved.id, userId: saved.user, revision: saved.revision });
+      await publishPage(h.db, { pageId: saved.id, userId: saved.user, revision: saved.revision, made: made(saved.draft) });
       await pia.page.goto(`${server.origin}/studio`);
       await h.studioReady(pia);
       await h.typeTitle(pia, "Letters from the desk, monthly");

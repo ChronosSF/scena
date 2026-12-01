@@ -76,7 +76,7 @@ async function load(chrome: Browser, origin: string, place: Place, width: number
     off = page.on("Fetch.requestPaused", (p) => {
       if (p.responseStatusCode === undefined) {
         // Inter's file: held until let go, and any later request for it let through
-        if (released) void page.send("Fetch.continueRequest", { requestId: p.requestId });
+        if (released) void page.send("Fetch.continueRequest", { requestId: p.requestId }).catch(() => {}); // the page may have gone
         else held.push(p.requestId);
         return;
       }
@@ -87,7 +87,7 @@ async function load(chrome: Browser, origin: string, place: Place, width: number
         taken = html.includes(FALLBACK_RULE);
         const headers = (p.responseHeaders as { name: string; value: string }[]).filter((h) => !/^content-(length|encoding)$/i.test(h.name));
         await page.send("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: p.responseStatusCode, responseHeaders: headers, body: Buffer.from(html.replace(FALLBACK_RULE, "")).toString("base64") });
-      })();
+      })().catch(() => {}); // the page may have gone; a document left unanswered fails the check by itself
     });
     await page.send("Fetch.enable", { patterns: [
       { urlPattern: `${origin}/fonts/${THEME_LATIN}`, requestStage: "Request" },

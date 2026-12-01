@@ -186,10 +186,14 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
     listeners.push((msg) => {
       if (msg.method === "Target.attachedToTarget" && msg.sessionId === sessionId && msg.params.targetInfo.type === "iframe") {
         frames.push(msg.params.sessionId);
-        void send("Runtime.enable", {}, msg.params.sessionId);
+        // None of the three is waited for, and the frame, or its page, may have gone by the time
+        // Chrome reads one (a tab closed as its frames attach): Chrome then answers that it knows
+        // no such session, which is nothing to act on, and must not end the run unheard.
+        const gone = () => {};
+        void send("Runtime.enable", {}, msg.params.sessionId).catch(gone);
         // what the browser itself reports about the frame, such as a script its policy refused, comes through Log
-        void send("Log.enable", {}, msg.params.sessionId);
-        void send("Runtime.runIfWaitingForDebugger", {}, msg.params.sessionId);
+        void send("Log.enable", {}, msg.params.sessionId).catch(gone);
+        void send("Runtime.runIfWaitingForDebugger", {}, msg.params.sessionId).catch(gone);
       }
       if (msg.method === "Target.detachedFromTarget" && msg.sessionId === sessionId) {
         const at = frames.indexOf(msg.params.sessionId);

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@scena/db": "workspace:*",
+    "@scena/edge": "workspace:*",
     "@scena/renderer": "workspace:*",
     "@scena/studio": "workspace:*",
     "@supabase/ssr": "0.12.7",

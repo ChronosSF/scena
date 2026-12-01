@@ -6,6 +6,12 @@ packages:
 onlyBuiltDependencies:
   - esbuild
 
+# workerd (Wrangler's local runtime, apps/edge) ships its binary the same way, and its install
+# script likewise only checks it, or downloads it when the platform's package is missing; the
+# binary is found without it. Named here so that pnpm says nothing of it at each install.
+ignoredBuiltDependencies:
+  - workerd
+
 # drizzle-kit (packages/db) loads its TypeScript config through @esbuild-kit, a deprecated
 # loader that asks for esbuild 0.18.20, a release with an advisory against its development
 # server (GHSA-67mh-4wv8-2f99). It is given the esbuild that drizzle-kit itself uses instead.

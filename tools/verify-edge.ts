@@ -1,0 +1,336 @@
+// The edge Worker (apps/edge, docs/adr/0013-edge-worker.md) run in workerd through Wrangler's
+// Miniflare, its KV and R2 filled the way the publish pipeline will fill them (pages rendered with
+// their typefaces at /fonts/, the files of fonts/, the pointers), and asked over HTTP, as curl asks,
+// and opened in headless Chrome. The issue's three lines: a published handle is its file with the
+// headers, its script running under the header's policy, its drawing tapped, its typeface from
+// /fonts/, nothing asked of another origin, no cookie; an unknown handle is the styled 404, light and
+// dark, at a phone's width and a laptop's (the pictures go to tools/out/), with its layout shift;
+// and the pages keep serving with the app pointed at nothing: the Worker asks nothing of anything
+// but its bindings, which a control Worker shows would be seen. Then a custom hostname, the
+// address a page left, a page not published, a republish within the minute and not before the
+// pointer changes, a page served twice from one read of R2, a HEAD, the fonts, and the isolate's
+// memory of pointers staying bounded.
+//   pnpm verify:edge
+import { createHash, randomUUID } from "node:crypto";
+import { request } from "node:http";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { renderPage, RUNTIME_JS, RUNTIME_SHA256 } from "@scena/renderer";
+import { DEFAULT_TYPEFACE, TYPEFACES, fontFile } from "@scena/scene";
+import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
+import { FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, fontKey, handleKey, hostKey, pageKey, type Pointer } from "../apps/edge/src/contract.ts";
+import { POINTERS_KEPT } from "../apps/edge/src/worker.ts";
+import { startAsker, startEdge, type LocalWorker } from "../apps/edge/local.ts";
+import { launch, repoRoot, type Browser, type Page } from "./cdp.ts";
+import { checks, facesOf, isFace, originOf, settled } from "./checks.ts";
+import { SHIFTS, TWO_FRAMES, facesHere } from "./typeface-checks.ts";
+import { FONTS_DIR } from "./typefaces.ts";
+
+const out = join(repoRoot, "tools", "out");
+mkdirSync(out, { recursive: true });
+const { check, failed } = checks();
+
+/** The app's origin, pointed at nothing: .invalid never resolves. */
+const APP = "https://app.scena.invalid";
+const CLS_BUDGET = 0.05;
+/** How long the isolate keeps a pointer, as the issue says it: the check's own number, not the Worker's. */
+const MINUTE = 60_000;
+
+// ── the control: a Worker that asks the network is seen doing it ──────────────────────────
+const asked: string[] = [];
+const asker = await startAsker(`${APP}/ping`, (u) => asked.push(u));
+try {
+  await (await fetch(`${asker.origin}/`)).text();
+} finally {
+  await asker.close();
+}
+check("the control: a Worker run here that asks the network for an address is seen asking it, and refused", asked.join() === `${APP}/ping`, asked);
+
+// ── the edge, its public host "localhost", a custom hostname "127.0.0.1" ─────────────────────
+const outbound: string[] = [];
+const edge: LocalWorker = await startEdge({ PUBLIC_HOST: "localhost", APP_ORIGIN: APP }, (u) => outbound.push(u));
+const port = new URL(edge.origin).port;
+const PUBLIC = `http://localhost:${port}`, CUSTOM = `http://127.0.0.1:${port}`;
+const chrome: Browser = await launch({ port: 9351, fileAccess: false });
+
+interface Answer { status: number; headers: Record<string, string>; body: Buffer }
+/** A request as curl sends one: to the Worker's port, with the Host header given, nothing else. */
+function ask(path: string, { host = `localhost:${port}`, method = "GET" } = {}): Promise<Answer> {
+  return new Promise((done, fail) => {
+    const req = request({ host: "127.0.0.1", port, path, method, headers: { host } }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => done({ status: res.statusCode!, headers: Object.fromEntries(Object.entries(res.headers).map(([k, v]) => [k, String(v)])), body: Buffer.concat(chunks) }));
+    });
+    req.on("error", fail);
+    req.end();
+  });
+}
+/** An answer's own headers: without those that only carry it (length, chunks, the connection, the date). */
+const own = (a: Answer) => Object.fromEntries(Object.entries(a.headers).filter(([k]) => !/^(content-length|transfer-encoding|connection|keep-alive|date)$/.test(k)));
+const sha256 = (b: Buffer | string, as: "hex" | "base64") => createHash("sha256").update(b).digest(as);
+
+try {
+  // ── filled as the pipeline will: the files of fonts/, the pages, then the pointers ─────────
+  for (const name of readdirSync(FONTS_DIR).filter((n) => n.endsWith(".woff2"))) await edge.bindings.FILES.put(fontKey(name), readFileSync(join(FONTS_DIR, name)));
+  const page = (html: string, sha: string) => ({ html, sha, id: randomUUID(), rev: randomUUID() });
+  const upload = async (p: ReturnType<typeof page>) => { await edge.bindings.FILES.put(pageKey(p.id, p.rev), p.html, { customMetadata: { [SCRIPT_SHA256]: p.sha } }); };
+  const point = (key: string, pointer: Pointer) => edge.bindings.POINTERS.put(key, JSON.stringify(pointer));
+  const published = (p: ReturnType<typeof page>): Pointer => ({ pageId: p.id, revisionId: p.rev });
+
+  const PIA = page(renderPage(DESK_SCENE, PIA_PAGE, { fonts: "/fonts/" }).html, RUNTIME_SHA256);
+  // A page rendered last month: its runtime is not today's (other bytes, the same behaviour), and
+  // its own policy and its object's metadata name that runtime's hash, as they did when it was made.
+  const OLD_JS = `${RUNTIME_JS}/* the runtime of an older renderer */`, OLD_SHA = sha256(OLD_JS, "base64");
+  const OLD = page(PIA.html.replace(RUNTIME_JS, () => OLD_JS).replace(`'sha256-${RUNTIME_SHA256}'`, () => `'sha256-${OLD_SHA}'`), OLD_SHA);
+  // the control: the same file, served with today's hash, as a Worker that named the renderer's would serve it
+  const OLD_AS_TODAY = page(OLD.html, RUNTIME_SHA256);
+  const CACHED = page(PIA.html.replace("<title>Pia Morandi</title>", "<title>Pia Morandi, once</title>"), RUNTIME_SHA256);
+  for (const p of [PIA, OLD, OLD_AS_TODAY, CACHED]) await upload(p);
+  const now = Date.now();
+  await point(handleKey("pia"), published(PIA));
+  await point(handleKey("old-runtime"), published(OLD));
+  await point(handleKey("old-runtime-today"), published(OLD_AS_TODAY));
+  await point(handleKey("cached"), published(CACHED));
+  await point(handleKey("not-yet"), { pageId: randomUUID(), revisionId: null });
+  await point(handleKey("broken"), { pageId: randomUUID(), revisionId: randomUUID() });
+  await point(handleKey("pia-old"), { movedTo: "pia", until: new Date(now + 3_600_000).toISOString() });
+  await point(handleKey("pia-older"), { movedTo: "pia", until: new Date(now - 1000).toISOString() });
+  await point(hostKey("127.0.0.1"), published(PIA));
+
+  // ── as curl asks ─────────────────────────────────────────────────────────────────────────
+  const pageHeaders = (sha: string | null, cache: string) => ({
+    "content-type": "text/html; charset=utf-8", "cache-control": cache,
+    "content-security-policy": `default-src 'none'; script-src ${sha ? `'sha256-${sha}'` : "'none'"}; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    "x-frame-options": "DENY", "referrer-policy": "strict-origin-when-cross-origin", "x-content-type-options": "nosniff",
+  });
+  const same = (a: object, b: object) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+  const PAGE_CACHE = "public, max-age=60, stale-while-revalidate=600", OWN_CACHE = "public, max-age=300";
+
+  const pia = await ask("/pia");
+  check("curl of a published handle returns the file, byte for byte, with the policy (its script by the page's hash), the frame, referrer and type headers, a minute's cache, and no cookie",
+    pia.status === 200 && pia.body.equals(Buffer.from(PIA.html)) && same(own(pia), pageHeaders(RUNTIME_SHA256, PAGE_CACHE)), { status: pia.status, headers: own(pia) });
+  const head = await ask("/pia", { method: "HEAD" });
+  check("a HEAD of it: the same status and headers, and no body", head.status === 200 && same(own(head), own(pia)) && head.body.length === 0, { status: head.status, bytes: head.body.length });
+  const old = await ask("/old-runtime");
+  check("a page published with an older runtime is sent with its own script's hash, not today's", old.status === 200 && old.headers["content-security-policy"]?.includes(`'sha256-${OLD_SHA}'`) && OLD_SHA !== RUNTIME_SHA256, old.headers["content-security-policy"]);
+
+  const nobody = await ask("/nobody"), someone = await ask("/someone-else");
+  const noPage = nobody.body.toString();
+  check("an unknown handle is the styled 404, \"No page here\", kept five minutes, under a policy that allows no script; one file for every address, which says none of them",
+    nobody.status === 404 && same(own(nobody), pageHeaders(null, OWN_CACHE)) && noPage.includes(`<h1 class="name">No page here</h1>`) && someone.body.equals(nobody.body) && !noPage.includes("nobody") && !noPage.includes("someone"),
+    { status: nobody.status, headers: own(nobody), bytes: nobody.body.length });
+  const notYet = await ask("/not-yet");
+  check("a page not published at the moment is \"Nothing here yet\", a 404 kept five minutes", notYet.status === 404 && same(own(notYet), pageHeaders(null, OWN_CACHE)) && notYet.body.toString().includes(`<h1 class="name">Nothing here yet</h1>`), { status: notYet.status });
+  const broken = await ask("/broken");
+  check("a pointer to a file R2 does not have: \"Nothing here yet\" as a 503, kept nowhere", broken.status === 503 && broken.headers["cache-control"] === "no-store" && broken.body.toString().includes("Nothing here yet"), { status: broken.status, cache: broken.headers["cache-control"] });
+
+  const custom = await ask("/", { host: `127.0.0.1:${port}` }), customElse = await ask("/pia", { host: `127.0.0.1:${port}` }), unknownHost = await ask("/", { host: `links.example.com:${port}` });
+  check("a custom hostname serves its page at its own /, the same file with the same headers; nothing else there, and an unknown hostname is no page",
+    custom.status === 200 && custom.body.equals(Buffer.from(PIA.html)) && same(own(custom), own(pia)) && customElse.status === 404 && unknownHost.status === 404 && unknownHost.body.toString().includes("No page here"),
+    { custom: custom.status, deeper: customElse.status, unknown: unknownHost.status });
+
+  const moved = await ask("/pia-old"), expired = await ask("/pia-older");
+  check("the address a page left leads to its handle while the hold lasts, by a redirect nothing keeps; once it has ended, no page",
+    moved.status === 302 && same(own(moved), { location: "/pia", "cache-control": "no-store" }) && expired.status === 404 && !("location" in expired.headers),
+    { during: { status: moved.status, headers: own(moved) }, after: expired.status });
+
+  const paths: Record<string, Answer> = {};
+  for (const path of ["/Pia", "/pia/", "/pia?x=1", "/pia/more", "/favicon.ico", "/robots.txt", "/", "/?from=pia"]) paths[path] = await ask(path);
+  const posts = await Promise.all(["/_/v", "/_/c", "/pia"].map((p) => ask(p, { method: "POST" })));
+  check("/Pia and /pia/ lead to /pia; /pia?x=1 is the page; /pia/more, /favicon.ico and /robots.txt are no page; the public host's / leads to the landing page, ?from= with it; a POST, the beacons' included, is a 405",
+    paths["/Pia"]!.status === 301 && paths["/Pia"]!.headers.location === "/pia" && paths["/pia/"]!.status === 301 && paths["/pia/"]!.headers.location === "/pia"
+    && paths["/pia?x=1"]!.body.equals(Buffer.from(PIA.html)) && ["/pia/more", "/favicon.ico", "/robots.txt"].every((p) => paths[p]!.status === 404 && paths[p]!.body.equals(nobody.body))
+    && paths["/"]!.status === 302 && paths["/"]!.headers.location === `${APP}/` && paths["/?from=pia"]!.headers.location === `${APP}/?from=pia`
+    && posts.every((r) => r.status === 405 && r.headers.allow === "GET, HEAD"),
+    Object.fromEntries([...Object.entries(paths).map(([p, r]) => [p, `${r.status} ${r.headers.location ?? ""}`.trim()]), ["POST", posts.map((r) => r.status)]]));
+
+  const fonts = await Promise.all([...FONT_FILES].map(async (name) => ({ name, r: await ask(`/fonts/${name}`) })));
+  const tableHash = (name: string) => TYPEFACES.flatMap((face) => face.files.filter((f) => fontFile(face, f) === name)).map((f) => f.sha256)[0];
+  const others = readdirSync(FONTS_DIR).filter((n) => n.endsWith(".woff2") && !FONT_FILES.has(n));
+  const refused = await Promise.all([...others, "shantell-sans-latin.woff2", "README.md"].map(async (name) => ({ name, r: await ask(`/fonts/${name}`) })));
+  const onCustom = await ask(`/fonts/${[...FONT_FILES][0]}`, { host: `127.0.0.1:${port}` });
+  check(`the ${FONT_FILES.size} typefaces' files from R2, their bytes as the table hashes them, with the headers the web app sends; on the custom hostname too; Inter's, though in R2, and any other name a plain 404`,
+    fonts.length === 16 && fonts.every(({ name, r }) => r.status === 200 && sha256(r.body, "hex") === tableHash(name) && same(own(r), Object.fromEntries(Object.entries(FONT_HEADERS).map(([k, v]) => [k.toLowerCase(), v]))))
+    && onCustom.status === 200 && others.length > 0 && refused.every(({ r }) => r.status === 404 && r.headers["content-type"] === "text/plain; charset=utf-8"),
+    { served: fonts.filter(({ r }) => r.status === 200).length, refused: refused.map(({ name, r }) => `${name} ${r.status}`) });
+
+  // ── the second request for a page reads R2 no more ──────────────────────────────────────
+  const first = await ask("/cached");
+  await edge.bindings.FILES.delete(pageKey(CACHED.id, CACHED.rev));
+  // the edge cache is filled after the first answer has gone: wait for it, and R2 no longer has the file to give
+  const second = await settled(() => ask("/cached"), (r) => r.status === 200, 5000);
+  check("the second request for a page reads R2 no more: with its file gone from R2, the page is still served, from the edge cache", first.status === 200 && second.status === 200 && second.body.equals(Buffer.from(CACHED.html)), { first: first.status, second: second.status });
+
+  // ── the isolate's memory of pointers is bounded ─────────────────────────────────────────
+  const early = page("<!DOCTYPE html><title>Early</title>", RUNTIME_SHA256);
+  await upload(early);
+  const keptSince = Date.now();
+  const before = await ask("/early");
+  await point(handleKey("early"), published(early));
+  // as many other addresses, 25 at a time, so that all of them are asked well within the minute however slow the machine
+  for (let i = 0; i < POINTERS_KEPT; i += 25) await Promise.all(Array.from({ length: Math.min(25, POINTERS_KEPT - i) }, (_, j) => ask(`/filler-${i + j}`)));
+  const after = await ask("/early"), within = Date.now() - keptSince;
+  check(`the isolate keeps ${POINTERS_KEPT} pointers at most: after as many others, an address remembered as having no page is read again at once, its new page served within the minute`,
+    before.status === 404 && after.status === 200 && after.body.toString() === early.html && within < MINUTE, { before: before.status, after: after.status, seconds: within / 1000 });
+
+  // ── a republish within the minute, and not before the pointer changes (watched while Chrome works) ──
+  const A = page("<!DOCTYPE html><title>A</title>", RUNTIME_SHA256), B = page("<!DOCTYPE html><title>B</title>", RUNTIME_SHA256);
+  await upload(A);
+  await upload(B); // the pipeline writes the new revision's file first
+  await point(handleKey("republished"), published(A));
+  /** How long a watch asks before it gives up on the new answer: the minute, and half a minute for a slow machine. */
+  const WATCHED = MINUTE + 30_000;
+  const watch = async (path: string, change: () => Promise<void>, isNew: (a: Answer) => boolean) => {
+    const asked = Date.now();
+    const once = async () => { const sent = Date.now() - asked, fresh = isNew(await ask(path)); return { sent, answered: Date.now() - asked, fresh }; };
+    const seen = [await once(), await once()];
+    const changed = Date.now() - asked;
+    await change();
+    // asked again and again until the new one shows, or the watch gives up
+    while (!seen.at(-1)!.fresh && Date.now() - asked < WATCHED) {
+      seen.push(await once());
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    const first = seen.find((s) => s.fresh);
+    return { changed, switched: first?.answered ?? null, sent: first?.sent ?? null, beforeChange: !seen[0]!.fresh && !seen[1]!.fresh, asks: seen.length };
+  };
+  const republish = watch("/republished", () => point(handleKey("republished"), published(B)), (a) => a.body.toString() === B.html);
+  const newcomerPage = page("<!DOCTYPE html><title>Newcomer</title>", RUNTIME_SHA256);
+  await upload(newcomerPage);
+  const newcomer = watch("/newcomer", () => point(handleKey("newcomer"), published(newcomerPage)), (a) => a.status === 200);
+
+  // ── in Chrome ───────────────────────────────────────────────────────────────────────────
+  await chromeChecks(PUBLIC, CUSTOM);
+
+  for (const [what, w] of [["a republish", await republish], ["a page published at an address remembered as having none", await newcomer]] as const) {
+    // The pointer was read at the first ask or after it, so no answer can be the new one until the
+    // minute from that ask is up, however slow the machine: the first new answer arrives after it.
+    // When it arrives after that depends on the machine, so the watch's own limit bounds it; a
+    // pointer kept much longer than the minute leaves the watch without the new answer.
+    check(`${what}: the old answer until the pointer changes and until the minute the isolate keeps it is up, not a moment sooner; then the new one (within ${WATCHED / 1000} s of the first ask)`,
+      w.beforeChange && w.switched !== null && w.switched > w.changed && w.switched >= MINUTE,
+      { pointerChangedAt: w.changed / 1000, newAnswered: w.switched === null ? null : w.switched / 1000, newAskSent: w.sent === null ? null : w.sent / 1000, asks: w.asks });
+  }
+
+  // ── nothing but the bindings ────────────────────────────────────────────────────────────
+  const errors = edge.logs().filter((l) => l.level === "error");
+  check("pages keep serving with the app pointed at nothing (.invalid): the Worker asked nothing of the network in all of this, and logged no error", outbound.length === 0 && errors.length === 0, { outbound, errors });
+} finally {
+  await chrome.close();
+  await edge.close();
+}
+
+process.exit(failed() ? 1 : 0);
+
+// ── the checks in Chrome ────────────────────────────────────────────────────────────────────
+async function chromeChecks(PUBLIC: string, CUSTOM: string) {
+  const fallbackHere = process.platform === "win32" || (await facesHere(chrome, [DEFAULT_TYPEFACE.fallbackFace.local])).has(DEFAULT_TYPEFACE.fallbackFace.local);
+  const latin = fontFile(DEFAULT_TYPEFACE, DEFAULT_TYPEFACE.files.find((f) => f.subset === "latin")!);
+
+  /** A page opened cold in a browser of its own, at a phone's width or a laptop's, light or dark; `hold` keeps /fonts/ back until it has painted. */
+  async function open(url: string, { width = 375, dark = false, hold = false } = {}) {
+    const context = await chrome.newContext();
+    const page: Page = await chrome.newPage(context);
+    const phone = width < 768;
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: phone ? 812 : 800, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+    await page.send("Network.enable");
+    const held: string[] = [];
+    let release = async () => {};
+    if (hold) {
+      const off = page.on("Fetch.requestPaused", (p) => { held.push(p.requestId); });
+      await page.send("Fetch.enable", { patterns: [{ urlPattern: `${originOf(url)}/fonts/*`, requestStage: "Request" }] });
+      release = async () => { off(); for (const id of held.splice(0)) await page.send("Fetch.continueRequest", { requestId: id }); await page.send("Fetch.disable"); };
+    }
+    await page.send("Page.navigate", { url });
+    if (hold) await settled(() => Promise.resolve(held.length > 0), (any) => any, 15_000);
+    await settled(() => page.call<boolean>(`(href) => location.href === href && document.readyState !== "loading" && performance.getEntriesByType("paint").some((e) => e.name === "first-contentful-paint")`, url).catch(() => false), (painted) => painted, 15_000);
+    await page.call(TWO_FRAMES);
+    const heldFaces = hold ? await facesOf(page.send, "h1") : [];
+    const from = await page.call<number>(`() => performance.now()`);
+    await release();
+    // every file the text needs has come, and the face is there (the family reaches the page as a value)
+    await settled(() => page.call<boolean>(`(family) => document.fonts.status === "loaded" && [...document.fonts].some((f) => f.family === family && f.status === "loaded")`, DEFAULT_TYPEFACE.family).catch(() => false), (done) => done, 15_000);
+    await page.call(TWO_FRAMES);
+    const origin = originOf(url);
+    const result = {
+      page, context, heldFaces, from,
+      faces: await facesOf(page.send, "h1"),
+      elsewhere: () => page.requests.filter((u) => new URL(u).protocol !== "data:" && originOf(u) !== origin),
+      fonts: () => [...new Set(page.requests.filter((u) => originOf(u) === origin && new URL(u).pathname.startsWith("/fonts/")).map((u) => new URL(u).pathname.slice(7)))],
+      errors: () => page.logs.filter((l) => /^(error|exception)/i.test(l)),
+      cookies: async () => [...(await chrome.cookies(context)).map((c) => c.name), ...((await page.call<string>(`() => document.cookie`)) ? ["document.cookie"] : [])],
+      close: () => chrome.closeContext(context),
+    };
+    return result;
+  }
+
+  /** Taps the drawing of a slot, as a finger would, and says what the panel shows. */
+  async function tap(page: Page, slot: string) {
+    const at = await page.call<[number, number] | null>(`(slot) => { const o = [...document.querySelectorAll(".obj")].find((x) => x.getAttribute("data-k") === slot); if (!o) return null; o.scrollIntoView({ block: "center" }); const r = o.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }`, slot);
+    if (!at) return null;
+    await page.click(at[0], at[1]);
+    return settled(() => page.call<{ open: boolean; title: string }>(`() => ({ open: !document.getElementById("tb").hidden, title: document.getElementById("tt").textContent })`), (s) => s.open, 5000);
+  }
+
+  /** What a published page's runtime and policies allow: its script ran, a data: image loads, and its own policy is still in it. */
+  const ran = (page: Page) => page.call<{ boil: string | undefined; meta: boolean; image: boolean }>(`async () => {
+    const img = new Image();
+    img.src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let image = false;
+    try { await img.decode(); image = true; } catch {}
+    return { boil: document.documentElement.dataset.boil, meta: !!document.querySelector('meta[http-equiv="Content-Security-Policy"]'), image };
+  }`);
+
+  for (const [what, url] of [["a published handle", `${PUBLIC}/pia`], ["a page published with an older runtime", `${PUBLIC}/old-runtime`], ["a custom hostname's page", `${CUSTOM}/`]] as const) {
+    const o = await open(url);
+    const state = await ran(o.page);
+    const tapped = await tap(o.page, "commissions");
+    const r = { ...state, tapped, faces: o.faces, fonts: o.fonts(), elsewhere: o.elsewhere(), errors: o.errors(), cookies: await o.cookies() };
+    check(`${what} in Chrome: its script runs under the header's policy and its own, its drawing opens its panel when tapped, a data: image loads, its name is in its typeface from /fonts/ (the Latin file alone), nothing is asked of another origin, no console error, no cookie`,
+      !!r.boil && r.meta && r.image && r.tapped?.open === true && r.tapped.title !== "" && r.faces.some((n) => isFace(n, DEFAULT_TYPEFACE.family)) && r.fonts.join() === latin
+      && r.elsewhere.length === 0 && r.errors.length === 0 && r.cookies.length === 0, r);
+    await o.close();
+  }
+  // the control: the same file under a header that names today's runtime, not its own
+  const control = await open(`${PUBLIC}/old-runtime-today`);
+  const blocked = { ...(await ran(control.page)), errors: control.errors() };
+  check("the control: that page sent with today's runtime's hash in the header has its script refused (the policy in the header is what decides)",
+    blocked.boil === undefined && blocked.errors.some((l) => /Content Security Policy/i.test(l)), blocked);
+  await control.close();
+
+  // the two pages, light and dark, at a phone's width and a laptop's: the pictures are kept to compare with the approved design
+  const LIGHT = { paper: "rgb(241, 243, 240)", line: "rgb(43, 63, 134)" }, DARK = { paper: "rgb(25, 28, 46)", line: "rgb(180, 195, 245)" };
+  for (const [name, path, heading] of [["no-page", "/nobody", "No page here"], ["not-published", "/not-yet", "Nothing here yet"]] as const) {
+    for (const width of [375, 1280]) for (const dark of [false, true]) {
+      const o = await open(`${PUBLIC}${path}`, { width, dark });
+      const look = await o.page.call<{ h1: string; text: string; href: string; foot: string; bg: string; ink: string; button: string; size: string; drawing: number; overflow: boolean }>(`() => {
+        const s = (el) => getComputedStyle(el);
+        const h1 = document.querySelector("h1"), btn = document.querySelector("a.btn");
+        return { h1: h1.textContent, text: document.querySelector("p.bio").textContent, href: btn.getAttribute("href"), foot: document.querySelector("p.foot").textContent,
+          bg: s(document.body).backgroundColor, ink: s(h1).color, button: s(btn).backgroundColor, size: s(h1).fontSize,
+          drawing: Math.round(document.querySelector(".lone").getBoundingClientRect().width), overflow: document.documentElement.scrollWidth > innerWidth };
+      }`);
+      const colours = dark ? DARK : LIGHT;
+      const picture = join(out, `edge-${name}-${width}-${dark ? "dark" : "light"}.png`);
+      writeFileSync(picture, await o.page.screenshot());
+      // Chrome logs the page's own 404, and its ask for /favicon.ico, as errors: no others
+      const r = { ...look, faces: o.faces, fonts: o.fonts(), elsewhere: o.elsewhere(), errors: o.errors().filter((l) => !/^error: Failed to load resource: the server responded with a status of 404 \(Not Found\)$/.test(l)), cookies: await o.cookies() };
+      check(`"${heading}" at ${width} px, ${dark ? "dark" : "light"}: the words, the button to the landing page and the foot line; the page's paper and ink and its lettering in its typeface from /fonts/; the cat 13rem wide; no sideways scroll, no other origin, no error, no cookie (${picture.slice(repoRoot.length + 1)})`,
+        r.h1 === heading && r.href === `${APP}/` && r.foot === "Scena. An illustrated page for your links." && r.bg === colours.paper && r.ink === colours.line && r.button === colours.line
+        && r.size === "41.6px" && r.drawing === 208 && !r.overflow && r.faces.some((n) => isFace(n, DEFAULT_TYPEFACE.family)) && r.fonts.join() === latin
+        && r.elsewhere.length === 0 && r.errors.length === 0 && r.cookies.length === 0, r);
+      await o.close();
+    }
+  }
+
+  // the 404's layout shift, its typeface held back until it has painted and then let go
+  const held = await open(`${PUBLIC}/nobody`, { hold: true });
+  const shift = await held.page.call<{ cls: number; shifts: unknown[] }>(SHIFTS);
+  const measured = { cls: +shift.cls.toFixed(4), held: held.heldFaces, arrived: held.faces, shifts: shift.shifts };
+  if (!fallbackHere) console.log(`SKIP  the 404's held face: its fallback face stands on ${DEFAULT_TYPEFACE.fallbackFace.local}, which this machine does not have  ${JSON.stringify(measured)}`);
+  else check(`the 404 with its typeface held back until it has painted, then let go: the heading in the fallback face (${DEFAULT_TYPEFACE.fallbackFace.local}), then in its own, and the layout shift under ${CLS_BUDGET}`,
+    held.heldFaces.some((n) => isFace(n, DEFAULT_TYPEFACE.fallbackFace.local)) && held.faces.some((n) => isFace(n, DEFAULT_TYPEFACE.family)) && shift.cls < CLS_BUDGET, measured);
+  await held.close();
+}

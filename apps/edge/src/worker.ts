@@ -1,0 +1,160 @@
+// The Worker that serves published pages (docs/development-plan.md §6.2, docs/adr/0013-edge-worker.md).
+// A handle on the public host, or the "/" of a custom hostname, is a pointer in KV, which the
+// isolate keeps for a minute; a published pointer names a page in R2, which the edge cache keeps
+// as long as it likes, since a revision never changes. The typefaces' files come the same way.
+// Every answer is made here, with headers from this file and the contract alone: nothing read
+// from storage reaches a header but a checked hash, nothing in a header comes from the request
+// unchecked, and no answer sets a cookie. Nothing is asked of anything but the bindings, so the
+// pages keep serving whatever state the app is in.
+import { isHandle } from "@scena/scene";
+import { FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, fontKey, handleKey, hostKey, pageKey, readPointer, type Pointer } from "./contract.ts";
+import { noticePage, type NoticeName } from "./pages.ts";
+
+/** What the Worker is given (wrangler.jsonc), and only what it uses of KV and R2. */
+export interface Env {
+  /** KV: the pointers, by handleKey and hostKey (contract.ts) */
+  POINTERS: { get(key: string, type: "json"): Promise<unknown> };
+  /** R2: the pages and the typefaces' files, by pageKey and fontKey */
+  FILES: { get(key: string): Promise<{ body: ReadableStream; customMetadata?: Record<string, string> } | null> };
+  /** The public host, where pages are at their handles: scena.example */
+  PUBLIC_HOST: string;
+  /** The web app's origin, where the landing page is: https://app.scena.example */
+  APP_ORIGIN: string;
+}
+
+/** The edge cache (the Cache API), as far as the Worker uses it. */
+export interface EdgeCache {
+  match(request: Request): Promise<Response | undefined>;
+  put(request: Request, response: Response): Promise<void>;
+}
+
+/** What the runtime gives a request to finish after its answer. */
+export interface Waits {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+/** How long the isolate keeps a pointer, found or not: a republish shows within the minute (plan §6.2). */
+export const POINTER_MS = 60_000;
+/** How many pointers it keeps at most: past that, the one read longest ago goes. */
+export const POINTERS_KEPT = 1000;
+
+/** A published page: a visitor's browser asks again after a minute, the address may point elsewhere by then. */
+const PAGE_CACHE = "public, max-age=60, stale-while-revalidate=600";
+/** What the edge cache keeps of an object, whose key changes with its bytes. */
+const OBJECT_CACHE = "public, max-age=31536000, immutable";
+/** The Worker's own answers, its two pages among them. */
+const OWN_CACHE = "public, max-age=300";
+
+// A base64 SHA-256: the only thing read from storage that is written into a header.
+const SHA256 = /^[A-Za-z0-9+/]{43}=$/;
+
+/** The headers of every page the Worker serves, its own included; the script allowed is the page's own, by hash, or none. */
+export function pageHeaders(scriptSha256: string | null): Record<string, string> {
+  return {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": [
+      "default-src 'none'",
+      `script-src ${scriptSha256 !== null && SHA256.test(scriptSha256) ? `'sha256-${scriptSha256}'` : "'none'"}`,
+      "style-src 'unsafe-inline'", "font-src 'self'", "img-src 'self' data:", "connect-src 'self'",
+      "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+    ].join("; "),
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "X-Content-Type-Options": "nosniff",
+  };
+}
+
+const plain = (status: number, text: string, more: Record<string, string> = {}) =>
+  new Response(text, { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": OWN_CACHE, "X-Content-Type-Options": "nosniff", ...more } });
+
+const redirect = (status: 301 | 302, location: string, cache: string) =>
+  new Response(null, { status, headers: { Location: location, "Cache-Control": cache } });
+
+/** The app's origin, from configuration; a value that is not an http(s) address stops the Worker, rather than leading anywhere. */
+function appOrigin(env: Env): string {
+  const app = new URL(env.APP_ORIGIN);
+  if (app.protocol !== "https:" && app.protocol !== "http:") throw new Error("APP_ORIGIN must be an http(s) origin");
+  return app.origin;
+}
+
+const notice = (env: Env, name: NoticeName, status = 404, cache = OWN_CACHE) =>
+  new Response(noticePage(name, appOrigin(env)), { status, headers: { ...pageHeaders(null), "Cache-Control": cache } });
+
+/** One isolate's handler, with its own memory of pointers. */
+export function makeHandler() {
+  const kept = new Map<string, { at: number; pointer: Pointer | null }>();
+
+  async function pointerAt(env: Env, key: string): Promise<Pointer | null> {
+    const now = Date.now(), had = kept.get(key);
+    if (had && now - had.at < POINTER_MS) return had.pointer;
+    const pointer = readPointer(await env.POINTERS.get(key, "json"));
+    kept.delete(key); // to the end of the order, as the newest
+    kept.set(key, { at: now, pointer });
+    if (kept.size > POINTERS_KEPT) kept.delete(kept.keys().next().value!);
+    return pointer;
+  }
+
+  // An object, from the edge cache or else from R2 into it, keyed by the object and not by the
+  // address asked for, so every address that leads to it shares one copy. What the cache keeps is
+  // the object's body, an immutable lifetime and its script's hash; never a visitor's headers.
+  async function stored(env: Env, cache: EdgeCache, ctx: Waits, key: string): Promise<Response | null> {
+    const id = new Request(`https://${env.PUBLIC_HOST}/${key}`);
+    const hit = await cache.match(id);
+    if (hit) return hit;
+    const object = await env.FILES.get(key);
+    if (!object) return null;
+    const hash = object.customMetadata?.[SCRIPT_SHA256];
+    const fresh = new Response(object.body, { headers: { "Cache-Control": OBJECT_CACHE, ...(hash !== undefined && SHA256.test(hash) ? { [SCRIPT_SHA256]: hash } : {}) } });
+    ctx.waitUntil(cache.put(id, fresh.clone()));
+    return fresh;
+  }
+
+  async function byPointer(env: Env, cache: EdgeCache, ctx: Waits, key: string, onPublicHost: boolean): Promise<Response> {
+    const pointer = await pointerAt(env, key);
+    if (!pointer) return notice(env, "no-page");
+    if ("movedTo" in pointer) {
+      // the address a page left leads to its handle now for the hold alone, and is kept by nothing
+      // past it: the address may be someone else's afterwards
+      return onPublicHost && Date.now() < Date.parse(pointer.until) ? redirect(302, `/${pointer.movedTo}`, "no-store") : notice(env, "no-page");
+    }
+    if (pointer.revisionId === null) return notice(env, "not-published");
+    const page = await stored(env, cache, ctx, pageKey(pointer.pageId, pointer.revisionId));
+    // a pointer to a page R2 does not have: ours to mend, so not kept anywhere meanwhile
+    if (!page) return notice(env, "not-published", 503, "no-store");
+    return new Response(page.body, { headers: { ...pageHeaders(page.headers.get(SCRIPT_SHA256)), "Cache-Control": PAGE_CACHE } });
+  }
+
+  async function route(request: Request, env: Env, cache: EdgeCache, ctx: Waits): Promise<Response> {
+    const url = new URL(request.url), path = url.pathname;
+    // the typefaces' files, on every host: a page asks its own origin for them
+    if (path.startsWith("/fonts/")) {
+      const name = path.slice("/fonts/".length);
+      const file = FONT_FILES.has(name) ? await stored(env, cache, ctx, fontKey(name)) : null;
+      return file ? new Response(file.body, { headers: FONT_HEADERS }) : plain(404, "Not found");
+    }
+    if (url.hostname !== env.PUBLIC_HOST) {
+      // a custom hostname has its page at "/" and nothing else
+      return path === "/" ? byPointer(env, cache, ctx, hostKey(url.hostname), false) : notice(env, "no-page");
+    }
+    if (path === "/") {
+      // the public host's own "/" is the landing page, in the app; the badge's ?from= goes with it when it is a handle
+      const from = url.searchParams.get("from");
+      return redirect(302, `${appOrigin(env)}/${from !== null && isHandle(from) ? `?from=${from}` : ""}`, OWN_CACHE);
+    }
+    // one segment, perhaps with a slash after it; anything deeper, or not a handle in any case, asks nothing of KV
+    const asked = /^\/([^/]+)\/?$/.exec(path)?.[1];
+    const handle = asked?.toLowerCase();
+    if (!handle || !isHandle(handle)) return notice(env, "no-page");
+    // a handle is lowercase, and has no slash after it: /Pia and /pia/ are /pia, built from the checked handle
+    if (handle !== asked || path.endsWith("/")) return redirect(301, `/${handle}`, OWN_CACHE);
+    return byPointer(env, cache, ctx, handleKey(handle), true);
+  }
+
+  return async function handle(request: Request, env: Env, ctx: Waits, cache: EdgeCache): Promise<Response> {
+    if (request.method !== "GET" && request.method !== "HEAD") return plain(405, "Method not allowed", { Allow: "GET, HEAD" });
+    const answer = await route(request, env, cache, ctx);
+    if (request.method === "GET") return answer;
+    await answer.body?.cancel();
+    return new Response(null, { status: answer.status, headers: answer.headers });
+  };
+}

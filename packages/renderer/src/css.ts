@@ -171,6 +171,18 @@ export function pageCss(scene: SceneDocument, palette: Palette, o: CssOptions = 
 }
 
 /**
+ * A notice's layout (renderNotice), after the page's own rules: the drawing first, at the size
+ * the approved design drew it, a little into the left margin as the name's tilt is; the heading at
+ * the smallest size a page's name takes; the sentence a little narrower than a bio, with room
+ * before the button; a little more air above it all on a wider screen.
+ */
+export function noticeCss(face: Typeface): string {
+  return `.page{padding-top:3rem}@media (min-width:40rem){.page{padding-top:3.5rem}}` +
+    `.lone{width:13rem;margin:0 0 1.75rem -.25rem}.lone svg{display:block;width:100%;height:auto;overflow:visible}` +
+    `.name{font-size:${num(2.6 * face.size)}rem}.bio{max-width:30ch;margin:1.3rem 0 1.75rem}`;
+}
+
+/**
  * Running text in a curated face other than Shantell Sans keeps Shantell's x-height, so a
  * small-eyed face like Caveat stays readable; the name has its own size factor, and lettering
  * inside drawings keeps the size it was drawn at (ADR 0003). Shantell needs nothing.

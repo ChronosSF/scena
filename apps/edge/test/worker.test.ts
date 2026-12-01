@@ -1,0 +1,410 @@
+// The Worker's handler (src/worker.ts) against stand-ins for KV, R2 and the edge cache, which
+// count what is read and hold to what Cloudflare's own hold to; the contract (src/contract.ts);
+// and its two pages (src/pages.ts). tools/verify-edge.ts runs the Worker itself, in workerd, and
+// opens what it serves in Chrome.
+import { createHash } from "node:crypto";
+import { readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { RESERVED_HANDLES } from "@scena/db";
+import { RUNTIME_SHA256 } from "@scena/renderer";
+import { HANDLE_PATTERN, TYPEFACES, fontFile, isHandle } from "@scena/scene";
+import { FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, fontKey, handleKey, hostKey, pageKey, readPointer } from "../src/contract.ts";
+import { noticePage } from "../src/pages.ts";
+import { POINTERS_KEPT, POINTER_MS, makeHandler, pageHeaders, type EdgeCache, type Env } from "../src/worker.ts";
+
+const PAGE = "6f1d2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", REV1 = "11111111-2222-4333-8444-555555555555", REV2 = "99999999-8888-4777-8666-555555555555";
+/** The hash of a runtime other than today's: a page published with an older renderer. */
+const OLD_SHA256 = createHash("sha256").update("the runtime of a month ago").digest("base64");
+const APP = "https://app.scena.example";
+
+/** A Worker with its own isolate memory, over stand-ins it is given, and what they were asked. */
+function edge() {
+  const kv = new Map<string, string>(), r2 = new Map<string, { body: string | Uint8Array<ArrayBuffer>; meta?: Record<string, string> }>();
+  const kept = new Map<string, Response>(), put: { url: string; headers: Record<string, string> }[] = [];
+  const reads = { kv: [] as string[], r2: [] as string[] };
+  const waiting: Promise<unknown>[] = [];
+  const env: Env = {
+    POINTERS: { get: async (key, type) => { expect(type).toBe("json"); reads.kv.push(key); const v = kv.get(key); return v === undefined ? null : JSON.parse(v); } },
+    FILES: { get: async (key) => { reads.r2.push(key); const o = r2.get(key); return o ? { body: new Response(o.body).body!, ...(o.meta ? { customMetadata: o.meta } : {}) } : null; } },
+    PUBLIC_HOST: "scena.example",
+    APP_ORIGIN: APP,
+  };
+  // what Cloudflare's cache refuses, refused: a request other than GET, a part of an answer, an answer with a cookie
+  const cache: EdgeCache = {
+    match: async (request) => { const r = kept.get(request.url); return r ? new Response(await r.clone().arrayBuffer(), r) : undefined; },
+    put: async (request, response) => {
+      if (request.method !== "GET") throw new TypeError("Cannot cache a request other than GET");
+      if (response.status === 206) throw new TypeError("Cannot cache a partial answer");
+      if (response.headers.has("set-cookie")) throw new TypeError("An answer with a cookie is never cached");
+      put.push({ url: request.url, headers: Object.fromEntries(response.headers) });
+      kept.set(request.url, new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers }));
+    },
+  };
+  const handle = makeHandler();
+  async function ask(path: string, { host = "scena.example", method = "GET" } = {}): Promise<Response> {
+    const answer = await handle(new Request(`https://${host}${path}`, { method }), env, { waitUntil: (p) => void waiting.push(p) }, cache);
+    await Promise.all(waiting.splice(0));
+    // the cookie rule, held for every answer the tests see
+    expect(answer.headers.has("set-cookie"), `${method} ${host}${path}`).toBe(false);
+    return answer;
+  }
+  const point = (key: string, pointer: unknown) => kv.set(key, JSON.stringify(pointer));
+  const publish = (page: string, rev: string, body: string, sha: string | null = RUNTIME_SHA256) => r2.set(pageKey(page, rev), { body, ...(sha ? { meta: { [SCRIPT_SHA256]: sha } } : {}) });
+  return { ask, env, kv, r2, kept, put, reads, point, publish };
+}
+
+const policyOf = (r: Response) => r.headers.get("content-security-policy") ?? "";
+
+afterEach(() => { vi.useRealTimers(); });
+
+describe("a published page", () => {
+  test("is the stored file, with the policy as a header, the frame, referrer and type headers, and a minute in the browser", async () => {
+    const e = edge();
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV1 });
+    e.publish(PAGE, REV1, "<!DOCTYPE html><p>Pia</p>");
+    const r = await e.ask("/pia");
+    expect(r.status).toBe(200);
+    expect(await r.text()).toBe("<!DOCTYPE html><p>Pia</p>");
+    expect(Object.fromEntries(r.headers)).toEqual({
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "public, max-age=60, stale-while-revalidate=600",
+      "content-security-policy": `default-src 'none'; script-src 'sha256-${RUNTIME_SHA256}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "x-frame-options": "DENY",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "x-content-type-options": "nosniff",
+    });
+  });
+
+  test("names the script of the page as it was stored, not today's renderer's: a page published with an older runtime keeps it", async () => {
+    const e = edge();
+    e.point(handleKey("old"), { pageId: PAGE, revisionId: REV1 });
+    e.point(handleKey("new"), { pageId: PAGE, revisionId: REV2 });
+    e.publish(PAGE, REV1, "old", OLD_SHA256);
+    e.publish(PAGE, REV2, "new", RUNTIME_SHA256);
+    expect(OLD_SHA256).not.toBe(RUNTIME_SHA256);
+    expect(policyOf(await e.ask("/old"))).toContain(`script-src 'sha256-${OLD_SHA256}';`);
+    expect(policyOf(await e.ask("/new"))).toContain(`script-src 'sha256-${RUNTIME_SHA256}';`);
+    // and from the edge cache, the second time, the same
+    expect(policyOf(await e.ask("/old"))).toContain(`script-src 'sha256-${OLD_SHA256}';`);
+    expect(e.reads.r2).toEqual([pageKey(PAGE, REV1), pageKey(PAGE, REV2)]);
+  });
+
+  test("allows no script when the stored hash is missing or is anything but a SHA-256 in base64", async () => {
+    const e = edge();
+    const hashes = [null, "", "abc", `${RUNTIME_SHA256}' 'unsafe-inline`, `${RUNTIME_SHA256}; script-src *`, `${RUNTIME_SHA256}\r\nSet-Cookie: a=b`, RUNTIME_SHA256.slice(0, -1) + "*"];
+    for (const [i, sha] of hashes.entries()) {
+      const rev = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+      e.point(handleKey(`p${i}`), { pageId: PAGE, revisionId: rev });
+      e.publish(PAGE, rev, "page", sha);
+      const policy = policyOf(await e.ask(`/p${i}`));
+      expect(policy, JSON.stringify(sha)).toContain("script-src 'none';");
+      expect(policy, JSON.stringify(sha)).toBe(pageHeaders(null)["Content-Security-Policy"]);
+    }
+  });
+
+  test("a HEAD has the same status and headers, and no body", async () => {
+    const e = edge();
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV1 });
+    e.publish(PAGE, REV1, "<p>Pia</p>");
+    const head = await e.ask("/pia", { method: "HEAD" }), get = await e.ask("/pia");
+    expect(head.status).toBe(200);
+    expect(Object.fromEntries(head.headers)).toEqual(Object.fromEntries(get.headers));
+    expect(await head.text()).toBe("");
+    // the HEAD filled the edge cache with the whole object: the GET read nothing from R2
+    expect(e.reads.r2).toEqual([pageKey(PAGE, REV1)]);
+    expect(await get.text()).toBe("<p>Pia</p>");
+  });
+});
+
+describe("the edge cache", () => {
+  test("the second request for a page reads R2 no more; what the cache keeps is the object for a year, never the visitor's minute or headers", async () => {
+    const e = edge();
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV1 });
+    e.publish(PAGE, REV1, "<p>Pia</p>");
+    await e.ask("/pia");
+    e.r2.clear();
+    const again = await e.ask("/pia");
+    expect(again.status).toBe(200);
+    expect(await again.text()).toBe("<p>Pia</p>");
+    expect(e.reads.r2).toEqual([pageKey(PAGE, REV1)]);
+    expect(e.put).toEqual([{ url: `https://scena.example/${pageKey(PAGE, REV1)}`, headers: { "cache-control": "public, max-age=31536000, immutable", [SCRIPT_SHA256]: RUNTIME_SHA256 } }]);
+  });
+
+  test("is keyed by the object, not the address: two handles and a custom hostname that lead to one revision share one copy", async () => {
+    const e = edge();
+    for (const key of [handleKey("pia"), handleKey("pia-draws"), hostKey("links.piamorandi.it")]) e.point(key, { pageId: PAGE, revisionId: REV1 });
+    e.publish(PAGE, REV1, "<p>Pia</p>");
+    for (const [path, host] of [["/pia", "scena.example"], ["/pia-draws", "scena.example"], ["/", "links.piamorandi.it"]] as const) {
+      expect(await (await e.ask(path, { host })).text()).toBe("<p>Pia</p>");
+    }
+    expect(e.reads.r2).toEqual([pageKey(PAGE, REV1)]);
+    expect(e.kept.size).toBe(1);
+  });
+
+  test("a stored answer with a cookie or headers of its own gives the visitor none of them", async () => {
+    const e = edge();
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV1 });
+    const font = fontFile(TYPEFACES[0]!, TYPEFACES[0]!.files[0]!);
+    // as if something else had written these copies: they carry a cookie and headers of their own
+    for (const key of [pageKey(PAGE, REV1), fontKey(font)]) {
+      e.kept.set(`https://scena.example/${key}`, new Response("stored", { headers: { "Set-Cookie": "session=1", "Access-Control-Allow-Credentials": "true", "Content-Type": "text/javascript", [SCRIPT_SHA256]: RUNTIME_SHA256 } }));
+    }
+    const page = await e.ask("/pia"), file = await e.ask(`/fonts/${font}`);
+    expect(Object.keys(Object.fromEntries(page.headers)).sort()).toEqual(["cache-control", "content-security-policy", "content-type", "referrer-policy", "x-content-type-options", "x-frame-options"]);
+    expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(Object.fromEntries(file.headers)).toEqual(Object.fromEntries(new Headers(FONT_HEADERS)));
+    // and a copy whose hash is not one: the header allows no script, whatever the cache holds
+    e.point(handleKey("other"), { pageId: PAGE, revisionId: REV2 });
+    e.kept.set(`https://scena.example/${pageKey(PAGE, REV2)}`, new Response("stored", { headers: { [SCRIPT_SHA256]: `${RUNTIME_SHA256}' 'unsafe-inline` } }));
+    expect(policyOf(await e.ask("/other"))).toBe(pageHeaders(null)["Content-Security-Policy"]);
+  });
+});
+
+describe("the pointer, kept in the isolate", () => {
+  test("is read from KV once a minute: a republish shows within the minute, and not before the pointer changes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00Z") });
+    const e = edge();
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV1 });
+    e.publish(PAGE, REV1, "first");
+    // the pipeline writes the new revision's file first: it changes nothing until the pointer does
+    e.publish(PAGE, REV2, "second");
+    expect(await (await e.ask("/pia")).text()).toBe("first");
+    vi.advanceTimersByTime(30_000);
+    expect(await (await e.ask("/pia")).text()).toBe("first");
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV2 });
+    vi.advanceTimersByTime(POINTER_MS - 30_000 - 1);
+    expect(await (await e.ask("/pia")).text()).toBe("first");
+    expect(e.reads.kv).toEqual([handleKey("pia")]);
+    vi.advanceTimersByTime(1);
+    expect(await (await e.ask("/pia")).text()).toBe("second");
+    expect(e.reads.kv).toEqual([handleKey("pia"), handleKey("pia")]);
+    expect(POINTER_MS).toBe(60_000);
+  });
+
+  test("an address with nothing at it is remembered as well, for the same minute", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00Z") });
+    const e = edge();
+    for (let i = 0; i < 1000; i++) expect((await e.ask("/nobody")).status).toBe(404);
+    expect(e.reads.kv).toEqual([handleKey("nobody")]);
+    e.point(handleKey("nobody"), { pageId: PAGE, revisionId: REV1 });
+    e.publish(PAGE, REV1, "here now");
+    vi.advanceTimersByTime(POINTER_MS);
+    expect(await (await e.ask("/nobody")).text()).toBe("here now");
+  });
+
+  test("keeps a bounded number of pointers: past them, the one read longest ago goes, and is read again when asked for", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00Z") });
+    const e = edge();
+    await e.ask("/first");
+    for (let i = 0; i < POINTERS_KEPT - 1; i++) await e.ask(`/filler-${i}`);
+    // all of them still kept: none is read again
+    await e.ask("/first");
+    await e.ask(`/filler-${POINTERS_KEPT - 2}`);
+    expect(e.reads.kv).toHaveLength(POINTERS_KEPT);
+    // one more: /first, the oldest, goes; the newest stay
+    await e.ask("/one-more");
+    await e.ask(`/filler-${POINTERS_KEPT - 2}`);
+    expect(e.reads.kv).toHaveLength(POINTERS_KEPT + 1);
+    await e.ask("/first");
+    expect(e.reads.kv.at(-1)).toBe(handleKey("first"));
+    expect(e.reads.kv).toHaveLength(POINTERS_KEPT + 2);
+  });
+
+  test("anything in KV that is not a pointer points nowhere", async () => {
+    const e = edge();
+    const values = [1, "text", [], { pageId: PAGE }, { pageId: "../../x", revisionId: REV1 }, { pageId: PAGE, revisionId: "rev" }, { pageId: PAGE.toUpperCase(), revisionId: REV1 },
+      { movedTo: "Pia", until: "2099-01-01T00:00:00Z" }, { movedTo: "//elsewhere.example", until: "2099-01-01T00:00:00Z" }, { movedTo: "https://elsewhere.example/", until: "2099-01-01T00:00:00Z" },
+      { movedTo: "pia", until: "soon" }, { movedTo: "pia" }];
+    for (const [i, value] of values.entries()) {
+      e.point(handleKey(`bad-${i}`), value);
+      const r = await e.ask(`/bad-${i}`);
+      expect([r.status, r.headers.get("location")], JSON.stringify(value)).toEqual([404, null]);
+    }
+    expect(readPointer({ pageId: PAGE, revisionId: null })).toEqual({ pageId: PAGE, revisionId: null });
+    expect(readPointer({ movedTo: "pia", until: "2026-12-31T00:00:00.000Z", extra: 1 })).toEqual({ movedTo: "pia", until: "2026-12-31T00:00:00.000Z" });
+  });
+});
+
+describe("the address a page left", () => {
+  test("leads to the page's handle until the hold ends, by a redirect nothing keeps; then nothing lives there", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00Z") });
+    const e = edge();
+    const until = new Date("2026-12-01T12:00:30Z");
+    e.point(handleKey("pia-old"), { movedTo: "pia", until: until.toISOString() });
+    const moved = await e.ask("/pia-old");
+    expect(moved.status).toBe(302);
+    expect(Object.fromEntries(moved.headers)).toEqual({ location: "/pia", "cache-control": "no-store" });
+    // the pointer is still the isolate's when the hold ends: the end is read at each request, to the millisecond
+    vi.setSystemTime(until.getTime() - 1);
+    expect((await e.ask("/pia-old")).status).toBe(302);
+    vi.setSystemTime(until);
+    const after = await e.ask("/pia-old");
+    expect([after.status, after.headers.get("location")]).toEqual([404, null]);
+    expect(await after.text()).toContain("No page here");
+    expect(e.reads.kv).toEqual([handleKey("pia-old")]);
+  });
+
+  test("is a handle's alone: on a custom hostname such a pointer leads nowhere", async () => {
+    const e = edge();
+    e.point(hostKey("links.piamorandi.it"), { movedTo: "pia", until: "2099-01-01T00:00:00Z" });
+    const r = await e.ask("/", { host: "links.piamorandi.it" });
+    expect([r.status, r.headers.get("location")]).toEqual([404, null]);
+  });
+});
+
+describe("addresses that are not a page", () => {
+  test("an unknown handle is the styled 404, kept five minutes", async () => {
+    const e = edge();
+    const r = await e.ask("/nobody-here");
+    expect(r.status).toBe(404);
+    expect(r.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(Object.fromEntries(r.headers)).toEqual({ ...Object.fromEntries(new Headers(pageHeaders(null))), "cache-control": "public, max-age=300" });
+    expect(policyOf(r)).toContain("script-src 'none';");
+    const html = await r.text();
+    expect(html).toBe(noticePage("no-page", APP));
+    expect(html).not.toContain("nobody-here");
+  });
+
+  test("a page that is not published at the moment is \"Nothing here yet\": a 404, so no search engine keeps it, kept five minutes", async () => {
+    const e = edge();
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: null });
+    const r = await e.ask("/pia");
+    expect([r.status, r.headers.get("cache-control")]).toEqual([404, "public, max-age=300"]);
+    expect(await r.text()).toBe(noticePage("not-published", APP));
+    expect(e.reads.r2).toEqual([]);
+  });
+
+  test("a pointer to a file R2 does not have is ours to mend: a 503, \"Nothing here yet\", kept nowhere", async () => {
+    const e = edge();
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV1 });
+    const r = await e.ask("/pia");
+    expect([r.status, r.headers.get("cache-control")]).toEqual([503, "no-store"]);
+    expect(await r.text()).toBe(noticePage("not-published", APP));
+    expect(e.put).toEqual([]);
+  });
+
+  test("/Pia and /pia/ lead to /pia, and /pia?x=1 is /pia; deeper paths, files and other words ask nothing of KV", async () => {
+    const e = edge();
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV1 });
+    e.publish(PAGE, REV1, "<p>Pia</p>");
+    for (const [path, to] of [["/Pia", "/pia"], ["/pia/", "/pia"], ["/PIA/", "/pia"], ["/Pia?utm_source=ig", "/pia"]]) {
+      const r = await e.ask(path!);
+      expect([r.status, r.headers.get("location"), r.headers.get("cache-control")], path).toEqual([301, to, "public, max-age=300"]);
+    }
+    expect(e.reads.kv).toEqual([]);
+    expect(await (await e.ask("/pia?x=1")).text()).toBe("<p>Pia</p>");
+    expect(await (await e.ask("/pia?utm_source=ig&fbclid=abc")).text()).toBe("<p>Pia</p>");
+    expect(e.reads.kv).toEqual([handleKey("pia")]);
+    for (const path of ["/pia/more", "/pia//", "//pia", "/favicon.ico", "/robots.txt", "/apple-touch-icon.png", "/_", "/_/v", "/_/c", "/p", "/-pia", "/pi%61", "/" + "a".repeat(31), "/fonts", "/fonts/"]) {
+      const r = await e.ask(path);
+      expect([r.status, r.headers.get("location")], path).toEqual([404, null]);
+    }
+    // "fonts" follows the handle rule and is reserved, so the one read is for a key no page can have
+    expect(e.reads.kv).toEqual([handleKey("pia"), handleKey("fonts")]);
+  });
+
+  test("the public host's own / leads to the landing page in the app, with the badge's ?from= when it is a handle", async () => {
+    const e = edge();
+    for (const [path, to] of [["/", `${APP}/`], ["/?from=pia", `${APP}/?from=pia`], ["/?from=https://elsewhere.example", `${APP}/`], ["/?from=Pia%0d%0aX", `${APP}/`], ["/?x=1", `${APP}/`]]) {
+      const r = await e.ask(path!);
+      expect([r.status, r.headers.get("location"), r.headers.get("cache-control")], path).toEqual([302, to, "public, max-age=300"]);
+    }
+    expect(e.reads.kv).toEqual([]);
+  });
+
+  test("a custom hostname serves its page at / alone, and nothing else asks KV", async () => {
+    const e = edge();
+    e.point(hostKey("links.piamorandi.it"), { pageId: PAGE, revisionId: REV1 });
+    e.publish(PAGE, REV1, "<p>Pia</p>");
+    expect(await (await e.ask("/?utm_source=ig", { host: "links.piamorandi.it" })).text()).toBe("<p>Pia</p>");
+    for (const path of ["/pia", "/favicon.ico", "/a/b"]) expect((await e.ask(path, { host: "links.piamorandi.it" })).status).toBe(404);
+    expect((await e.ask("/", { host: "unknown.example" })).status).toBe(404);
+    expect(e.reads.kv).toEqual([hostKey("links.piamorandi.it"), hostKey("unknown.example")]);
+  });
+
+  test("only GET and HEAD: anything else, the analytics beacons' POST included, is a 405", async () => {
+    const e = edge();
+    for (const method of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]) for (const path of ["/_/v", "/_/c", "/pia", "/"]) {
+      const r = await e.ask(path, { method });
+      expect([r.status, r.headers.get("allow")], `${method} ${path}`).toEqual([405, "GET, HEAD"]);
+    }
+    expect(e.reads).toEqual({ kv: [], r2: [] });
+  });
+
+  test("no handle can be one of the Worker's own paths: the handle rule refuses a leading _, and fonts is reserved", () => {
+    expect(HANDLE_PATTERN.startsWith("^[a-z0-9]")).toBe(true);
+    for (const h of ["_", "_v", "_c", "__"]) expect(isHandle(h)).toBe(false);
+    expect(RESERVED_HANDLES).toContain("fonts");
+    expect(RESERVED_HANDLES).toContain("_");
+  });
+});
+
+describe("/fonts/<name>", () => {
+  const faceFiles = TYPEFACES.flatMap((face) => face.files.map((file) => fontFile(face, file)));
+  // the files in fonts/ that are no curated face's: Inter's, the studio's own
+  const otherFiles = readdirSync(fileURLToPath(new URL("../../../fonts", import.meta.url))).filter((n) => n.endsWith(".woff2") && !faceFiles.includes(n));
+
+  test("serves exactly the names fontFile gives for the curated faces, sixteen, never Inter's", () => {
+    expect([...FONT_FILES]).toEqual(faceFiles);
+    expect(FONT_FILES.size).toBe(16);
+    expect(otherFiles.length).toBeGreaterThan(0);
+    for (const name of otherFiles) expect(name.startsWith("inter-") && !FONT_FILES.has(name), name).toBe(true);
+  });
+
+  test("each file from R2, its bytes unchanged, with the headers the web app serves it with, on every host; and from the edge cache after", async () => {
+    const e = edge();
+    for (const name of [...faceFiles, ...otherFiles]) e.r2.set(fontKey(name), { body: new TextEncoder().encode(`bytes of ${name}`) });
+    for (const host of ["scena.example", "links.piamorandi.it"]) for (const name of faceFiles) {
+      const r = await e.ask(`/fonts/${name}`, { host });
+      expect(r.status).toBe(200);
+      expect(Object.fromEntries(r.headers)).toEqual({ "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable", "access-control-allow-origin": "*" });
+      expect(await r.text()).toBe(`bytes of ${name}`);
+    }
+    expect(e.reads.r2).toEqual(faceFiles.map(fontKey));
+    expect(e.reads.kv).toEqual([]);
+  });
+
+  test("a plain 404, kept five minutes, for any other name, Inter's included, asking R2 nothing; and for a name R2 does not have", async () => {
+    const e = edge();
+    for (const name of otherFiles) e.r2.set(fontKey(name), { body: "inter" });
+    const shantell = TYPEFACES[0]!;
+    for (const name of [...otherFiles, fontFile(shantell, { ...shantell.files[0]!, sha256: "0".repeat(64) }), "shantell-sans-latin.woff2", "", "a/b.woff2", `${faceFiles[0]}/`, `x/${faceFiles[0]}`]) {
+      const r = await e.ask(`/fonts/${name}`);
+      expect([r.status, r.headers.get("content-type"), r.headers.get("cache-control")], name).toEqual([404, "text/plain; charset=utf-8", "public, max-age=300"]);
+    }
+    expect(e.reads.r2).toEqual([]);
+    expect((await e.ask(`/fonts/${faceFiles[0]}`)).status).toBe(404);
+    expect(e.reads.r2).toEqual([fontKey(faceFiles[0]!)]);
+  });
+});
+
+describe("the two pages", () => {
+  test("say the approved words, lead to the landing page, take their typeface from /fonts/ and ask nothing of any other origin", () => {
+    for (const [name, heading, text] of [["no-page", "No page here", "Nothing lives at this address. Check the link for a slip of the finger, or ask whoever sent it."],
+      ["not-published", "Nothing here yet", "This page is not published at the moment. Come back in a while."]] as const) {
+      const html = noticePage(name, APP);
+      expect(html).toContain(`<title>${heading}</title>`);
+      expect(html).toContain(`<h1 class="name">${heading}</h1>`);
+      expect(html).toContain(`<p class="bio">${text}</p>`);
+      expect(html).toContain(`<a class="btn" href="${APP}/">Make a page of your own</a>`);
+      expect(html).toContain(`<p class="foot">Scena. An illustrated page for your links.</p>`);
+      expect(html).toContain(`<link rel="preload" href="/fonts/${fontFile(TYPEFACES[0]!, TYPEFACES[0]!.files[0]!)}"`);
+      expect(html).not.toContain("<script");
+      // the button's is the one address in the page
+      expect(html.match(/https?:\/\/[^\s"')]+/g)).toEqual([`${APP}/`]);
+    }
+  });
+
+  test("are made for the app's origin, which comes from configuration and must be an http(s) address", async () => {
+    expect(noticePage("no-page", "https://other.example")).toContain(`href="https://other.example/"`);
+    const e = edge();
+    for (const bad of ["javascript:alert(1)", "not a url", "ftp://app.scena.example"]) {
+      e.env.APP_ORIGIN = bad;
+      await expect(e.ask("/nobody"), bad).rejects.toThrow();
+    }
+    // an address with a path leads to its origin
+    e.env.APP_ORIGIN = "https://app.scena.example/some/path?q=1";
+    expect((await e.ask("/")).headers.get("location")).toBe(`${APP}/`);
+  });
+});

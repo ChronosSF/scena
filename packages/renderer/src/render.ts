@@ -7,11 +7,11 @@
 
 import {
   FRAMES, MAT_SHAPE, STATUS_TEXT, STATUS_WORD, fontFile, fragmentProblem, hasSubset, isSafeRasterUrl, isUploadedBackground, safeHref, safeId,
-  type Asset, type CommissionStatus, type FramePlay, type Layer, type LinkContent, type Palette, type PageDocument, type Part,
+  type Asset, type BBox, type CommissionStatus, type FramePlay, type Layer, type LinkContent, type Palette, type PageDocument, type Part,
   type ProceduralAsset, type SceneDocument, type Slot, type When,
 } from "@scena/scene";
 import { esc, jsonForScript, num } from "./escape.ts";
-import { pageCss, pageFace, fontsHref, fontsSource } from "./css.ts";
+import { noticeCss, pageCss, pageFace, fontsHref, fontsSource } from "./css.ts";
 import { bboxOf, layerBBox, scaleOf, transformAttr, hotspotGeometry, type HotspotGeometry } from "./geometry.ts";
 import { RUNTIME_JS, RUNTIME_SHA256 } from "./runtime.generated.ts";
 
@@ -572,36 +572,36 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
 
 // ------------------------------------------------------------------ page
 
-/** The complete, self-contained published page. */
-export function renderPage(scene: SceneDocument, page: PageDocument, opts: RenderOptions = {}): { html: string; warnings: string[] } {
-  const p = renderParts(scene, page, { ...opts, scope: undefined, editor: false });
-  const title = page?.seo?.title || page?.profile?.displayName || scene.name;
-  const desc = page?.seo?.description || page?.profile?.bio || "";
+/**
+ * The document around a page's body: its policy, which names `script` (a source, such as the
+ * runtime's hash) for scripts, its title, its palette's colours for the browser, its typeface and
+ * its CSS. `own` is the text the page shows, for the typeface's subsets.
+ */
+function documentOf(scene: SceneDocument, p: RenderedParts, d: { title: string; desc: string; script: string; own: string; fonts: string | undefined }, body: string): string {
   // The face's files, where they are served from, and the only place fonts may come from. The
   // first paint sets the page's text in its Latin files, which are preloaded; and in another
   // subset's file only when the page's own text has its letters. The renderer's own words are
   // Latin, so such a letter in the parts is the person's, and a file the page has no letter of is
   // neither preloaded nor fetched. Without `fonts`, Google Fonts' stylesheet.
   const face = pageFace(scene);
-  const own = p.header + p.svg + p.panel + p.list + p.foot;
-  const fonts = opts.fonts !== undefined
-    ? { links: face.files.filter((f) => f.subset === "latin" || hasSubset(own, f.subset))
-      .map((f) => `<link rel="preload" href="${esc(opts.fonts + fontFile(face, f))}" as="font" type="font/woff2" crossorigin>`).join("\n"),
-      styleSrc: "'unsafe-inline'", fontSrc: fontsSource(opts.fonts) }
+  const fonts = d.fonts !== undefined
+    ? { links: face.files.filter((f) => f.subset === "latin" || hasSubset(d.own, f.subset))
+      .map((f) => `<link rel="preload" href="${esc(d.fonts + fontFile(face, f))}" as="font" type="font/woff2" crossorigin>`).join("\n"),
+      styleSrc: "'unsafe-inline'", fontSrc: fontsSource(d.fonts) }
     : { links: `<link rel="preconnect" href="https://fonts.googleapis.com">\n<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n<link href="${esc(fontsHref(scene.theme?.font))}" rel="stylesheet">`,
       styleSrc: "'unsafe-inline' https://fonts.googleapis.com", fontSrc: "https://fonts.gstatic.com" };
-  const csp = `default-src 'none'; script-src 'sha256-${RUNTIME_SHA256}'; style-src ${fonts.styleSrc}; font-src ${fonts.fontSrc}; img-src data:; base-uri 'none'; form-action 'none'`;
+  const csp = `default-src 'none'; script-src ${d.script}; style-src ${fonts.styleSrc}; font-src ${fonts.fontSrc}; img-src data:; base-uri 'none'; form-action 'none'`;
   const rootAttrs = (p.rootAttrs.theme ? ` data-theme="${p.rootAttrs.theme}"` : "") + (p.rootAttrs.motion ? ` data-motion="${p.rootAttrs.motion}"` : "");
   const L = p.palette.light, D = p.palette.dark;
-  const html = `<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html lang="en"${rootAttrs}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
-<title>${esc(title)}</title>
-${desc ? `<meta name="description" content="${esc(desc)}">\n` : ""}<meta property="og:title" content="${esc(title)}">
-${desc ? `<meta property="og:description" content="${esc(desc)}">\n` : ""}<meta name="theme-color" content="${esc(L.paper)}" media="(prefers-color-scheme: light)">
+<title>${esc(d.title)}</title>
+${d.desc ? `<meta name="description" content="${esc(d.desc)}">\n` : ""}<meta property="og:title" content="${esc(d.title)}">
+${d.desc ? `<meta property="og:description" content="${esc(d.desc)}">\n` : ""}<meta name="theme-color" content="${esc(L.paper)}" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="${esc(D.paper)}" media="(prefers-color-scheme: dark)">
 ${fonts.links}
 <style>
@@ -609,7 +609,19 @@ ${p.css}
 </style>
 </head>
 <body>
-<main class="page">
+${body}
+</body>
+</html>
+`;
+}
+
+/** The complete, self-contained published page. */
+export function renderPage(scene: SceneDocument, page: PageDocument, opts: RenderOptions = {}): { html: string; warnings: string[] } {
+  const p = renderParts(scene, page, { ...opts, scope: undefined, editor: false });
+  const title = page?.seo?.title || page?.profile?.displayName || scene.name;
+  const desc = page?.seo?.description || page?.profile?.bio || "";
+  const own = p.header + p.svg + p.panel + p.list + p.foot;
+  const html = documentOf(scene, p, { title, desc, script: `'sha256-${RUNTIME_SHA256}'`, own, fonts: opts.fonts }, `<main class="page">
 ${p.header}
 <figure class="desk">
 ${p.svg}
@@ -619,9 +631,54 @@ ${p.list}
 ${p.foot}
 </main>
 ${opts.demo ? `<div class="toast" id="toast" role="status"></div>\n` : ""}<script type="application/json" id="sd">${p.data}</script>
-<script>${RUNTIME_JS}</script>
-</body>
-</html>
-`;
+<script>${RUNTIME_JS}</script>`);
   return { html, warnings: p.warnings };
+}
+
+/**
+ * A page of the site's own in the look of a scene's page, such as the edge's "No page here":
+ * one of the scene's drawings, still, a heading set as a page's name, a sentence, the page's
+ * button for the one thing to do, and a foot line. The scene's own palette, light or dark by
+ * the reader's system, and no script. It shows nothing of a person's.
+ */
+export interface Notice {
+  heading: string;
+  text: string;
+  /** What the button says, and where it leads: an http(s) address (anything else leads nowhere). */
+  button: { label: string; href: string };
+  foot: string;
+  /**
+   * The drawing: a layer of the scene, drawn as decoration (it opens nothing, and the parts it
+   * shows when selected stay hidden), and the box of the board around it that is shown, in the
+   * scene's units. The drawing may reach past the box.
+   */
+  drawing: { layer: string; box: BBox };
+}
+
+/** A Notice as a complete, self-contained page, its typeface from `fonts` (RenderOptions.fonts). */
+export function renderNotice(scene: SceneDocument, notice: Notice, opts: Pick<RenderOptions, "fonts"> = {}): string {
+  const layer = scene.layers.find((l) => l.id === notice.drawing.layer);
+  if (!layer) throw new Error(`Scene "${scene.id}" has no layer "${notice.drawing.layer}".`);
+  const { box } = notice.drawing, t = layer.transform || { x: 0, y: 0 };
+  // The scene with that one drawing, as decoration, on a board the size of the box: the drawing
+  // is moved by the box's corner, so the board's top left is the box's.
+  const lone: SceneDocument = {
+    ...scene,
+    canvas: { width: box.w, height: box.h },
+    layers: [{ id: layer.id, type: "decor", transform: { ...t, x: t.x - box.x, y: t.y - box.y },
+      ...(layer.effects ? { effects: layer.effects } : {}), ...(layer.parts ? { parts: layer.parts } : {}), ...(layer.asset ? { asset: layer.asset } : {}) }],
+    slots: [],
+    // what the drawing is called, not what the scene's page says of its drawings (it is hidden from screen readers anyway)
+    copy: { sceneLabel: layer.name || layer.id },
+  };
+  const p = renderParts(lone, undefined, { fonts: opts.fonts });
+  const href = safeHref(notice.button.href) || "#";
+  const own = `${notice.heading} ${notice.text} ${notice.button.label} ${notice.foot}`;
+  return documentOf(lone, { ...p, css: p.css + "\n" + noticeCss(pageFace(scene)) }, { title: notice.heading, desc: "", script: "'none'", own, fonts: opts.fonts }, `<main class="page">
+<div class="lone" aria-hidden="true">${p.svg}</div>
+<h1 class="name">${esc(notice.heading)}</h1>
+<p class="bio">${esc(notice.text)}</p>
+<a class="btn" href="${esc(href)}">${esc(notice.button.label)}</a>
+<p class="foot">${esc(notice.foot)}</p>
+</main>`);
 }

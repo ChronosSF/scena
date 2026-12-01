@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { TYPEFACES, fontFile } from "@scena/scene";
 import { FACES, THEME_FACE } from "@scena/studio/fonts";
-import { FONT_HEADERS, fontResponse } from "../typefaces.ts";
+import { FONT_HEADERS } from "@scena/edge/contract";
+import { fontResponse } from "../typefaces.ts";
 import { config } from "../proxy.ts";
 
 const FONTS = fileURLToPath(new URL("../../../fonts", import.meta.url));

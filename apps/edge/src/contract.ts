@@ -1,0 +1,71 @@
+// What the publish pipeline writes and the Worker reads: the keys in KV and R2, a pointer's shape,
+// a page object's metadata, and the typefaces' files with the headers they are served with. It
+// imports nothing of the Worker's, so the web app takes it as it is (@scena/edge/contract), and
+// it serves the files with the same headers. docs/adr/0013-edge-worker.md
+import { TYPEFACES, fontFile, isHandle } from "@scena/scene";
+
+/** KV: the pointer for a handle, on the public host (scena.example/<handle>). */
+export const handleKey = (handle: string): string => `h:${handle}`;
+
+/**
+ * KV: the pointer for a custom hostname, which serves its page at its own "/". The hostname as a
+ * URL's `hostname` gives it, which is what the Worker looks up: lowercase, punycode, no port.
+ */
+export const hostKey = (hostname: string): string => `d:${hostname}`;
+
+/**
+ * A pointer, as JSON in KV. A page at its published revision; a page that is there and not
+ * published at the moment (an address claimed and never published, or unpublished); or, under a
+ * handle alone, an address a page left, which leads to the page's handle now until `until` (an
+ * ISO 8601 time: the end of the hold, as heldHandle in @scena/db gives it). No key at all: nothing
+ * lives at the address.
+ */
+export type Pointer =
+  | { pageId: string; revisionId: string }
+  | { pageId: string; revisionId: null }
+  | { movedTo: string; until: string };
+
+// Page and revision ids are the database's random UUIDs, and go into an R2 key.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const isId = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+
+/** A pointer read from KV, or null for anything that is not one: what is not a pointer points nowhere. */
+export function readPointer(value: unknown): Pointer | null {
+  if (typeof value !== "object" || value === null) return null;
+  const v = value as Record<string, unknown>;
+  if (isId(v.pageId) && (v.revisionId === null || isId(v.revisionId))) return { pageId: v.pageId, revisionId: v.revisionId };
+  if (isHandle(v.movedTo) && typeof v.until === "string" && Number.isFinite(Date.parse(v.until))) return { movedTo: v.movedTo, until: v.until };
+  return null;
+}
+
+/**
+ * R2: a page as it was rendered for publishing (renderPage with `fonts: "/fonts/"`), under its
+ * revision, so the object never changes: a new publish is a new key.
+ */
+export const pageKey = (pageId: string, revisionId: string): string => `p/${pageId}/${revisionId}.html`;
+
+/**
+ * A page object's custom metadata: the SHA-256 of its script, in base64, as RUNTIME_SHA256 was
+ * when the page was rendered. The policy the Worker sends with the page names it, so a page keeps
+ * its own runtime's hash whatever the renderer's is today.
+ */
+export const SCRIPT_SHA256 = "script-sha256";
+
+/** R2: a typeface's file, under the name fontFile gives it; the bytes of fonts/<name>, never replaced. */
+export const fontKey = (name: string): string => `fonts/${name}`;
+
+/** The files the Worker serves at /fonts/<name>: the curated typefaces', and never Inter's, which no page is set in. */
+export const FONT_FILES: ReadonlySet<string> = new Set(TYPEFACES.flatMap((face) => face.files.map((file) => fontFile(face, file))));
+
+/**
+ * What a typeface's file is served with, by the Worker and by the web app alike. Its name
+ * changes with its bytes, so any cache may keep it for a year without asking again. A sandboxed
+ * frame (the studio's Preview, a scene card) has an opaque origin, so its fetch of a font, which
+ * is always a cross-origin request in CORS mode, needs any origin allowed; no cookie goes with
+ * it, and none is wanted.
+ */
+export const FONT_HEADERS = {
+  "Content-Type": "font/woff2",
+  "Cache-Control": "public, max-age=31536000, immutable",
+  "Access-Control-Allow-Origin": "*",
+} as const;

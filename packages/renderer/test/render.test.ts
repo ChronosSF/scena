@@ -9,8 +9,8 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { BACKGROUND_SAMPLES, DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { PAGE_IDS, validateScene, type PageDocument, type Part, type SceneDocument } from "@scena/scene";
-import { renderPage, renderParts, RUNTIME_JS, RUNTIME_SHA256 } from "../src/index.ts";
+import { DEFAULT_TYPEFACE, PAGE_IDS, faceFont, fontFile, typeface, validateScene, type PageDocument, type Part, type SceneDocument } from "@scena/scene";
+import { renderNotice, renderPage, renderParts, RUNTIME_JS, RUNTIME_SHA256, type Notice } from "../src/index.ts";
 import { buildRuntime } from "../scripts/build-runtime.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -493,5 +493,63 @@ describe("board, typeface and lettering (ADR 0003)", () => {
     expect(A).not.toContain("font-weight:800");
     expect(B).not.toContain("font-size-adjust");
     expect(html).not.toMatch(/font-size-adjust|\.bg-base|\.lettering|bg-clip/);
+  });
+});
+
+describe("a notice (renderNotice): a page of the site's own in a scene's look", () => {
+  const notice: Notice = {
+    heading: "No page <here> & there", text: "Nothing \"lives\" here.", button: { label: "Make a page of your own", href: "https://app.scena.example/" },
+    foot: "Scena. An illustrated page for your links.", drawing: { layer: "cat", box: { x: 30, y: 296, w: 190, h: 118 } },
+  };
+  const page = renderNotice(desk, notice, { fonts: "/fonts/" });
+  const svg = page.slice(page.indexOf("<svg"), page.indexOf("</svg>") + 6);
+
+  test("the words, escaped, as the page's name, bio, button and foot line, with no script and a policy that allows none", () => {
+    expect(page).toContain("<title>No page &lt;here&gt; &amp; there</title>");
+    expect(page).toContain('<h1 class="name">No page &lt;here&gt; &amp; there</h1>\n<p class="bio">Nothing &quot;lives&quot; here.</p>\n<a class="btn" href="https://app.scena.example/">Make a page of your own</a>\n<p class="foot">Scena. An illustrated page for your links.</p>');
+    expect(page).not.toContain("<script");
+    expect(page).toContain(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">`);
+    // the scene's own palette, light or dark by the reader's system
+    expect(page).toContain('<html lang="en">\n');
+    expect(page).toContain('<meta name="theme-color" content="#F1F3F0" media="(prefers-color-scheme: light)">');
+    // nothing of the scene's sample page
+    expect(page).not.toMatch(/Pia|Morandi|behance/i);
+  });
+
+  test("the button leads only where a page's link may: an https address, an http one made https, and nowhere for anything else", () => {
+    const href = (h: string) => /<a class="btn" href="([^"]*)">/.exec(renderNotice(desk, { ...notice, button: { ...notice.button, href: h } }))?.[1];
+    expect(href("https://app.scena.example/")).toBe("https://app.scena.example/");
+    expect(href("http://app.scena.example/")).toBe("https://app.scena.example/");
+    for (const h of ["javascript:alert(1)", "data:text/html,x", "\"><script>", ""]) expect(href(h), h).toBe("#");
+  });
+
+  test("its typeface from the files' place, Latin preloaded; without one, linked from Google as a page is", () => {
+    const latin = fontFile(DEFAULT_TYPEFACE, DEFAULT_TYPEFACE.files[0]!);
+    expect(page).toContain(`<link rel="preload" href="/fonts/${latin}" as="font" type="font/woff2" crossorigin>`);
+    expect(page.match(/rel="preload"/g)).toHaveLength(1);
+    expect(page).toContain(`src:url("/fonts/${latin}") format("woff2")`);
+    expect(renderNotice(desk, notice)).toContain('<link href="https://fonts.googleapis.com/css2?family=Shantell+Sans:wght@400;600;800&amp;display=swap" rel="stylesheet">');
+  });
+
+  test("one drawing, still and hidden from screen readers, as decoration: it opens nothing, its selected parts stay hidden, the box of the board around it is the picture", () => {
+    expect(page).toContain(`<div class="lone" aria-hidden="true"><svg viewBox="0 0 190 118" role="group" aria-label="Cat">`);
+    expect(svg).toContain('<g class="decor" aria-hidden="true" transform="translate(8 10)"><g class="art" filter="url(#b-cat)">');
+    expect(svg).not.toMatch(/role="button"|tabindex|data-k|class="hits"|class="ring"/);
+    // the cat's own parts, and none of another drawing's
+    const art = (id: string) => { const a = desk.assets[id]; return a?.kind === "svg-inline" ? a.src : `no drawing ${id}`; };
+    for (const part of ["cat-fills", "cat-lines", "cat-idle"]) expect(svg).toContain(art(part));
+    for (const other of ["envelope-lines", "sketchbook-lines", "cup-lines"]) expect(svg).not.toContain(art(other));
+    expect(svg).toContain('<g class="w-sel">');
+    expect(page).toContain(".w-sel{display:none}");
+    // the layout: the drawing first and 13rem wide, the heading at the smallest size a name takes
+    expect(page).toContain(".lone{width:13rem;margin:0 0 1.75rem -.25rem}");
+    expect(page).toContain(".name{font-size:2.6rem}.bio{max-width:30ch;margin:1.3rem 0 1.75rem}");
+    expect(() => renderNotice(desk, { ...notice, drawing: { ...notice.drawing, layer: "dog" } })).toThrow(/no layer "dog"/);
+  });
+
+  test("the heading is set at the scene's face's own size for a name", () => {
+    const caveat = clone(desk);
+    caveat.theme.font = faceFont(typeface("Caveat")!);
+    expect(renderNotice(caveat, notice, { fonts: "/fonts/" })).toContain(".name{font-size:3.25rem}");
   });
 });

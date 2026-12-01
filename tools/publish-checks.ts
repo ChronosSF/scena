@@ -353,11 +353,13 @@ export async function publishChecks({ chrome, origin, stack, check, out }: Publi
     const afterSaved = await savedAs(pia, piaAddress, r7.document.links.newsletter!.title);
     await settled(() => heard(pia), (said) => said.includes(NOTICES.replaced), 5000);
     const savedHeard = await heard(pia);
-    // (The tab also learns it had fallen behind, from the server's answer, and says so; the sentence
-    // that it went back is said in the same moment, and the live region says the last of the two.)
-    check("Revert to last published when another device has saved since: the page goes back to what is published, the work here is set aside, it is said, and its save says it replaced the other version",
+    // (The tab also learns it had fallen behind, from the server's answer, and says so. The sentence
+    // that it went back is said in the same moment, and the live region keeps the last of the two:
+    // on a slow machine the first is never in the page at all, so only the last is held here. That
+    // the sentence is said after a Revert is held above, where nothing follows it.)
+    check("Revert to last published when another device has saved since: the page goes back to what is published, the work here is set aside, and its save says it replaced the other version",
       whenSaved.title === r7.document.links.newsletter!.title && whenSaved.aside === "changed" && afterSaved.stored === r7.document.links.newsletter!.title
-      && savedHeard.includes(revertSaid("reverted", r7.publishedAt.getTime(), Date.now())) && savedHeard.includes(NOTICES.replaced), { whenSaved, afterSaved, heard: savedHeard });
+      && savedHeard.includes(NOTICES.replaced), { whenSaved, afterSaved, heard: savedHeard });
     await pia.keys.clickOn('[data-ui="more"]');
     await pia.keys.clickOn('[data-ui="menu-aside"]');
     await pia.keys.clickOn('dialog[open] [data-ui="aside-discard"]');

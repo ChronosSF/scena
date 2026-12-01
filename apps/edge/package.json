@@ -1,0 +1,23 @@
+{
+  "name": "@scena/edge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The Cloudflare Worker that serves published pages from R2 by handle or hostname, the typefaces' files, and the edge's own two pages; and the contract the publish pipeline writes to.",
+  "exports": {
+    "./contract": "./src/contract.ts"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.node.json"
+  },
+  "dependencies": {
+    "@scena/renderer": "workspace:*",
+    "@scena/scene": "workspace:*",
+    "@scena/scenes": "workspace:*"
+  },
+  "devDependencies": {
+    "@scena/db": "workspace:*",
+    "wrangler": "4.167.0"
+  }
+}

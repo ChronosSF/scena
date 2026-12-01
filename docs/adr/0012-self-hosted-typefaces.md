@@ -145,6 +145,13 @@ with a page has to allow `font-src 'self'`, as the page's own does. Item 10 rend
 `renderPage(scene, page, { fonts: "/fonts/" })` and uploads the files under their names, never
 replacing one. The check in `tools/typeface-checks.ts` serves a page the way item 9 will.
 
+Built by item 9 as written ([ADR 0013](0013-edge-worker.md), Decision 8), with three details: the
+files are in R2 under `fonts/<name>` (`fontKey`) and pass through the edge cache; the headers are
+one constant, `FONT_HEADERS`, now in the contract between the pipeline and the Worker
+(`@scena/edge/contract`), which the web app's route imports instead of keeping its own; and any
+other name is a plain-text 404 kept five minutes. `pnpm verify:edge` serves a page from the Worker
+itself, its typeface from `/fonts/` there.
+
 ## Checks
 
 - `pnpm test`: `packages/renderer/test/typefaces.test.ts` (the record's sizes and hashes, each

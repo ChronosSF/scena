@@ -20,7 +20,7 @@
     "@scena/renderer": "workspace:*",
     "@scena/scene": "workspace:*",
     "@scena/scenes": "workspace:*",
-    "lucide-react": "1.70.0"
+    "lucide-react": "1.78.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",

@@ -59,6 +59,14 @@ tracked as [milestones and issues on GitHub](https://github.com/ChronosSF/scena/
   and "Nothing here yet". `src/contract.ts` is what the publish pipeline writes to. It runs and is
   checked locally in workerd, through Wrangler's Miniflare; nothing is deployed, and no
   Cloudflare account exists yet.
+- The publish pipeline is the web app's (`apps/web/publishing/`): Publish in the studio checks the
+  page, asks Google Safe Browsing about its links, renders it with `renderPage`, puts it into R2
+  under its revision and writes the pointer in KV, inside the database's transaction, as every
+  operation that changes what a published page's addresses show does (a page never published
+  has no pointer). It reaches R2, KV and Google by the
+  production code up to the wire; with no Cloudflare account and no Google key, the checks put
+  local stand-ins at the other end, and the Worker above serves what they were sent. Without its
+  configuration (`.env.example`) a server publishes nothing, and says so.
 - Vitest for tests, `tsc` 7 for type checks, headless Chrome over CDP for end-to-end checks.
 
 Why this and not the plan's full stack yet: [docs/adr/0001-tech-stack.md](docs/adr/0001-tech-stack.md).
@@ -68,6 +76,7 @@ Sign-in, the session cookie, the local stack, and what a hosted Supabase project
 Saving the draft to the account, two tabs, and which draft opens: [docs/adr/0007-server-autosave.md](docs/adr/0007-server-autosave.md).
 Who may take a page's address, the 30-day hold, the 90-day release, and the picker: [docs/adr/0008-handles.md](docs/adr/0008-handles.md).
 The edge Worker, the contract the pipeline writes to, and what a deploy needs: [docs/adr/0013-edge-worker.md](docs/adr/0013-edge-worker.md).
+The publish pipeline, its order and each place it can stop, the wire, the rate limit, and what a first real publish needs: [docs/adr/0014-publish-pipeline.md](docs/adr/0014-publish-pipeline.md).
 
 ## Commands
 
@@ -170,10 +179,11 @@ Other tools, all optional:
 | `pnpm fixtures` | Regenerates the test drawings in `fixtures/`, including the mug's three SVG frames, a blinking face as a PNG sequence and as an animated PNG, a paper texture, a drawn desk top and a lettered "Pia" (SVG and PNG) |
 | `pnpm parity` | Confirms the renderer reproduces the prototype's `demo-desk.html` (apart from the runtime) |
 | `pnpm verify:studio [url]` | Drives the studio in headless Chrome through real mouse, touch, keyboard and file-chooser input, including taps in the preview that bring up a link's form and keep its panel open, and the page in its place, while it is edited, on a desktop and at 375 px, and the way back to the page's settings. Default target: the build from file://. Run `pnpm build` first |
-| `pnpm verify:web [url]` | Starts the built web app's own server and drives it in headless Chrome: the policy the server sends with every page, the studio loading in the browser only, the typefaces' files at `/fonts/` and the studio taking every page typeface from them (the Typeface cards, a scene card, the canvas, the Preview), the app's pages taking Inter from them, opened cold with its file held back and then let go, with no other origin asked, the scene picker, a link filled in by typing, a tap in the preview that opens the page's panel and brings up the link's form, a reload, markup and added scripts that try to run, and the home page on the theme, light and dark, before and after a visit to the studio. Then sign-in against the local stack, each person in a browser of their own, reading the emails from the mail catcher: from the studio and back with the work by the link and by the code, the link in a second browser, wrong, used and older links and codes, the cookie as the browser holds it, a session renewed by the proxy, `/admin`, sign-out, the refusals, Google, a phone, and the studio's top bar at the widths between a phone and a wide window. Then the draft saved to the account: a visitor unchanged, a page on one's own drawings kept in the browser, the page made by the first save, an edit in the database two seconds after the last keystroke, a reload, another device, a reload inside the two seconds, the connection cut and back, a draft the server refuses, the save action called without a session, two tabs, a device looked at again, signing in where the account has another version, switching devices back and forth, Back and Forward to the studio, the dialog for work set aside opening once, and the top bar with the indicator's words. Then the page's address: the inspector's row signed out and on drawings of one's own, the picker opening by itself after sign-in (not over work set aside), typing and each answer, the claim and what shows the address after it, two tabs, a change and the address left held, another device, no answer and the session ended, a phone, laptop widths with a 30-character address, and the round trip. Run `pnpm build` and `pnpm stack:start` first; without the stack the sign-in and autosave checks are reported as skipped. With a URL it checks a server that is already running, such as `pnpm dev:web` with the stack's variables |
+| `pnpm verify:web [url]` | Starts the built web app's own server and drives it in headless Chrome: the policy the server sends with every page, the studio loading in the browser only, the typefaces' files at `/fonts/` and the studio taking every page typeface from them (the Typeface cards, a scene card, the canvas, the Preview), the app's pages taking Inter from them, opened cold with its file held back and then let go, with no other origin asked, the scene picker, a link filled in by typing, a tap in the preview that opens the page's panel and brings up the link's form, a reload, markup and added scripts that try to run, and the home page on the theme, light and dark, before and after a visit to the studio. Then sign-in against the local stack, each person in a browser of their own, reading the emails from the mail catcher: from the studio and back with the work by the link and by the code, the link in a second browser, wrong, used and older links and codes, the cookie as the browser holds it, a session renewed by the proxy, `/admin`, sign-out, the refusals, Google, a phone, and the studio's top bar at the widths between a phone and a wide window. Then the draft saved to the account: a visitor unchanged, a page on one's own drawings kept in the browser, the page made by the first save, an edit in the database two seconds after the last keystroke, a reload, another device, a reload inside the two seconds, the connection cut and back, a draft the server refuses, the save action called without a session, two tabs, a device looked at again, signing in where the account has another version, switching devices back and forth, Back and Forward to the studio, the dialog for work set aside opening once, and the top bar with the indicator's words. Then the page's address: the inspector's row signed out and on drawings of one's own, the picker opening by itself after sign-in (not over work set aside), typing and each answer, the claim and what shows the address after it, two tabs, a change and the address left held, another device, no answer and the session ended, a phone, laptop widths with a 30-character address, and the round trip. Then publishing, with the edge Worker run in workerd and local stand-ins for R2, KV and Safe Browsing writing into its KV and R2: the typefaces' files put there by `pnpm fonts:upload`'s code, Publish with no address yet, "Your page is live", the page at its address byte for byte what was rendered, with the Worker's headers, and in Chrome, a republish seen within the isolate's minute, a link on Google's unsafe list, a link with no address or title, the rate limit, Publish pressed twice, the connection cut, two tabs, another device, Back and Forward, the version before, unpublish, a change of address, an address claimed and never published with no pointer, the address in the strip and the row as a link to the live page (by the keyboard, at a phone's width and from 900 to 1440 px), the button's three faces at laptop widths, a phone, and no secret in what a browser gets. Run `pnpm build` and `pnpm stack:start` first; without the stack the sign-in and autosave checks are reported as skipped. With a URL it checks a server that is already running, such as `pnpm dev:web` with the stack's variables |
 | `pnpm verify:runtime` | Checks every branch of the boil control (lite mode, slow device, Save-Data, reduced motion, offscreen, hidden, idle) on the built demo page, that frames flip, hold frame 1 and pause with it on `demo-frames.html`, that the demo page in a frame posts nothing to its parent when a drawing is tapped and never scrolls itself (only the studio's preview renders a page that does either), that the runtime reads the page's own data whatever ids its drawing holds, and a page rendered for publishing, served with its typefaces from one origin: it asks nothing of any other, a Latin page asks for its Latin file alone and a Polish name with a Bulgarian bio for the three subsets, and with its typeface held back and then let go its layout shift stays under 0.05 |
 | `pnpm verify:edge` | Runs the edge Worker in workerd (Wrangler's Miniflare) with local KV and R2, filled as the publish pipeline will fill them, and asks it as curl asks: a published handle and its headers, a `HEAD`, a page whose script is an older runtime's, an unknown handle, a page not published, a custom hostname, the old address during and after its hold, the paths it answers without asking KV, the typefaces' files, a page served from the edge cache with its file gone from R2, a republish a minute after the pointer was read and not before, and its memory of pointers staying bounded. In headless Chrome: published pages, their script running under the header's policy, a drawing tapped, the typeface from `/fonts/` and no other origin asked; and "No page here" and "Nothing here yet", light and dark at 375 and 1280 px (pictures in `tools/out/edge-*.png`), with the 404's layout shift as its typeface arrives late. A control Worker shows that a request of a Worker's own to the network would be seen; the edge's are none, with the app pointed at an address that does not exist. Needs no build; takes about a minute and a half, most of it the minute a pointer is kept |
 | `pnpm shots [url]` | Retakes the screenshots in `docs/design/`: the studio (desktop light and dark, 375 px, the scene picker) and the sign-in page (light, dark, 375 px). Default target: the build from file://; the sign-in page needs `pnpm build:web` and the local stack, and is skipped without them |
+| `pnpm fonts:upload` | Puts the typefaces' files into R2, where the Worker serves them at `/fonts/`, never replacing one that is there, with the publishing configuration of `.env.example`. Written for production; here it has only run against the local stand-in, in `pnpm verify:web` |
 | `pnpm typefaces` | Reads the typefaces' files in `fonts/` and the system faces under `C:\Windows\Fonts`, prints each fallback face's numbers, and says whether `TYPEFACES` and `THEME_FACE` (Inter) have them (Windows only) |
 | `pnpm measure [--soft]` | Boil frame cost at 375×812 @3x with 1×, 4× and 6× CPU slowdown, against the original prototype; then the desk with three objects flipping frames at 6 fps |
 
@@ -204,14 +214,17 @@ apps/
                wrangler.jsonc, and local.ts (workerd with local KV and R2, for pnpm verify:edge)
   web/         the web app (Next.js): the studio at /studio, sign-in (/sign-in, /auth/*, /admin),
                auth/ (the server side of sign-in), drafts/ (the draft saved to the account: the
-               server actions, what they decide, and the autosave in the browser), proxy.ts and
+               server actions, what they decide, and the autosave in the browser), address/ (the
+               page's address), publishing/ (the publish pipeline: what it decides, its
+               configuration, the wire to R2, KV and Safe Browsing, the pointers), proxy.ts and
                the policy sent with every page
 supabase/      the local Supabase stack for sign-in: config.toml, the sign-in email, and the one
                migration the stack's database needs before the app's own
 fixtures/      test drawings; reference/ has the original prototype and its rendered output
 fonts/         the six curated typefaces as woff2 (Latin, Latin Extended, and Cyrillic where a face has it),
                and Inter, the studio's own; their OFL licences, and README.md, where each came from
-tools/         lint CLI, fixture generator, parity and headless-Chrome checks, the stack's commands
+tools/         lint CLI, fixture generator, parity and headless-Chrome checks, the stack's commands,
+               the stand-ins for R2, KV and Safe Browsing (outside.ts), and fonts:upload
 docs/          development plan, architecture decisions, and design/ (the design system: the studio
                and the web app's own pages)
 compose.yaml   the local database for the database package's tests (Postgres 17 in Docker)
@@ -306,14 +319,14 @@ understates a budget Android.
 
 ## Not built yet
 
-On purpose, for the pitch: publishing, analytics, billing and custom domains (see the plan).
-The web app has sign-in, saves a signed-in person's draft to their account and gives their page
-its address, and has no hosting and no Supabase project yet. Next come asking which draft to keep
-when the account and the browser differ, and the "Sign in to save and publish" bar (issue 16), the
-"unpublished changes" bar with publishing (20 to 22), the publish pipeline that renders a page
-into R2 and points KV at it (22; the Worker that serves what it writes, the redirect from a
-page's old address included, is built and runs locally, and is not deployed), a person's own scene on the
-server (65), account deletion and export. Also not built: the
+On purpose, for the pitch: analytics, billing and custom domains (see the plan).
+The web app has sign-in, saves a signed-in person's draft to their account, gives their page its
+address and publishes it, and has no hosting, no Supabase project, no Cloudflare account and no
+Google key yet: publishing is built and checked against local stand-ins and the Worker run
+locally, and has never reached Cloudflare or Google (what a first real publish needs is in
+[ADR 0014](docs/adr/0014-publish-pipeline.md)). Next come the badge and the plan's rules (item 7),
+the link preview image (item 8), a person's own scene on the server (65), account deletion and
+export. Also not built: the
 pinboard and the shop window (the scene picker lists the desk alone until they are
 drawn); keeping a page's links when another scene is chosen (it starts a new page, after
 asking); the Open Graph image; the badge

@@ -1,0 +1,49 @@
+// How often an account may publish (plan §6.6): every publish that gets as far as asking Google's
+// Safe Browsing and writing to Cloudflare counts, whatever comes of it, including one that finds
+// the page published already and only tells the edge again. A publish the checks of the page
+// itself stop (a link with no address) asks nothing outside and does not count. Taking a page
+// down, pointing it back and changing its address are never limited: each is one write of a
+// pointer, and taking a page down must always be possible. docs/adr/0014-publish-pipeline.md
+
+import { and, count, eq, lt, sql } from "drizzle-orm";
+import type { Database } from "./client.ts";
+import { brokenReference, isUuid } from "./result.ts";
+import { publishAttempts } from "./schema.ts";
+
+/**
+ * At most `publishes` in any `minutes`, per account. A person publishes once, sees the page,
+ * fixes a word and publishes again, seconds or minutes apart: ten in ten minutes leaves them
+ * room, and a visitor sees a new publish only a minute or two after it anyway (the Worker keeps a
+ * pointer a minute, KV as long). An account used to rotate phishing links gets one publish a
+ * minute at most, each one checked; and its Safe Browsing lookups stay far within Google's quota
+ * for the key, so that one account cannot spend everyone's.
+ */
+export const PUBLISH_LIMIT = { publishes: 10, minutes: 10 } as const;
+
+// The first of the two numbers that name an account's publish lock (the second is its id's hash),
+// apart from the handles' (pages.ts, HANDLE_LOCKS) and from everything else in the database.
+const PUBLISH_LOCKS = 0x7075626c; // "publ"
+
+/**
+ * Notes a publish of the account's, when it may publish now, and answers whether it may. The
+ * account's publishes are counted and noted one at a time (an advisory lock on the account), so
+ * two at once cannot both take the last one. Its attempts older than the window go as this one
+ * is noted. An account that does not exist may not.
+ */
+export async function takePublishTurn(db: Database, userId: string): Promise<boolean> {
+  if (!isUuid(userId)) return false;
+  try {
+    return await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(${PUBLISH_LOCKS}, hashtext(${userId}))`);
+      const since = sql`now() - make_interval(mins => ${PUBLISH_LIMIT.minutes}::int)`;
+      await tx.delete(publishAttempts).where(and(eq(publishAttempts.userId, userId), lt(publishAttempts.at, since)));
+      const [had] = await tx.select({ n: count() }).from(publishAttempts).where(eq(publishAttempts.userId, userId));
+      if (had!.n >= PUBLISH_LIMIT.publishes) return false;
+      await tx.insert(publishAttempts).values({ userId });
+      return true;
+    });
+  } catch (e) {
+    if (brokenReference(e)) return false;
+    throw e;
+  }
+}

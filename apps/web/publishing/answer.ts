@@ -7,6 +7,7 @@
 
 import type { Publication } from "@scena/db";
 import type { PageDocument } from "@scena/scene";
+import type { Stop } from "./rules.ts";
 
 /** A published revision as the studio knows it: its id, and when it was published, in milliseconds. */
 export interface RevisionSeen {
@@ -29,20 +30,30 @@ export function publishedOf(p: Publication | null): Published {
   return { status: "published", revision: p.live.id, at: p.live.publishedAt.getTime(), page: p.live.document, before: p.before && { revision: p.before.id, at: p.before.publishedAt.getTime() } };
 }
 
-/** Why the server did nothing: no one is signed in, or it could not say just now. */
-export type NoAnswer = "signed-out" | "unavailable";
+/**
+ * Why the server did nothing: no one is signed in, or it could not say just now. And the
+ * browser's own two (drafts/autosave.ts): the request got no answer at all (`offline`), so it may
+ * or may not have gone through; or, to publish, the work open has not reached the account yet
+ * (`unsaved`), so nothing was asked.
+ */
+export type NoAnswer = "signed-out" | "unavailable" | "offline" | "unsaved";
 
 /**
  * Why an operation changed nothing, other than NoAnswer: the page is not as the person saw it
  * (`moved`: its draft was saved since, or another revision is live), it has no address
  * (`no-address`), no revision before the live one (`no-earlier`), or the account has no page
- * (`no-page`); or, to publish, the person's email address is not confirmed (`unverified`).
+ * (`no-page`); publishing is not set up on this server (`not-set-up`); or, to publish, the
+ * person's email address is not confirmed (`unverified`), they have published too often in a
+ * short time (`limited`, packages/db, PUBLISH_LIMIT), or Safe Browsing could not be asked
+ * (`unchecked`), and nothing is published unchecked. docs/adr/0014-publish-pipeline.md
  */
-export type NotDone = "moved" | "no-address" | "no-earlier" | "no-page" | "unverified";
+export type NotDone = "moved" | "no-address" | "no-earlier" | "no-page" | "unverified" | "not-set-up" | "limited" | "unchecked";
 
 export type PublishingAnswer =
   /** Done, or nothing to do (`changed` false): the page was as asked already. What is published now. */
   | { ok: true; changed: boolean; published: Published }
   /** What is published now comes with a refusal that says the page is not as the person saw it. */
   | { ok: false; reason: "moved" | "no-earlier"; published: Published }
+  /** A publish the page itself stops, each thing that stops it a row of the dialog (publishing/rules.ts). */
+  | { ok: false; reason: "stopped"; stops: Stop[] }
   | { ok: false; reason: Exclude<NotDone, "moved" | "no-earlier"> | NoAnswer };

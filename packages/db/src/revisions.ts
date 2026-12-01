@@ -8,14 +8,16 @@
 // page has does (pages.ts). A refusal writes nothing either.
 //
 // Like the other writes, each takes the signed-in person's id as well as the page's, and touches
-// the page only when it is theirs. docs/adr/0011-page-revisions.md
+// the page only when it is theirs. Each also tells the edge what the page's address shows now,
+// inside its transaction (pages.ts, TellEdge), whether it changed anything or not.
+// docs/adr/0011-page-revisions.md, docs/adr/0014-publish-pipeline.md
 
 import { and, desc, eq, lt, max, sql } from "drizzle-orm";
 import { migrate, type PageDocument } from "@scena/scene";
 import { writeAudit } from "./audit.ts";
 import type { Database } from "./client.ts";
-import { notFound, type Page, type PageStatus } from "./pages.ts";
-import { isUuid, refuse, type Result } from "./result.ts";
+import { notFound, type Page, type PageStatus, type TellEdge } from "./pages.ts";
+import { isUuid, refuse, type Refusal, type Result } from "./result.ts";
 import { pageRevisions, pages } from "./schema.ts";
 
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -33,6 +35,18 @@ export interface Revision {
   publishedAt: Date;
   /** The account that published it. */
   publishedBy: string;
+  /** The SHA-256, in hex, of the page as it was uploaded; null only for a revision a development machine wrote before the pipeline. */
+  htmlSha256: string | null;
+}
+
+/**
+ * A revision made ready before it is written: its id, which names its file in storage, and the
+ * SHA-256, in hex, of that file, rendered from the draft at the revision the person was looking
+ * at and uploaded already. The row is written whole, with both.
+ */
+export interface Made {
+  id: string;
+  htmlSha256: string;
 }
 
 /** What is published of a page. */
@@ -52,11 +66,16 @@ export type Published = Result<{ changed: boolean; publication: Publication }>;
 
 const REVISION = "revision: the draft revision the person was looking at, a whole number";
 const FROM = "from: the revision the person saw live, an id";
+const MADE = "made: the revision's id, and its file's SHA-256 in hex";
+
+/** What publishPage answers a request whose draft revision is not one (a whole number from 1), before anything is asked: the pipeline answers it the same, before it asks anything outside. */
+export const notARevision = (revision: unknown): Refusal | null => (Number.isSafeInteger(revision) && (revision as number) >= 1 ? null : refuse("invalid", REVISION));
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 // A stored document is brought up to the current schema as it is read, as a draft is (pages.ts).
 const toRevision = (row: typeof pageRevisions.$inferSelect): Revision => ({
   id: row.id, number: row.number, sceneId: row.sceneId, sceneVersion: row.sceneVersion,
-  document: migrate(row.document, "page"), publishedAt: row.publishedAt, publishedBy: row.publishedBy,
+  document: migrate(row.document, "page"), publishedAt: row.publishedAt, publishedBy: row.publishedBy, htmlSha256: row.htmlSha256,
 });
 
 /** The person's page's row, locked until the transaction ends, with whether its live revision has its draft's document. */
@@ -66,7 +85,8 @@ async function lockPage(tx: Tx, input: { pageId: string; userId: string }) {
   // Read in a statement of its own, once the lock is held: a statement that waited for the lock
   // sees the page as the write before it left it, but not the revision that write made.
   const [row] = await tx.select({
-    id: pages.id, handle: pages.handle, draft: pages.draft, draftRevision: pages.draftRevision, status: pages.status, publishedRevisionId: pages.publishedRevisionId,
+    id: pages.id, handle: pages.handle, previousHandle: pages.previousHandle, handleChangedAt: pages.handleChangedAt,
+    draft: pages.draft, draftRevision: pages.draftRevision, status: pages.status, publishedRevisionId: pages.publishedRevisionId,
     liveNumber: pageRevisions.number,
     // jsonb's own equality, which no order of keys changes
     showsDraft: sql<boolean>`coalesce(${pageRevisions.document} = ${pages.draft}, false)`,
@@ -107,28 +127,38 @@ export async function publicationOf(db: Pick<Database, "select">, page: Pick<Pag
  * saw is ever published. A page with no address cannot be published (`no-address`). A page whose
  * live revision has the draft's document already changes nothing.
  *
- * Steps 3 and 7 of the publish pipeline (plan §6.1), which milestone M2's item 10 calls. What it
- * needs of this function: a revision row is written whole, since it can never be filled in later,
- * so whatever the pipeline records of it (the HTML's hash, the files' keys) must be known as the
- * row is inserted. Whether the rendering and upload run inside this transaction, or before it with
- * an id made beforehand, is item 10's to decide (docs/adr/0011-page-revisions.md, Open questions).
+ * Steps 3 and 7 of the publish pipeline (plan §6.1). The pipeline renders the draft at `revision`
+ * and uploads it before this transaction, under an id it makes (`made`), so that the page's row
+ * is not held while it does: the row is written whole with that id and the file's hash. `made` is
+ * null when the pipeline found the draft live already and made nothing; should another tab have
+ * changed what is live in between, there is nothing to write, and this throws, writing nothing.
+ * `tell` is told what the address shows now, the live revision, whether this changed it or not
+ * (TellEdge). docs/adr/0014-publish-pipeline.md
  */
-export async function publishPage(db: Database, input: { pageId: string; userId: string; revision: number }): Promise<Published> {
-  if (!(Number.isSafeInteger(input.revision) && input.revision >= 1)) return refuse("invalid", REVISION);
+export async function publishPage(db: Database, input: { pageId: string; userId: string; revision: number; made: Made | null }, tell?: TellEdge): Promise<Published> {
+  const bad = notARevision(input.revision);
+  if (bad) return bad;
+  if (input.made !== null && !(isUuid(input.made?.id) && SHA256_HEX.test(String(input.made?.htmlSha256)))) return refuse("invalid", MADE);
   if (!isUuid(input.pageId) || !isUuid(input.userId)) return notFound();
   return db.transaction(async (tx): Promise<Published> => {
     const page = await lockPage(tx, input);
     if (!page) return notFound();
     if (page.draftRevision !== input.revision) return refuse("moved", `revision: the draft is at ${page.draftRevision} now, not ${input.revision}; nothing was published`);
     if (page.handle === null) return refuse("no-address", "handle: the page has no address yet, so it cannot be published");
-    if (page.showsDraft) return { ok: true, changed: false, publication: await publicationOf(tx, { ...page, userId: input.userId }) };
+    if (page.showsDraft) {
+      await tell?.(page);
+      return { ok: true, changed: false, publication: await publicationOf(tx, { ...page, userId: input.userId }) };
+    }
+    if (input.made === null) throw new Error("The draft is not what is live, and no revision of it was made ready; nothing was published.");
     // the row is locked, so no other publish of this page can take this number
     const [last] = await tx.select({ number: max(pageRevisions.number) }).from(pageRevisions).where(eq(pageRevisions.pageId, page.id));
     const [made] = await tx.insert(pageRevisions).values({
-      pageId: page.id, number: (last?.number ?? 0) + 1, sceneId: page.draft.scene.id, sceneVersion: page.draft.scene.version, document: page.draft, publishedBy: input.userId,
+      id: input.made.id, pageId: page.id, number: (last?.number ?? 0) + 1, sceneId: page.draft.scene.id, sceneVersion: page.draft.scene.version, document: page.draft,
+      publishedBy: input.userId, htmlSha256: input.made.htmlSha256,
     }).returning({ id: pageRevisions.id, number: pageRevisions.number });
     await tx.update(pages).set({ publishedRevisionId: made!.id, status: "published" }).where(eq(pages.id, page.id));
     await writeAudit(tx, { userId: input.userId, action: "page.publish", target: `page:${page.id}`, meta: { revision: made!.id, number: made!.number } });
+    await tell?.({ ...page, publishedRevisionId: made!.id, status: "published" });
     return { ok: true, changed: true, publication: await publicationOf(tx, { id: page.id, userId: input.userId, status: "published", publishedRevisionId: made!.id }) };
   });
 }
@@ -136,16 +166,21 @@ export async function publishPage(db: Database, input: { pageId: string; userId:
 /**
  * Takes the person's page down: the pointer goes, the revisions stay, and the address stays the
  * page's (a page that was published is never released, handles.ts). The draft is not touched. A
- * page that is not published changes nothing, and one never published stays 'draft'.
+ * page that is not published changes nothing, and one never published stays 'draft'. `tell` is
+ * told that the address shows no revision, whether this took it away or not (TellEdge).
  */
-export async function unpublishPage(db: Database, input: { pageId: string; userId: string }): Promise<Published> {
+export async function unpublishPage(db: Database, input: { pageId: string; userId: string }, tell?: TellEdge): Promise<Published> {
   if (!isUuid(input.pageId) || !isUuid(input.userId)) return notFound();
   return db.transaction(async (tx): Promise<Published> => {
     const page = await lockPage(tx, input);
     if (!page) return notFound();
-    if (page.publishedRevisionId === null) return { ok: true, changed: false, publication: await publicationOf(tx, { ...page, userId: input.userId }) };
+    if (page.publishedRevisionId === null) {
+      await tell?.(page);
+      return { ok: true, changed: false, publication: await publicationOf(tx, { ...page, userId: input.userId }) };
+    }
     await tx.update(pages).set({ publishedRevisionId: null, status: "unpublished" }).where(eq(pages.id, page.id));
     await writeAudit(tx, { userId: input.userId, action: "page.unpublish", target: `page:${page.id}`, meta: { revision: page.publishedRevisionId } });
+    await tell?.({ ...page, publishedRevisionId: null, status: "unpublished" });
     return { ok: true, changed: true, publication: await publicationOf(tx, { id: page.id, userId: input.userId, status: "unpublished", publishedRevisionId: null }) };
   });
 }
@@ -158,9 +193,10 @@ export async function unpublishPage(db: Database, input: { pageId: string; userI
  * the one they were shown. When the page already shows the version before `from`, the same
  * request made twice, it changes nothing. Asked again once that is live, it goes one further
  * back; with nothing before the live one, `no-earlier`. A page that is not published has no
- * version before. The draft is not touched.
+ * version before. The draft is not touched. `tell` is told what the address shows now, when this
+ * pointed it back and when it found it pointed back already (TellEdge); a refusal tells nothing.
  */
-export async function publishVersionBefore(db: Database, input: { pageId: string; userId: string; from: string }): Promise<Published> {
+export async function publishVersionBefore(db: Database, input: { pageId: string; userId: string; from: string }, tell?: TellEdge): Promise<Published> {
   if (!isUuid(input.from)) return refuse("invalid", FROM);
   if (!isUuid(input.pageId) || !isUuid(input.userId)) return notFound();
   return db.transaction(async (tx): Promise<Published> => {
@@ -170,12 +206,15 @@ export async function publishVersionBefore(db: Database, input: { pageId: string
       // the request made twice: the page shows the version before `from` already
       const [asked] = await tx.select({ number: pageRevisions.number }).from(pageRevisions).where(and(eq(pageRevisions.id, input.from), eq(pageRevisions.pageId, page.id)));
       const done = !!asked && page.publishedRevisionId !== null && (await revisionBefore(tx, page.id, asked.number))?.id === page.publishedRevisionId;
-      return done ? { ok: true, changed: false, publication: await publicationOf(tx, { ...page, userId: input.userId }) } : refuse("moved", "from: another revision is live now, or none; nothing was changed");
+      if (!done) return refuse("moved", "from: another revision is live now, or none; nothing was changed");
+      await tell?.(page);
+      return { ok: true, changed: false, publication: await publicationOf(tx, { ...page, userId: input.userId }) };
     }
     const target = await revisionBefore(tx, page.id, page.liveNumber!);
     if (!target) return refuse("no-earlier", "from: no revision was published before this one");
     await tx.update(pages).set({ publishedRevisionId: target.id }).where(eq(pages.id, page.id));
     await writeAudit(tx, { userId: input.userId, action: "page.publish-before", target: `page:${page.id}`, meta: { from: input.from, to: target.id } });
+    await tell?.({ ...page, publishedRevisionId: target.id, status: "published" });
     return { ok: true, changed: true, publication: await publicationOf(tx, { id: page.id, userId: input.userId, status: "published", publishedRevisionId: target.id }) };
   });
 }

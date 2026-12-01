@@ -49,6 +49,7 @@ import type { ClaimAnswer } from "../address/answer.ts";
 import type { Published, PublishingAnswer } from "../publishing/answer.ts";
 import { REVERTED_ASIDE, type Reverted } from "../publishing/messages.ts";
 import type { AccountPage, DraftToSave, RevisionAnswer, SaveAnswer } from "./answer.ts";
+import { canonical } from "./canonical.ts";
 import { NOTICES, WORDS, refusedNotice, refusedWords } from "./messages.ts";
 
 /** How long after the last change the page goes to the account. */
@@ -108,6 +109,8 @@ export interface Browser {
   revision(): Promise<RevisionAnswer>;
   /** Gives the account's page the address, or moves it (address/actions.ts, claimAddress). */
   claim(address: string): Promise<ClaimAnswer>;
+  /** Publishes the account's page from the draft revision this tab has of it (publishing/actions.ts, publishPage). */
+  publish(revision: number): Promise<PublishingAnswer>;
   /** Takes the account's page down (publishing/actions.ts, unpublishPage). */
   unpublish(): Promise<PublishingAnswer>;
   /** Points the account's page back at the revision before `from`, the one the person saw live (publishing/actions.ts). */
@@ -151,10 +154,7 @@ const versionOf = (page: PageDocument, at: number | null): Version => ({
   at,
 });
 
-/** JSON with every object's keys in order: the database keeps a page's keys in an order of its own. */
-export function canonical(v: unknown): string {
-  return JSON.stringify(v, (_, x: unknown) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x));
-}
+export { canonical };
 
 /** A page's canonical JSON with `address` as its handle, as the account writes the address into every draft it keeps. */
 const withAddress = (json: string, address: string): string => canonical({ ...(JSON.parse(json) as object), handle: address });
@@ -812,6 +812,24 @@ export class AccountAutosave {
   }
 
   // ── what is published ─────────────────────────────────────────────────────────────────
+  /**
+   * Publishes the account's page as the person sees it (the top bar's Publish). The account
+   * publishes the draft it has, at the revision this tab has of it, so the work open goes first:
+   * a save on its way is waited for, and one waiting goes now, as for a claim. When the work has
+   * not reached the account after that (no connection, a draft the server refused), nothing is
+   * asked: it would publish something else than what is open. Publishing changes no draft, so the
+   * answer moves nothing of the autosave; a draft saved elsewhere since this tab last had it is
+   * the server's `moved`, and nothing is published.
+   */
+  publish = async (): Promise<PublishingAnswer> => {
+    await this.sending;
+    if (!this.stopped && !this.outdated && this.readyMade && (this.local !== this.acked || this.unsure)) { this.cancel(); await this.send(); }
+    if (this.stopped) return { ok: false, reason: "signed-out" };
+    if (this.local !== this.acked || this.unsure || this.base === null) return { ok: false, reason: this.warned === "offline" ? "offline" : "unsaved" };
+    const revision = this.base;
+    return this.publishing(() => this.browser.publish(revision));
+  };
+
   /** Takes the account's page down (the More menu's "Unpublish…"). */
   unpublish = (): Promise<PublishingAnswer> => this.publishing(() => this.browser.unpublish());
 
@@ -819,12 +837,14 @@ export class AccountAutosave {
   publishBefore = (from: string): Promise<PublishingAnswer> => this.publishing(() => this.browser.publishBefore(from));
 
   /**
-   * Asks the server to take the page down or point it back, and takes in what is published now.
-   * Neither changes the draft, so the answer moves nothing of the autosave: not the revision this
-   * tab has, which another device's save may have moved on meanwhile, nor this browser's record.
+   * Asks the server to publish the page, take it down or point it back, and takes in what is
+   * published now. None changes the draft, so the answer moves nothing of the autosave: not the
+   * revision this tab has, which another device's save may have moved on meanwhile, nor this
+   * browser's record. A request that got no answer at all may or may not have gone through
+   * (`offline`); the next answer from the server says which.
    */
   private async publishing(ask: () => Promise<PublishingAnswer>): Promise<PublishingAnswer> {
-    const answer = await ask().catch((): PublishingAnswer => ({ ok: false, reason: "unavailable" }));
+    const answer = await ask().catch((e: unknown): PublishingAnswer => ({ ok: false, reason: this.browser.failed(e) === "no-answer" ? "offline" : "unavailable" }));
     if ("published" in answer) this.hear(answer.published);
     else if (answer.reason === "signed-out") this.signedOut();
     return answer;

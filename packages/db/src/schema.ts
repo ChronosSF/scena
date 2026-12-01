@@ -1,6 +1,7 @@
 // The database schema: the four tables of the plan's data model that milestone M1 needs
-// (docs/development-plan.md §5), the activation steps Gate 1 is measured by (§9.2), and a page's
-// published revisions (docs/adr/0011-page-revisions.md), in plain Postgres. drizzle-kit writes
+// (docs/development-plan.md §5), the activation steps Gate 1 is measured by (§9.2), a page's
+// published revisions (docs/adr/0011-page-revisions.md), and an account's recent publishes for the
+// rate limit (docs/adr/0014-publish-pipeline.md), in plain Postgres. drizzle-kit writes
 // migrations/ from this file (`pnpm db:generate`), and `pnpm db:check` fails when the two
 // disagree. Why each column is the way it is: docs/adr/0005-database-package.md.
 //
@@ -107,9 +108,10 @@ export const pages = pgTable("pages", {
  * What a page showed each time it was published (plan §5): the page document as it was, and the
  * scene it is on, pinned. Publishing adds a row; pages.published_revision_id says which is live.
  * A row is never changed, and is removed only with its page: the database refuses anything else,
- * the owner's connection included (migrations/0009_revisions_immutable.sql). The columns the
- * publish pipeline fills (the HTML's hash, the files' keys) come with that pipeline, milestone
- * M2's item 10: a row cannot be filled in later. docs/adr/0011-page-revisions.md
+ * the owner's connection included (migrations/0009_revisions_immutable.sql). The file the publish
+ * pipeline uploads for it is named by the two ids (p/<page>/<revision>.html), and its hash is
+ * written with the row: a row cannot be filled in later. docs/adr/0011-page-revisions.md,
+ * docs/adr/0014-publish-pipeline.md
  */
 export const pageRevisions = pgTable("page_revisions", {
   // Random, as the page's: it goes into the public file names of the published page (plan §6.1).
@@ -129,12 +131,32 @@ export const pageRevisions = pgTable("page_revisions", {
   // Who published it. No foreign key: a row that may not change could not be set to null when the
   // account goes, and the publisher is the page's owner, whose page and revisions go with them.
   publishedBy: uuid("published_by").notNull(),
+  // The SHA-256, in hex, of the page as the pipeline rendered and uploaded it: what is at its
+  // address, as bytes. Every row written since the pipeline has it (the check below); the column
+  // is nullable only for rows a development machine wrote before, which the check leaves as they
+  // are (migrations/0010), since no row can be filled in later. Production has none of those.
+  htmlSha256: text("html_sha256"),
 }, (t) => [
   // the order of a page's revisions, and the lookup of the one before
   unique("page_revisions_page_number").on(t.pageId, t.number),
   // what pages_published_revision_fk points at
   unique("page_revisions_page_id").on(t.pageId, t.id),
   check("page_revisions_number_rule", sql`${t.number} >= 1`),
+  check("page_revisions_html_rule", sql`${t.htmlSha256} is not null and ${t.htmlSha256} ~ '^[0-9a-f]{64}$'`),
+]).enableRLS();
+
+/**
+ * The publishes an account has set going lately, one row each, for the rate limit (limits.ts):
+ * each that got as far as asking Google and Cloudflare, whatever came of it. Rows older than the
+ * limit's window are removed as the next is noted. docs/adr/0014-publish-pipeline.md
+ */
+export const publishAttempts = pgTable("publish_attempts", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  // an account that goes takes its attempts with it: they count for nothing else
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  at: at("attempted_at").notNull().defaultNow(),
+}, (t) => [
+  index("publish_attempts_user_id_at").on(t.userId, t.at),
 ]).enableRLS();
 
 /**

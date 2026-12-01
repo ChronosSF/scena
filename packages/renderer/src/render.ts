@@ -101,7 +101,7 @@ interface Ctx {
   warnings: string[];
 }
 
-interface ResolvedLink {
+export interface ResolvedLink {
   enabled: boolean;
   title: string;
   description: string;
@@ -140,6 +140,43 @@ function linkFor(page: PageDocument | undefined, slot: Slot): ResolvedLink {
     status: l?.status, statusNote: l?.statusNote || "",
     listLabel: l?.listLabel || "",
   };
+}
+
+/**
+ * A link the page shows: its slot, the link as the page has it (the slot's own wording where it
+ * has none), the address it opens after safeHref ("" for none), the words of its row in the plain
+ * list, and its commission status.
+ */
+export interface ShownLink {
+  slot: Slot;
+  link: ResolvedLink;
+  href: string;
+  list: string;
+  status: CommissionStatus | null;
+}
+
+/**
+ * The links the page shows, in the order of its plain list: each slot with a drawing on the board,
+ * unless its link is turned off; the scene's list order first, then the rest in the order of their
+ * drawings. renderParts draws the page's links from this, and the publish pipeline asks Safe
+ * Browsing about these addresses (apps/web/publishing/rules.ts), so the two cannot disagree.
+ */
+export function shownLinks(scene: SceneDocument, page: PageDocument | undefined): ShownLink[] {
+  const slots = new Map((scene.slots || []).map((s) => [s.id, s]));
+  const placed: ShownLink[] = [];
+  for (const layer of scene.layers || []) {
+    if (layer.type !== "object") continue;
+    const slot = slots.get(layer.slotId);
+    // a slot drawn twice is one link
+    if (!slot || placed.some((p) => p.slot.id === slot.id)) continue;
+    const link = linkFor(page, slot);
+    if (!link.enabled) continue;
+    placed.push({ slot, link, href: safeHref(link.url), list: link.listLabel || link.title || slot.label, status: slotStatus(slot, link) });
+  }
+  // the plain list's order: scene order first, then any remaining placed slots
+  const order = [...(scene.fallback?.order || [])];
+  for (const it of placed) if (!order.includes(it.slot.id)) order.push(it.slot.id);
+  return order.map((id) => placed.find((x) => x.slot.id === id)).filter((x) => x !== undefined);
 }
 
 function demoMessage(href: string): string {
@@ -421,7 +458,8 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
   const boil = scene.effects?.boil;
   const boilOn = !!(boil && boil.enabled);
   const perObject = boilOn && boil.scope !== "scene";
-  const slots = new Map((scene.slots || []).map((s) => [s.id, s]));
+  const shown = shownLinks(scene, page);
+  const shownBy = new Map(shown.map((s) => [s.slot.id, s]));
   const name = page?.profile?.displayName || "";
 
   const filters: string[] = [];
@@ -430,7 +468,6 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
     `<feDisplacementMap in="SourceGraphic" in2="n" scale="${num(boil.displacement)}" xChannelSelector="R" yChannelSelector="G"/></filter>`;
 
   const links: Record<string, RuntimeLink> = {};
-  const listItems: { id: string; href: string; list: string; status: CommissionStatus | null }[] = [];
   const layersOut: string[] = [];
   const hits: string[] = [];
   const clipId = `${P}bg-clip`;
@@ -471,18 +508,13 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
       continue;
     }
 
-    const slot = slots.get(layer.slotId);
-    if (!slot) continue;
-    const link = linkFor(page, slot);
-    if (!link.enabled) continue;
-    const status = slotStatus(slot, link);
-    const href = safeHref(link.url);
-    const list = link.listLabel || link.title || slot.label;
+    const it = shownBy.get(layer.slotId);
+    if (!it) continue;
+    const { slot, link, href, list, status } = it;
     const statusText = status ? STATUS_TEXT[status] + (link.statusNote ? ` · ${link.statusNote}` : "") : "";
     const rl: RuntimeLink = { t: link.title || slot.label, d: link.description, c: link.cta, u: href, s: statusText || undefined, sc: status || undefined };
     if (opts.demo) rl.m = demoMessage(href);
     links[slot.id] = rl;
-    listItems.push({ id: slot.id, href, list, status });
 
     const selected = opts.selected === slot.id;
     const a11y = fillTemplate(slot.a11yLabel, { title: link.title, list, label: slot.label, cta: link.cta });
@@ -515,11 +547,6 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
     body = layersOut.slice(0, at).join("\n") + `\n<g class="scene" filter="url(#${P}boil)">\n` + layersOut.slice(at).join("\n") + "\n</g>";
   }
 
-  // fallback list order: scene order first, then any remaining placed slots
-  const order = [...(scene.fallback?.order || [])];
-  for (const it of listItems) if (!order.includes(it.id)) order.push(it.id);
-  const ordered = order.map((id) => listItems.find((x) => x.id === id)).filter((x) => x !== undefined);
-
   const hint = page?.copy?.hint || scene.copy?.hint || "Tap anything in the picture.";
   const sceneLabel = page?.copy?.sceneLabel || scene.copy?.sceneLabel || `${name ? name + "’s" : "An"} illustrated page. Each drawing opens a link.`;
   const W = scene.canvas.width, H = scene.canvas.height;
@@ -540,10 +567,10 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
     `<a class="btn" id="${P}tbtn" href="${sel ? esc(sel.u || "#") : "#"}"${sel ? ` data-k="${esc(opts.selected)}"` : ""}>${sel ? esc(sel.c) : ""}</a>\n` +
     `</div>\n</section>`;
 
-  const showList = page?.fallbackList?.show !== false && ordered.length > 0;
+  const showList = page?.fallbackList?.show !== false && shown.length > 0;
   const heading = page?.fallbackList?.heading || scene.fallback?.heading || "All links";
   const list = showList ? `<nav class="links" aria-labelledby="${P}links-h">\n<h2 class="links-h" id="${P}links-h">${esc(heading)}</h2>\n<ul>\n` +
-    ordered.map((it) => `<li><a href="${esc(it.href || "#")}" data-k="${esc(it.id)}">${esc(it.list)}${it.status ? ` <span class="ls">· ${STATUS_WORD[it.status]}</span>` : ""}</a></li>`).join("\n") +
+    shown.map((it) => `<li><a href="${esc(it.href || "#")}" data-k="${esc(it.slot.id)}">${esc(it.list)}${it.status ? ` <span class="ls">· ${STATUS_WORD[it.status]}</span>` : ""}</a></li>`).join("\n") +
     `\n</ul>\n</nav>` : "";
 
   let foot = "";

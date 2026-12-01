@@ -3,8 +3,9 @@
 // work in this browser as it always has, tells the host when the work changes and when it has
 // saved it here, shows the host's words in its save indicator, and lets the host open other
 // work in place of what is open, keeping that aside. The host may also put a strip of its own
-// under the top bar (StudioProps.notice), and items of its own in the More menu
-// (StudioProps.menu). The single-file build has no host and leaves all of this out.
+// under the top bar (StudioProps.notice), items of its own in the More menu (StudioProps.menu),
+// and its Publish in the top bar (StudioProps.publish), and bring up a link (StudioControl.select).
+// The single-file build has no host and leaves all of this out.
 // docs/adr/0007-server-autosave.md
 
 import type { ReactNode } from "react";
@@ -91,6 +92,12 @@ export interface StudioControl {
   swap(why: string): "opened" | "refused";
   /** Says `text` once, as the studio says its own news: a toast, and the live region. */
   say(text: string, tone?: "" | "error"): void;
+  /**
+   * Brings up the link of `slot`, as a press on its row in the Links list does: its drawing
+   * selected, its form in the inspector with the focus in its title (the web app: a row of "This
+   * page cannot be published yet"). A slot the scene does not have selects nothing.
+   */
+  select(slot: string): void;
 }
 
 /**
@@ -103,6 +110,11 @@ export interface StudioControl {
 export interface StudioAddress {
   /** The page's address, or null while it has none. */
   handle: string | null;
+  /**
+   * Where the address leads, once there is a page there to see (the web app's live page): the
+   * address is then a link that opens it in a new tab, with no opener and no referrer.
+   */
+  href?: string;
   /** What the row says while there is none: "No address yet". */
   none: string;
   /** The line under the row. */
@@ -127,6 +139,11 @@ export interface StudioNotice {
   lead: string;
   /** What follows it, where the bar has room for both. */
   text: string;
+  /**
+   * A part of `text` that is a link (the web app's live page, at its address): its words, as
+   * `text` has them, and where it leads, opened in a new tab with no opener and no referrer.
+   */
+  link?: { words: string; href: string };
   /** All a phone has room for, in place of both. */
   short: string;
   /** The host's control after the words: a link or a button, which may give way on a phone (.hide-narrow, .show-narrow). */

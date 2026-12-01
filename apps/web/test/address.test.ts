@@ -20,7 +20,7 @@ const taken = (h: string): Refusal => ({ ok: false, reason: "taken", problems: [
 /** The address queries, failing if they are called. */
 const noDatabase = (): Omit<AddressQueries, "who"> => {
   const asked = (what: string) => async (): Promise<never> => { throw new Error(`the database was asked to ${what}`); };
-  return { pageOf: asked("read the page"), published: asked("read what is published"), availability: asked("check an address"), change: asked("change the address") };
+  return { pageOf: asked("read the page"), published: asked("read what is published"), availability: asked("check an address"), change: asked("change the address"), edge: null };
 };
 
 /** Queries that answer as told (`gone`: the addresses someone else has) and remember what they were asked. */
@@ -32,6 +32,7 @@ function queries(over: Partial<AddressQueries> = {}, gone: string[] = []) {
     published: async () => ({ status: "draft" }),
     availability: async (userId, handle) => { asked.push(`availability ${userId} ${handle}`); return gone.includes(handle) ? taken(handle) : { ok: true, state: "free" }; },
     change: async (input) => { asked.push(`change ${input.pageId} ${input.userId} ${input.handle}`); return { ok: true, page: pageRow({ handle: input.handle, draftRevision: 4, handleChangedAt: new Date() }) }; },
+    edge: null,
     ...over,
   };
   return { q, asked };

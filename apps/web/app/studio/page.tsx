@@ -8,6 +8,14 @@ import "@scena/studio/studio.css";
 import { studioAccount } from "../../auth/server.ts";
 import { StudioLoader } from "./StudioLoader.tsx";
 
+/**
+ * How long a request to this route may run where it is hosted, in seconds: its server actions run
+ * here, the publish pipeline among them, whose calls outside are each given a few seconds at most
+ * (publishing/outside.ts, WAIT_MS), and one that fails after it may have told the edge tells it
+ * again. Well inside this, so that a publish is never cut off between its steps by the limit.
+ */
+export const maxDuration = 30;
+
 export const metadata: Metadata = {
   title: "Scena Studio",
   description: "Bring your own drawings: turn illustrations into a tappable link-in-bio page.",

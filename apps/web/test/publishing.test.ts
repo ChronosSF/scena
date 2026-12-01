@@ -21,7 +21,7 @@ const livePage = (over: Partial<Page> = {}): Page => pageRow({ handle: "pia", st
 const AT = new Date(Date.UTC(2026, 10, 24, 13, 2)), BEFORE_AT = new Date(Date.UTC(2026, 10, 20, 8, 15));
 const publication = (over: Partial<Publication> = {}): Publication => ({
   status: "published",
-  live: { id: LIVE, number: 3, sceneId: "desk", sceneVersion: PIA_PAGE.scene.version, document: clone(PIA_PAGE), publishedAt: AT, publishedBy: USER },
+  live: { id: LIVE, number: 3, sceneId: "desk", sceneVersion: PIA_PAGE.scene.version, document: clone(PIA_PAGE), publishedAt: AT, publishedBy: USER, htmlSha256: "0".repeat(64) },
   before: { id: BEFORE, number: 2, publishedAt: BEFORE_AT },
   ...over,
 });
@@ -41,6 +41,8 @@ function queries(over: Partial<PublishingQueries> = {}) {
     unpublish: async (input) => { asked.push(`unpublish ${input.pageId} ${input.userId}`); return done(true, { status: "unpublished", live: null, before: null }); },
     before: async (input) => { asked.push(`before ${input.pageId} ${input.userId} ${input.from}`); return done(true); },
     notePublished: async (userId) => { asked.push(`notePublished ${userId}`); return 1; },
+    turn: async (userId) => { asked.push(`turn ${userId}`); return true; },
+    outside: { put: async () => "written", point: async () => {}, forget: async () => {}, unsafe: async () => new Map() },
     ...over,
   };
   return { q, asked };
@@ -64,7 +66,8 @@ describe("what the server decides (publishing/decide.ts)", () => {
     expect(await publishFor(q, { revision: 3, pageId: OTHER, userId: OTHER })).toEqual({ ok: true, changed: true, published: LIVE_SEEN });
     expect(await unpublishFor(q)).toEqual({ ok: true, changed: true, published: { status: "unpublished" } });
     expect(await versionBeforeFor(q, { from: LIVE, pageId: OTHER, userId: OTHER })).toEqual({ ok: true, changed: true, published: LIVE_SEEN });
-    expect(asked).toEqual([`pageOf ${USER}`, `publish ${PAGE} ${USER} 3`, `notePublished ${USER}`, `pageOf ${USER}`, `unpublish ${PAGE} ${USER}`, `pageOf ${USER}`, `before ${PAGE} ${USER} ${LIVE}`]);
+    // (the draft is what is live, so the publish only takes its turn and tells the edge again: test/pipeline.test.ts)
+    expect(asked).toEqual([`pageOf ${USER}`, `published ${PAGE} ${USER}`, `turn ${USER}`, `publish ${PAGE} ${USER} 3`, `notePublished ${USER}`, `pageOf ${USER}`, `unpublish ${PAGE} ${USER}`, `pageOf ${USER}`, `before ${PAGE} ${USER} ${LIVE}`]);
   });
 
   test("a publish needs an email address the person has shown is theirs; taking it down or pointing it back does not", async () => {
@@ -156,6 +159,7 @@ describe("what every other answer says of it", () => {
       published,
       availability: async () => ({ ok: true, state: "free" }),
       change: async () => { asked.push("change"); return { ok: true, page: livePage({ handle: "pia-m", draftRevision: 4 }) }; },
+      edge: null,
     };
     expect(await addressClaim(claimQueries, { address: "pia-m" })).toMatchObject({ ok: true, address: "pia-m", published: LIVE_SEEN });
     expect(asked).toEqual([`published ${LIVE}`, "change"]);

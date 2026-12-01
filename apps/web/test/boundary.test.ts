@@ -48,9 +48,10 @@ function workspaceFile(spec: string): string | null {
 }
 
 // What no module in the browser may import.
-const REFUSED_PACKAGES = [/^@scena\/db$/, /^@supabase\//, /^next\/headers$/, /^server-only$/, /^postgres$/, /^drizzle-orm/];
-// The server modules of sign-in: they hold the keys and the session.
-const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/auth/supabase.ts", "apps/web/auth/server.ts", "apps/web/auth/session.ts", "apps/web/auth/config.ts"];
+const REFUSED_PACKAGES = [/^@scena\/db$/, /^@supabase\//, /^next\/headers$/, /^server-only$/, /^postgres$/, /^drizzle-orm/, /^aws4fetch$/];
+// The server modules of sign-in and of publishing: they hold the keys, the token and the session.
+const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/auth/supabase.ts", "apps/web/auth/server.ts", "apps/web/auth/session.ts", "apps/web/auth/config.ts",
+  "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts"];
 
 const onDisk = (file: string) => readFileSync(file, "utf8");
 
@@ -127,7 +128,7 @@ describe("what the browser gets of the web app", () => {
     expect(directive(readFileSync(join(WEB, "activation", "actions.ts"), "utf8"))).toBe("use server");
     expect(directive(readFileSync(join(WEB, "publishing", "actions.ts"), "utf8"))).toBe("use server");
     // Next.js fails a build in which a client module imports one of these
-    for (const f of ["server.ts", "db.ts"]) expect(readFileSync(join(WEB, "auth", f), "utf8"), f).toMatch(/^import "server-only";$/m);
+    for (const f of ["auth/server.ts", "auth/db.ts", "publishing/env.ts"]) expect(readFileSync(join(WEB, f), "utf8"), f).toMatch(/^import "server-only";$/m);
   });
 
   test("the publishable key is the only Supabase key the app reads, and only on the server", () => {
@@ -137,5 +138,15 @@ describe("what the browser gets of the web app", () => {
     const config = readFileSync(join(WEB, "auth", "config.ts"), "utf8");
     expect([...config.matchAll(/env\.([A-Z_]+)/g)].map((m) => m[1]).sort()).toEqual(["DATABASE_URL", "SCENA_GOOGLE_SIGN_IN", "SCENA_SITE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_URL"]);
     expect(all.filter((f) => /SERVICE_ROLE|SUPABASE_SECRET|sb_secret_[A-Za-z0-9]/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
+  });
+
+  test("publishing's keys and token are read by its configuration alone, from the environment the server gives it (publishing/env.ts)", () => {
+    const config = readFileSync(join(WEB, "publishing", "config.ts"), "utf8");
+    const named = new Set([...config.matchAll(/"(SCENA_[A-Z0-9_]+)"/g)].map((m) => m[1]));
+    expect([...named].sort()).toEqual(["SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_KV_API_TOKEN", "SCENA_KV_NAMESPACE_ID", "SCENA_R2_ACCESS_KEY_ID", "SCENA_R2_BUCKET",
+      "SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_URL", "SCENA_SAFE_BROWSING_KEY", "SCENA_SAFE_BROWSING_URL"]);
+    // no other module of the app names one of them
+    expect(all.filter((f) => rel(f) !== "apps/web/publishing/config.ts" && /SCENA_(R2|KV|SAFE_BROWSING|CLOUDFLARE)_/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
+    expect(readFileSync(join(WEB, "publishing", "env.ts"), "utf8")).toMatch(/readPublishConfig\(process\.env\)/);
   });
 });

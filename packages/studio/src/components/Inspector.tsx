@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, Maximize2, RotateCw, Shapes, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, ExternalLink, Maximize2, RotateCw, Shapes, Trash2 } from "lucide-react";
 import { ADDRESS_PREFIX, HANDLE_RULE, LIMITS, isHandle, safeHref, type CommissionStatus, type Layer, type LinkContent, type Motion, type ObjectLayer, type SlotKind } from "@scena/scene";
 import { addressOf, store, useStudio } from "../store.ts";
 import type { StudioAddress } from "../host.ts";
@@ -425,18 +425,26 @@ function NameField({ name }: { name: string }) {
 
 /**
  * The page's address where the host gives it (StudioProps.address): shown, not typed, with the
- * host's control beside it. A long address is cut short with an ellipsis, so the control stays
- * in the panel. The row is a group named by its label, which the address and the hint describe.
+ * host's control beside it, and a link to the page there once the host says where it leads. A
+ * long address is cut short with an ellipsis, so the control stays in the panel. The row is a
+ * group named by its label, which the address and the hint describe.
  */
 function AddressRow({ address }: { address: StudioAddress }) {
   const id = useId();
+  const href = safeHref(address.href);
+  const words = address.handle ? <><span className="addr-host">{ADDRESS_PREFIX}</span>{address.handle}</> : null;
   return (
     <div className="field" role="group" aria-labelledby={`${id}-l`} aria-describedby={`${id}-v ${id}-h`} data-ui="address-row">
       <span className="field-label" id={`${id}-l`}>Page address</span>
       <div className="addr">
-        {address.handle
-          ? <span className="addr-value" id={`${id}-v`} title={ADDRESS_PREFIX + address.handle}><span className="addr-host">{ADDRESS_PREFIX}</span>{address.handle}</span>
-          : <span className="addr-value addr-none" id={`${id}-v`}>{address.none}</span>}
+        {!address.handle
+          ? <span className="addr-value addr-none" id={`${id}-v`}>{address.none}</span>
+          : href
+            // the address, opening the page in a new tab; the icon says it leaves the studio
+            ? <a className="addr-value addr-link" id={`${id}-v`} href={href} target="_blank" rel="noopener noreferrer" title={ADDRESS_PREFIX + address.handle} data-ui="address-link">
+                <span className="addr-text">{words}</span><ExternalLink aria-hidden="true" strokeWidth={1.75} />
+              </a>
+            : <span className="addr-value" id={`${id}-v`} title={ADDRESS_PREFIX + address.handle}>{words}</span>}
         {address.action}
       </div>
       <p className="field-hint" id={`${id}-h`}>{address.hint}</p>

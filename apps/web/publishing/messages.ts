@@ -1,13 +1,66 @@
-// What the studio says of a signed-in person's published page: the strip under the top bar when
+// What the studio says of a signed-in person's published page: the Publish button's three faces,
+// "Your page is live" and "This page cannot be published yet", the strip under the top bar when
 // the work has moved on from what is published, the inspector's "Page address" hint, the More
 // menu's items, the three confirmations, and one sentence for each answer. Sentences from fixed
 // lists, as in drafts/messages.ts and address/messages.ts; a moment is written by one function,
 // in the person's own time zone (dayAndTime), so these are built in the browser. The checks in
-// tools/ read them too. docs/adr/0011-page-revisions.md
+// tools/ read them too. docs/adr/0011-page-revisions.md, docs/adr/0014-publish-pipeline.md
 
 import { at } from "../address/messages.ts";
 import { dayAndTime } from "../drafts/messages.ts";
 import type { PublishingAnswer } from "./answer.ts";
+import type { Stop } from "./rules.ts";
+
+/** The Publish button in the top bar (StudioProps.publish): one button, one width, three faces. */
+export const BUTTON = { publish: "Publish", publishing: "Publishing…", published: "Published" } as const;
+export type Face = keyof typeof BUTTON;
+
+/** "Your page is live": after a publish, and from the button's "Published" face. */
+export const LIVE = {
+  title: "Your page is live",
+  text: "Anyone with the address can see it now.",
+  label: "Your page's address",
+  copy: "Copy",
+  copied: "Copied",
+  bio: "Put it in your bio",
+  steps: [
+    { where: "Instagram.", how: "Edit profile, then Links, then Add external link. Paste the address." },
+    { where: "TikTok.", how: "Edit profile, then Website. Paste the address." },
+  ],
+  done: "Done",
+  view: "View page",
+} as const;
+
+const COUNT = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
+const counted = (n: number, one: string, many: string) => `${COUNT[n - 1] ?? n} ${n === 1 ? one : many}`;
+
+/** An address as a row says it: without https:// and www., nor a slash at its end. */
+export const readable = (url: string): string => url.replace(/^https:\/\/(www\.)?/i, "").replace(/\/$/, "");
+
+// a validator's path to a link ("links[\"shop\"].description: …"): the row names the link instead
+const LINK_PATH = /^links\["[A-Za-z0-9_-]+"\]\.?/;
+
+/** "This page cannot be published yet": one dialog for everything that stops a publish. */
+export const STOPPED = {
+  title: "This page cannot be published yet",
+  close: "Close",
+  /** The sentence under the heading when there are rows: how many links, and whether it is Google's list. */
+  lead(stops: readonly Stop[]): string {
+    const links = new Set(stops.map((s) => s.slot));
+    if (links.has(null)) return "Your page needs something first. Nothing was published.";
+    if (stops.every((s) => s.kind === "unsafe")) return `${counted(links.size, "link leads", "links lead")} somewhere Google lists as unsafe. Nothing was published.`;
+    return `${counted(links.size, "link needs", "links need")} something first. Nothing was published.`;
+  },
+  /** A row: the link's name, in bold, and what is wrong with it; a rule that names no link, its own words. */
+  row(stop: Stop): { name: string | null; text: string } {
+    switch (stop.kind) {
+      case "no-address": return { name: stop.name, text: " has no address to open." };
+      case "no-title": return { name: stop.name, text: " has no title." };
+      case "unsafe": return { name: stop.name, text: ` opens ${readable(stop.url)}, which is on Google's Safe Browsing list. Change or remove it.` };
+      case "rule": return stop.name ? { name: stop.name, text: ` ${stop.problem.replace(LINK_PATH, "")}.` } : { name: null, text: `${stop.problem}.` };
+    }
+  },
+} as const;
 
 /** The strip under the top bar, for a published page whose work has moved on (StudioProps.notice). */
 export const STRIP = {
@@ -26,8 +79,9 @@ export const HINT = {
   changed: (published: number, now: number) => `Published on ${dayAndTime(published, now)}. Your changes since then are not published.`,
 } as const;
 
-/** The More menu's items while the page is published; the first only when there is a version before the live one. */
+/** The More menu's items while the page is published; "Publish the version before…" only when there is one. */
 export const MENU = {
+  view: "View published page",
   before: "Publish the version before…",
   unpublish: "Unpublish…",
 } as const;
@@ -59,6 +113,9 @@ export const REVERTED_ASIDE = "These are the changes you had made since your pag
 const NO = {
   "signed-out": "You are not signed in any more, so nothing was changed. Sign in again to publish.",
   unavailable: "That could not be done just now, so nothing was changed. Try again in a moment.",
+  offline: "There was no connection, so this may not have gone through. Try again once you are back online.",
+  unsaved: "Your latest changes are not in your account yet, so nothing was published. Try again once the studio says Saved.",
+  "not-set-up": "Publishing is not set up on this server, so nothing was changed.",
 } as const;
 
 /** Said when the published page is not the one the person was shown: another tab or device changed it. */
@@ -80,6 +137,9 @@ export function said(operation: Operation, answer: PublishingAnswer, address: st
     case "moved": return operation === "publish" ? "Your page was saved from another tab or device since you looked, so nothing was published." : ELSEWHERE;
     case "no-earlier": return "There is no earlier version to publish, so nothing was changed.";
     case "no-address": return "Your page needs an address before it can be published.";
+    case "stopped": return STOPPED.lead(answer.stops);
+    case "limited": return "You have published many times in a short while, so nothing was published. Try again in a few minutes.";
+    case "unchecked": return "Your links could not be checked just now, so nothing was published. Try again in a moment.";
     case "no-page": return "Your page is not in your account yet, so nothing is published.";
     case "unverified": return "Your email address is not confirmed yet, so your page cannot be published. Sign in with a code sent to it, and it is.";
     default: return NO[answer.reason];

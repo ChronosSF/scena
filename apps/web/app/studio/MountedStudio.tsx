@@ -12,34 +12,40 @@
 // the work is in this browser only (StudioProps.notice): the work is saved in this browser, and
 // nothing of it is sent anywhere. docs/adr/0010-try-before-sign-up.md
 //
-// For a signed-in person whose page is published, what follows from that (docs/adr/0011-page-
-// revisions.md): the strip that says the work has moved on from what is published, with the way
-// back to it; the More menu's "Publish the version before…" and "Unpublish…" (StudioProps.menu);
-// the address row's hint; and their confirmations (PublishingDialog.tsx). No dialog opens over
-// another: the question of which version to keep first, then the address picker, and a
-// confirmation only while neither is open.
+// For a signed-in person whose page the account keeps, Publish in the top bar (StudioProps.publish,
+// PublishButton.tsx), with "Your page is live" and "This page cannot be published yet"
+// (PublishDialog.tsx; docs/adr/0014-publish-pipeline.md); with no address yet it opens the address
+// picker first, and goes on from there. Once the page is published, what follows from that
+// (docs/adr/0011-page-revisions.md): the strip that says the work has moved on from what is
+// published, with the way back to it; the More menu's "View published page", "Publish the version
+// before…" and "Unpublish…" (StudioProps.menu); the address row's hint; and their confirmations
+// (PublishingDialog.tsx). No dialog opens over another: the question of which version to keep
+// first, then the address picker, and a confirmation or a publish's dialog only while neither is open.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { unstable_isUnrecognizedActionError as isUnknownAction, useRouter } from "next/navigation";
-import { CloudOff, EyeOff, History, PenLine } from "lucide-react";
+import { CloudOff, ExternalLink, EyeOff, History, PenLine } from "lucide-react";
 import { suggestHandle } from "@scena/scene";
 import { Button, Studio, exposeForChecks, type StudioAddress, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "@scena/studio";
 import { noteSignIn, noteVisit } from "../../activation/actions.ts";
 import { VISITOR_LOCK, Visitor } from "../../activation/visitor.ts";
 import { checkAddress, claimAddress } from "../../address/actions.ts";
-import { ROW, claimed } from "../../address/messages.ts";
+import { ROW, at, claimed, publicUrl } from "../../address/messages.ts";
 import { AddressPicker, notePutOff, putOff } from "../../address/picker.ts";
 import type { AccountPage } from "../../drafts/answer.ts";
 import { accountDraftRevision, saveDraftToAccount } from "../../drafts/actions.ts";
 import { AccountAutosave, CHANNEL, type Heard, type Keep } from "../../drafts/autosave.ts";
 import { BAR } from "../../drafts/messages.ts";
-import { publishVersionBefore, unpublishPage } from "../../publishing/actions.ts";
+import { publishPage, publishVersionBefore, unpublishPage } from "../../publishing/actions.ts";
 import type { Published } from "../../publishing/answer.ts";
-import { HINT, MENU, STRIP, revertSaid, said } from "../../publishing/messages.ts";
+import { HINT, MENU, STRIP, revertSaid, said, type Face } from "../../publishing/messages.ts";
 import { AccountSlot, SIGN_IN, type SignedIn } from "./AccountSlot.tsx";
 import { AddressDialog, type Taken } from "./AddressDialog.tsx";
 import { KeepDialog } from "./KeepDialog.tsx";
+import { PublishButton } from "./PublishButton.tsx";
+import { PublishDialog, type PublishShown } from "./PublishDialog.tsx";
 import { PublishingDialog, type Confirming } from "./PublishingDialog.tsx";
+import styles from "./publish.module.css";
 
 export interface MountedStudioProps {
   /** Whether this server has sign-in at all; without it the slot stays empty, and the address is the draft's own. */
@@ -130,6 +136,7 @@ function useAccountSaving(signedIn: SignedIn | null, saved: AccountPage | null, 
     failed: (error) => (isUnknownAction(error) ? "outdated" : error instanceof TypeError || !navigator.onLine ? "no-answer" : "error"),
     revision: () => accountDraftRevision(),
     claim: (address) => claimAddress({ address }),
+    publish: (revision) => publishPage({ revision }),
     unpublish: () => unpublishPage(),
     publishBefore: (from) => publishVersionBefore({ from }),
     storage: browserStorage(),
@@ -188,26 +195,33 @@ function publishedHint(published: Published | null, differs: boolean): string {
  * where the studio keeps its field. Signed out, a way to sign in. On drawings of the person's
  * own, which the account does not keep (ADR 0007, Decision 5), none: an address is the account's
  * page's, and the page open here is not that page. Otherwise the address, or none yet, and the
- * picker; under an address, whether the page is published.
+ * picker; under an address, whether the page is published, and while it is, the address is a
+ * link that opens the live page in a new tab.
  */
-function addressRow(signIn: boolean, keeper: AccountAutosave | null, address: string | null, kept: boolean, hint: string, pick: () => void): StudioAddress | undefined {
+function addressRow(signIn: boolean, keeper: AccountAutosave | null, address: string | null, kept: boolean, published: Published | null, hint: string, pick: () => void): StudioAddress | undefined {
   if (!signIn) return undefined;
   if (!keeper) return { handle: null, none: ROW.signedOut, hint: ROW.noneHint, action: <Link className="btn" href={SIGN_IN} prefetch={false} data-ui="address-sign-in">{ROW.signIn}</Link> };
   if (!kept) return { handle: null, none: ROW.own, hint: ROW.ownHint, action: null };
-  return { handle: address, none: ROW.none, hint: address ? hint : ROW.noneHint, action: <Button onClick={pick} data-ui="address-pick">{address ? ROW.change : ROW.choose}</Button> };
+  return {
+    handle: address, href: address && published?.status === "published" ? publicUrl(address) : undefined, none: ROW.none, hint: address ? hint : ROW.noneHint,
+    action: <Button onClick={pick} data-ui="address-pick">{address ? ROW.change : ROW.choose}</Button>,
+  };
 }
 
 /**
  * The strip for a signed-in person whose page is published, while the work open differs from the
- * page live at its address (docs/adr/0011-page-revisions.md). It has no X: it says how things are,
- * and goes when the work is what is published again. Its one control asks to go back to that page.
+ * page live at its address (docs/adr/0011-page-revisions.md), the address a link to that page, in
+ * a new tab. It has no X: it says how things are, and goes when the work is what is published
+ * again. Its one control asks to go back to that page;
+ * below 900 px, and on laptop windows too narrow for the whole sentence beside its long words, it
+ * says "Revert" (publish.module.css).
  */
 function unpublishedBar(published: Published | null, differs: boolean, address: string | null, revert: () => void): StudioNotice | undefined {
   if (!differs || published?.status !== "published" || !address) return undefined;
   return {
-    icon: PenLine, lead: STRIP.lead, text: STRIP.text(address, published.at, Date.now()), short: STRIP.short,
+    icon: PenLine, lead: STRIP.lead, text: STRIP.text(address, published.at, Date.now()), link: { words: at(address), href: publicUrl(address) }, short: STRIP.short,
     action: (
-      <Button onClick={revert} data-ui="bar-revert">
+      <Button onClick={revert} className={styles.revert} data-ui="bar-revert">
         <History className="hide-narrow" aria-hidden="true" strokeWidth={1.75} />
         <span className="hide-narrow">{STRIP.action}</span><span className="show-narrow">{STRIP.actionShort}</span>
       </Button>
@@ -215,11 +229,15 @@ function unpublishedBar(published: Published | null, differs: boolean, address: 
   };
 }
 
-/** The More menu's items while the page is published: the version before, when there is one, and Unpublish. */
+/**
+ * The More menu's items while the page is published: the live page, opened in a new tab at its
+ * public address; the version before, when there is one; and Unpublish.
+ */
 function publishedMenu(published: Published | null, address: string | null, ask: (c: Confirming) => void): StudioMenuItem[] | undefined {
   if (published?.status !== "published" || !address) return undefined;
   const live = { revision: published.revision, at: published.at }, before = published.before;
   return [
+    { icon: ExternalLink, label: MENU.view, ui: "menu-view", onSelect: () => { window.open(publicUrl(address), "_blank", "noopener,noreferrer"); } },
     ...(before ? [{ icon: History, label: MENU.before, ui: "menu-publish-before", onSelect: () => ask({ kind: "before", live, before, address }) }] : []),
     { icon: EyeOff, label: MENU.unpublish, ui: "menu-unpublish", onSelect: () => ask({ kind: "unpublish", address }) },
   ];
@@ -280,9 +298,56 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
     open.current = null;
     was.picker.close();
     setPicking(null);
-    if (taken) studio.current?.say(claimed(taken));
+    // Publish opened the picker, for a page with no address yet: once it has one, the publish goes on
+    const goOn = publishAfter.current;
+    publishAfter.current = false;
+    if (taken && goOn) void publish();
+    else if (taken) studio.current?.say(claimed(taken));
     // put off: it does not open by itself again in this browser
     else if (was.current === null) notePutOff(browserStorage());
+  };
+
+  // A publish (the top bar's Publish): `publishing` while its answer is awaited, which is the
+  // button's middle face; and the dialog it ends in, while it is open, with the ref the same for
+  // the handlers. `publishAfter`: the address picker was opened by Publish, which goes on once
+  // the page has an address. `rowAsked`: a row of "This page cannot be published yet" was
+  // pressed, and its link is brought up once the dialog has closed and given the focus back.
+  const [publishing, setPublishing] = useState(false);
+  const [shown, setShown] = useState<PublishShown | null>(null);
+  const showing = useRef<PublishShown | null>(null);
+  const publishAfter = useRef(false);
+  const rowAsked = useRef<string | null>(null);
+  const show = (s: PublishShown | null) => { showing.current = s; setShown(s); };
+  const publish = async () => {
+    // one dialog at a time, and one operation of publishing at a time
+    if (!keeper || keeper.getQuestion() || open.current || asking.current || showing.current || working.current) return;
+    if (keeper.getAddress() === null) {
+      publishAfter.current = true;
+      pick();
+      return;
+    }
+    working.current = true;
+    setPublishing(true);
+    try {
+      const answer = await keeper.publish();
+      const address = keeper.getAddress();
+      show(answer.ok && address ? { kind: "live", address } : { kind: "stopped", answer: answer.ok ? { ok: false, reason: "unavailable" } : answer, address });
+    } finally {
+      working.current = false;
+      setPublishing(false);
+    }
+  };
+  const openLive = () => {
+    const address = keeper?.getAddress();
+    if (!keeper || !address || keeper.getQuestion() || open.current || asking.current || showing.current) return;
+    show({ kind: "live", address });
+  };
+  const unshow = () => {
+    show(null);
+    // the dialog has closed, and the browser has given the focus back: the row's link takes it
+    const slot = rowAsked.current;
+    rowAsked.current = null;
+    if (slot) studio.current?.select(slot);
   };
 
   // A confirmation of a way back from the published page, while it is open, with what the person
@@ -292,8 +357,8 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
   const confirm = (c: Confirming) => {
-    // one dialog at a time: never over the question, the address picker, or another confirmation
-    if (!keeper || keeper.getQuestion() || open.current || asking.current || working.current) return;
+    // one dialog at a time: never over the question, the address picker, a publish's dialog, or another confirmation
+    if (!keeper || keeper.getQuestion() || open.current || asking.current || showing.current || working.current) return;
     asking.current = c;
     setConfirming(c);
   };
@@ -330,7 +395,7 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
   // put off in this browser. Not over the question of which version to keep: once that is
   // answered, with the work the person kept open, since the address is the page's either way.
   const pickIfDue = () => {
-    if (keeper && signedIn && keeper.getAddress() === null && keeper.getKept() && !keeper.getQuestion() && !asking.current && !putOff(browserStorage())) pick();
+    if (keeper && signedIn && keeper.getAddress() === null && keeper.getKept() && !keeper.getQuestion() && !asking.current && !showing.current && !putOff(browserStorage())) pick();
   };
   // The studio has opened by now (its effects run first): the address is the newest this browser
   // knows, and the work open is the one the account keeps, or the question is open. Opened again for
@@ -353,14 +418,19 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
   // what follows from the page being published, for a person signed in now: signed out in place,
   // the studio has none of it
   const account = signedIn ? published : null;
+  // Publish, for a signed-in person whose work the account keeps (a ready-made scene's page): not
+  // on drawings of one's own, nor signed out, where Export stays the primary
+  const face: Face = publishing ? "publishing" : account?.status === "published" && !differs ? "published" : "publish";
+  const publishButton = signedIn && keeper && kept ? <PublishButton face={face} onPress={() => (face === "published" ? openLive() : void publish())} /> : undefined;
   return (
     <>
-      <Studio account={signIn ? <AccountSlot signedIn={signedIn} /> : undefined} saving={saving} address={addressRow(signIn, signedIn ? keeper : null, address, kept, publishedHint(published, differs), pick)}
+      <Studio account={signIn ? <AccountSlot signedIn={signedIn} /> : undefined} saving={saving} address={addressRow(signIn, signedIn ? keeper : null, address, kept, account, publishedHint(published, differs), pick)}
         notice={signInBar(!!signedIn, changed, hidden, () => visitor?.hide()) ?? unpublishedBar(account, differs, address, revert)}
-        menu={publishedMenu(account, address, confirm)} fonts={fontsHere()} />
+        menu={publishedMenu(account, address, confirm)} publish={publishButton} fonts={fontsHere()} />
       {keeper ? <KeepDialog question={question} onKeep={keep} /> : null}
       {keeper ? <AddressDialog picker={picking?.picker ?? null} current={picking?.current ?? null} onClose={close} /> : null}
       {keeper ? <PublishingDialog asking={confirming} busy={busy} onGo={() => void go()} onClose={unconfirm} /> : null}
+      {keeper ? <PublishDialog shown={shown} onRow={(slot) => { rowAsked.current = slot; show(null); }} onClose={unshow} /> : null}
     </>
   );
 }

@@ -6,6 +6,7 @@ import { store, useStudio, type StudioState } from "../store.ts";
 import { isBuiltIn } from "../model.ts";
 import { announce, openPicker } from "../ui.ts";
 import * as actions from "../actions.ts";
+import { useNarrow } from "../hooks.ts";
 import { BudgetPill } from "./BudgetPopover.tsx";
 import { Button, IconButton, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Segmented, Tip } from "./ui.tsx";
 
@@ -101,10 +102,13 @@ export function SaveIndicator({ saveStatus, host }: { saveStatus: StudioState["s
   );
 }
 
-export function TopBar({ onExport, onImport, onReset, onSetAside, account, saving = null, menu }: { onExport: () => void; onImport: () => void; onReset: () => void; onSetAside: () => void; account?: ReactNode; saving?: SaveWords | null; menu?: StudioMenuItem[] | undefined }) {
+export function TopBar({ onExport, onImport, onReset, onSetAside, account, saving = null, menu, publish }: { onExport: () => void; onImport: () => void; onReset: () => void; onSetAside: () => void; account?: ReactNode; saving?: SaveWords | null; menu?: StudioMenuItem[] | undefined; publish?: ReactNode }) {
   const { view, canUndo, canRedo, saveStatus, setAside, scene, phone, page } = useStudio();
+  // With the host's Publish (StudioProps.publish), Publish is the bar's one primary and Export an
+  // ordinary button; on a phone Export goes into the More menu, where Import already is.
+  const narrow = useNarrow();
   return (
-    <header className="bar">
+    <header className="bar" data-publish={publish ? "" : undefined}>
       <div className="bar-start">
         <div className="brand"><BrandMark /><span className="hide-narrow">Studio</span></div>
         <span className="crumb-sep hide-narrow" aria-hidden="true">/</span>
@@ -135,11 +139,14 @@ export function TopBar({ onExport, onImport, onReset, onSetAside, account, savin
       </div>
 
       <div className="bar-end">
-        <BudgetPill />
+        {/* On a phone with the host's Publish there is no room for the budget's dot beside its word,
+            Undo and Redo: the budget's link warnings are what stops a publish, and its dialog says them */}
+        <BudgetPill hideNarrow={!!publish} />
         <SaveIndicator saveStatus={saveStatus} host={saving} />
         <Button className="hide-narrow" variant="ghost" icon={Import} onClick={onImport} data-ui="import"><span className="squeeze">Import</span></Button>
-        <Button variant="primary" icon={Download} onClick={onExport} data-ui="export"><span className="hide-narrow">Export</span><span className="show-narrow sr-only">Export</span></Button>
-        {/* the host app's own controls (StudioProps.account); nothing at all when it has none */}
+        <Button variant={publish ? undefined : "primary"} className={publish ? "hide-narrow" : undefined} icon={Download} onClick={onExport} data-ui="export"><span className="hide-narrow">Export</span><span className="show-narrow sr-only">Export</span></Button>
+        {/* the host app's Publish and its own controls (StudioProps.publish, .account); nothing at all when it has none */}
+        {publish}
         {account}
         <Menu>
           <Tip label="More">
@@ -149,6 +156,7 @@ export function TopBar({ onExport, onImport, onReset, onSetAside, account, savin
           </Tip>
           <MenuContent align="end">
             <MenuItem icon={Import} onSelect={onImport} data-ui="menu-import">Import scene or page…</MenuItem>
+            {publish && narrow ? <MenuItem icon={Download} onSelect={onExport} data-ui="menu-export">Export…</MenuItem> : null}
             <MenuItem icon={LayoutTemplate} onSelect={() => openPicker()} data-ui="menu-scenes">Choose a ready-made scene…</MenuItem>
             <MenuItem icon={BookOpen} onSelect={() => void actions.openDesk()} data-ui="menu-desk">Open Pia's finished desk</MenuItem>
             {setAside ? <MenuItem icon={FileWarning} onSelect={onSetAside} data-ui="menu-aside">Saved work that did not open…</MenuItem> : null}

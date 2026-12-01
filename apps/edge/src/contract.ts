@@ -15,10 +15,10 @@ export const hostKey = (hostname: string): string => `d:${hostname}`;
 
 /**
  * A pointer, as JSON in KV. A page at its published revision; a page that is there and not
- * published at the moment (an address claimed and never published, or unpublished); or, under a
- * handle alone, an address a page left, which leads to the page's handle now until `until` (an
- * ISO 8601 time: the end of the hold, as heldHandle in @scena/db gives it). No key at all: nothing
- * lives at the address.
+ * published at the moment (taken down); or, under a handle alone, an address a page left, which
+ * leads to the page's handle now until `until` (an ISO 8601 time: the end of the hold, as
+ * heldHandle in @scena/db gives it). No key at all: nothing lives at the address, or a page that
+ * has never been published does (the pipeline writes pointers from a page's first publish on).
  */
 export type Pointer =
   | { pageId: string; revisionId: string }
@@ -51,6 +51,13 @@ export const pageKey = (pageId: string, revisionId: string): string => `p/${page
  */
 export const SCRIPT_SHA256 = "script-sha256";
 
+/**
+ * How long anything may keep an object of R2, whose key changes with its bytes: a year, without
+ * asking again. The pipeline writes it on each object it puts, the Worker sends it with what the
+ * edge cache keeps, and the typefaces' files are served with it.
+ */
+export const OBJECT_CACHE = "public, max-age=31536000, immutable";
+
 /** R2: a typeface's file, under the name fontFile gives it; the bytes of fonts/<name>, never replaced. */
 export const fontKey = (name: string): string => `fonts/${name}`;
 
@@ -66,6 +73,6 @@ export const FONT_FILES: ReadonlySet<string> = new Set(TYPEFACES.flatMap((face) 
  */
 export const FONT_HEADERS = {
   "Content-Type": "font/woff2",
-  "Cache-Control": "public, max-age=31536000, immutable",
+  "Cache-Control": OBJECT_CACHE,
   "Access-Control-Allow-Origin": "*",
 } as const;

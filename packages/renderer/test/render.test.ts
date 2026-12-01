@@ -12,6 +12,7 @@ import { BACKGROUND_SAMPLES, DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { DEFAULT_TYPEFACE, PAGE_IDS, faceFont, fontFile, typeface, validateScene, type PageDocument, type Part, type SceneDocument } from "@scena/scene";
 import { renderNotice, renderPage, renderParts, RUNTIME_JS, RUNTIME_SHA256, type Notice } from "../src/index.ts";
 import { buildRuntime } from "../scripts/build-runtime.ts";
+import { stored } from "./stored.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..");
@@ -22,18 +23,6 @@ const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 const { html } = renderPage(desk, pia, { demo: true });
 const count = (re: RegExp) => (html.match(re) || []).length;
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-/**
- * A page as it is stored in __snapshots__: all of it but the runtime's text and that text's
- * hash in the policy, each of which is there exactly once. The runtime is checked on its own
- * below (it is in the page, in step with its source, and its hash is the one the policy names),
- * so a change to it does not rewrite every stored page, and no stored page is a copy of it.
- */
-const stored = (page: string): string => {
-  const script = `<script>${RUNTIME_JS}</script>`, hash = `'sha256-${RUNTIME_SHA256}'`;
-  expect(page.split(script), "the runtime is in the page once").toHaveLength(2);
-  expect(page.split(hash), "its hash is in the policy once").toHaveLength(2);
-  return page.split(script).join("<script>/* the page runtime, packages/renderer/runtime/runtime.ts */</script>").split(hash).join("'sha256-RUNTIME'");
-};
 
 describe("desk + Pia", () => {
   test("snapshot: renders exactly as stored, apart from the runtime", async () => {

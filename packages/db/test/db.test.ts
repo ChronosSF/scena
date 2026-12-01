@@ -2,24 +2,26 @@
 // that it makes empty, migrates and removes (test/database.ts); without DATABASE_URL every test
 // here is reported as skipped. Locally: `docker compose up -d --wait`, then DATABASE_URL from
 // .env.example. CI gives the job a Postgres service and sets it.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, changeHandle, createPage, createUser, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, notePublished, noteSeen, noteStep, publicationOf, publishPage, publishVersionBefore, saveDraft, unpublishPage, writeAudit, RESERVED_HANDLES, type Database, type NewUser, type Page, type User } from "../src/index.ts";
+import { activationFunnel, changeHandle, createPage, createUser, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, notePublished, noteSeen, noteStep, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type TellEdge, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
 import { brokenUnique, serverError } from "../src/result.ts";
-import { activationSteps, auditLog, handlesReserved, pageRevisions, pages, users } from "../src/schema.ts";
+import { activationSteps, auditLog, handlesReserved, pageRevisions, pages, publishAttempts, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const draftAt = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
-const TABLES = ["activation_steps", "audit_log", "handles_reserved", "page_revisions", "pages", "users"];
+const TABLES = ["activation_steps", "audit_log", "handles_reserved", "page_revisions", "pages", "publish_attempts", "users"];
+/** A revision made ready, as the publish pipeline makes one before it publishes: an id, and its file's hash. */
+const made = (): Made => ({ id: randomUUID(), htmlSha256: createHash("sha256").update(randomUUID()).digest("hex") });
 
 // Vitest's summary counts them as skipped; this says which, and why, where a person reads it.
 // Straight to stderr: the default reporter leaves out what a file of skipped tests logs.
@@ -126,7 +128,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const type = (table: string, column: string) => columns.find((c) => c.table_name === table && c.column_name === column)?.udt_name;
       for (const [table, column] of [["users", "email"], ["pages", "handle"], ["pages", "previous_handle"], ["handles_reserved", "handle"]]) expect(type(table!, column!), `${table}.${column}`).toBe("citext");
       const times = columns.filter((c) => c.column_name.endsWith("_at"));
-      expect(times).toHaveLength(9);
+      expect(times).toHaveLength(10);
       for (const c of times) expect(c.data_type, `${c.table_name}.${c.column_name}`).toBe("timestamp with time zone");
       expect(type("pages", "draft")).toBe("jsonb");
     });
@@ -614,7 +616,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     test("a page that was ever published keeps its address however long it is left alone", async () => {
       for (const status of ["published", "unpublished"] as const) {
         const kept = await pageFor(`kept-${status}`);
-        const published = await publishPage(db, { pageId: kept.page.id, userId: kept.user.id, revision: kept.page.draftRevision });
+        const published = await publishPage(db, { pageId: kept.page.id, userId: kept.user.id, revision: kept.page.draftRevision, made: made() });
         if (status === "unpublished") await unpublishPage(db, { pageId: kept.page.id, userId: kept.user.id });
         expect([published.ok, (await now(kept)).status]).toEqual([true, status]);
         await age(kept, { changed: 3650, touched: 3650 });
@@ -911,7 +913,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
 
   describe("revisions (docs/adr/0011-page-revisions.md)", () => {
     type Someone = { user: User; page: Page };
-    const publish = (who: Someone, revision = who.page.draftRevision) => publishPage(db, { pageId: who.page.id, userId: who.user.id, revision });
+    const publish = (who: Someone, revision = who.page.draftRevision, tell?: TellEdge) => publishPage(db, { pageId: who.page.id, userId: who.user.id, revision, made: made() }, tell);
     const unpublish = (who: Someone) => unpublishPage(db, { pageId: who.page.id, userId: who.user.id });
     const before = (who: Someone, from: string) => publishVersionBefore(db, { pageId: who.page.id, userId: who.user.id, from });
     /** Saves the draft with this newsletter title, as the studio would, and keeps the page as it is now. */
@@ -977,7 +979,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const nowhere = await draftPage("rev-nowhere");
       expect(await publish(nowhere)).toEqual({ ok: false, reason: "no-address", problems: ["handle: the page has no address yet, so it cannot be published"] });
       const other = await person();
-      expect(await publishPage(db, { pageId: pia.page.id, userId: other.id, revision: pia.page.draftRevision })).toEqual({ ok: false, reason: "not-found", problems: ["There is no such page on this account."] });
+      expect(await publishPage(db, { pageId: pia.page.id, userId: other.id, revision: pia.page.draftRevision, made: made() })).toEqual({ ok: false, reason: "not-found", problems: ["There is no such page on this account."] });
       for (const revision of [0, -1, 1.5, Number.NaN, "3" as unknown as number]) expect((await publish(pia, revision)).ok, String(revision)).toBe(false);
       expect(await everything(pia)).toEqual(was);
       expect(await everything(nowhere)).toMatchObject({ revisions: [], page: { status: "draft", publishedRevisionId: null } });
@@ -1084,6 +1086,140 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     });
   });
 
+  describe("the publish pipeline's part (docs/adr/0014-publish-pipeline.md)", () => {
+    type Someone = { user: User; page: Page };
+    /** A teller that records what it was told, with whether the operation's write was visible to another connection then (it must not be: the transaction is still open). */
+    function teller(fail?: Error) {
+      const told: (AtTheEdge & { seenOutside: string | null })[] = [];
+      const tell: TellEdge = async (page) => {
+        const [outside] = await db.select({ live: pages.publishedRevisionId }).from(pages).where(eq(pages.id, page.id));
+        told.push({ id: page.id, handle: page.handle, previousHandle: page.previousHandle, handleChangedAt: page.handleChangedAt, status: page.status, publishedRevisionId: page.publishedRevisionId, seenOutside: outside?.live ?? null });
+        if (fail) throw fail;
+      };
+      return { told, tell };
+    }
+    const everything = async (who: Someone) => ({
+      page: await getPageByUser(db, who.user.id),
+      revisions: await db.select().from(pageRevisions).where(eq(pageRevisions.pageId, who.page.id)),
+      entries: await db.select().from(auditLog).where(eq(auditLog.target, `page:${who.page.id}`)),
+    });
+    const ok = <T extends { ok: boolean }>(r: T) => { if (!r.ok) throw new Error(JSON.stringify(r)); return r as Extract<T, { ok: true }>; };
+
+    test("a revision is written whole, with the id and the file's hash the pipeline made before the transaction", async () => {
+      const pia = await pageFor("pipe-made");
+      const m = made();
+      const r = ok(await publishPage(db, { pageId: pia.page.id, userId: pia.user.id, revision: pia.page.draftRevision, made: m }));
+      expect([r.changed, r.publication.live!.id, r.publication.live!.htmlSha256]).toEqual([true, m.id, m.htmlSha256]);
+      // what is not an id and a hex SHA-256, or nothing at all, is refused before anything is asked
+      for (const bad of [{ id: "not-an-id", htmlSha256: m.htmlSha256 }, { id: randomUUID(), htmlSha256: "ABC" }, { id: randomUUID(), htmlSha256: m.htmlSha256.toUpperCase() }, undefined]) {
+        expect(await publishPage(db, { pageId: pia.page.id, userId: pia.user.id, revision: pia.page.draftRevision, made: bad as Made }), JSON.stringify(bad)).toEqual({ ok: false, reason: "invalid", problems: ["made: the revision's id, and its file's SHA-256 in hex"] });
+      }
+      // the database holds the rule too: no revision is written without its file's hash
+      expect(await refusal(db.insert(pageRevisions).values({ pageId: pia.page.id, number: 9, sceneId: "desk", sceneVersion: "1.0.0", document: checked(), publishedBy: pia.user.id }))).toMatch(/page_revisions_html_rule/);
+      expect(await refusal(db.insert(pageRevisions).values({ pageId: pia.page.id, number: 9, sceneId: "desk", sceneVersion: "1.0.0", document: checked(), publishedBy: pia.user.id, htmlSha256: "x".repeat(64) }))).toMatch(/page_revisions_html_rule/);
+    });
+
+    test("made null: the pipeline found the draft live and made nothing; when something else is live by the time the page is locked, nothing is written", async () => {
+      const pia = await pageFor("pipe-nothing-made");
+      const first = ok(await publishPage(db, { pageId: pia.page.id, userId: pia.user.id, revision: pia.page.draftRevision, made: made() }));
+      const same = ok(await publishPage(db, { pageId: pia.page.id, userId: pia.user.id, revision: pia.page.draftRevision, made: null }));
+      expect([same.changed, same.publication.live!.id]).toEqual([false, first.publication.live!.id]);
+      // taken down from another tab in between: the draft is no longer live, and there is nothing to write
+      await unpublishPage(db, { pageId: pia.page.id, userId: pia.user.id });
+      const was = await everything(pia);
+      expect(await refusal(publishPage(db, { pageId: pia.page.id, userId: pia.user.id, revision: pia.page.draftRevision, made: null }))).toMatch(/no revision of it was made ready/);
+      expect(await everything(pia)).toEqual(was);
+    });
+
+    test("each operation tells the edge, inside its transaction, what the address shows after it: whether it changed anything or not; a refusal tells nothing", async () => {
+      const pia = await pageFor("pipe-tell");
+      const { told, tell } = teller();
+      const at = { pageId: pia.page.id, userId: pia.user.id };
+      const r1 = ok(await publishPage(db, { ...at, revision: pia.page.draftRevision, made: made() }, tell)).publication.live!;
+      ok(await publishPage(db, { ...at, revision: pia.page.draftRevision, made: null }, tell));
+      const saved = ok(await saveDraft(db, { ...at, draft: { ...clone(pia.page.draft), profile: { ...pia.page.draft.profile, bio: "Second" } } }));
+      const r2 = ok(await publishPage(db, { ...at, revision: saved.page.draftRevision, made: made() }, tell)).publication.live!;
+      ok(await publishVersionBefore(db, { ...at, from: r2.id }, tell));
+      ok(await publishVersionBefore(db, { ...at, from: r2.id }, tell));
+      ok(await unpublishPage(db, at, tell));
+      ok(await unpublishPage(db, at, tell));
+      // refusals: moved, no-earlier, another revision than the one live
+      expect((await publishPage(db, { ...at, revision: 1, made: made() }, tell)).ok).toBe(false);
+      expect((await publishVersionBefore(db, { ...at, from: r1.id }, tell)).ok).toBe(false);
+      expect(told.map((t) => t.publishedRevisionId)).toEqual([r1.id, r1.id, r2.id, r1.id, r1.id, null, null]);
+      // with the page's status as written, by which the web app writes no pointer for a page never published
+      expect(told.map((t) => t.status)).toEqual(["published", "published", "published", "published", "published", "unpublished", "unpublished"]);
+      expect(told.every((t) => t.id === pia.page.id && t.handle === "pipe-tell")).toBe(true);
+      // what was told was not yet to be seen from another connection: the transaction had not ended
+      // (the first is the publish's, before which nothing was live; then each time what was live before)
+      expect(told.map((t) => t.seenOutside)).toEqual([null, r1.id, r1.id, r2.id, r1.id, r1.id, null]);
+    });
+
+    test("a change of address tells the edge the new address and the one it left, held until when; the same address again tells it as it is", async () => {
+      const pia = await pageFor("pipe-move");
+      const { told, tell } = teller();
+      const moved = ok(await changeHandle(db, { pageId: pia.page.id, userId: pia.user.id, handle: "pipe-moved" }, tell));
+      ok(await changeHandle(db, { pageId: pia.page.id, userId: pia.user.id, handle: "pipe-moved" }, tell));
+      expect(told.map(({ handle, previousHandle, handleChangedAt }) => ({ handle, previousHandle, handleChangedAt }))).toEqual([
+        { handle: "pipe-moved", previousHandle: "pipe-move", handleChangedAt: moved.page.handleChangedAt },
+        { handle: "pipe-moved", previousHandle: "pipe-move", handleChangedAt: moved.page.handleChangedAt },
+      ]);
+      expect(heldHandle(told[0]!, new Date())?.handle).toBe("pipe-move");
+    });
+
+    test("a tell that throws undoes the operation: nothing is written, the audit log included", async () => {
+      const pia = await pageFor("pipe-undone");
+      const at = { pageId: pia.page.id, userId: pia.user.id };
+      const failing = teller(new Error("KV answered 500"));
+      const was = await everything(pia);
+      expect(await refusal(publishPage(db, { ...at, revision: pia.page.draftRevision, made: made() }, failing.tell))).toMatch(/KV answered 500/);
+      expect(await everything(pia)).toEqual(was);
+      ok(await publishPage(db, { ...at, revision: pia.page.draftRevision, made: made() }));
+      const live = await everything(pia);
+      expect(await refusal(unpublishPage(db, at, failing.tell))).toMatch(/KV answered 500/);
+      expect(await refusal(changeHandle(db, { ...at, handle: "pipe-undone-2" }, failing.tell))).toMatch(/KV answered 500/);
+      expect(await everything(pia)).toEqual(live);
+      expect(failing.told).toHaveLength(3);
+    });
+
+    test("two operations on one page at once tell the edge in the order they changed it: the last thing told is what the page shows", async () => {
+      const pia = await pageFor("pipe-order");
+      const at = { pageId: pia.page.id, userId: pia.user.id };
+      ok(await publishPage(db, { ...at, revision: pia.page.draftRevision, made: made() }));
+      const { told, tell } = teller();
+      const held = await holding([pia.page.id]);
+      const both = [unpublishPage(db, at, tell), publishPage(db, { ...at, revision: pia.page.draftRevision, made: made() }, tell)];
+      await waiting(2);
+      await held.release();
+      await Promise.all(both);
+      const page = await getPageByUser(db, pia.user.id);
+      expect(told.at(-1)!.publishedRevisionId).toBe(page!.publishedRevisionId);
+      expect(told).toHaveLength(2);
+    });
+
+    test(`the rate limit: ${PUBLISH_LIMIT.publishes} publishes in ${PUBLISH_LIMIT.minutes} minutes per account, counted one at a time; older ones go; another account has its own`, async () => {
+      const pia = await person(), kim = await person();
+      // more at once than the limit allows: exactly the limit's number get a turn
+      const turns = await Promise.all(Array.from({ length: PUBLISH_LIMIT.publishes + 5 }, () => takePublishTurn(db, pia.id)));
+      expect(turns.filter(Boolean)).toHaveLength(PUBLISH_LIMIT.publishes);
+      expect(await takePublishTurn(db, pia.id)).toBe(false);
+      expect(await takePublishTurn(db, kim.id)).toBe(true);
+      // the window moves on: attempts older than it count no more, and are removed as the next is noted
+      await db.execute(sql`update publish_attempts set attempted_at = now() - make_interval(mins => ${PUBLISH_LIMIT.minutes + 1}::int) where user_id = ${pia.id}`);
+      expect(await takePublishTurn(db, pia.id)).toBe(true);
+      expect((await db.select().from(publishAttempts).where(eq(publishAttempts.userId, pia.id)))).toHaveLength(1);
+      // just inside the window, they count
+      await db.execute(sql`update publish_attempts set attempted_at = now() - make_interval(mins => ${PUBLISH_LIMIT.minutes - 1}::int) where user_id = ${kim.id}`);
+      for (let i = 1; i < PUBLISH_LIMIT.publishes; i++) expect(await takePublishTurn(db, kim.id)).toBe(true);
+      expect(await takePublishTurn(db, kim.id)).toBe(false);
+      // no such account: no turn
+      expect([await takePublishTurn(db, randomUUID()), await takePublishTurn(db, "not-an-id")]).toEqual([false, false]);
+      // the account goes, and its attempts with it
+      await db.delete(users).where(eq(users.id, pia.id));
+      expect((await db.select().from(publishAttempts).where(eq(publishAttempts.userId, pia.id)))).toEqual([]);
+    });
+  });
+
   describe("audit log", () => {
     test("an entry is written, and outlives the account it names", async () => {
       const { user, page } = await pageFor("audited");
@@ -1135,7 +1271,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     test("a role that is not the owner reads nothing and writes nothing", async () => {
       const { user, page } = await pageFor("private-page");
       await writeAudit(db, { userId: user.id, action: "page.create", target: `page:${page.id}` });
-      expect((await publishPage(db, { pageId: page.id, userId: user.id, revision: page.draftRevision })).ok).toBe(true);
+      expect((await publishPage(db, { pageId: page.id, userId: user.id, revision: page.draftRevision, made: made() })).ok).toBe(true);
+      expect(await takePublishTurn(db, user.id)).toBe(true);
       for (const table of TABLES) {
         const [{ n }] = await rows<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`) as [{ n: number }];
         expect(n, `rows in ${table}, as the owner`).toBeGreaterThan(0);
@@ -1171,7 +1308,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         auditLog: await tx.select().from(auditLog),
         activationSteps: await tx.select().from(activationSteps),
         pageRevisions: await tx.select().from(pageRevisions),
-      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [] });
+        publishAttempts: await tx.select().from(publishAttempts),
+      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [] });
 
       // changes: nothing to change
       expect(await asOutsider(async (tx) => [
@@ -1186,7 +1324,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         await tx.delete(activationSteps).returning({ visitor: activationSteps.visitor }),
         await tx.update(pageRevisions).set({ sceneId: "forged" }).returning({ id: pageRevisions.id }),
         await tx.delete(pageRevisions).returning({ id: pageRevisions.id }),
-      ])).toEqual([[], [], [], [], [], [], [], [], [], [], []]);
+        await tx.delete(publishAttempts).returning({ id: publishAttempts.id }),
+      ])).toEqual([[], [], [], [], [], [], [], [], [], [], [], []]);
 
       // inserts: refused by the row-level security check, not by a missing privilege
       const refusedBySecurity = /new row violates row-level security policy/;
@@ -1195,7 +1334,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await refusal(asOutsider((tx) => tx.insert(handlesReserved).values({ handle: "intruder" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(auditLog).values({ action: "forged", target: "nothing" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(activationSteps).values({ visitor: randomUUID(), step: "opened" })))).toMatch(refusedBySecurity);
-      expect(await refusal(asOutsider((tx) => tx.insert(pageRevisions).values({ pageId: page.id, number: 99, sceneId: "desk", sceneVersion: "1.0.0", document: checked(), publishedBy: user.id })))).toMatch(refusedBySecurity);
+      expect(await refusal(asOutsider((tx) => tx.insert(pageRevisions).values({ pageId: page.id, number: 99, sceneId: "desk", sceneVersion: "1.0.0", document: checked(), publishedBy: user.id, htmlSha256: made().htmlSha256 })))).toMatch(refusedBySecurity);
+      expect(await refusal(asOutsider((tx) => tx.insert(publishAttempts).values({ userId: user.id })))).toMatch(refusedBySecurity);
 
       // and the owner still sees everything it had
       expect((await getPageByUser(db, user.id))!.handle).toBe("private-page");

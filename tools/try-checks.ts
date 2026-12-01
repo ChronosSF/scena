@@ -492,10 +492,11 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     // a browser whose studio first opened signed in: its first change is recorded as any browser's
     await chooseDesk(zedY);
     const zedYSteps = await settled(async () => stepsOf(await visitorOf(zedY)), (rows) => rows.some((r) => r.step === "changed"), 10_000);
-    const signUpsBefore = (await activationFunnel(db, { days: 1 })).signUps;
+    // over a year, the longest range: over one day, an account a day old could leave it between the two reads
+    const signUpsBefore = (await activationFunnel(db, { days: 366 })).signUps;
     await h.signIn(zedX, zedAddress);
     const zedXSteps = await settled(() => stepsOf(zedXId), (rows) => rows.some((r) => r.step === "signed-in"), 10_000);
-    const signUpsAfter = (await activationFunnel(db, { days: 1 })).signUps;
+    const signUpsAfter = (await activationFunnel(db, { days: 366 })).signUps;
     check("counting: a person's second browser records a sign-in of its own for the same account, a browser seen before the person signed up on another records its later sign-in without a second sign-up, and one first opened signed in records its first change",
       yanBrowsers.length === 2 && zedXSteps.map((r) => r.step).join(" ") === "opened changed signed-in" && zedXSteps.at(-1)!.user === zedUser && signUpsAfter === signUpsBefore
       && zedYSteps.map((r) => r.step).join(" ") === "opened changed signed-in",

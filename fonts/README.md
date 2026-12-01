@@ -1,9 +1,11 @@
-# The curated typefaces' files
+# The typefaces' files
 
 The six faces a page may be set in (`TYPEFACES` in `packages/scene/src/constants.ts`), as the
 Latin, Latin Extended and Cyrillic subsets Google Fonts serves (Cyrillic where the face has it:
-Shantell Sans and Caveat), in woff2, with each family's licence. Why they are here, and
-how they are served, is [ADR 0012](../docs/adr/0012-self-hosted-typefaces.md).
+Shantell Sans and Caveat), in woff2, with each family's licence; and Inter, the face of the
+studio and of the web app's own pages (`THEME_FACE` in `packages/studio/src/fonts.ts`), in the
+same three subsets, which no page may be set in. Why they are here, and how they are served, is
+[ADR 0012](../docs/adr/0012-self-hosted-typefaces.md).
 
 - **Names.** A file is named by `fontFile()`: family, subset, the weights it covers, and the
   first eight digits of its SHA-256. It is served as immutable for a year, so new bytes must come
@@ -22,6 +24,17 @@ how they are served, is [ADR 0012](../docs/adr/0012-self-hosted-typefaces.md).
   licences are each family's `OFL.txt` from the `google/fonts` repository, as downloaded. Git
   keeps every file here byte for byte: `*.woff2` is binary (`.gitattributes`), and the licences
   have LF line endings already.
+- **Inter** came the same way on 30 November 2026 at 18:27 UTC, once the founder had said yes to
+  it, from the stylesheet
+  `https://fonts.googleapis.com/css2?family=Inter:wght@400..600&display=swap`, asked for (as
+  the first one was) with the User-Agent
+  `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36`.
+  Its `latin`, `latin-ext` and `cyrillic` blocks, each `font-weight: 400 600` and with the same
+  ranges as `SUBSETS`, named the three files below; not its cyrillic-ext, greek, greek-ext or
+  vietnamese ones. Each file is variable from 100 to 900, the whole of Inter's range. So Greek,
+  Vietnamese and extended Cyrillic letters typed into the web app's fields are no longer Inter, as
+  they were when Google served the theme's stylesheet: they fall to the system's interface face
+  after Inter in the stack. The single-file build still takes them from Google.
 - **The fallback faces' numbers** in the table (`fallbackFace`) are made from these files and
   from the system faces under `C:\Windows\Fonts` by `pnpm typefaces` (`tools/typefaces.ts`),
   which prints them and says whether the table has them. It reads each Latin file's `head`,
@@ -30,6 +43,11 @@ how they are served, is [ADR 0012](../docs/adr/0012-self-hosted-typefaces.md).
   letter width over the system face's, on Next.js's own sample of English letters
   (`aaabcdeeeefghiijklmnnoopqrrssttuvwxyz` and six spaces), and the ascent, descent and line gap
   are the real face's `hhea` values divided by that size, since `size-adjust` scales them too.
+  Inter's base was chosen as the page faces' were, by the largest layout shift when its Latin file
+  was held back and let go, in the web app's production build: the studio empty and with Pia's
+  desk, the sign-in page and the home page, each at 375, 412, 1280 and 1440 px. The stack alone
+  (Segoe UI here) 0.009, Arial 0.0069, Times New Roman 0.0069, Georgia 0.0017, Trebuchet MS 0.0007,
+  Verdana 0.0001 (chosen).
 
 | File | Weights | Bytes | SHA-256 | From |
 |---|---|---|---|---|
@@ -49,6 +67,9 @@ how they are served, is [ADR 0012](../docs/adr/0012-self-hosted-typefaces.md).
 | `kalam-latin-ext-700-1fc176f6.woff2` | 700 | 12,152 | `1fc176f6b1fbc091d4321ef2c9b683a6f512f645b9f22c460c2e2f3d298fcf74` | `https://fonts.gstatic.com/s/kalam/v18/YA9Qr0Wd4kDdMtDqHTLCkiQ4tg.woff2` |
 | `fredoka-latin-ext-400-700-18a1723c.woff2` | variable, 300 to 700 (asked for 400 to 700) | 4,576 | `18a1723c878c0d8acc2e45a108fd62fbb976e408337804afa2908982fac13e2a` | `https://fonts.gstatic.com/s/fredoka/v17/X7n64b87HvSqjb_WIi2yDCRwoQ_k7367_DWg89XyHw.woff2` |
 | `instrument-serif-latin-ext-400-290e6267.woff2` | 400 | 11,604 | `290e6267dd833bf5f899eba4c29ad0a9b09dbe53f6075b18af38057159e1ff20` | `https://fonts.gstatic.com/s/instrumentserif/v5/jizBRFtNs2ka5fXjeivQ4LroWlx-6zsTjmbI.woff2` |
+| `inter-latin-400-600-3100e775.woff2` | variable, 100 to 900 (asked for 400 to 600) | 48,256 | `3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62` | `https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1ZL7.woff2` |
+| `inter-latin-ext-400-600-34b9c504.woff2` | variable, 100 to 900 (asked for 400 to 600) | 85,068 | `34b9c504cab7a73e37b746343a449132e56cf7b5481af2cb81dc74dcff25c956` | `https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa25L7SUc.woff2` |
+| `inter-cyrillic-400-600-71d5ee93.woff2` | variable, 100 to 900 (asked for 400 to 600) | 18,748 | `71d5ee93cc1e9f1d520a3a8b66456de18c7879d8df09d57fcd2eaff75fef0075` | `https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa0ZL7SUc.woff2` |
 
 Fredoka's Latin Extended file is small because Fredoka itself has few of those letters: of
 Latin Extended-A it has Ł ł Š š Ž ž and Ÿ alone, so the others fall back in it.
@@ -61,8 +82,9 @@ Latin Extended-A it has Ł ł Š š Ž ž and Ÿ alone, so the others fall back 
 | `kalam-OFL.txt` (SIL Open Font License 1.1) | 4,373 | `f62ef357d3a1c3d27edd35a6e1ba350e8a8d13499797964eeadefbf0b3b15d1f` | `https://raw.githubusercontent.com/google/fonts/main/ofl/kalam/OFL.txt` |
 | `fredoka-OFL.txt` (SIL Open Font License 1.1) | 4,388 | `5c9e7eee5c6b25f4b05b8d53b2e470ea4962f9ced742d044a98f7d95d1375bab` | `https://raw.githubusercontent.com/google/fonts/main/ofl/fredoka/OFL.txt` |
 | `instrument-serif-OFL.txt` (SIL Open Font License 1.1) | 4,405 | `129ed7618959716959f2941fdd5b49e0ad6e6c1d78726761786a00253d865521` | `https://raw.githubusercontent.com/google/fonts/main/ofl/instrumentserif/OFL.txt` |
+| `inter-OFL.txt` (SIL Open Font License 1.1) | 4,377 | `5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57` | `https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt` |
 
 The OFL lets the faces be used, embedded, served and redistributed with any software, modified
 or not, as long as each goes with its copyright line and licence (which is why each is here
-beside its file) and none is sold on its own. None of the six names a Reserved Font Name after
+beside its file) and none is sold on its own. None of the seven names a Reserved Font Name after
 its copyright line, so Google's subsets keep the faces' own names.

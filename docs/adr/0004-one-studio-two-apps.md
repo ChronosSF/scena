@@ -42,7 +42,7 @@ The package says what it gives and what it needs from the page that mounts it:
 |---|---|
 | `@scena/studio` | `Studio` (the component), `showMoreFaces()`, `exposeForChecks()` |
 | `@scena/studio/studio.css` | the stylesheet; the app imports it, so no module of the studio imports CSS |
-| `@scena/studio/fonts` | the two Google Fonts stylesheet addresses the document links |
+| `@scena/studio/fonts` | the two Google Fonts stylesheet addresses the document links (and, since ADR 0012, the theme's face, Inter, as the web app serves it) |
 | `@scena/studio/policy` | the sources the studio needs a Content Security Policy to allow, and how to find the scripts of a document |
 
 `@scena/studio/fonts` and `@scena/studio/policy` need no DOM, so a server, a build script or a
@@ -117,7 +117,9 @@ base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   own, and its script carries no nonce.
 - The style, font, image and connect sources are `'self'` plus `STUDIO_SOURCES` from
   `@scena/studio/policy`. `apps/studio/csp.ts` builds its policy from the same list, and each
-  app's test holds its own policy to that list, so the two cannot drift apart.
+  app's test holds its own policy to that list, so the two cannot drift apart. Since
+  [ADR 0012](0012-self-hosted-typefaces.md) Google's two hosts are not in the list: the web app
+  serves every typeface itself, and the single-file build adds them to its own policy.
 - `frame-ancestors 'none'` is new. A header can say it; the `<meta>` of the single-file build
   cannot.
 - The dev server adds `'unsafe-eval'`, which React needs there to rebuild server error stacks.
@@ -218,5 +220,7 @@ None of these can be done without an account or a decision that is the founder's
 - The policy has `form-action 'none'`, because the app posts no form yet. The first one that
   does, most likely sign-in (issue 10), changes it to `'self'` on purpose.
 - Self-hosting the typefaces (issue 23) removes Google from both policies and from both
-  documents, in `@scena/studio/fonts` and `@scena/studio/policy`.
+  documents, in `@scena/studio/fonts` and `@scena/studio/policy`. It removed Google from the
+  web app's alone: the single-file build has no origin to serve them from, and keeps Google's
+  two hosts in its own policy ([ADR 0012](0012-self-hosted-typefaces.md)).
 - The zod question from ADR 0001 is still open and belongs to the database work (issue 11).

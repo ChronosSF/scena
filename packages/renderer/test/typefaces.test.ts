@@ -1,17 +1,19 @@
-// The curated typefaces' files (fonts/), the table that names them (TYPEFACES), and a page
-// rendered with its typefaces served by us. docs/adr/0012-self-hosted-typefaces.md
+// The faces' files (fonts/), the table that names them (TYPEFACES, and the theme's face, Inter,
+// with them in FACES), and a page rendered with its typefaces served by us.
+// docs/adr/0012-self-hosted-typefaces.md
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { SUBSETS, TYPEFACES, faceFont, faceSlug, fontFile, hasSubset, type FaceFile, type PageDocument, type SceneDocument, type Subset, type Typeface } from "@scena/scene";
-import { renderPage, renderParts } from "../src/index.ts";
+import { DEFAULT_TYPEFACE, SUBSETS, TYPEFACES, faceFont, faceSlug, fontFile, hasSubset, type FaceFile, type PageDocument, type SceneDocument, type Subset, type Typeface } from "@scena/scene";
+import { FACES } from "@scena/studio/fonts";
+import { fontFaces, renderPage, renderParts } from "../src/index.ts";
 import { FONTS_DIR, readFont, weightsOf } from "../../../tools/typefaces.ts";
 
 const bytes = (name: string) => readFileSync(join(FONTS_DIR, name));
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
-const files = TYPEFACES.flatMap((face) => face.files.map((file) => ({ face, file, name: fontFile(face, file) })));
+const files = FACES.flatMap((face) => face.files.map((file) => ({ face, file, name: fontFile(face, file) })));
 const range = (w: FaceFile["weight"]): readonly [number, number] => (typeof w === "number" ? [w, w] : w);
 /** The desk in a curated face, as the studio sets one (board.ts, setTypeface). */
 const inFace = (face: Typeface): SceneDocument => {
@@ -32,7 +34,8 @@ const preloads = (html: string) => [...html.matchAll(/<link rel="preload" href="
 
 describe("the files, and the table that names them", () => {
   test("each file the table names is in fonts/ with the bytes it hashes, and its name changes with them", () => {
-    expect(files).toHaveLength(16);
+    // the six faces' sixteen, and Inter's three
+    expect(files).toHaveLength(19);
     for (const { file, name } of files) {
       const hash = sha256(bytes(name));
       expect(hash, name).toBe(file.sha256);
@@ -54,23 +57,25 @@ describe("the files, and the table that names them", () => {
   test("fonts/ holds those files and no other, and each family's licence", () => {
     const there = readdirSync(FONTS_DIR);
     expect(there.filter((f) => f.endsWith(".woff2")).sort()).toEqual(files.map((f) => f.name).sort());
-    for (const face of TYPEFACES) {
+    for (const face of FACES) {
       const licence = readFileSync(join(FONTS_DIR, `${faceSlug(face)}-OFL.txt`), "latin1");
       expect(licence, face.family).toContain("SIL OPEN FONT LICENSE Version 1.1");
       expect(licence.split("\n")[0], face.family).toMatch(/^Copyright/);
     }
   });
 
-  test("every weight a page uses is in a file that has it, so the browser fakes none", () => {
-    for (const face of TYPEFACES) {
+  test("every weight a page or the interface uses is in a file that has it, so the browser fakes none", () => {
+    for (const face of FACES) {
       // each file covers at least the weights the table says it does (a variable file its range, a static one its weight)
       for (const f of face.files) {
         const [low, high] = weightsOf(readFont(bytes(fontFile(face, f))));
         expect(low, fontFile(face, f)).toBeLessThanOrEqual(range(f.weight)[0]);
         expect(high, fontFile(face, f)).toBeGreaterThanOrEqual(range(f.weight)[1]);
       }
-      // and the table's files cover each weight the page sets text in: running text, emphasis, the name
-      for (const w of new Set([400, face.strong, face.display, ...face.weights])) {
+      // and the table's files cover each weight the text is set in: running text, the face's
+      // weights (Inter's: 400, 500 and 600), and a page's emphasis and name
+      const typeface = TYPEFACES.find((t) => t === face);
+      for (const w of new Set([400, ...face.weights, ...(typeface ? [typeface.strong, typeface.display] : [])])) {
         expect(face.files.some((f) => f.subset === "latin" && range(f.weight)[0] <= w && w <= range(f.weight)[1]), `${face.family} at ${w}`).toBe(true);
       }
       // and each other subset comes in the Latin file's weights
@@ -106,7 +111,7 @@ describe("the files, and the table that names them", () => {
   test("each fallback face stands on a system face that Windows, macOS and iOS all ship", () => {
     // a face on one system only (Segoe Print is Windows's) leaves the others' visitors without one
     const SHIPPED_EVERYWHERE = ["Arial", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana"];
-    for (const face of TYPEFACES) {
+    for (const face of FACES) {
       expect(SHIPPED_EVERYWHERE, face.family).toContain(face.fallbackFace.local);
       expect(face.fallbackFace.size, face.family).toBeGreaterThan(50);
       expect(face.fallbackFace.size, face.family).toBeLessThan(150);
@@ -134,12 +139,29 @@ describe("a page told where its typefaces are served from", () => {
       expect(html).toContain(`@font-face{font-family:"Shantell Sans";src:url("/fonts/${fontFile(shantell, f)}") format("woff2");font-weight:400 800;font-display:swap;unicode-range:${SUBSETS[f.subset]}}`);
     }
     const fb = shantell.fallbackFace;
-    expect(html).toContain(`@font-face{font-family:"Shantell Sans Fallback";src:local("${fb.local}");size-adjust:${fb.size}%;ascent-override:${fb.ascent}%;descent-override:${fb.descent}%;line-gap-override:${fb.lineGap}%}`);
+    expect(html).toContain(`@font-face{font-family:"Shantell Sans Fallback";src:local("${fb.local}");size-adjust:${fb.size}%;ascent-override:${fb.ascent}%;descent-override:${fb.descent}%;line-gap-override:${fb.lineGap}%;unicode-range:${SUBSETS.latin}, ${SUBSETS["latin-ext"]}, ${SUBSETS.cyrillic}}`);
     // the stack names the fallback face right after the real one, and the system faces after it
     expect(html).toContain(`--font:"Shantell Sans", "Shantell Sans Fallback", "Chalkboard SE",`);
-    // the page's own face only: a rule per file, every one with a range, and the fallback face's
+    // the page's own face only: a rule per file, and the fallback face's, every one with a range
     expect(html.match(/@font-face/g)).toHaveLength(shantell.files.length + 1);
-    expect(html.match(/unicode-range:/g)).toHaveLength(shantell.files.length);
+    expect(html.match(/unicode-range:/g)).toHaveLength(shantell.files.length + 1);
+  });
+
+  test("the fallback face holds the place of the face's own letters alone: other letters go on down the stack", () => {
+    // its range is that of the face's files, each subset once (Kalam has two files of each)
+    const fallbackRange = (face: Typeface) => /"[^"]+ Fallback";[^}]*unicode-range:([^}]*)}/.exec(fontFaces(face, "/fonts/"))![1]!;
+    for (const face of TYPEFACES) expect(fallbackRange(face), face.family).toBe([...new Set(face.files.map((f) => f.subset))].map((s) => SUBSETS[s]).join(", "));
+    expect(fallbackRange(byFamily("Kalam"))).toBe(`${SUBSETS.latin}, ${SUBSETS["latin-ext"]}`);
+    // so a Greek or Vietnamese letter, which no face has a file for, and a Cyrillic one in a face
+    // without Cyrillic, are drawn by the stack after it, as they were before there was a fallback face
+    const covers = (range: string, c: string) => range.split(", ").some((r) => {
+      const [from, to = from] = r.slice(2).split("-").map((h) => parseInt(h, 16));
+      return c.codePointAt(0)! >= from! && c.codePointAt(0)! <= to!;
+    });
+    for (const c of "Ελένη ễ") if (c !== " ") expect(covers(fallbackRange(DEFAULT_TYPEFACE), c), c).toBe(false);
+    expect(covers(fallbackRange(byFamily("Patrick Hand")), "И")).toBe(false);
+    expect(covers(fallbackRange(DEFAULT_TYPEFACE), "И")).toBe(true);
+    expect(covers(fallbackRange(DEFAULT_TYPEFACE), "a")).toBe(true);
   });
 
   test("a page whose text is Latin preloads its Latin files alone: Kalam's regular for the text, its bold for the name", () => {

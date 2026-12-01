@@ -87,8 +87,9 @@ mat colour in all five palettes, light and dark, so the handles read on any page
 
 ### Type
 
-Inter (400, 500, 600) from Google Fonts, with `cv11` and `ss01` for the single-storey a and open
-digits, falling back to the system UI stack offline. Numbers in fields and readouts use tabular
+Inter (400, 500, 600), from the web app's own files (`fonts/`, ADR 0012), and from Google Fonts in
+the single-file build, falling back to the system UI stack offline, with its own a and digits: no
+stylistic set or alternate letter is asked for. Numbers in fields and readouts use tabular
 figures.
 
 | Token | Size / line height | Use |

@@ -39,7 +39,7 @@ const SUBSET_LETTERS = Object.fromEntries(Object.entries(SUBSETS).map(([subset, 
 export const hasSubset = (text: string, subset: Subset): boolean => SUBSET_LETTERS[subset].test(text);
 
 /**
- * A file of a curated face, in fonts/ (ADR 0012): one of Google Fonts' subsets of it, as woff2. A
+ * A file of a face, in fonts/ (ADR 0012): one of Google Fonts' subsets of it, as woff2. A
  * variable file covers a range of weights, a static one its one weight.
  */
 export interface FaceFile {
@@ -69,25 +69,32 @@ export interface FallbackFace {
 }
 
 /**
+ * A face whose files are in fonts/ (ADR 0012): `weights` are the ones its text is set in, `files`
+ * its subsets' files, the Latin ones covering every one of those weights, and `fallbackFace` what
+ * the text is set in until they arrive. The curated typefaces are faces; so is the theme's own,
+ * Inter (THEME_FACE in @scena/studio/fonts), which is not a typeface a page may be set in.
+ */
+export interface Face {
+  family: string;
+  weights: readonly number[];
+  files: readonly FaceFile[];
+  fallbackFace: FallbackFace;
+}
+
+/**
  * The curated typefaces (ADR 0003). The renderer builds a font URL from the family, so a scene
  * may only name one of these. `weights` are the ones a page asks for; `display` and `strong` are
  * the weights the page uses for the name, headings and buttons, and for emphasis; `size` scales
  * the name so it fills the header the same way whatever the face's proportions (measured against
  * Shantell Sans at 800: about halfway between matching its width and matching its cap height).
- * `files` are its subsets' files, the Latin ones covering every weight a page uses, and
- * `fallbackFace` is what the text is set in until they arrive (ADR 0012).
  */
-export interface Typeface {
-  family: string;
+export interface Typeface extends Face {
   /** what it is like, for the studio */
   note: string;
-  weights: readonly number[];
   display: number;
   strong: number;
   size: number;
   fallback: string;
-  files: readonly FaceFile[];
-  fallbackFace: FallbackFace;
 }
 export const TYPEFACES: readonly Typeface[] = [
   { family: "Shantell Sans", note: "Marker, the default", weights: [400, 600, 800], display: 800, strong: 600, size: 1, fallback: `"Chalkboard SE", "Comic Neue", "Segoe Print", "Trebuchet MS", sans-serif`,
@@ -123,12 +130,12 @@ export const DEFAULT_TYPEFACE = TYPEFACES[0]!;
 /** The font a scene names for a curated face: its family, the weights a page asks for, and its fallback stack. */
 export const faceFont = (face: Typeface): FontSpec => ({ family: face.family, weights: [...face.weights], fallback: face.fallback });
 /** A face's family as its files and its licence in fonts/ spell it: "shantell-sans". */
-export const faceSlug = (face: Typeface): string => face.family.toLowerCase().replace(/ /g, "-");
+export const faceSlug = (face: Face): string => face.family.toLowerCase().replace(/ /g, "-");
 /**
  * A face file's name, as fonts/ has it and /fonts/ serves it: the family, the subset, the
  * weights it covers and the first eight digits of its hash, so the name changes with the bytes.
  */
-export const fontFile = (face: Typeface, file: FaceFile): string =>
+export const fontFile = (face: Face, file: FaceFile): string =>
   `${faceSlug(face)}-${file.subset}-${typeof file.weight === "number" ? file.weight : file.weight.join("-")}-${file.sha256.slice(0, 8)}.woff2`;
 /** Shantell Sans's x-height; other faces set their running text to it (font-size-adjust). */
 export const TEXT_X_HEIGHT = 0.51;

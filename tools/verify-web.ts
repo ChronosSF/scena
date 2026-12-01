@@ -22,9 +22,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TYPEFACES, fontFile } from "@scena/scene";
-import { THEME_FACE_HREF } from "@scena/studio/fonts";
+import { FACES, THEME_FACE, THEME_LATIN } from "@scena/studio/fonts";
 import { isDataBlock, scriptElements } from "@scena/studio/policy";
-import { RUNTIME_SHA256 } from "@scena/renderer";
+import { RUNTIME_SHA256, fontFaces } from "@scena/renderer";
 import { launch, repoRoot, sleep } from "./cdp.ts";
 import { checks, drawingInFrame, facesOf, input, isFace, originOf, settled } from "./checks.ts";
 import { addressChecks } from "./address-checks.ts";
@@ -32,7 +32,9 @@ import { autosaveChecks } from "./autosave-checks.ts";
 import { publishChecks } from "./publish-checks.ts";
 import { signInChecks } from "./sign-in-checks.ts";
 import { appEnv, stackStatus, type Stack } from "./stack.ts";
+import { themeFaceChecks } from "./theme-face-checks.ts";
 import { tryChecks } from "./try-checks.ts";
+import { TWO_FRAMES } from "./typeface-checks.ts";
 import { NO_SIGN_IN, answers, serveWeb, type WebServer } from "./web-server.ts";
 
 const out = join(repoRoot, "tools", "out");
@@ -108,6 +110,13 @@ check("the studio route answers under a policy that names its scripts by a nonce
   && directive(first.policy, "frame-ancestors") === "frame-ancestors 'none'" && first.powered === null,
   { status: first.status, policy: first.policy.replace(nonceOf(first.policy), "…").slice(0, 200) });
 check("every request gets a nonce of its own", nonceOf(first.policy).length >= 22 && nonceOf(again.policy).length >= 22 && nonceOf(first.policy) !== nonceOf(again.policy));
+// Every typeface is this app's own file, Inter's included: the policy names no host at all, only
+// keywords, a nonce, a hash and the data: and blob: schemes. Google's two hosts are the single-file
+// build's alone (apps/studio/csp.ts).
+const sources = first.policy.split("; ").flatMap((d) => d.split(" ").slice(1));
+check("the policy names no host, Google's two included: fonts and styles come from this origin alone",
+  sources.length > 0 && sources.every((s) => /^'[a-z0-9+/=-]+'$|^(data|blob):$/i.test(s)) && directive(first.policy, "font-src") === "font-src 'self'"
+  && directive(first.policy, "style-src") === "style-src 'self' 'unsafe-inline'", sources.filter((s) => !/^'|^(data|blob):$/.test(s)));
 
 /** The scripts of a document the server sent, and the ones that do not carry the nonce of its policy. */
 const scriptsOf = (r: { html: string; policy: string }) => {
@@ -128,17 +137,28 @@ check("a request that calls itself a prefetch is answered under the policy like 
   marked.every((r) => r.status === 200 && r.policy && r.scripts > 0 && r.unnamed === 0), marked);
 check("the server sends none of the studio: it is loaded in the browser",
   first.html.includes("Opening the studio") && !/data-ui="more"|id="stage"|id="panel-layers"/.test(first.html) && first.html.includes('id="root"'));
-check("the document links the theme's typeface from Google Fonts, and no page's typeface from there: those are this app's own files",
-  first.html.includes(THEME_FACE_HREF.replace(/&/g, "&amp;")) && !TYPEFACES.some((f) => first.html.includes(`family=${f.family.replace(/ /g, "+")}`)));
+// The theme's typeface, Inter, is this app's own files (app/layout.tsx): its rules, with each
+// subset's range and its fallback face, once in the head, and its Latin file preloaded, once. The
+// document links nothing on another origin and preconnects to none.
+const themeFace = `<style data-precedence="default" data-href="theme-face">${fontFaces(THEME_FACE, "/fonts/")}</style>`;
+const latinPreload = `<link rel="preload" href="/fonts/${THEME_LATIN}" as="font" type="font/woff2" crossorigin="anonymous"/>`;
+const documents = await Promise.all(["/studio", "/", "/sign-in", "/no-such-page"].map(async (path) => {
+  const { html } = await get(path), head = /<head>[\s\S]*?<\/head>/.exec(html)?.[0] ?? "";
+  // every <link> of the document, by where it points, parsed against this origin
+  const links = [...html.matchAll(/<link\b[^>]*>/g)].map((m) => /\bhref="([^"]*)"/.exec(m[0])?.[1] ?? "").map((href) => originOf(new URL(href.replace(/&amp;/g, "&"), origin).href));
+  return { path, style: head.split(themeFace).length - 1, preload: head.split(latinPreload).length - 1, links: links.filter((o) => o !== origin), preconnect: /rel="preconnect"/.test(html), google: /googleapis|gstatic/.test(html) };
+}));
+check("each page writes Inter's rules, from this app's files, and preloads its Latin file, once, in its head, and links nothing on another origin: no Google stylesheet and no preconnect",
+  documents.every((d) => d.style === 1 && d.preload === 1 && d.links.length === 0 && !d.preconnect && !d.google), documents);
 
 // ── the typefaces' files (app/fonts, docs/adr/0012-self-hosted-typefaces.md) ──────────────
-const served = await Promise.all(TYPEFACES.flatMap((face) => face.files.map(async (file) => {
+const served = await Promise.all(FACES.flatMap((face) => face.files.map(async (file) => {
   const r = await fetch(`${origin}/fonts/${fontFile(face, file)}`);
   const hash = createHash("sha256").update(Buffer.from(await r.arrayBuffer())).digest("hex");
   return { name: fontFile(face, file), status: r.status, type: r.headers.get("content-type"), cache: r.headers.get("cache-control"), cors: r.headers.get("access-control-allow-origin"),
     cookie: r.headers.has("set-cookie"), policy: r.headers.has("content-security-policy"), bytes: hash === file.sha256 };
 })));
-check("/fonts/ serves each of the table's files as it is hashed: font/woff2, immutable for a year, to any origin, with no cookie and no policy",
+check("/fonts/ serves each of the table's files as it is hashed, Inter's included: font/woff2, immutable for a year, to any origin, with no cookie and no policy",
   served.every((f) => f.status === 200 && f.type === "font/woff2" && f.cache === "public, max-age=31536000, immutable" && f.cors === "*" && !f.cookie && !f.policy && f.bytes),
   served.filter((f) => !(f.status === 200 && f.bytes)).length ? served : served[0]);
 const shantell = TYPEFACES[0]!;
@@ -174,7 +194,7 @@ async function studioLoaded(): Promise<boolean> {
   }
   return false;
 }
-const errorsSince = (from: number) => page.logs.slice(from).filter((l) => /^(error|exception|console\.error)/i.test(l) && !/fonts\.g/.test(l));
+const errorsSince = (from: number) => page.logs.slice(from).filter((l) => /^(error|exception|console\.error)/i.test(l));
 
 await page.send("Network.enable"); // page.requests: what the studio's document asks of whom
 await page.goto(`${origin}/studio`);
@@ -183,19 +203,19 @@ const shell = await page.eval<any>(`({
   title: document.title,
   root: getComputedStyle(document.getElementById("root")).display,
   opening: document.body.textContent.includes("Opening the studio"),
-  faces: [...document.head.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.getAttribute("href")),
+  sheets: [...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href),
   more: (document.getElementById("more-faces") || {}).href || "",
   empty: !!document.querySelector('[data-ui="empty"]'),
   work: localStorage.getItem("scene-studio/v1"),
 })`);
-check("the studio loads in the web app, with its stylesheet and the theme's typeface, on an empty canvas",
+check("the studio loads in the web app, with its stylesheets from this origin alone, on an empty canvas",
   loaded && shell.title === "Scena Studio" && shell.root === "contents" && shell.opening === false
-  && shell.faces.includes(THEME_FACE_HREF) && shell.more === "" && shell.empty === true && shell.work === null,
-  { loaded, title: shell.title, root: shell.root, opening: shell.opening, faces: shell.faces.length, empty: shell.empty });
+  && shell.sheets.length > 0 && shell.sheets.every((u: string) => originOf(u) === origin) && shell.more === "" && shell.empty === true && shell.work === null,
+  { loaded, title: shell.title, root: shell.root, opening: shell.opening, sheets: shell.sheets, empty: shell.empty });
 
 // The Typeface cards, in the page settings of the empty canvas, each show the name in its face,
 // from this app's files: the studio writes their @font-face rules, and a face is fetched once a
-// card sets text in it. Nothing of a page's typeface comes from Google Fonts.
+// card sets text in it. Nothing comes from Google Fonts, the theme's typeface included.
 const families = TYPEFACES.map((f) => f.family);
 await settled(() => page.call<boolean>(`(families) => families.every((family) => [...document.fonts].some((f) => f.family === family && f.status === "loaded"))`, families), (all) => all, 15_000);
 // one at a time: each asks for the document again, which renumbers its nodes
@@ -203,16 +223,15 @@ const cardFaces: { family: string; drawn: string[] }[] = [];
 for (const [i, family] of families.entries()) cardFaces.push({ family, drawn: await facesOf(page.send, `.faces .face:nth-of-type(${i + 1}) .face-sample`) });
 // every font the document asked for, as the browser sent it (Network.enable was sent before it loaded)
 const fontsAsked = page.requests.filter((u) => /\.woff2$/.test(new URL(u).pathname));
-const ownFiles = TYPEFACES.flatMap((face) => face.files.map((f) => `/fonts/${fontFile(face, f)}`));
-// By origin, not by how an address begins. A font from elsewhere can only be the theme's, from
-// Google Fonts (the document links nothing else there, checked above), and none comes when
-// Google cannot be reached.
+const ownFiles = FACES.flatMap((face) => face.files.map((f) => `/fonts/${fontFile(face, f)}`));
+// by origin, not by how an address begins
 const fromHere = fontsAsked.filter((u) => originOf(u) === origin).map((u) => new URL(u).pathname);
 const fromElsewhere = fontsAsked.filter((u) => originOf(u) !== origin);
-// a card sets the name at its face's display weight, so Kalam's regular file is not asked for
-check("the Typeface cards show each of the six faces, from this app's own files; a font from elsewhere is only from Google Fonts, the theme's",
-  cardFaces.every((c) => c.drawn.some((n) => isFace(n, c.family))) && fromHere.length >= families.length && fromHere.every((f) => ownFiles.includes(f))
-  && fromElsewhere.every((u) => originOf(u) === "https://fonts.gstatic.com"),
+// a card sets the name at its face's display weight, so Kalam's regular file is not asked for;
+// the interface's own text asks for Inter's Latin file
+check("the Typeface cards show each of the six faces, from this app's own files, as Inter is, and no font comes from elsewhere",
+  cardFaces.every((c) => c.drawn.some((n) => isFace(n, c.family))) && fromHere.length > families.length && fromHere.every((f) => ownFiles.includes(f))
+  && fromHere.includes(`/fonts/${THEME_LATIN}`) && fromElsewhere.length === 0,
   { cards: cardFaces, fromHere, fromElsewhere });
 
 // A name with Latin Extended letters, typed in a browser of its own (this one's canvas stays
@@ -231,10 +250,28 @@ await settled(() => other.call<boolean>(`(name) => document.fonts.status === "lo
 const letteredCards: { family: string; drawn: string[] }[] = [];
 for (const [i, family] of families.entries()) letteredCards.push({ family, drawn: await facesOf(other.send, `.faces .face:nth-of-type(${i + 1}) .face-sample`) });
 const extAsked = other.requests.filter((u) => originOf(u) === origin && /-latin-ext-/.test(new URL(u).pathname)).map((u) => new URL(u).pathname);
-await chrome.closeContext(ownBrowser);
 check("a name with Latin Extended letters shows in each Typeface card in that face alone, its Latin Extended files from this app",
   letteredCards.every((c) => c.drawn.length > 0 && c.drawn.every((n) => isFace(n, c.family))) && extAsked.length >= families.length && extAsked.every((f) => ownFiles.includes(f)),
   { cards: letteredCards, extAsked });
+// The field it was typed into draws it in Inter alone, and a Bulgarian name too: Inter's Latin
+// Extended and Cyrillic files, from this app, have their letters. A Greek name, which no file of
+// Inter has, goes past Inter's fallback face (which holds the place of Inter's own letters alone)
+// to the system's face after it in the stack.
+const nameField = '#inspector [name="display-name"]';
+const typedIn = async (name: string) => {
+  await input(other).typeInto(nameField, name);
+  // (the field and the name reach the page as values, never written into code that runs there)
+  await settled(() => other.call<boolean>(`(field, name) => document.fonts.status === "loaded" && document.querySelector(field).value === name`, nameField, name), (ready) => ready, 15_000);
+  await other.call(TWO_FRAMES);
+  return facesOf(other.send, nameField);
+};
+const drawn = { polish: await facesOf(other.send, nameField), bulgarian: await typedIn("Мария Иванова"), greek: await typedIn("Ελένη Παππά") };
+const interAsked = other.requests.filter((u) => originOf(u) === origin && new URL(u).pathname.startsWith("/fonts/inter-")).map((u) => new URL(u).pathname);
+await chrome.closeContext(ownBrowser);
+check("a Polish name and a Bulgarian one, typed into the Name field, are drawn in Inter alone, from this app's Latin Extended and Cyrillic files of it; a Greek one goes on to the system's face, not to Inter's fallback face",
+  [drawn.polish, drawn.bulgarian].every((f) => f.length > 0 && f.every((n) => isFace(n, THEME_FACE.family)))
+  && THEME_FACE.files.every((f) => interAsked.includes(`/fonts/${fontFile(THEME_FACE, f)}`))
+  && drawn.greek.some((n) => !isFace(n, THEME_FACE.family)) && !drawn.greek.some((n) => isFace(n, THEME_FACE.fallbackFace.local)), { ...drawn, interAsked });
 
 // the scene picker, from the empty canvas: each card is the published page in a frame, and
 // that page's script is the one script here that carries no nonce
@@ -404,7 +441,8 @@ const homeFresh = await page.eval<any>(HOME);
 check("the home page fills the window and does not scroll", !!homeFresh && homeFresh.box === "0 0 1440 900" && homeFresh.scrolls === false, homeFresh);
 
 // The app's own pages are on the theme the root layout loads (docs/design/app-pages.md): the
-// studio's typeface, the workspace behind a panel-coloured card, an ink primary button 40 px
+// studio's typeface, asked for no features (Google's files of Inter have none of the ones the
+// theme once asked for), the workspace behind a panel-coloured card, an ink primary button 40 px
 // high (the page scale), and the dark values when the OS is dark. The values are theme.css's.
 const THEME = `(() => { const m = document.querySelector("main"), card = m && m.children[1], go = document.querySelector('a[href="/studio"]'); if (!card || !go) return null;
   const s = getComputedStyle(m), g = getComputedStyle(go);
@@ -415,7 +453,7 @@ await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-redu
 // a button's colours change with a transition: read once they have stopped changing
 themed.dark = await settled(() => page.eval<any>(THEME), (now, before) => JSON.stringify(now) === JSON.stringify(before));
 await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
-const onTheme = (t: any, page: string, card: string, primary: string) => !!t && t.font.replace(/"/g, "") === "Inter" && t.features === '"cv11", "ss01"' && t.type === "15px"
+const onTheme = (t: any, page: string, card: string, primary: string) => !!t && t.font.replace(/"/g, "") === "Inter" && t.features === "normal" && t.type === "15px"
   && t.page === page && t.card === card && t.primary === primary && t.high === 40;
 check("the home page is on the studio's theme at the page scale, and dark when the OS is",
   onTheme(themed.light, "rgb(241, 241, 242)", "rgb(255, 255, 255)", "rgb(24, 24, 27) rgb(255, 255, 255)")
@@ -425,6 +463,10 @@ check("the home page is on the studio's theme at the page scale, and dark when t
 await page.eval(`window.__sameDocument = true`);
 await clickOn('a[href="/studio"]');
 const arrived = await studioLoaded();
+// Inter's rules, its preload and its faces, as the document has them: once, however it got there
+const ONCE = `(family) => ({ styles: document.querySelectorAll('style[data-href="theme-face"]').length, preloads: document.querySelectorAll('link[rel="preload"][as="font"]').length,
+  faces: [...document.fonts].filter((f) => f.family === family || f.family === family + " Fallback").length })`;
+const onceInStudio = await page.call<{ styles: number; preloads: number; faces: number }>(ONCE, THEME_FACE.family);
 const after = await page.eval<any>(`({ path: location.pathname, same: window.__sameDocument === true, root: getComputedStyle(document.getElementById("root")).display,
   scene: sceneStudio.store.getSnapshot().scene.id, title: document.title })`);
 check("the home page's link opens the studio in place, with the saved work",
@@ -441,6 +483,14 @@ homeAgain = await page.eval<any>(HOME);
 const studioSheet = `[...document.styleSheets].some((s) => { try { return [...s.cssRules].some((r) => r.selectorText === "#root"); } catch { return false; } })`;
 const stillSame = await page.eval<boolean>(`window.__sameDocument === true && ${studioSheet}`);
 check("the home page looks the same after a visit to the studio", stillSame && JSON.stringify(homeAgain) === JSON.stringify(homeFresh), { fresh: homeFresh, again: homeAgain });
+const onceAtHome = await page.call<{ styles: number; preloads: number; faces: number }>(ONCE, THEME_FACE.family);
+check("from the home page to the studio and back, in one document, Inter's rules and its preload are there once, and its faces are not made again",
+  [onceInStudio, onceAtHome].every((o) => o.styles === 1 && o.preloads === 1 && o.faces === THEME_FACE.files.length + 1), { studio: onceInStudio, home: onceAtHome });
+
+// The theme's typeface on the app's own pages, each opened cold with Inter's file held back and
+// then let go (tools/theme-face-checks.ts); the sign-in page where this server has sign-in.
+const hasSignIn = (await (await fetch(`${origin}/sign-in`)).text()).includes('data-ui="email-form"');
+await themeFaceChecks({ chrome, origin, signIn: hasSignIn, check });
 
 // a phone
 await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
@@ -453,7 +503,7 @@ writeFileSync(join(out, "web-studio-375.png"), await page.screenshot());
 // ── sign-in, against the local stack ────────────────────────────────────────────────────
 // A server that was given has whatever sign-in it was started with: it is checked only when it
 // has the stack's (SCENA_SITE_URL set to its own address).
-const givenHasSignIn = !given || (await (await fetch(`${origin}/sign-in`)).text()).includes('data-ui="email-form"');
+const givenHasSignIn = !given || hasSignIn;
 const signInSkipped = !stack || !givenHasSignIn;
 if (!signInSkipped) {
   console.log(`NOTE  sign-in against the local stack at ${stack.apiUrl}, Google ${google ? "on" : "off"}`);

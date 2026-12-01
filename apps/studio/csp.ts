@@ -22,6 +22,16 @@ export function inlineHandler(html: string, scripts: ScriptElement[]): string {
 }
 
 /**
+ * This build's alone: a file kept and opened from anywhere has no origin to serve typefaces from,
+ * so it links Inter and the curated faces from Google Fonts (@scena/studio/fonts), a stylesheet
+ * there and the files it names. The web app serves every typeface itself.
+ */
+const GOOGLE_FONTS: Partial<Record<(typeof STUDIO_DIRECTIVES)[number], readonly string[]>> = {
+  "style-src": ["https://fonts.googleapis.com"],
+  "font-src": ["https://fonts.gstatic.com"],
+};
+
+/**
  * The policy, given the base64 SHA-256 of every script that may run. Only those run: no inline
  * handlers, no javascript: URLs, no eval. Nothing loads from anywhere but the places listed.
  */
@@ -31,7 +41,7 @@ export function policyFor(scriptHashes: string[]): string {
     "default-src 'none'",
     `script-src ${scriptHashes.map((h) => `'sha256-${h}'`).join(" ")}`,
     // styles, typefaces, images and data: reads, as the studio needs them and no wider
-    ...STUDIO_DIRECTIVES.map((d) => `${d} ${STUDIO_SOURCES[d].join(" ")}`),
+    ...STUDIO_DIRECTIVES.map((d) => [d, ...STUDIO_SOURCES[d], ...(GOOGLE_FONTS[d] ?? [])].join(" ")),
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");

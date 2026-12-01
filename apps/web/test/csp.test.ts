@@ -1,7 +1,8 @@
 // The web app's Content Security Policy (csp.ts): what it lets run and load. The single-file
 // build's policy (apps/studio/csp.ts) is held to the same list of sources by its own test, so
-// the two allow the same things without either app's test reading the other app. The policy as
-// a browser enforces it is checked by tools/verify-web.ts.
+// the two allow the same things, but for Google Fonts, which that build alone names, without
+// either app's test reading the other app. The policy as a browser enforces it is checked by
+// tools/verify-web.ts.
 import { describe, expect, test } from "vitest";
 import { RUNTIME_SHA256 } from "@scena/renderer";
 import { STUDIO_SOURCES } from "@scena/studio/policy";
@@ -20,10 +21,15 @@ describe("the policy", () => {
     expect(d["script-src"]).toEqual([`'nonce-${NONCE}'`, "'self'", `'sha256-${RUNTIME_SHA256}'`]);
     expect(d["base-uri"]).toEqual(["'none'"]);
     expect(d["frame-ancestors"]).toEqual(["'none'"]);
-    // 'unsafe-inline' is for styles only; nothing is evaluated, and no host is named but the typefaces'
+    // 'unsafe-inline' is for styles only; nothing is evaluated, and no host is named at all
     expect(policy.match(/'unsafe-inline'/g)).toHaveLength(1);
     expect(d["style-src"]).toContain("'unsafe-inline'");
-    expect(policy).not.toMatch(/strict-dynamic|unsafe-eval|unsafe-hashes|\*|https?:(?!\/\/fonts\.g(oogleapis|static)\.com)/);
+    expect(policy).not.toMatch(/strict-dynamic|unsafe-eval|unsafe-hashes|\*|https?:|google|gstatic/);
+  });
+
+  test("takes every typeface and stylesheet from this origin alone: Inter is this app's own file, as the curated faces are", () => {
+    expect(d["font-src"]).toEqual(["'self'"]);
+    expect(d["style-src"]).toEqual(["'self'", "'unsafe-inline'"]);
   });
 
   test("lets a form post to this origin and nowhere else, Google and Supabase Auth included", () => {

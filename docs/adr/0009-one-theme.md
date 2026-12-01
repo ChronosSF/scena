@@ -79,6 +79,7 @@ What it costs:
 - The single file carries the page scale's rules, unused there (part of the 562 bytes).
 - **Every page now asks Google Fonts for its stylesheet ahead of first paint** (before, only
   `/studio`; home and sign-in asked no other host), until the faces are self-hosted (issue 23).
+  They are, Inter included, in [ADR 0012](0012-self-hosted-typefaces.md): no page asks Google.
 - The account slot's two controls are now the theme's ghost buttons, so their hover fades in
   120 ms as the studio's own buttons do; every box and computed value in the bar is otherwise
   unchanged at 1024, 1180, 1280 and 1440 px, signed in and out, light and dark. `apps/web` now

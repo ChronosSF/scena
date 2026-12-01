@@ -84,19 +84,20 @@ async function serve(pages: Map<string, string>) {
 const inFace = (names: string[], family: string) => names.some((n) => isFace(n, family));
 
 /** Two frames, so that whatever the last change laid out has been painted (and its shifts recorded). */
-const TWO_FRAMES = `() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`;
+export const TWO_FRAMES = `() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`;
 
 /**
  * The layout shifts the page recorded, summed as Lighthouse sums them: in session windows of
  * shifts less than a second apart and at most five seconds long, the largest window. Every shift
- * counts. No input is given here, and Chrome marks the shifts that come soon after the check's
- * emulated phone screen is applied as if they followed input; Lighthouse, which emulates the same
- * way, counts those too. Each shift's elements are kept, to say what moved.
+ * counts, or, given a time (performance.now()), every one from then on. No input is given here,
+ * and Chrome marks the shifts that come soon after the check's emulated phone screen is applied as
+ * if they followed input; Lighthouse, which emulates the same way, counts those too. Each shift's
+ * elements are kept, to say what moved.
  */
-const SHIFTS = `() => {
+export const SHIFTS = `(from) => {
   const po = new PerformanceObserver(() => {});
   po.observe({ type: "layout-shift", buffered: true });
-  const entries = po.takeRecords();
+  const entries = po.takeRecords().filter((e) => !(e.startTime < from));
   po.disconnect();
   let cls = 0, run = 0, first = -Infinity, last = -Infinity;
   for (const e of entries) {
@@ -192,10 +193,15 @@ export async function typefaceChecks({ chrome, check }: { chrome: Browser; check
     check("a page in Shantell Sans with a Polish name and a Bulgarian bio asks for its Latin, Latin Extended and Cyrillic files and nothing else, and draws both in Shantell Sans alone",
       elsewhere(s).length === 0 && same(s.fonts, named(DEFAULT_TYPEFACE, ["latin", "latin-ext", "cyrillic"])) && only(s.arrived, DEFAULT_TYPEFACE.family) && only(s.bio, DEFAULT_TYPEFACE.family) && s.errors.length === 0,
       { fonts: s.fonts, name: s.arrived, bio: s.bio, errors: s.errors });
-    // Patrick Hand has no Cyrillic: the name is in its face alone, and the bio's letters fall back, as they should
+    // Patrick Hand has no Cyrillic: the name is in its face alone, and the bio's letters fall back,
+    // as they should, past its fallback face, which holds the place of Patrick Hand's own letters
+    // alone, to the family's stack. The protocol names a local() face by its system face, so this
+    // is told on Windows, where the stack's Segoe Print has the Cyrillic and the fallback face's
+    // Arial must not draw it; elsewhere the system's own sans-serif may be Arial itself.
     const p = await load(chrome, server, `${faceSlug(patrick)}-lettered`, patrick, false);
-    check("the same page in Patrick Hand asks for its Latin and Latin Extended files alone: the name is in Patrick Hand, and the Bulgarian bio falls back, there being no Cyrillic",
-      elsewhere(p).length === 0 && same(p.fonts, named(patrick, ["latin", "latin-ext"])) && only(p.arrived, patrick.family) && inFace(p.bio, patrick.family) && !only(p.bio, patrick.family) && p.errors.length === 0,
+    check("the same page in Patrick Hand asks for its Latin and Latin Extended files alone: the name is in Patrick Hand, and the Bulgarian bio falls back to the family's stack, not to its fallback face, there being no Cyrillic",
+      elsewhere(p).length === 0 && same(p.fonts, named(patrick, ["latin", "latin-ext"])) && only(p.arrived, patrick.family) && inFace(p.bio, patrick.family) && !only(p.bio, patrick.family)
+      && (process.platform !== "win32" || !inFace(p.bio, patrick.fallbackFace.local)) && p.errors.length === 0,
       { fonts: p.fonts, name: p.arrived, bio: p.bio, errors: p.errors });
   } finally {
     await server.close();
@@ -203,7 +209,7 @@ export async function typefaceChecks({ chrome, check }: { chrome: Browser; check
 }
 
 /** Which of the given system faces this machine has: text set in one, or else in monospace, is drawn in it. */
-async function facesHere(chrome: Browser, families: string[]): Promise<Set<string>> {
+export async function facesHere(chrome: Browser, families: string[]): Promise<Set<string>> {
   const page = await chrome.newPage();
   const found = new Set<string>();
   for (const family of families) {

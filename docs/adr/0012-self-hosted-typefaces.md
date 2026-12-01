@@ -2,13 +2,13 @@
 
 - **Status:** Proposed. It takes effect when the change that adds it is merged.
 - **Date:** 30 November 2026
-- **Deciders:** Vittoria (founder), who chose on 30 November 2026 where the files come from, and
-  then to add the Latin Extended and Cyrillic files, with Claude as the implementer
+- **Deciders:** Vittoria (founder), who chose on 30 November 2026 where the files come from, then
+  to add the Latin Extended and Cyrillic files, then Inter's, with Claude as the implementer
 - **Scope:** [issue 23](https://github.com/ChronosSF/scena/issues/23), apart from R2: the files and
   their record, the table, the renderer's `@font-face` output with a fallback face per family, the
-  web app serving the files and its studio using them, and the checks. Not part of it: R2 and the
-  Worker (item 9), the pipeline's upload (item 10), Inter, subsets beyond Latin, Latin Extended
-  and Cyrillic, Lighthouse CI (item 14), the link preview image's lettering (item 8).
+  web app serving the files to its studio and Inter to its own pages, and the checks. Not part of
+  it: R2 and the Worker (item 9), the pipeline's upload (item 10), subsets beyond Latin, Latin
+  Extended and Cyrillic, Lighthouse CI (item 14), the link preview image's lettering (item 8).
 
 ## Context
 
@@ -57,14 +57,14 @@ to its hash and its name to that hash, and fails on a file in the folder the tab
 ## Decision 3: a fallback face per family, from the real face's metrics
 
 `@font-face { font-family: "<face> Fallback"; src: local(<system face>); size-adjust; ascent-override;
-descent-override; line-gap-override }`, with no range, named in the page's stack right after the
-real face. The system face is one that Windows, macOS and iOS all ship (a test holds the table to
-that list): a page is opened on a phone far more often than on a Windows desktop, and Segoe Print,
-on Windows alone, left the others with nothing. For each face it is the one of Trebuchet MS, Arial
-and Verdana (Georgia and Times New Roman for the serif) whose largest shift was lowest: Pia's page,
-a 117-character bio and a 22-character name, each at 375, 412 and 1280 px, the file held back and
-let go. A tie went to the one whose scaled "0" is nearer the real face's, since it sets the bio's
-`32ch`.
+descent-override; line-gap-override; unicode-range }`, the range the face's own files' (so it holds
+their letters' place alone; others go on down the stack), named in the stack after the real face.
+The system face is one Windows, macOS and iOS all ship (a test holds the table to that list): a
+page is opened on a phone far more often than on a Windows desktop, and Segoe Print, on Windows
+alone, left the others with nothing. For each face it is the one of Trebuchet MS, Arial and
+Verdana (Georgia and Times New Roman for the serif) whose largest shift was lowest: Pia's page, a
+117-character bio and a 22-character name, each at 375, 412 and 1280 px, the file held back and
+let go. A tie went to the one whose scaled "0" is nearer the real face's: it sets the bio's `32ch`.
 
 | Largest shift of the nine | the stack alone | Trebuchet MS | Arial | Verdana | (Segoe Print) | Chosen |
 |---|---|---|---|---|---|---|
@@ -122,11 +122,14 @@ studio's parts.
   and made from markup, so they have an opaque origin and no base address of their own; their
   page's policy names the app's origin, the app's policy, which such a frame also runs under, has
   `'self'`, and the files allow any origin. The sandbox is as it was.
-- **Inter stays on Google Fonts**, linked by the web app's layout alone now (`THEME_FACE_HREF`);
-  the app's policy keeps Google's two sources for it.
+- **Inter, the theme's face** (`THEME_FACE`, `@scena/studio/fonts`: a `Face` no page may name), is
+  Google's files too, served to every page of the app: the layout writes their rules (`fontFaces`)
+  and preloads the Latin one; `--ui-font` names its fallback face, over Verdana, the base that
+  moved the app's pages least (fonts/README.md). The app's policy names no Google host now. The
+  theme asks Inter for no features: Google's files, the only ones allowed, have neither `cv11`
+  nor `ss01`, which the theme had asked for and which never drew, so the look is unchanged.
 - **The single-file build** is unchanged: a file kept and opened from anywhere has no origin to
-  fetch `/fonts/` from. It links the faces from Google, as before, and its policy names Google.
-  ADR 0004 expected self-hosting to take Google out of both policies; Inter keeps it in.
+  fetch `/fonts/` from, so it links Inter and the faces from Google, and its policy names Google.
 - **The exported page** is unchanged, Google stylesheet and all: it is a file on someone else's
   host, where no `/fonts/` is. Inlining the face as base64 was the other way (106 KB more for
   Shantell Sans's Latin file alone, and the HTML's budget gone).
@@ -135,8 +138,8 @@ studio's parts.
 
 `GET /fonts/<name>` on every hostname it serves pages on (custom domains too: a page asks for
 `/fonts/…` on its own origin), for exactly the names `fontFile()` gives for `TYPEFACES` (sixteen
-today), from `fonts/<name>` in the repository, as uploaded by item 10: the bytes unchanged,
-`Content-Type: font/woff2`, `Cache-Control: public, max-age=31536000, immutable`,
+today, and never Inter's), from `fonts/<name>` in the repository, as uploaded by item 10: the
+bytes unchanged, `Content-Type: font/woff2`, `Cache-Control: public, max-age=31536000, immutable`,
 `Access-Control-Allow-Origin: *`, no cookie; a 404 for any other name. The policy the Worker sends
 with a page has to allow `font-src 'self'`, as the page's own does. Item 10 renders with
 `renderPage(scene, page, { fonts: "/fonts/" })` and uploads the files under their names, never
@@ -149,8 +152,9 @@ replacing one. The check in `tools/typeface-checks.ts` serves a page the way ite
   other's, nothing else in the folder, each licence, each fallback face on a face all three
   systems ship; a page with `fonts`: no other origin, a rule and a range per file, the policy, the
   preloads for Latin text, for a Polish name and for a Bulgarian bio, Kalam's two weights, an
-  absolute address, refused addresses, no word of fonts as before); `apps/web/test/typefaces.test.ts`
-  (the route's answers, and the proxy's matcher: a file left alone, a deeper path not).
+  absolute address, refused addresses, no word of fonts as before), Inter's files with the rest;
+  `packages/studio/test/fonts.test.ts` (Inter's table); `apps/web/test/typefaces.test.ts` (the
+  route's answers, the theme's stack, and the proxy: a file left alone, a deeper path not).
 - `pnpm verify:runtime` (`tools/typeface-checks.ts`): pages rendered for publishing, served with
   their files from one local origin, at 375 px. Pia's, in Shantell Sans and in Caveat (the largest
   size factor): no request elsewhere, the Latin file alone, the name in its own face; the file held
@@ -159,41 +163,37 @@ replacing one. The check in `tools/typeface-checks.ts` serves a page the way ite
   check's emulated screen as following input; no input is given, so all count, as Lighthouse
   counts them. Off Windows, a machine without the fallback face's system face (CI's Linux,
   likely) prints the shift and skips that check. And a Polish name with a Bulgarian bio: in Shantell Sans, the three files and nothing else, both drawn in
-  Shantell Sans alone; in Patrick Hand, two files, and the bio falls back.
+  Shantell Sans alone; in Patrick Hand, two files, and the bio falls back to the stack.
 - `pnpm verify:web`: the files' headers, hashes and 404s, and the app's 404 page under the policy
-  below `/fonts/`; the theme's face alone from Google; the Typeface cards (with a Latin name, and
-  with "Łukasz Šimek" in each card's own face alone), a scene card, the canvas and the Preview
-  drawing the name in its own face from the app's files, under a page policy that names the app's
-  origin for fonts; four changes to the canvas's CSS (the motion switch) load no face again.
-- The studio's Preview renders its page again at every edit, which is where the fallback faces
-  show most. Measured by hand, eight edits each in Shantell Sans, Caveat, Patrick Hand and
-  Fredoka at 1440 px: in the web app no edit moved anything; in the single-file build, Google
-  Fonts as before, every edit in Caveat and Patrick Hand moved the whole page 56 px (a shift of
-  0.066), and in Shantell Sans moved the text 3 to 9 px (0.002).
+  below `/fonts/`; no host in the policy, and Inter's rules and preload once in each page; the
+  Typeface cards (with a Latin name, and with "Łukasz Šimek" in each card's own face alone, and in
+  Inter in the field, as a Bulgarian name is, a Greek one past Verdana), a scene card, the canvas
+  and the Preview drawing the name in its own face from the app's files, under a page policy that
+  names the app's origin for fonts; four changes to the canvas's CSS (the motion switch) load no
+  face again; the app's pages cold, Inter held back then let go (`tools/theme-face-checks.ts`).
+- By hand, the studio's Preview (rendered again at every edit), eight edits each in Shantell Sans,
+  Caveat, Patrick Hand and Fredoka at 1440 px: in the web app no edit moved anything; in the
+  single-file build, Google Fonts as before, every edit in Caveat and Patrick Hand moved the whole
+  page 56 px (0.066), and in Shantell Sans moved the text 3 to 9 px (0.002).
 
 ## Costs and risks
 
 - **Shantell Sans and Caveat are over the 60 KB budget** (Decision 1), and a page with Latin
   Extended or Cyrillic letters loads more again.
-- **Letters still outside the files** fall back, letter by letter, to the fallback face (a sans)
-  and the stack: Cyrillic in Patrick Hand, Kalam, Fredoka and Instrument Serif; most of Latin
-  Extended in Fredoka, which has Ł ł Š š Ž ž Ÿ alone of it; and Vietnamese, Greek and extended
-  Cyrillic in every face.
-- **A fallback face works only where its system face is**: Windows, macOS and iOS (the last two
-  not checked here). On Android and Linux text falls back to the stack, unadjusted, as before.
+- **Letters still outside the files** fall back, letter by letter, to the stack: Cyrillic in
+  Patrick Hand, Kalam, Fredoka and Instrument Serif; most of Latin Extended in Fredoka (it has Ł ł
+  Š š Ž ž Ÿ alone); Vietnamese, Greek and extended Cyrillic in every face, and in Inter, whose files
+  for them were not downloaded: the system's face in the web app, Google's Inter in the single file.
+- **A fallback face works only where its system face is**: Windows, macOS and iOS (macOS's and
+  iOS's copies not measured, nor a real iPhone or Mac). Android and Linux fall back as before.
 - **Not every shift goes.** Nine contents and widths were measured per face; a bio or a name that
   breaks differently in the fallback face still moves the page, and under `font-size-adjust` only
   the base's own proportions decide that for running text.
 - **A preload may go unused** where another subset's letter is only in a label no one sees.
-- The studio fetches the faces from a route, not a CDN; Next.js adds its own `Vary` header.
-- The numbers were made with Windows's system faces; macOS's and iOS's copies were not
-  measured, nor the shift on a real iPhone or Mac.
+- The app fetches the faces from a route, not a CDN; Next.js adds its own `Vary` header.
 
 ## Open questions
 
-- **Inter.** Self-hosting it is a second download (Latin, variable, 400 to 600) with its licence,
-  a fallback face for the theme, a route already there, and the web app's policy then without
-  Google; the single-file build would keep Google, or inline it as base64.
 - **The two faces over budget.** Static instances would be three files for Shantell Sans (400,
   600 and 800), all on the first paint, and were not downloaded to compare; a subset of the Latin
   subset (fewer symbols and accented letters) needs a subsetting tool.

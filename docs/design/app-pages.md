@@ -13,7 +13,7 @@ Principles:
   `packages/studio/src/theme.css` (`@scena/studio/theme.css`). The web app's root layout loads
   it, and Inter, for every page; the studio's stylesheet imports it. A stylesheet of the web app
   holds layout and tokens, never a colour, a font stack or a radius of its own.
-- **The same look as the studio's chrome.** Inter with `cv11` and `ss01`, `--ui-workspace`
+- **The same look as the studio's chrome.** Inter at 400, 500 and 600, `--ui-workspace`
   behind the page, text in `--ui-text`, `--ui-text-2` and `--ui-text-3`, hairlines in
   `--ui-line`, control borders in `--ui-control`, and the accent focus ring. Dark follows the OS.
 - **Ink for the primary action, blue for focus and links.** The primary button is the studio's

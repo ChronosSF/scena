@@ -42,8 +42,9 @@ export function policyFor({ nonce, pageRuntimeSha256, dev = false }: PolicyInput
   return [
     "default-src 'none'",
     `script-src 'nonce-${nonce}' 'self' 'sha256-${pageRuntimeSha256}'${dev ? " 'unsafe-eval'" : ""}`,
-    // this origin's own stylesheets, typefaces, images and requests, and what the studio needs
-    ...STUDIO_DIRECTIVES.map((d) => `${d} 'self' ${STUDIO_SOURCES[d].join(" ")}`),
+    // this origin's own stylesheets, typefaces, images and requests, and what the studio needs:
+    // every typeface is this app's own file, so no other host is named
+    ...STUDIO_DIRECTIVES.map((d) => [d, "'self'", ...STUDIO_SOURCES[d]].join(" ")),
     "base-uri 'none'",
     // Sign-in posts forms (the email, the code, the confirm button, sign-out), each to this
     // origin and to nothing else. Chrome holds the redirects that follow a form to this too, so

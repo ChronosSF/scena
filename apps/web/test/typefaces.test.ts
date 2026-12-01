@@ -1,19 +1,23 @@
-// The curated typefaces' files as the web app serves them at /fonts/<name> (typefaces.ts, the
-// route app/fonts/[file]/route.ts), and the proxy leaving those requests alone. What a browser
-// makes of them, in the studio's sandboxed Preview, is checked by tools/verify-web.ts.
+// The faces' files as the web app serves them at /fonts/<name> (typefaces.ts, the route
+// app/fonts/[file]/route.ts): the curated typefaces' and the theme's, Inter; and the proxy leaving
+// those requests alone. What a browser makes of them, in the studio's sandboxed Preview and on the
+// app's own pages, is checked by tools/verify-web.ts.
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { TYPEFACES, fontFile } from "@scena/scene";
+import { FACES, THEME_FACE } from "@scena/studio/fonts";
 import { FONT_HEADERS, fontResponse } from "../typefaces.ts";
 import { config } from "../proxy.ts";
 
 const FONTS = fileURLToPath(new URL("../../../fonts", import.meta.url));
 
 describe("/fonts/<name>", () => {
-  test("serves each of the table's files, its bytes as hashed, immutable for a year and to any origin", async () => {
-    for (const face of TYPEFACES) for (const file of face.files) {
+  test("serves each of the table's files, Inter's included, its bytes as hashed, immutable for a year and to any origin", async () => {
+    expect(FACES).toContain(THEME_FACE);
+    for (const face of FACES) for (const file of face.files) {
       const r = await fontResponse(fontFile(face, file), FONTS);
       expect(r.status).toBe(200);
       expect(Object.fromEntries(r.headers)).toEqual({ "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable", "access-control-allow-origin": "*" });
@@ -26,7 +30,8 @@ describe("/fonts/<name>", () => {
     const shantell = TYPEFACES[0]!, file = shantell.files[0]!;
     const asked = [
       fontFile(shantell, { ...file, sha256: "0".repeat(64) }), // the same face under another hash
-      "shantell-sans-latin.woff2", "README.md", "shantell-sans-OFL.txt", "../package.json", "..%2Fpackage.json", "", join(FONTS, fontFile(shantell, file)),
+      fontFile(THEME_FACE, { ...THEME_FACE.files[0]!, sha256: "0".repeat(64) }),
+      "shantell-sans-latin.woff2", "README.md", "shantell-sans-OFL.txt", "inter-OFL.txt", "../package.json", "..%2Fpackage.json", "", join(FONTS, fontFile(shantell, file)),
     ];
     for (const name of asked) {
       const r = await fontResponse(name, FONTS);
@@ -36,15 +41,23 @@ describe("/fonts/<name>", () => {
   });
 });
 
+describe("the theme's face on the app's pages", () => {
+  test("the theme's stack names Inter's fallback face right after Inter, so the text is set in it until Inter arrives", () => {
+    const theme = readFileSync(fileURLToPath(new URL("../../../packages/studio/src/theme.css", import.meta.url)), "utf8");
+    expect(/--ui-font:\s*([^;]+);/.exec(theme)?.[1]).toMatch(new RegExp(`^"${THEME_FACE.family}", "${THEME_FACE.family} Fallback", `));
+  });
+});
+
 describe("the proxy", () => {
   // the matcher is a regular expression after its leading slash, as path-to-regexp reads one in parentheses
   const runs = (path: string) => config.matcher.some((m) => new RegExp(`^${m}$`).test(path));
 
-  test("leaves the typefaces' files alone: they never get the policy, a session's renewal or a cookie", () => {
-    for (const face of TYPEFACES) for (const file of face.files) expect(runs(`/fonts/${fontFile(face, file)}`)).toBe(false);
+  test("leaves the faces' files alone, Inter's included: they never get the policy, a session's renewal or a cookie", () => {
+    for (const face of FACES) for (const file of face.files) expect(runs(`/fonts/${fontFile(face, file)}`)).toBe(false);
     // and still runs in front of every document, those whose path begins the same way included:
     // a path deeper than one name after /fonts/ is the app's 404 page, not the route's answer
-    for (const path of ["/", "/studio", "/sign-in", "/fonts", "/fontsx/a", "/admin", "/fonts/a/b", "/fonts/a/b.woff2", `/fonts/x/${fontFile(TYPEFACES[0]!, TYPEFACES[0]!.files[0]!)}`]) {
+    for (const path of ["/", "/studio", "/sign-in", "/fonts", "/fontsx/a", "/admin", "/fonts/a/b", "/fonts/a/b.woff2", `/fonts/x/${fontFile(TYPEFACES[0]!, TYPEFACES[0]!.files[0]!)}`,
+      `/fonts/inter/${fontFile(THEME_FACE, THEME_FACE.files[0]!)}`]) {
       expect(runs(path), path).toBe(true);
     }
   });

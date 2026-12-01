@@ -3,7 +3,7 @@
 // ":root") and the studio canvas (root ".stage"), which is why every class rule
 // carries the scope prefix S.
 
-import { DEFAULT_TYPEFACE, FRAMES, LETTERING, SUBSETS, TEXT_X_HEIGHT, fontFile, isUploadedBackground, parseColor, typeface, type FontSpec, type FramePlay, type Palette, type PaletteMode, type Role, type SceneDocument, type Typeface } from "@scena/scene";
+import { DEFAULT_TYPEFACE, FRAMES, LETTERING, SUBSETS, TEXT_X_HEIGHT, fontFile, isUploadedBackground, parseColor, typeface, type Face, type FontSpec, type FramePlay, type Palette, type PaletteMode, type Role, type SceneDocument, type Typeface } from "@scena/scene";
 import { num } from "./escape.ts";
 
 export interface CssOptions {
@@ -40,21 +40,25 @@ export function fontsSource(base: string): string {
 }
 
 /** The fallback face's own family name: the stack names it right after the real face. */
-const fallbackFamily = (face: Typeface) => `${face.family} Fallback`;
+const fallbackFamily = (face: Face) => `${face.family} Fallback`;
 
 /**
- * The @font-face rules of a curated face whose files are served from `base` (ADR 0012). One per
+ * The @font-face rules of a face whose files are served from `base` (ADR 0012): a page's curated
+ * face, or the theme's, which the web app's layout writes with these for its own pages. One per
  * file, with its subset's unicode-range, so the browser fetches a file only for text that has its
  * letters, and font-display swap, so the text shows at once and changes face when the file
- * arrives; and the fallback face it shows in until then: a system face from the family's stack,
- * scaled and given the real face's ascent, descent and line gap (TYPEFACES, fallbackFace), so
- * the text keeps its lines and its box when the real face comes in.
+ * arrives; and the fallback face it shows in until then: a system face Windows, macOS and iOS
+ * all ship, scaled and given the real face's ascent, descent and line gap (fallbackFace), so
+ * the text keeps its lines and its box when the real face comes in. The fallback face has the
+ * ranges of the face's own files and no other: it holds the place of the letters the face will
+ * draw, and every other letter goes on down the stack, as it did before there was one.
  */
-export function fontFaces(face: Typeface, base: string): string {
+export function fontFaces(face: Face, base: string): string {
   fontsSource(base); // it goes into url() below: refused unless it is a plain path or address
   const fb = face.fallbackFace;
+  const ranges = [...new Set(face.files.map((f) => f.subset))].map((s) => SUBSETS[s]).join(", ");
   return face.files.map((f) => `@font-face{font-family:"${face.family}";src:url("${base}${fontFile(face, f)}") format("woff2");font-weight:${typeof f.weight === "number" ? f.weight : f.weight.join(" ")};font-display:swap;unicode-range:${SUBSETS[f.subset]}}`).join("") +
-    `@font-face{font-family:"${fallbackFamily(face)}";src:local("${fb.local}");size-adjust:${num(fb.size)}%;ascent-override:${num(fb.ascent)}%;descent-override:${num(fb.descent)}%;line-gap-override:${num(fb.lineGap)}%}`;
+    `@font-face{font-family:"${fallbackFamily(face)}";src:local("${fb.local}");size-adjust:${num(fb.size)}%;ascent-override:${num(fb.ascent)}%;descent-override:${num(fb.descent)}%;line-gap-override:${num(fb.lineGap)}%;unicode-range:${ranges}}`;
 }
 
 const ROLE_VARS: [Role, string][] = [["paper", "paper"], ["mat", "mat"], ["card", "card"], ["grid", "grid"], ["line", "line"],

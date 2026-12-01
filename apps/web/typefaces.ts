@@ -1,14 +1,16 @@
-// The curated typefaces' files, as this app serves them at /fonts/<name> (app/fonts/[file]/route.ts)
-// to its studio: the canvas, the Typeface cards, and the pages in the Preview and the scene
-// picker's cards (StudioProps.fonts). The files are the repository's fonts/, named by the table
-// (TYPEFACES, fontFile); the Worker will serve the same files at the same paths to published
-// pages (docs/adr/0012-self-hosted-typefaces.md).
+// The faces' files, as this app serves them at /fonts/<name> (app/fonts/[file]/route.ts): the
+// curated typefaces' to its studio (the canvas, the Typeface cards, and the pages in the Preview
+// and the scene picker's cards: StudioProps.fonts), and the theme's, Inter, to every page of its
+// own (app/layout.tsx). The files are the repository's fonts/, named by the table (FACES, which
+// is TYPEFACES and THEME_FACE, and fontFile); the Worker will serve the curated ones at the same
+// paths to published pages, and never Inter's (docs/adr/0012-self-hosted-typefaces.md).
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { TYPEFACES, fontFile } from "@scena/scene";
+import { fontFile } from "@scena/scene";
+import { FACES } from "@scena/studio/fonts";
 
 /** The table's files, by the name each is served under. Nothing else is served. */
-const FILES = new Map(TYPEFACES.flatMap((face) => face.files.map((file) => [fontFile(face, file), { face, file }] as const)));
+const FILES = new Map(FACES.flatMap((face) => face.files.map((file) => [fontFile(face, file), { face, file }] as const)));
 
 /**
  * What a file's answer carries. Its name changes with its bytes, so any cache may keep it for a

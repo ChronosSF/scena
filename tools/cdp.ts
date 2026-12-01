@@ -56,6 +56,11 @@ export interface Page {
   logs: string[];
   /** Every request the page and its frames sent, by URL, from the moment Network.enable was sent to each. */
   requests: string[];
+  /**
+   * Calls `fn` with each event of `method` the page itself sends (not its frames), such as
+   * Fetch.requestPaused, until the function it returns is called.
+   */
+  on: (method: string, fn: (params: Json) => void) => () => void;
   close: () => Promise<void>;
 }
 
@@ -222,6 +227,11 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
       send: s,
       logs,
       requests,
+      on(method, fn) {
+        const listener = (msg: Message) => { if (msg.sessionId === sessionId && msg.method === method) fn(msg.params); };
+        listeners.push(listener);
+        return () => { if (listeners.includes(listener)) listeners.splice(listeners.indexOf(listener), 1); };
+      },
       async goto(url, waitMs = 800) {
         const loaded = new Promise<void>((res) => {
           const fn = (msg: Message) => {

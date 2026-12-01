@@ -37,10 +37,14 @@ describe("the policy", () => {
     expect(directives["form-action"]).toEqual(["'none'"]);
     expect(directives["img-src"]).toEqual(["data:", "blob:"]);
     expect(directives["connect-src"]).toEqual(["data:"]);
-    // What loads is exactly what the studio says it needs. The web app's policy is held to the
-    // same list (apps/web/test/csp.test.ts), so the two allow the same things.
-    for (const [name, sources] of Object.entries(STUDIO_SOURCES)) expect(directives[name], name).toEqual([...sources]);
+    // What loads is exactly what the studio says it needs, and Google Fonts: this build has no
+    // origin of its own to serve typefaces from, so it links Inter and the curated faces from
+    // there. The web app's policy is held to the same list (apps/web/test/csp.test.ts), with its
+    // own origin in place of Google's two hosts.
+    const google: Record<string, string[]> = { "style-src": ["https://fonts.googleapis.com"], "font-src": ["https://fonts.gstatic.com"] };
+    for (const [name, sources] of Object.entries(STUDIO_SOURCES)) expect(directives[name], name).toEqual([...sources, ...(google[name] ?? [])]);
     expect(Object.keys(directives)).toEqual(["default-src", "script-src", ...Object.keys(STUDIO_SOURCES), "base-uri", "form-action"]);
+    expect(policy).toContain("style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data: blob:; connect-src data:");
     // 'unsafe-inline' is for styles only; nowhere is anything evaluated or loaded from an arbitrary host
     expect(policy.match(/'unsafe-inline'/g)).toHaveLength(1);
     expect(directives["style-src"]).toContain("'unsafe-inline'");

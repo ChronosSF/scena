@@ -1,7 +1,7 @@
-// The curated typefaces' files (fonts/, docs/adr/0012-self-hosted-typefaces.md): reads a woff2
-// file or a system face (TrueType or OpenType) far enough to know what it covers and how big
-// its letters are, and prints, for each face of TYPEFACES, the numbers of its fallback face.
-//   pnpm typefaces          the table's numbers, and whether TYPEFACES has them
+// The faces' files (fonts/, docs/adr/0012-self-hosted-typefaces.md): reads a woff2 file or a
+// system face (TrueType or OpenType) far enough to know what it covers and how big its letters
+// are, and prints, for each face of FACES, the numbers of its fallback face.
+//   pnpm typefaces          the table's numbers, and whether TYPEFACES and THEME_FACE have them
 // A fallback face is a system face from the family's own fallback stack, scaled and given the
 // real face's ascent, descent and line gap (@font-face size-adjust and the -override
 // descriptors), so that text set in it while the real face loads keeps its lines and its box.
@@ -16,7 +16,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliDecompressSync } from "node:zlib";
-import { TYPEFACES, fontFile, type Typeface } from "@scena/scene";
+import { fontFile, type Face } from "@scena/scene";
+import { FACES } from "@scena/studio/fonts";
 
 /** Where the files are: one folder, beside their licences and the record of where each came from. */
 export const FONTS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "fonts");
@@ -250,7 +251,7 @@ function fallbackNumbers(real: FontInfo, local: FontInfo): { size: number; ascen
 }
 
 /** The file a face's metrics are made from: its Latin file with the regular weight, which the running text uses. */
-function regularFile(face: Typeface): string {
+function regularFile(face: Face): string {
   const f = face.files.find((x) => x.subset === "latin" && (Array.isArray(x.weight) ? x.weight[0] <= 400 && x.weight[1] >= 400 : x.weight === 400));
   if (!f) throw new Error(`${face.family} has no file with the regular weight`);
   return fontFile(face, f);
@@ -275,7 +276,7 @@ function main(): void {
     process.exit(1);
   }
   let differs = 0;
-  for (const face of TYPEFACES) {
+  for (const face of FACES) {
     const real = readFont(readFileSync(join(FONTS_DIR, regularFile(face))));
     const file = faces.get(face.fallbackFace.local);
     if (!file) {
@@ -291,9 +292,9 @@ function main(): void {
     const axes = real.axes.map((a) => `${a.tag} ${a.min}..${a.max}, default ${a.default}`).join("; ") || `static, ${real.weightClass}`;
     console.log(`${face.family} (${axes}; ${real.unitsPerEm} units, hhea ${real.ascent}/${real.descent}/${real.lineGap}${real.useTypoMetrics ? ", typographic metrics asked for" : ""}; ` +
       `average width ${averageWidth(real).toFixed(4)} em) over ${local.fullName} (${file}, ${averageWidth(local).toFixed(4)} em)`);
-    console.log(`  fallbackFace: ${JSON.stringify(made).replace(/"(\w+)":/g, "$1: ")}${same ? "" : "   <- TYPEFACES has " + JSON.stringify(face.fallbackFace)}`);
+    console.log(`  fallbackFace: ${JSON.stringify(made).replace(/"(\w+)":/g, "$1: ")}${same ? "" : "   <- the table has " + JSON.stringify(face.fallbackFace)}`);
   }
-  console.log(differs ? `\n${differs} face(s) differ from TYPEFACES` : "\nTYPEFACES has these numbers");
+  console.log(differs ? `\n${differs} face(s) differ from the table` : "\nTYPEFACES and THEME_FACE have these numbers");
   process.exit(differs ? 1 : 0);
 }
 

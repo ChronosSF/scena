@@ -9,8 +9,9 @@
   serves published pages and the typefaces' files from R2, with the contract the publish pipeline
   writes to, the security headers, "No page here" and "Nothing here yet", the old address's
   redirect, and the checks, all local. Not part of it: the publish pipeline and anything that
-  writes R2 or KV (item 10), the link preview image (item 8), the badge (item 7), the analytics
-  beacons, custom-domain provisioning, abuse controls, a real deploy.
+  writes R2 or KV (item 10), the link preview image (item 8, which adds its route here:
+  [ADR 0015](0015-link-preview-image.md)), the badge (item 7), the analytics beacons,
+  custom-domain provisioning, abuse controls, a real deploy.
 
 ## Context
 
@@ -36,6 +37,7 @@ pipeline will write. A package of its own was the other way: one more package fo
 | KV | `d:{hostname}` (`hostKey`), the hostname as a URL's `hostname` gives it: lowercase, punycode, no port | the first two shapes; a `movedTo` there leads nowhere |
 | R2 | `p/{pageId}/{revisionId}.html` (`pageKey`) | the page as `renderPage(scene, page, { fonts: "/fonts/" })` writes it, never replaced; custom metadata `script-sha256` (`SCRIPT_SHA256`): the page's script's SHA-256 in base64, as `RUNTIME_SHA256` was when it was rendered |
 | R2 | `fonts/{name}` (`fontKey`) | the bytes of `fonts/{name}`, for each name of `FONT_FILES` (`fontFile` over `TYPEFACES`, sixteen today), never replaced |
+| R2 | `p/{pageId}/{revisionId}.png` (`cardKey`, item 8) | the page's link preview image of that revision, a PNG of 1200 x 630 drawn at publish, beside its page, never replaced ([ADR 0015](0015-link-preview-image.md)) |
 
 `readPointer` is the one statement of the pointer's shape: ids are the database's UUIDs (they go
 into an R2 key), `movedTo` follows the handle rule, `until` parses as a time, and anything else
@@ -59,6 +61,7 @@ mend one it wrote for an operation that was then undone.
 | `GET /{handle}` on the public host | the page (200), or Decisions 6 and 7 | `h:{handle}` |
 | `GET /` on any other host | the same, its page | `d:{hostname}` |
 | `GET /fonts/{name}`, any host | the file (Decision 8), or a plain 404 | none |
+| `GET /{handle}/{revisionId}.png` on the public host (`cardPath`, item 8), the handle and a revision's id to the letter | the page's link preview image of that revision, with `CARD_HEADERS` (`image/png`, `nosniff`, a year), while the handle's pointer is a published page's; at an address the page left, what the page gets there (Decision 6): while the hold lasts a 302 to the same revision's image at the page's handle, then "No page here"; a plain 404 when it is taken down, the address released with nothing there, or the pointer's page has no such image ([ADR 0015](0015-link-preview-image.md), Decision 6) | `h:{handle}` |
 | `/Pia`, `/pia/`, `/PIA/` | 301 to `/pia`, built from the checked handle, five minutes | none |
 | `/pia?x=1`, `/pia?utm_source=ig` | the page: a query is not part of the address | `h:pia` |
 | `/pia/more`, `/favicon.ico`, `/robots.txt`, any path that is not one handle | "No page here" (404) | none |
@@ -91,7 +94,7 @@ names the isolate's minute and nothing else, so neither is asked here.
 
 ## Decision 4: the edge cache is keyed by the object, and keeps it for a year
 
-A page or a font comes from `caches.default` under `https://{PUBLIC_HOST}/{object key}`, or else
+A page, a font or a link preview image comes from `caches.default` under `https://{PUBLIC_HOST}/{object key}`, or else
 from R2, put into the cache as it streams to the visitor (`waitUntil`). The key is the object, not
 the address asked for: two handles, a handle and a hostname, or a page and its custom domain that
 lead to one revision share one copy, and a different revision is a different key, so nothing is
@@ -136,6 +139,11 @@ on, whatever the isolate has kept. A 302 because the address may be someone else
 hold (ADR 0008), so no browser, search engine or cache may keep it; `no-store` so that none does.
 The location is built from `movedTo`, which `readPointer` holds to the handle rule, never from the
 request. On a custom hostname a `movedTo` leads nowhere: a domain does not move with a handle.
+
+The page's link preview image (item 8) follows the page by the same code (`left` in `worker.ts`):
+`/{old}/{revisionId}.png` answers `302 Location: /pia/{revisionId}.png`, `no-store`, for the hold
+alone, and what the page gets there after it. The live page's tags name its image at the address it
+was published at, so a preview made from them during the hold shows the image.
 
 ## Decision 7: "No page here" and "Nothing here yet" are the renderer's, made in the Worker
 
@@ -255,14 +263,18 @@ request fails instead); HSTS, which the zone's settings give.
   hashes that are not one, a `HEAD`, the cache keyed by the object and keeping a year, stored
   headers and cookies that never reach a visitor, the minute (fake clock), a missing pointer
   remembered, the bound, things in KV that are not pointers, the old address to the millisecond,
-  each path of Decision 2 with the KV reads it costs, the methods, the reserved paths, the fonts,
-  and the two pages. `packages/renderer/test/render.test.ts`: `renderNotice` (escaping, the
+  each path of Decision 2 with the KV reads it costs, the methods, the reserved paths, the fonts
+  (the link preview image's files never among them), the link preview image's route (item 8: the
+  live revision's and one before, gone with the page within the minute, sent on with it from an
+  address it left until the hold ends, never another page's, paths not to the letter asking
+  nothing), and the two pages. `packages/renderer/test/render.test.ts`: `renderNotice` (escaping, the
   button's address, the typeface, the drawing as decoration, the face's size).
 - `pnpm verify:edge` (`tools/verify-edge.ts`), in CI's headless job: the control; then the Worker
   in workerd, filled as the pipeline will fill it, asked as curl asks: a published handle, a
   `HEAD`, a page whose script is not today's, an unknown handle, a page not published, a pointer to
   nothing, a custom hostname, the old address during and after its hold, the paths of Decision 2,
-  the sixteen fonts and the names that are not one, a page served from the cache with its file
+  the sixteen fonts and the names that are not one, a page's link preview image and the addresses
+  that have none, the image at an address the page left sent on to the page's, a page served from the cache with its file
   gone from R2, the bound (a remembered address read again after a thousand others), a republish
   and a new page each switching a minute after the pointer was read and not before; in Chrome, a
   published page, an older runtime's page and a custom hostname's page (script running under both

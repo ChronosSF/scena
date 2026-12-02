@@ -43,9 +43,10 @@ const named = (face: Typeface, subsets: Subset[]) => face.files.filter((f) => su
 /**
  * The server: the pages at /p/<name>, and the table's files at /fonts/<name>, each of which can
  * be held back until it is let go. Nothing it is asked for is written into a path: the files are
- * read once, by the names the table gives them.
+ * read once, by the names the table gives them. The link preview image's look check
+ * (card-checks.ts) serves its compositions of sheet K by it too.
  */
-async function serve(pages: Map<string, string>) {
+export async function serve(pages: Map<string, string>) {
   const files = new Map(TYPEFACES.flatMap((face) => face.files.map((f) => [fontFile(face, f), readFileSync(join(FONTS_DIR, fontFile(face, f)))] as const)));
   const held = new Map<string, Promise<void>>();
   const asked = new Set<string>();

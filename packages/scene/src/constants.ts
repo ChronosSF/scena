@@ -30,10 +30,12 @@ export const SUBSETS = {
 } as const;
 export type Subset = keyof typeof SUBSETS;
 
+/** A unicode-range list ("U+0000-00FF, U+0131") as a character class: one character in one of its ranges. */
+export const lettersOf = (ranges: string): RegExp => new RegExp(`[${ranges.split(", ").map((r) => r.slice(2).split("-").map((n) => `\\u{${n}}`).join("-")).join("")}]`, "u");
+
 // Each subset's letters as a character class, made once from its ranges: the text searched is a
 // page's whole markup, drawings included, at every render.
-const SUBSET_LETTERS = Object.fromEntries(Object.entries(SUBSETS).map(([subset, ranges]) =>
-  [subset, new RegExp(`[${ranges.split(", ").map((r) => r.slice(2).split("-").map((n) => `\\u{${n}}`).join("-")).join("")}]`, "u")])) as Record<Subset, RegExp>;
+const SUBSET_LETTERS = Object.fromEntries(Object.entries(SUBSETS).map(([subset, ranges]) => [subset, lettersOf(ranges)])) as Record<Subset, RegExp>;
 
 /** Whether a text has a letter of a subset: a character in one of its ranges. */
 export const hasSubset = (text: string, subset: Subset): boolean => SUBSET_LETTERS[subset].test(text);

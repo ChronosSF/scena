@@ -22,9 +22,9 @@
 
 import { randomUUID } from "node:crypto";
 import { notARevision, publicationOf, type Database, type Made, type Page, type Published as Done, type Refusal, type TellEdge } from "@scena/db";
-import { pageKey, SCRIPT_SHA256 } from "@scena/edge/contract";
+import { CARD_HEADERS, cardKey, cardPath, pageKey, SCRIPT_SHA256 } from "@scena/edge/contract";
 import { RUNTIME_SHA256, renderPage } from "@scena/renderer";
-import type { PageDocument } from "@scena/scene";
+import { publicUrl, type PageDocument, type SceneDocument } from "@scena/scene";
 import { canonical } from "../drafts/canonical.ts";
 import { isObject, whatFailed, type Asking, type DraftQueries } from "../drafts/save.ts";
 import { publishedOf, type Published, type PublishingAnswer } from "./answer.ts";
@@ -54,6 +54,8 @@ export interface PublishingQueries extends Pick<DraftQueries, "pageOf" | "publis
   turn(userId: string): Promise<boolean>;
   /** Storage, the pointers and Web Risk (outside.ts), or null when publishing is not set up on this server (config.ts). */
   outside: Outside | null;
+  /** The page's link preview image as it is published, a PNG (card.ts, drawCard, with the repository's font files). */
+  card(scene: SceneDocument, page: PageDocument): Promise<Uint8Array<ArrayBuffer>>;
 }
 
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -103,17 +105,26 @@ async function refused(q: PublishingQueries, userId: string, what: string, r: Re
 
 /**
  * Renders the page as its address will serve it (the draft as its account publishes it,
- * rules.ts), with the typefaces at /fonts/ (ADR 0012), and uploads it under a new revision's id,
- * its script's hash as the object's metadata (the contract): the revision, made ready for the
- * database to write whole.
+ * rules.ts), with the typefaces at /fonts/ (ADR 0012) and its link preview image named in its tags
+ * (docs/adr/0015-link-preview-image.md); draws that image; and uploads the two under a new
+ * revision's id, the page's script's hash as its object's metadata (the contract), at once, and
+ * waits for both: the revision, made ready for the database to write whole. Either failing fails
+ * the publish before the transaction, so no revision is written and nothing points at either; one
+ * that went up is under an id no row has.
  */
-export async function upload(outside: Outside, pageId: string, page: PageDocument): Promise<Made> {
+export async function upload(outside: Outside, pageId: string, page: PageDocument, card: PublishingQueries["card"]): Promise<Made> {
   const scene = sceneOf(page);
   if (!scene) throw new Error("the page is on a scene this server does not have");
-  const { html } = renderPage(scene, page, { fonts: "/fonts/" });
   const id = randomUUID();
+  const { html } = renderPage(scene, page, { fonts: "/fonts/", card: new URL(cardPath(page.handle, id), publicUrl(page.handle)).href });
+  const png = await card(scene, page).catch((e: unknown) => { throw new Error(`the link preview image could not be made: ${whatFailed(e)}`); });
   // a new id is a new key: "there" can only be this very upload, answered once already
-  await outside.put(pageKey(pageId, id), html, "text/html; charset=utf-8", { [SCRIPT_SHA256]: RUNTIME_SHA256 });
+  const sent = await Promise.allSettled([
+    outside.put(cardKey(pageId, id), png, CARD_HEADERS["Content-Type"]),
+    outside.put(pageKey(pageId, id), html, "text/html; charset=utf-8", { [SCRIPT_SHA256]: RUNTIME_SHA256 }),
+  ]);
+  const failed = sent.find((s) => s.status === "rejected");
+  if (failed) throw failed.reason;
   return { id, htmlSha256: await sha256Hex(html) };
 }
 
@@ -167,7 +178,7 @@ export async function publishFor(q: PublishingQueries, sent: unknown): Promise<P
       }
       const unsafe = unsafeStops(draft, listed);
       if (unsafe.length) return { ok: false, reason: "stopped", stops: unsafe };
-      made = await upload(outside, page.id, draft);
+      made = await upload(outside, page.id, draft, q.card);
     }
     const done = await told(q.pageOf, userId, outside, (tell) => q.publish({ pageId: page.id, userId, revision, made, badge: draft.badge }, tell));
     if (!done.ok) return await refused(q, userId, "published", done);

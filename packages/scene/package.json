@@ -5,7 +5,8 @@
   "type": "module",
   "description": "The scene format: SceneDocument and PageDocument types, validation, migration and the budget lint.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./card": "./src/card.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."

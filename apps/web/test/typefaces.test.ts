@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { TYPEFACES, fontFile } from "@scena/scene";
+import { cardFace, cardFile } from "@scena/scene/card";
 import { FACES, THEME_FACE } from "@scena/studio/fonts";
 import { FONT_HEADERS } from "@scena/edge/contract";
 import { fontResponse } from "../typefaces.ts";
@@ -27,12 +28,15 @@ describe("/fonts/<name>", () => {
     expect(FONT_HEADERS["Cache-Control"]).toBe("public, max-age=31536000, immutable");
   });
 
-  test("answers 404 for any name the table does not give, whatever is in the folder", async () => {
+  test("answers 404 for any name the table does not give, whatever is in the folder: the link preview image's files are the publish function's alone", async () => {
     const shantell = TYPEFACES[0]!, file = shantell.files[0]!;
+    const cards = TYPEFACES.flatMap((face) => cardFace(face).files.map((f) => cardFile(face, f)));
+    expect(cards).toHaveLength(13);
     const asked = [
       fontFile(shantell, { ...file, sha256: "0".repeat(64) }), // the same face under another hash
       fontFile(THEME_FACE, { ...THEME_FACE.files[0]!, sha256: "0".repeat(64) }),
       "shantell-sans-latin.woff2", "README.md", "shantell-sans-OFL.txt", "inter-OFL.txt", "../package.json", "..%2Fpackage.json", "", join(FONTS, fontFile(shantell, file)),
+      ...cards,
     ];
     for (const name of asked) {
       const r = await fontResponse(name, FONTS);

@@ -7,6 +7,12 @@ export function esc(value: unknown): string {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ENT[c]!);
 }
 
+// White space as HTML collapses it: its own five characters, not every space Unicode has.
+const WHITE = /[\t\n\f\r ]+/g;
+
+/** Text as a page shows it: each run of white space one space, none at either end. */
+export const plain = (text: string): string => text.replace(WHITE, " ").trim();
+
 /** JSON that is safe inside <script type="application/json">. */
 export function jsonForScript(value: unknown): string {
   return JSON.stringify(value)

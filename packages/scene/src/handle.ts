@@ -17,6 +17,13 @@ const HANDLE = new RegExp(HANDLE_PATTERN);
 /** What comes before a handle in a page's address, as a person reads it: scena.example/<handle>. */
 export const ADDRESS_PREFIX = "scena.example/";
 
+/**
+ * A page's address as a browser opens it and a person pastes it: its handle on the public host,
+ * which is ADDRESS_PREFIX's, always https. The studio's links to the live page and a published
+ * page's own og:url are this.
+ */
+export const publicUrl = (handle: string): string => `https://${ADDRESS_PREFIX}${handle}`;
+
 /** The longest a handle can be, in characters: what the pattern allows. */
 export const HANDLE_MAX = 30;
 

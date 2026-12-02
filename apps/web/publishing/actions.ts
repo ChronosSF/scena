@@ -10,7 +10,9 @@
 import { getPageByUser, notePublished, publishPage as publish, publishVersionBefore as before, takePublishTurn, unpublishPage as unpublish } from "@scena/db";
 import { database } from "../auth/db.ts";
 import { whoIsAsking } from "../auth/server.ts";
+import { FONTS_DIR } from "../typefaces.ts";
 import type { PublishingAnswer } from "./answer.ts";
+import { drawCard } from "./card.ts";
 import { publishedPage, publishFor, unpublishFor, versionBeforeFor, type PublishingQueries } from "./decide.ts";
 import { publishingOutside } from "./env.ts";
 
@@ -24,6 +26,7 @@ const queries = (): PublishingQueries => ({
   notePublished: (userId) => notePublished(database(), userId),
   turn: (userId) => takePublishTurn(database(), userId),
   outside: publishingOutside(),
+  card: (scene, page) => drawCard(scene, page, FONTS_DIR),
 });
 
 /** Publishes the signed-in person's page from the draft revision they were looking at (`{ revision }`). */

@@ -1,13 +1,15 @@
 // The Worker that serves published pages (docs/development-plan.md §6.2, docs/adr/0013-edge-worker.md).
 // A handle on the public host, or the "/" of a custom hostname, is a pointer in KV, which the
 // isolate keeps for a minute; a published pointer names a page in R2, which the edge cache keeps
-// as long as it likes, since a revision never changes. The typefaces' files come the same way.
+// as long as it likes, since a revision never changes. The typefaces' files come the same way, and
+// so does a page's link preview image, under the page's address and only while it shows the page
+// or sends it on.
 // Every answer is made here, with headers from this file and the contract alone: nothing read
 // from storage reaches a header but a checked hash, nothing in a header comes from the request
 // unchecked, and no answer sets a cookie. Nothing is asked of anything but the bindings, so the
 // pages keep serving whatever state the app is in.
 import { isHandle } from "@scena/scene";
-import { FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, fontKey, handleKey, hostKey, pageKey, readPointer, type Pointer } from "./contract.ts";
+import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, pageKey, readPointer, type Pointer } from "./contract.ts";
 import { noticePage, type NoticeName } from "./pages.ts";
 
 /** What the Worker is given (wrangler.jsonc), and only what it uses of KV and R2. */
@@ -78,6 +80,15 @@ function appOrigin(env: Env): string {
 const notice = (env: Env, name: NoticeName, status = 404, cache = OWN_CACHE) =>
   new Response(noticePage(name, appOrigin(env)), { status, headers: { ...pageHeaders(null), "Cache-Control": cache } });
 
+/**
+ * An address a page left: what was asked of it is sent on to `to`, the same thing at the page's
+ * handle now, for the hold alone, and kept by nothing past it: the address may be someone else's
+ * afterwards. The page and its link preview image are both sent on by this, so the image follows
+ * the page.
+ */
+const left = (env: Env, pointer: { movedTo: string; until: string }, onPublicHost: boolean, to: string) =>
+  onPublicHost && Date.now() < Date.parse(pointer.until) ? redirect(302, to, "no-store") : notice(env, "no-page");
+
 /** One isolate's handler, with its own memory of pointers. */
 export function makeHandler() {
   const kept = new Map<string, { at: number; pointer: Pointer | null }>();
@@ -110,16 +121,26 @@ export function makeHandler() {
   async function byPointer(env: Env, cache: EdgeCache, ctx: Waits, key: string, onPublicHost: boolean): Promise<Response> {
     const pointer = await pointerAt(env, key);
     if (!pointer) return notice(env, "no-page");
-    if ("movedTo" in pointer) {
-      // the address a page left leads to its handle now for the hold alone, and is kept by nothing
-      // past it: the address may be someone else's afterwards
-      return onPublicHost && Date.now() < Date.parse(pointer.until) ? redirect(302, `/${pointer.movedTo}`, "no-store") : notice(env, "no-page");
-    }
+    if ("movedTo" in pointer) return left(env, pointer, onPublicHost, `/${pointer.movedTo}`);
     if (pointer.revisionId === null) return notice(env, "not-published");
     const page = await stored(env, cache, ctx, pageKey(pointer.pageId, pointer.revisionId));
     // a pointer to a page R2 does not have: ours to mend, so not kept anywhere meanwhile
     if (!page) return notice(env, "not-published", 503, "no-store");
     return new Response(page.body, { headers: { ...pageHeaders(page.headers.get(SCRIPT_SHA256)), "Cache-Control": PAGE_CACHE } });
+  }
+
+  // A page's link preview image, served while its address shows the page: the handle's pointer is
+  // asked as the page's is, so the image goes when the page does (taken down or released), within
+  // the same minute, and follows it when it moves: at an address the page left, the same revision's
+  // image at its new one, as the page is sent on (the live page's tags still name the image at the
+  // address it was published at). Its key is the pointer's page with the revision the path names:
+  // that page's own image of a revision, the live one or one before, or nothing.
+  async function card(env: Env, cache: EdgeCache, ctx: Waits, at: { handle: string; revisionId: string }): Promise<Response> {
+    const pointer = await pointerAt(env, handleKey(at.handle));
+    if (pointer && "movedTo" in pointer) return left(env, pointer, true, cardPath(pointer.movedTo, at.revisionId));
+    if (!pointer || pointer.revisionId === null) return plain(404, "Not found");
+    const image = await stored(env, cache, ctx, cardKey(pointer.pageId, at.revisionId));
+    return image ? new Response(image.body, { headers: CARD_HEADERS }) : plain(404, "Not found");
   }
 
   async function route(request: Request, env: Env, cache: EdgeCache, ctx: Waits): Promise<Response> {
@@ -139,6 +160,9 @@ export function makeHandler() {
       const from = url.searchParams.get("from");
       return redirect(302, `${appOrigin(env)}/${from !== null && isHandle(from) ? `?from=${from}` : ""}`, OWN_CACHE);
     }
+    // a handle's link preview image: exactly a handle and a revision's id, or nothing of the kind
+    const image = cardOf(path);
+    if (image) return card(env, cache, ctx, image);
     // one segment, perhaps with a slash after it; anything deeper, or not a handle in any case, asks nothing of KV
     const asked = /^\/([^/]+)\/?$/.exec(path)?.[1];
     const handle = asked?.toLowerCase();

@@ -8,8 +8,8 @@
 // and the pages keep serving with the app pointed at nothing: the Worker asks nothing of anything
 // but its bindings, which a control Worker shows would be seen. Then a custom hostname, the
 // address a page left, a page not published, a republish within the minute and not before the
-// pointer changes, a page served twice from one read of R2, a HEAD, the fonts, and the isolate's
-// memory of pointers staying bounded.
+// pointer changes, a page served twice from one read of R2, a HEAD, the fonts, a page's link
+// preview image beside it, and the isolate's memory of pointers staying bounded.
 //   pnpm verify:edge
 import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
@@ -18,9 +18,10 @@ import { join } from "node:path";
 import { renderPage, RUNTIME_JS, RUNTIME_SHA256 } from "@scena/renderer";
 import { DEFAULT_TYPEFACE, TYPEFACES, fontFile } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, fontKey, handleKey, hostKey, pageKey, type Pointer } from "../apps/edge/src/contract.ts";
+import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, cardKey, cardPath, fontKey, handleKey, hostKey, pageKey, type Pointer } from "../apps/edge/src/contract.ts";
 import { POINTERS_KEPT } from "../apps/edge/src/worker.ts";
 import { startAsker, startEdge, type LocalWorker } from "../apps/edge/local.ts";
+import { drawCard } from "../apps/web/publishing/card.ts";
 import { launch, repoRoot, type Browser, type Page } from "./cdp.ts";
 import { checks, facesOf, isFace, originOf, settled } from "./checks.ts";
 import { SHIFTS, TWO_FRAMES, facesHere } from "./typeface-checks.ts";
@@ -154,6 +155,22 @@ try {
     fonts.length === 16 && fonts.every(({ name, r }) => r.status === 200 && sha256(r.body, "hex") === tableHash(name) && same(own(r), Object.fromEntries(Object.entries(FONT_HEADERS).map(([k, v]) => [k.toLowerCase(), v]))))
     && onCustom.status === 200 && others.length > 0 && refused.every(({ r }) => r.status === 404 && r.headers["content-type"] === "text/plain; charset=utf-8"),
     { served: fonts.filter(({ r }) => r.status === 200).length, refused: refused.map(({ name, r }) => `${name} ${r.status}`) });
+
+  // ── a page's link preview image, beside its page (docs/adr/0015-link-preview-image.md) ──
+  const png = Buffer.from(await drawCard(DESK_SCENE, { ...PIA_PAGE, handle: "pia" }, FONTS_DIR));
+  await edge.bindings.FILES.put(cardKey(PIA.id, PIA.rev), png, { httpMetadata: { contentType: CARD_HEADERS["Content-Type"] } });
+  const image = await ask(cardPath("pia", PIA.rev)), imageHead = await ask(cardPath("pia", PIA.rev), { method: "HEAD" });
+  const notServed = { "not published": await ask(cardPath("not-yet", PIA.rev)), "an address left whose hold has ended": await ask(cardPath("pia-older", PIA.rev)), "no page": await ask(cardPath("nobody", PIA.rev)),
+    "another revision": await ask(cardPath("pia", randomUUID())), "not to the letter": await ask(`/pia/${PIA.rev}.PNG`), "a custom hostname": await ask(cardPath("pia", PIA.rev), { host: `127.0.0.1:${port}` }) };
+  check("a page's link preview image at its address, by its revision: the PNG R2 has, with image/png, nosniff and a year's cache, and no cookie; a HEAD the same with no body; nothing for a page not published, an address left whose hold has ended (what the page is there), no page, another revision, a path not to the letter, or on a custom hostname",
+    image.status === 200 && image.body.equals(png) && same(own(image), Object.fromEntries(Object.entries(CARD_HEADERS).map(([k, v]) => [k.toLowerCase(), v])))
+    && imageHead.status === 200 && imageHead.body.length === 0 && same(own(imageHead), own(image)) && Object.values(notServed).every((r) => r.status === 404 && r.headers["content-type"] !== "image/png")
+    && notServed["an address left whose hold has ended"].body.equals(expired.body),
+    { status: image.status, headers: own(image), notServed: Object.fromEntries(Object.entries(notServed).map(([k, r]) => [k, `${r.status} ${r.headers["content-type"]}`])) });
+  const leftImage = await ask(cardPath("pia-old", PIA.rev)), followed = leftImage.headers.location ? await ask(leftImage.headers.location) : null;
+  check("at the address a page left, while the hold lasts, its link preview image is sent on to the same revision's at the page's address, as the page is, by a redirect nothing keeps; that is the PNG",
+    leftImage.status === moved.status && same(own(leftImage), { location: cardPath("pia", PIA.rev), "cache-control": "no-store" }) && followed?.status === 200 && followed.body.equals(png),
+    { status: leftImage.status, headers: own(leftImage), followed: followed?.status });
 
   // ── the second request for a page reads R2 no more ──────────────────────────────────────
   const first = await ask("/cached");

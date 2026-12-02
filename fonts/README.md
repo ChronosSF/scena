@@ -74,6 +74,51 @@ same three subsets, which no page may be set in. Why they are here, and how they
 Fredoka's Latin Extended file is small because Fredoka itself has few of those letters: of
 Latin Extended-A it has Ł ł Š š Ž ž and Ÿ alone, so the others fall back in it.
 
+## The link preview image's files
+
+A published page's link preview image is drawn at publish by resvg (`@resvg/resvg-js` 2.6.2, which
+is resvg 0.34), and resvg reads neither woff2 nor a variable file's weights, and sets a line whole in
+one file ([ADR 0015](../docs/adr/0015-link-preview-image.md)). So each face has, for the image
+alone, one static TrueType file at each of its weights, with every script the face has in one
+file. They are never served: not by the web app's `/fonts/`, not by the Worker, and no page names
+them; the publish function reads them from this folder. Their names, hashes, weights and the
+letters they have are the table's (`cardFace()` of each of `TYPEFACES`, in `@scena/scene/card`,
+named by `cardFile()`), and
+`packages/renderer/test/typefaces.test.ts` holds each file to its hash, its name to that hash, and
+its family, weight and letters to the table.
+
+- **Where they came from.** Downloaded on 2 December 2026, once the founder had said yes to them
+  ("Download the 13 files"), from Google Fonts' stylesheet for each face and weight,
+  `https://fonts.googleapis.com/css2?family=<Family>:wght@<weight>`, asked for with the User-Agent
+  `Mozilla/4.0`: a browser
+  that Google answers with TrueType rather than woff2, the whole face in one file. Each file is the
+  one `fonts.gstatic.com/s/…ttf` address its stylesheet's one rule named. Each is TrueType with
+  `glyf` outlines, static (no `fvar`), named as `TYPEFACES` names its family, at the weight asked
+  for. Latin and Latin Extended are in all of them, and Cyrillic in Shantell Sans's and Caveat's,
+  as in the woff2 files; they also have what Google's woff2 subsets for pages leave out (some
+  Greek in Shantell Sans and Patrick Hand, Hebrew in Fredoka, Devanagari in Kalam).
+- **Their licences** are the families' own, already here beside the woff2 files: each of the six
+  families has its `*-OFL.txt`, and the test reads it for each face that has files.
+
+| File | Weight | Bytes | SHA-256 | From |
+|---|---|---|---|---|
+| `shantell-sans-400-335ce03b.ttf` | 400 | 392,708 | `335ce03b4f2e90df95a7e4a383979a817fc4843a33498e8cdb77e692cc740fc4` | `https://fonts.gstatic.com/s/shantellsans/v13/FeUaS0pCoLIo-lcdY7kjvNoQqWVWB0qWpl29ajppTuUTu_kJKmHesPOL-maYi4xZeHCNQ09eBlmv2QcUzJ39-rAISYR8S2i2.ttf` |
+| `shantell-sans-600-ddf7f271.ttf` | 600 | 392,936 | `ddf7f271e0648df791c1d427ff1773d9c5cfef5e818fe7664a9cf6373515ef9c` | `https://fonts.gstatic.com/s/shantellsans/v13/FeUaS0pCoLIo-lcdY7kjvNoQqWVWB0qWpl29ajppTuUTu_kJKmHesPOL-maYi4xZeHCNQ09eBlmv2QcUzJ39-rAISYSiTGi2.ttf` |
+| `shantell-sans-800-bc87ace8.ttf` | 800 | 392,308 | `bc87ace80a3a89c3b462a01e651bbb33068fe8bdac30ab988fe2380bb618c9a9` | `https://fonts.gstatic.com/s/shantellsans/v13/FeUaS0pCoLIo-lcdY7kjvNoQqWVWB0qWpl29ajppTuUTu_kJKmHesPOL-maYi4xZeHCNQ09eBlmv2QcUzJ39-rAISYT8TGi2.ttf` |
+| `caveat-400-012f33f9.ttf` | 400 | 251,024 | `012f33f9814bf9614973983335c3a375fe267c094e7c09a02a276cd1dcd4180a` | `https://fonts.gstatic.com/s/caveat/v23/WnznHAc5bAfYB2QRah7pcpNvOx-pjfJ9SII.ttf` |
+| `caveat-600-e5be0a7e.ttf` | 600 | 251,816 | `e5be0a7ef2eb97414937cb70d079c8c9fb2e472cf74eab5b8fe9dfa2f6fb2704` | `https://fonts.gstatic.com/s/caveat/v23/WnznHAc5bAfYB2QRah7pcpNvOx-pjSx6SII.ttf` |
+| `caveat-700-f4365d98.ttf` | 700 | 251,256 | `f4365d9874c1b64026aca48786cf835a5decf2c740c06de04dbb05ce8c93ff37` | `https://fonts.gstatic.com/s/caveat/v23/WnznHAc5bAfYB2QRah7pcpNvOx-pjRV6SII.ttf` |
+| `patrick-hand-400-8a384204.ttf` | 400 | 152,636 | `8a384204c8ab3e9ed82954d46d8110a66fb5d7acf8f6b64c6f3980c1d0c01993` | `https://fonts.gstatic.com/s/patrickhand/v25/LDI1apSQOAYtSuYWp8ZhfYeMWQ.ttf` |
+| `kalam-400-f20e9de6.ttf` | 400 | 426,488 | `f20e9de66ca054e1d1376b3c811d2240b1b5ef831474bda9fbbaf28d67e67902` | `https://fonts.gstatic.com/s/kalam/v18/YA9dr0Wd4kDdMuhW.ttf` |
+| `kalam-700-7463b42e.ttf` | 700 | 460,024 | `7463b42e3630f003f355b3f37e1cf8e2c0b0855374d483aef580ff45fdac3ba4` | `https://fonts.gstatic.com/s/kalam/v18/YA9Qr0Wd4kDdMtDqHQLL.ttf` |
+| `fredoka-400-7fe52d17.ttf` | 400 | 48,856 | `7fe52d17e4c5c80ec74c9b26cb635d593e72cfc30cc189dab7a0babece57e153` | `https://fonts.gstatic.com/s/fredoka/v17/X7nP4b87HvSqjb_WIi2yDCRwoQ_k7367_B-i2yQag0-mac3O8SLMFg.ttf` |
+| `fredoka-600-594cd646.ttf` | 600 | 48,768 | `594cd6463e8eccef94423fba8e0114c137492f6415af4b414b21b73abcb644a8` | `https://fonts.gstatic.com/s/fredoka/v17/X7nP4b87HvSqjb_WIi2yDCRwoQ_k7367_B-i2yQag0-mac3OLyXMFg.ttf` |
+| `fredoka-700-a7d1d662.ttf` | 700 | 48,588 | `a7d1d662d6afe2bc7f9ba11dc6247eb06d9587c2210fee04d9edb83d555670c2` | `https://fonts.gstatic.com/s/fredoka/v17/X7nP4b87HvSqjb_WIi2yDCRwoQ_k7367_B-i2yQag0-mac3OFiXMFg.ttf` |
+| `instrument-serif-400-a99e3db5.ttf` | 400 | 62,284 | `a99e3db50076202713812ed541feeb23ffeebb61db1fa6b1cf48fe590d37ef18` | `https://fonts.gstatic.com/s/instrumentserif/v5/jizBRFtNs2ka5fXjeivQ4LroWlx-2zI.ttf` |
+
+Together they are 3,179,692 bytes, which the publish function carries (the build's trace takes
+the folder with the studio's route).
+
 | Licence | Bytes | SHA-256 | From |
 |---|---|---|---|
 | `shantell-sans-OFL.txt` (SIL Open Font License 1.1) | 4,397 | `ebfce7d104d597c385b71e9fbf8f0e2034e73320f857086105dc265b82c05caa` | `https://raw.githubusercontent.com/google/fonts/main/ofl/shantellsans/OFL.txt` |

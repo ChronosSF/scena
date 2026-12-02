@@ -48,7 +48,7 @@ function workspaceFile(spec: string): string | null {
 }
 
 // What no module in the browser may import.
-const REFUSED_PACKAGES = [/^@scena\/db$/, /^@supabase\//, /^next\/headers$/, /^server-only$/, /^postgres$/, /^drizzle-orm/, /^aws4fetch$/];
+const REFUSED_PACKAGES = [/^@scena\/db$/, /^@supabase\//, /^next\/headers$/, /^server-only$/, /^postgres$/, /^drizzle-orm/, /^aws4fetch$/, /^@resvg\//];
 // The server modules of sign-in and of publishing: they hold the keys, the token and the session.
 const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/auth/supabase.ts", "apps/web/auth/server.ts", "apps/web/auth/session.ts", "apps/web/auth/config.ts",
   "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts"];
@@ -95,7 +95,7 @@ describe("what the browser gets of the web app", () => {
       "apps/web/address/picker.ts", "apps/web/address/messages.ts", "apps/web/activation/visitor.ts", "apps/web/publishing/messages.ts"]));
     // the server actions that keep the draft, give the page its address, record the activation
     // steps and publish the page are a reference in the browser: the walk stops there
-    for (const server of ["apps/web/drafts/save.ts", "apps/web/address/choose.ts", "apps/web/activation/note.ts", "apps/web/publishing/decide.ts"]) expect(modules).not.toContain(server);
+    for (const server of ["apps/web/drafts/save.ts", "apps/web/address/choose.ts", "apps/web/activation/note.ts", "apps/web/publishing/decide.ts", "apps/web/publishing/card.ts"]) expect(modules).not.toContain(server);
     expect(problems).toEqual([]);
   });
 

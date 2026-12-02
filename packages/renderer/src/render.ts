@@ -6,11 +6,11 @@
 // built-in scenes and uploads alike.
 
 import {
-  ADDRESS_PREFIX, FRAMES, MAT_SHAPE, STATUS_TEXT, STATUS_WORD, fontFile, fragmentProblem, hasSubset, isSafeRasterUrl, isUploadedBackground, safeHref, safeId,
+  ADDRESS_PREFIX, FRAMES, MAT_SHAPE, STATUS_TEXT, STATUS_WORD, fontFile, fragmentProblem, hasSubset, isSafeRasterUrl, isUploadedBackground, publicUrl, safeHref, safeId,
   type Asset, type BBox, type CommissionStatus, type FramePlay, type Layer, type LinkContent, type Palette, type PageDocument, type Part,
   type ProceduralAsset, type SceneDocument, type Slot, type When,
 } from "@scena/scene";
-import { esc, jsonForScript, num } from "./escape.ts";
+import { esc, jsonForScript, num, plain } from "./escape.ts";
 import { noticeCss, pageCss, pageFace, fontsHref, fontsSource } from "./css.ts";
 import { bboxOf, layerBBox, scaleOf, transformAttr, hotspotGeometry, type HotspotGeometry } from "./geometry.ts";
 import { RUNTIME_JS, RUNTIME_SHA256 } from "./runtime.generated.ts";
@@ -56,7 +56,16 @@ export interface RenderOptions {
    * Fonts, as the single-file studio and the pages it exports do (ADR 0012).
    */
   fonts?: string;
+  /**
+   * A publish only: the address of the page's link preview image (renderOg), which the publish
+   * function made and uploaded beside the page. The page then names it, and itself, to link
+   * previews (cardTags); every other render is as it was without it.
+   */
+  card?: string;
 }
+
+/** The link preview image (renderOg, card.ts): Open Graph's large card, 1.91 to 1, in PNG. */
+export const CARD = { width: 1200, height: 630, type: "image/png" } as const;
 
 /** Per-slot panel data the runtime reads from <script type="application/json" id="sd">. */
 export interface RuntimeLink {
@@ -603,11 +612,33 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
 // ------------------------------------------------------------------ page
 
 /**
+ * What a page published with its link preview image at `image` says of itself to a link preview,
+ * beside the og:title and og:description every page has: its kind and its address, the image with
+ * its type, size and words for whoever cannot see it, and the large card for X. The words are
+ * what the image shows: the name, the address, the bio and the drawing.
+ */
+function cardTags(scene: SceneDocument, page: PageDocument, image: string): string {
+  const alt = [`${plain(page.profile?.displayName || "")}, ${ADDRESS_PREFIX}${page.handle}.`, plain(page.profile?.bio || ""), `With the page's drawing, ${scene.name}.`].filter(Boolean).join(" ");
+  return [
+    `<meta property="og:type" content="website">`,
+    `<meta property="og:url" content="${esc(publicUrl(page.handle))}">`,
+    `<meta property="og:image" content="${esc(image)}">`,
+    `<meta property="og:image:type" content="${CARD.type}">`,
+    `<meta property="og:image:width" content="${CARD.width}">`,
+    `<meta property="og:image:height" content="${CARD.height}">`,
+    `<meta property="og:image:alt" content="${esc(alt)}">`,
+    `<meta name="twitter:card" content="summary_large_image">`,
+    `<meta name="twitter:image:alt" content="${esc(alt)}">`,
+  ].map((tag) => `${tag}\n`).join("");
+}
+
+/**
  * The document around a page's body: its policy, which names `script` (a source, such as the
  * runtime's hash) for scripts, its title, its palette's colours for the browser, its typeface and
- * its CSS. `own` is the text the page shows, for the typeface's subsets.
+ * its CSS. `own` is the text the page shows, for the typeface's subsets; `tags`, what a publish
+ * adds for link previews (cardTags).
  */
-function documentOf(scene: SceneDocument, p: RenderedParts, d: { title: string; desc: string; script: string; own: string; fonts: string | undefined }, body: string): string {
+function documentOf(scene: SceneDocument, p: RenderedParts, d: { title: string; desc: string; script: string; own: string; fonts: string | undefined; tags?: string }, body: string): string {
   // The face's files, where they are served from, and the only place fonts may come from. The
   // first paint sets the page's text in its Latin files, which are preloaded; and in another
   // subset's file only when the page's own text has its letters. The renderer's own words are
@@ -631,7 +662,7 @@ function documentOf(scene: SceneDocument, p: RenderedParts, d: { title: string; 
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <title>${esc(d.title)}</title>
 ${d.desc ? `<meta name="description" content="${esc(d.desc)}">\n` : ""}<meta property="og:title" content="${esc(d.title)}">
-${d.desc ? `<meta property="og:description" content="${esc(d.desc)}">\n` : ""}<meta name="theme-color" content="${esc(L.paper)}" media="(prefers-color-scheme: light)">
+${d.desc ? `<meta property="og:description" content="${esc(d.desc)}">\n` : ""}${d.tags ?? ""}<meta name="theme-color" content="${esc(L.paper)}" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="${esc(D.paper)}" media="(prefers-color-scheme: dark)">
 ${fonts.links}
 <style>
@@ -651,7 +682,8 @@ export function renderPage(scene: SceneDocument, page: PageDocument, opts: Rende
   const title = page?.seo?.title || page?.profile?.displayName || scene.name;
   const desc = page?.seo?.description || page?.profile?.bio || "";
   const own = p.header + p.svg + p.panel + p.list + p.foot;
-  const html = documentOf(scene, p, { title, desc, script: `'sha256-${RUNTIME_SHA256}'`, own, fonts: opts.fonts }, `<main class="page">
+  const tags = opts.card === undefined ? undefined : cardTags(scene, page, opts.card);
+  const html = documentOf(scene, p, { title, desc, script: `'sha256-${RUNTIME_SHA256}'`, own, fonts: opts.fonts, tags }, `<main class="page">
 ${p.header}
 <figure class="desk">
 ${p.svg}

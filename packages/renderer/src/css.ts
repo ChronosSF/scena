@@ -71,10 +71,62 @@ function col(v: string, fallback = "#808080"): string {
   return c.a === 1 ? String(v).trim() : `rgba(${c.r},${c.g},${c.b},${c.a})`;
 }
 
-function vars(m: PaletteMode): string {
-  return ROLE_VARS.map(([role, name]) => `--${name}:${col(m[role])}`).join(";") +
-    `;--blend:${m.blend === "multiply" ? "multiply" : "normal"};--fill-op:${num(Math.min(1, Math.max(0, m.fillOpacity ?? 1)))}`;
+/** A palette mode's values, by the name of the custom property a page gives each. */
+function values(m: PaletteMode): [string, string][] {
+  return [...ROLE_VARS.map(([role, name]): [string, string] => [name, col(m[role])]),
+    ["blend", m.blend === "multiply" ? "multiply" : "normal"], ["fill-op", num(Math.min(1, Math.max(0, m.fillOpacity ?? 1)))]];
 }
+
+function vars(m: PaletteMode): string {
+  return values(m).map(([name, value]) => `--${name}:${value}`).join(";");
+}
+
+/** The backing card raster art gets in dark mode, in the light colours' card. */
+const sticker = (L: PaletteMode) => col(L.card, "#fff");
+
+/**
+ * The values a page's custom properties have in its light colours, by name, for what cannot read
+ * custom properties (the link preview image, which an image cannot follow into dark mode): the
+ * palette's, the sticker's and the font's, which is the face itself.
+ */
+export function lightValues(scene: SceneDocument, palette: Palette): Record<string, string> {
+  return Object.fromEntries([...values(palette.light), ["sticker", sticker(palette.light)], ["font", `"${pageFace(scene).family}"`]]);
+}
+
+/**
+ * The scene's art: the mat and the grid, the ink, each role's paint, the riso fills, lettering in
+ * the drawings and the sticker. `v` writes a value by its custom property's name: on a page the
+ * property itself, on the link preview image the value (lightValues).
+ */
+function artCss(S: string, face: Typeface, v: (name: string) => string): string[] {
+  return [
+    `${S}.mat{fill:${v("mat")}}`,
+    `${S}.grid line{stroke:${v("grid")};stroke-width:1}`,
+    `${S}.dot{fill:${v("grid")}}`,
+    `${S}.ink{fill:none;stroke:${v("line")};stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}`,
+    ["line", "accent1", "accent2", "paper", "mat", "text"].map((r) => `${S}.role-${r}{fill:${v(r)}}${S}.stroke-${r}{stroke:${v(r)}}`).join(""),
+    `${S}.fills{mix-blend-mode:${v("blend")};opacity:${v("fill-op")}}`,
+    `${S}.art-text{font-family:${v("font")};font-weight:${face.strong};fill:${v("line")};font-size:15px}${S}.art-text.sm{font-size:12.5px}`,
+    `${S}.raster>.lift,${S}.raster>.art{mix-blend-mode:${v("blend")}}`,
+    `${S}.sticker{display:none;fill:${v("sticker")}}`,
+  ];
+}
+
+/**
+ * The link preview image's stylesheet: the scene's art in its light colours, the values written
+ * out, and the parts a page shows only when something happens hidden (its rings and tap areas, a
+ * drawing's selected and dark-mode parts, a background's dark base). Plain class rules, which the
+ * rasteriser reads: no custom property, no media query.
+ */
+export function cardCss(scene: SceneDocument, known: Record<string, string>): string {
+  return [...artCss("", pageFace(scene), (name) => known[name]!), ".ring,.hits,.w-sel,.w-dark,.bg-base{display:none}"].join("\n");
+}
+
+/**
+ * How a page sets its name (its tilt in degrees, its letter-spacing, its line height) and its
+ * running text's line height; the link preview image sets them the same.
+ */
+export const NAME_TILT = -2, NAME_SPACING = "-.01em", NAME_LINE = 1, TEXT_LINE = 1.5;
 
 /** The page's font stack; with `fallbackFace`, that face (fontFaces) comes right after the real one. */
 export function fontStack(font: FontSpec | undefined, fallbackFace?: Typeface): string {
@@ -104,28 +156,20 @@ export function pageCss(scene: SceneDocument, palette: Palette, o: CssOptions = 
   return [
     // the face's own files, where they are served from (ADR 0012); without, the document links them
     o.fonts !== undefined ? fontFaces(face, o.fonts) : "",
-    `${R}{color-scheme:light;${vars(L)};--sticker:${col(L.card, "#fff")};--font:${fontStack(scene.theme?.font, o.fonts !== undefined ? face : undefined)};box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}`,
+    `${R}{color-scheme:light;${vars(L)};--sticker:${sticker(L)};--font:${fontStack(scene.theme?.font, o.fonts !== undefined ? face : undefined)};box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}`,
     `@media (prefers-color-scheme:dark){${R}:not([data-theme="light"]){color-scheme:dark;${vars(D)}}}`,
     `${R}[data-theme="dark"]{color-scheme:dark;${vars(D)}}`,
     `${S}*,${S}*::before,${S}*::after{box-sizing:inherit}`,
     page ? `html{scroll-padding-top:env(safe-area-inset-top,0px)}` : "",
-    `${B}{margin:0;background:var(--paper);color:var(--text);font-family:var(--font);font-size:1rem;line-height:1.5}`,
+    `${B}{margin:0;background:var(--paper);color:var(--text);font-family:var(--font);font-size:1rem;line-height:${TEXT_LINE}}`,
     `${S}.page{max-width:30rem;margin:0 auto;padding:2rem 1.25rem 3rem}`,
     // header
-    `${S}.name{margin:0;font-size:clamp(${num(2.6 * face.size)}rem,${num(12 * face.size)}vw,${num(3.5 * face.size)}rem);font-weight:${face.display};line-height:1;letter-spacing:-.01em;color:var(--line);text-shadow:3px 3px 0 var(--accent1);transform:rotate(-2deg);transform-origin:left center;overflow-wrap:break-word}`,
+    `${S}.name{margin:0;font-size:clamp(${num(2.6 * face.size)}rem,${num(12 * face.size)}vw,${num(3.5 * face.size)}rem);font-weight:${face.display};line-height:${NAME_LINE};letter-spacing:${NAME_SPACING};color:var(--line);text-shadow:3px 3px 0 var(--accent1);transform:rotate(${NAME_TILT}deg);transform-origin:left center;overflow-wrap:break-word}`,
     `${S}.bio{margin:.9rem 0 0;max-width:32ch;color:var(--muted);font-size:1.05rem}`,
     // scene
     `${S}.desk{margin:1.5rem -.5rem 0}`,
     `${S}.desk svg{display:block;width:100%;height:auto;overflow:visible}`,
-    `${S}.mat{fill:var(--mat)}`,
-    `${S}.grid line{stroke:var(--grid);stroke-width:1}`,
-    `${S}.dot{fill:var(--grid)}`,
-    `${S}.ink{fill:none;stroke:var(--line);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}`,
-    ["line", "accent1", "accent2", "paper", "mat", "text"].map((r) => `${S}.role-${r}{fill:var(--${r})}${S}.stroke-${r}{stroke:var(--${r})}`).join(""),
-    `${S}.fills{mix-blend-mode:var(--blend);opacity:var(--fill-op)}`,
-    `${S}.art-text{font-family:var(--font);font-weight:${face.strong};fill:var(--line);font-size:15px}${S}.art-text.sm{font-size:12.5px}`,
-    `${S}.raster>.lift,${S}.raster>.art{mix-blend-mode:var(--blend)}`,
-    `${S}.sticker{display:none;fill:var(--sticker)}`,
+    ...artCss(S, face, (name) => `var(--${name})`),
     dark(`.sticker{display:inline}`), dark(`.art-text.on-accent{fill:var(--paper)}`),
     o.editor ? "" : `${S}.decor,${S}.bg{pointer-events:none}`,
     `${S}.hit{fill:transparent;cursor:pointer;-webkit-tap-highlight-color:transparent}`,

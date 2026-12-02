@@ -11,6 +11,14 @@ import { FONT_HEADERS } from "@scena/edge/contract";
 import { fontFile } from "@scena/scene";
 import { FACES } from "@scena/studio/fonts";
 
+/**
+ * The repository's fonts/, as this server finds it: Next.js runs in apps/web. The build's trace
+ * follows this address and takes the folder with each route that reads it: the fonts' route
+ * (.next/server/app/fonts/[file]/route.js.nft.json), and the studio's, whose publish draws the
+ * link preview image from the folder's card files (publishing/card.ts).
+ */
+export const FONTS_DIR = join(process.cwd(), "..", "..", "fonts");
+
 /** The table's files, by the name each is served under. Nothing else is served. */
 const FILES = new Map(FACES.flatMap((face) => face.files.map((file) => [fontFile(face, file), { face, file }] as const)));
 

@@ -8,6 +8,10 @@ const config: NextConfig = {
   // The workspace packages have no build step: their exports point at TypeScript source
   // (docs/adr/0001-tech-stack.md), so this app compiles them along with its own code.
   transpilePackages: ["@scena/scene", "@scena/renderer", "@scena/scenes", "@scena/studio", "@scena/db", "@scena/edge"],
+  // The rasteriser of the link preview image is a native addon (a prebuilt binary for each
+  // platform): required from node_modules at run time, as Node loads one, never bundled, so the
+  // build's trace takes the binary with the functions that use it (publishing/card.ts).
+  serverExternalPackages: ["@resvg/resvg-js"],
   // The workspace root, where the lockfile and the packages are.
   turbopack: { root },
   outputFileTracingRoot: root,

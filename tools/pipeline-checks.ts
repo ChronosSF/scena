@@ -13,7 +13,10 @@
 // replaced when it runs again; Publish with no address yet, which opens the address picker first
 // and goes on; "Your page is live", Copy, View page and Done; the page at its address, byte for
 // byte what the function rendered, with the Worker's headers, and in Chrome (its script, its
-// typeface from /fonts/, nothing elsewhere); its badge, at 375 px light and dark, followed to the
+// typeface from /fonts/, nothing elsewhere); its link preview image at the address its tags give,
+// with the Worker's headers, the PNG the function drew; another image at a republish, the one before
+// still answering; the version before's own image; the image gone with the page at an unpublish,
+// and back with it at the next publish; its badge, at 375 px light and dark, followed to the
 // app's home page, where the browser's arrival is recorded once, and the home page with no ?from=
 // or a wrong one; the studio after the publish, and its Preview; the time a publish takes; a change and a republish,
 // seen within the isolate's minute; a link on Google's unsafe list, with Google's advisory under
@@ -37,11 +40,12 @@ import { renderPage, resolvePalette, RUNTIME_SHA256 } from "@scena/renderer";
 import { ADDRESS_PREFIX } from "@scena/scene";
 import { DESK_SCENE } from "@scena/scenes";
 import { startEdge, type LocalWorker } from "../apps/edge/local.ts";
-import { FONT_FILES, SCRIPT_SHA256, handleKey, pageKey } from "../apps/edge/src/contract.ts";
+import { CARD_HEADERS, FONT_FILES, SCRIPT_SHA256, cardKey, cardPath, handleKey, pageKey } from "../apps/edge/src/contract.ts";
 import { pageHeaders } from "../apps/edge/src/worker.ts";
 import { VISITOR_KEY } from "../apps/web/activation/visitor.ts";
 import { publicUrl } from "../apps/web/address/messages.ts";
 import { NOTICES } from "../apps/web/drafts/messages.ts";
+import { drawCard } from "../apps/web/publishing/card.ts";
 import { publishedPage, publishFor, type PublishingQueries } from "../apps/web/publishing/decide.ts";
 import { readPublishConfig } from "../apps/web/publishing/config.ts";
 import { BUTTON, LIVE, MENU, STOPPED, said } from "../apps/web/publishing/messages.ts";
@@ -194,6 +198,15 @@ const BADGE_NOW = `(() => { const a = document.querySelector(".foot a"); if (!a)
 
 const sha256 = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 
+/** The tags a page names itself by to link previews, as Chrome reads them from its head. */
+const TAGS = `() => Object.fromEntries([...document.querySelectorAll('meta[property^="og:"], meta[name^="twitter:"]')].map((m) => [m.getAttribute("property") || m.getAttribute("name"), m.getAttribute("content")]))`;
+
+/** A PNG's size from its header ("1200x630"), or "" for anything that is not a PNG. */
+const pngSize = (b: Buffer) => (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) && b.toString("latin1", 12, 16) === "IHDR" ? `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}` : "");
+
+/** The path of the image a page names in its og:image, or null when it names none. */
+const imageOf = (html: Buffer) => { const m = /<meta property="og:image" content="([^"]+)">/.exec(html.toString()); return m ? new URL(m[1]!).pathname : null; };
+
 export async function pipelineChecks({ chrome, origin, stack, check, out, here }: PipelineRun): Promise<void> {
   const h = accountPeople({ chrome, origin, stack });
   const { db, sql, person, toStudio, chooseDesk, typeTitle, pressBeside, actionsSent, savesSent, newAddress, stored, saveElsewhere, savedAs } = h;
@@ -211,7 +224,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     who: async () => ({ ok: true, account: { id: s.user, emailVerified: true } }),
     pageOf: (userId) => getPageByUser(db, userId), published: (page) => publishedPage(db, page),
     publish: (input, tell) => publishPage(db, input, tell), unpublish: (input, tell) => unpublishPage(db, input, tell), before: (input, tell) => publishVersionBefore(db, input, tell),
-    notePublished: async () => 0, turn: async () => true, outside: here.outside,
+    notePublished: async () => 0, turn: async () => true, outside: here.outside, card: (scene, page) => drawCard(scene, page, FONTS_DIR),
   });
   const publishElsewhere = async (email: string) => { const s = await stored(email); const a = await publishFor(elsewhere(s), { revision: s.revision }); if (!a.ok) throw new Error(`not published elsewhere: ${a.reason}`); return a; };
   /** The attempts the rate limit counts, taken away: the checks publish more often than a person does, and the limit is checked on its own. */
@@ -333,10 +346,10 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     // ── the page at its address ───────────────────────────────────────────────────────────
     const key = pageKey(s1.id, s1.live!);
     const object = await objectOf(key), meta = await here.edge.bindings.FILES.head(key);
-    const rendered = renderPage(DESK_SCENE, asPublished(s1.draft, handle), { fonts: "/fonts/" }).html;
+    const rendered = renderPage(DESK_SCENE, asPublished(s1.draft, handle), { fonts: "/fonts/", card: `https://${PUBLIC_HOST}${cardPath(handle, s1.live!)}` }).html;
     const at1 = await ask(`/${handle}`);
     const headers = Object.fromEntries(Object.entries(pageHeaders(RUNTIME_SHA256)).map(([k, v]) => [k.toLowerCase(), v]));
-    check("the page at its address is, byte for byte, what the function rendered of the draft as the account publishes it (with the badge) with the typefaces at /fonts/, the object R2 has under its revision with its script's hash as metadata and the immutable cache header, and the hash the database wrote; with the Worker's headers",
+    check("the page at its address is, byte for byte, what the function rendered of the draft as the account publishes it (with the badge) with the typefaces at /fonts/ and its link preview image named, the object R2 has under its revision with its script's hash as metadata and the immutable cache header, and the hash the database wrote; with the Worker's headers",
       !!object && object.equals(Buffer.from(rendered)) && at1.status === 200 && at1.body.equals(object) && s1.sha === sha256(object) && meta?.customMetadata?.[SCRIPT_SHA256] === RUNTIME_SHA256
       && meta?.httpMetadata?.cacheControl === "public, max-age=31536000, immutable" && Object.entries(headers).every(([k, v]) => at1.headers[k] === v) && at1.headers["cache-control"] === "public, max-age=60, stale-while-revalidate=600" && !("set-cookie" in at1.headers),
       { status: at1.status, bytes: at1.body.length, same: !!object && at1.body.equals(object), sha: s1.sha === (object && sha256(object)), meta, csp: at1.headers["content-security-policy"] });
@@ -349,6 +362,16 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     writeFileSync(join(out, "web-pipeline-at-address.png"), await opened.page.screenshot());
     check("opened in Chrome at its address, the page runs its script under the Worker's policy, its name in its typeface from /fonts/ of its own host, nothing asked of another origin, no error",
       !!inChrome.boil && faces.some((n) => isFace(n, "Shantell Sans")) && fontsAsked.length > 0 && elsewhereAsked.length === 0 && errors.length === 0, { inChrome, faces, fontsAsked, elsewhereAsked, errors });
+
+    // ── the link preview image, at the address the page's tags give (docs/adr/0015-link-preview-image.md) ─
+    const tags = await opened.page.call<Record<string, string>>(TAGS);
+    const image1 = cardPath(handle, s1.live!), at1Image = await ask(image1), stored1 = await objectOf(cardKey(s1.id, s1.live!));
+    const drawn1 = Buffer.from(await drawCard(DESK_SCENE, asPublished(s1.draft, handle), FONTS_DIR));
+    check("the page at its address names its link preview image and itself to link previews: og:image at the page's own address by its revision, its type, size and words, og:url, og:type and X's large card; the image at that address is the PNG the function drew of the page, 1200 x 630, the object R2 has beside the page, with image/png, nosniff and the immutable cache header",
+      tags["og:image"] === `https://${PUBLIC_HOST}${image1}` && tags["og:url"] === publicUrl(handle) && tags["og:type"] === "website" && tags["og:image:type"] === "image/png"
+      && tags["og:image:width"] === "1200" && tags["og:image:height"] === "630" && (tags["og:image:alt"] ?? "").startsWith(`${s1.draft.profile.displayName}, ${ADDRESS_PREFIX}${handle}.`) && tags["twitter:card"] === "summary_large_image"
+      && at1Image.status === 200 && Object.entries(CARD_HEADERS).every(([k, v]) => at1Image.headers[k.toLowerCase()] === v) && pngSize(at1Image.body) === "1200x630" && !!stored1 && at1Image.body.equals(stored1) && at1Image.body.equals(drawn1)
+      && !("set-cookie" in at1Image.headers), { tags, status: at1Image.status, headers: at1Image.headers, size: pngSize(at1Image.body), bytes: at1Image.body.length, same: !!stored1 && at1Image.body.equals(stored1), drawn: at1Image.body.equals(drawn1) });
 
     // ── the badge, on the page at its address (docs/adr/0014-publish-pipeline.md, Decision 12) ─
     // The studio sent the draft with the badge off, as it sends every page; the page at its address
@@ -462,6 +485,11 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     // watched while the checks below go on, which publish again: the first answer that is not the old page; a failure is kept for the check that reads it
     const watch = atAddress(handle, (a) => a.status === 200 && !a.body.equals(old.body)).then((a) => ({ at: Date.now(), ok: a.status === 200 && !a.body.equals(old.body) }), () => ({ at: Date.now(), ok: false }));
     await closeShown(pia);
+    // the new revision's page names its own image, at another address; the one before still answers while the page is published
+    const image2 = imageOf(newObject), at2Image = image2 ? await ask(image2) : null, stored2 = await objectOf(cardKey(piaPage, s2.live!)), again1 = await ask(image1);
+    check("a republish names another link preview image, at another address, the new revision's own; the image before it still answers at its address while the page is published",
+      image2 === cardPath(handle, s2.live!) && image2 !== image1 && at2Image?.status === 200 && !!stored2 && at2Image.body.equals(stored2)
+      && again1.status === 200 && again1.body.equals(at1Image.body), { image1, image2, status: at2Image?.status, again: again1.status });
 
     // ── a link on Google's unsafe list ────────────────────────────────────────────────────
     const unsafe = "https://cheap-prints.example/win";
@@ -742,12 +770,17 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     check("the version before: the address shows the revision before, as it was rendered then", kimBefore.status === 200 && kimBefore.body.equals(k1Object), { status: kimBefore.status });
     check("the version before carries the badge, with the page's address, as every revision published since item 7 does",
       kimBefore.body.toString().includes(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${kimHandle}">Made with Scena</a></p>`));
+    const kimImage = imageOf(kimBefore.body), kimImageAt = kimImage ? await ask(kimImage) : null, k1Image = await objectOf(cardKey(k1.id, k1.live!));
+    check("the version before names that revision's own link preview image, which its address serves, as uploaded then: nothing was drawn or uploaded for it",
+      kimImage === cardPath(kimHandle, k1.live!) && kimImageAt?.status === 200 && !!k1Image && kimImageAt.body.equals(k1Image), { kimImage, status: kimImageAt?.status });
     await chooseFromMore(kim, "menu-unpublish");
     await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
     await kim.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
     await settled(async () => (await stored(kimAddress)).status, (s) => s === "unpublished", 10_000);
     const unpublishedFrom = Date.now();
     const kimDown = atAddress(kimHandle, (a) => a.status === 404).catch((): Answer => ({ status: 0, headers: {}, body: Buffer.alloc(0) }));
+    // the image goes with the page: asked until it answers no more, for the isolate's minute and half a minute more
+    const kimImageDown = settled(() => ask(kimImage!), (a) => a.status === 404, WATCHED).then((a) => ({ status: a.status, type: a.headers["content-type"], at: Date.now() }), () => ({ status: 0, type: "", at: Date.now() }));
     // a change of address, for a page whose addresses nobody has asked for yet
     const lee = await h.counted(), leeAddress = newAddress("pipe-lee"), leeHandle = `pl-${run}`;
     await toStudio(lee);
@@ -776,9 +809,23 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     check("a change of address: the new address shows the page, and the one it left leads there, by a redirect nothing keeps, while it is held",
       leeNew.status === 200 && leeNew.body.equals(leeObject) && leeOld.status === 302 && leeOld.headers.location === `/${leeHandle}-m` && leeOld.headers["cache-control"] === "no-store"
       && JSON.parse((await here.edge.bindings.POINTERS.get(handleKey(leeHandle)))!).movedTo === `${leeHandle}-m`, { new: leeNew.status, old: [leeOld.status, leeOld.headers.location] });
-    const down = await kimDown;
+    // the live page, published at the address it left, names its image there: the image follows the page
+    const leeImage = imageOf(leeObject), leeImageOld = leeImage ? await ask(leeImage) : null, leeImageNew = leeImageOld?.headers.location ? await ask(leeImageOld.headers.location) : null;
+    check("a change of address: the image the live page's tags name, at the address it left, leads to the same revision's image at the new address, by the redirect the page has, and that is the PNG uploaded beside the page",
+      leeImage === cardPath(leeHandle, l1.live!) && leeImageOld?.status === 302 && leeImageOld.headers.location === cardPath(`${leeHandle}-m`, l1.live!) && leeImageOld.headers["cache-control"] === "no-store"
+      && leeImageNew?.status === 200 && leeImageNew.body.equals((await objectOf(cardKey(l1.id, l1.live!)))!), { image: leeImage, old: [leeImageOld?.status, leeImageOld?.headers.location], new: leeImageNew?.status });
+    const down = await kimDown, imageDown = await kimImageDown;
     check("unpublish: the address says \"Nothing here yet\", within the isolate's minute of the last read",
       down.status === 404 && down.body.toString().includes("Nothing here yet") && Date.now() - unpublishedFrom <= WATCHED, { status: down.status, seconds: (Date.now() - unpublishedFrom) / 1000 });
+    check("unpublish: the page's link preview image is gone from its address with it, within the same minute: a plain 404",
+      imageDown.status === 404 && imageDown.type === "text/plain; charset=utf-8" && imageDown.at - unpublishedFrom <= WATCHED, { ...imageDown, seconds: (imageDown.at - unpublishedFrom) / 1000 });
+    // published again: a new revision, with its own image; the image of the one before answers again with the page, watched while the checks below go on
+    await forgetAttempts(kimAddress);
+    await publishNow(kim);
+    await closeShown(kim);
+    const k3 = await stored(kimAddress), k3Image = cardPath(kimHandle, k3.live!);
+    const kimBack = settled(async () => [await ask(k3Image), await ask(kimImage!)], ([n, b]) => n!.status === 200 && b!.status === 200, WATCHED)
+      .then(([n, b]) => ({ fresh: n!.status, before: b!.status }), () => ({ fresh: 0, before: 0 }));
 
     // ── signed out, and drawings of one's own: no Publish ────────────────────────────────
     await chooseFromMore(kim, "menu-reset");
@@ -791,6 +838,10 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const out1 = { button: await button(signedOut), bar: await bar(signedOut) };
     check("on drawings of one's own, and signed out, there is no Publish, and Export stays the primary, as before",
       !own.button && own.bar.exportPrimary && own.bar.exportShown && !out1.button && out1.bar.exportPrimary, { own, signedOut: out1 });
+
+    const kimAgain = await kimBack;
+    check("published again after the unpublish: its new revision's image answers at its own address within the isolate's minute, and the image before answers again with the page",
+      k3.live !== k1.live && kimAgain.fresh === 200 && kimAgain.before === 200, kimAgain);
 
     // ── what the browser gets ─────────────────────────────────────────────────────────────
     const secrets = ["SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_ACCESS_KEY_ID", "SCENA_KV_API_TOKEN", "SCENA_WEB_RISK_KEY", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_KV_NAMESPACE_ID"].map((n) => here.env[n]!);

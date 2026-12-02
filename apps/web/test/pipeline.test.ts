@@ -9,10 +9,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { changeHandle, createPage, createUser, getPageByUser, heldHandle, publicationOf, publishPage, publishVersionBefore, takePublishTurn, unpublishPage, type AtTheEdge, type Database, type Made, type Page, type TellEdge } from "@scena/db";
+import { changeHandle, createPage, createUser, getPageByUser, heldHandle, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, type AtTheEdge, type Database, type Made, type Page, type TellEdge } from "@scena/db";
 import { OBJECT_CACHE, SCRIPT_SHA256, handleKey, pageKey, readPointer } from "@scena/edge/contract";
 import { RUNTIME_SHA256, renderPage } from "@scena/renderer";
-import { HANDLE_HOLD_DAYS, LIMITS } from "@scena/scene";
+import { ADDRESS_PREFIX, HANDLE_HOLD_DAYS, LIMITS } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { migrate } from "../../../packages/db/src/migrate.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "../../../packages/db/test/database.ts";
@@ -241,13 +241,15 @@ describe("the pointers (publishing/edge.ts)", () => {
 /**
  * An account of the test's own, with one page, whose operations keep to @scena/db's: a refusal
  * when the draft moved on or the page has no address; nothing written, the edge told again, when
- * the draft is live; a revision written whole from `made`; the edge told inside, before the
- * change counts, so that a throw from it undoes the change. One at a time, as the page's lock.
+ * the draft at the page's own address with the badge it is given is live; a revision written whole
+ * from `made`, as that document; the edge told inside, before the change counts, so that a throw
+ * from it undoes the change. One at a time, as the page's lock.
  */
 let accounts = 0;
 function account(start: Partial<Page> = {}) {
-  // an address of its own, as the edge's pointers are by address
-  const page: Page = { id: randomUUID(), userId: USER, handle: `pia-${++accounts}`, previousHandle: null, handleChangedAt: null, draft: clone(PIA_PAGE), draftRevision: 3,
+  // an address of its own, as the edge's pointers are by address, which its draft carries, as the database writes it into every draft it keeps
+  const handle = start.handle === undefined ? `pia-${++accounts}` : start.handle;
+  const page: Page = { id: randomUUID(), userId: USER, handle, previousHandle: null, handleChangedAt: null, draft: { ...clone(PIA_PAGE), handle: handle ?? PIA_PAGE.handle }, draftRevision: 3,
     status: "draft", publishedRevisionId: null, createdAt: new Date(0), updatedAt: new Date(0), ...start };
   const revisions: { id: string; number: number; document: Page["draft"]; htmlSha256: string; at: Date }[] = [];
   const asked: string[] = [];
@@ -269,12 +271,12 @@ function account(start: Partial<Page> = {}) {
       asked.push("publish");
       if (input.revision !== page.draftRevision) return { ok: false, reason: "moved", problems: ["moved"] };
       if (page.handle === null) return { ok: false, reason: "no-address", problems: ["no address"] };
-      const live = revisions.find((r) => r.id === page.publishedRevisionId);
-      if (live && JSON.stringify(live.document) === JSON.stringify(page.draft)) { await tell(page); return ok(false); }
+      const live = revisions.find((r) => r.id === page.publishedRevisionId), document = { ...page.draft, handle: page.handle, badge: input.badge };
+      if (live && JSON.stringify(live.document) === JSON.stringify(document)) { await tell(page); return ok(false); }
       if (!input.made) throw new Error("no revision of it was made ready");
       const made: Made = input.made;
       await commit({ publishedRevisionId: made.id, status: "published" }, tell);
-      revisions.push({ id: made.id, number: revisions.length + 1, document: clone(page.draft), htmlSha256: made.htmlSha256, at: new Date() });
+      revisions.push({ id: made.id, number: revisions.length + 1, document: clone(document), htmlSha256: made.htmlSha256, at: new Date() });
       return ok(true);
     }),
     unpublish: (_input, tell) => alone(async () => {
@@ -313,7 +315,7 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     const key = pageKey(a.page.id, rev!.id);
     expect(keysFor(a)).toEqual([key]);
     const html = mem.files.get(key)!.body.toString();
-    expect(html).toBe(renderPage(DESK_SCENE, PIA_PAGE, { fonts: "/fonts/" }).html);
+    expect(html).toBe(renderPage(DESK_SCENE, { ...PIA_PAGE, handle: a.page.handle!, badge: true }, { fonts: "/fonts/" }).html);
     expect(rev!.htmlSha256).toBe(sha256(html));
     expect(mem.files.get(key)!.customMetadata).toEqual({ [SCRIPT_SHA256]: RUNTIME_SHA256 });
     expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: rev!.id });
@@ -325,8 +327,45 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     expect(took).toBeLessThan(3000);
   });
 
-  test("snapshot: the HTML the publish function uploads, as stored, apart from the runtime", async () => {
+  test("a Free page is published with the badge whatever its draft says, the badge off, left out or not true or false, and whatever the request sends: the HTML uploaded links to the landing page with the page's address, the revision written carries it, the draft keeps its own; published again, nothing changes", async () => {
+    const drafts: [string, (d: Page["draft"]) => void][] = [
+      ["off", (d) => { d.badge = false; }],
+      ["left out", (d) => { delete (d as Partial<Page["draft"]>).badge; }],
+      ["not true or false", (d) => { (d as { badge: unknown }).badge = "no"; }],
+      ["on", (d) => { d.badge = true; }],
+    ];
+    for (const [what, set] of drafts) {
+      const a = account();
+      set(a.page.draft);
+      const kept = clone(a.page.draft);
+      expect(await publishFor(a.q, { ...sent(a), badge: false, page: { badge: false } }), what).toMatchObject({ ok: true, changed: true });
+      const [rev] = a.revisions;
+      const html = mem.files.get(pageKey(a.page.id, rev!.id))!.body.toString();
+      expect(/<p class="foot">.*<\/p>/.exec(html)?.[0], what).toBe(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${a.page.handle}">Made with Scena</a></p>`);
+      expect([rev!.document.badge, a.page.draft], what).toEqual([true, kept]);
+      // published again: found live as it would be published, so nothing is asked of Google or R2
+      const seen = stand.seen.length;
+      const answer = await publishFor(a.q, sent(a));
+      expect([answer.ok && answer.changed, a.revisions.length, stand.seen.slice(seen).map((s) => s.service)], what).toEqual([false, 1, ["kv"]]);
+      // and what the tab is told is published carries it
+      expect(answer.ok && answer.published.status === "published" && answer.published.page.badge, what).toBe(true);
+    }
+  });
+
+  test("the badge's link carries the page's address as the server has it, not the handle its draft says; the revision written has that address too, and published again nothing is asked or uploaded", async () => {
     const a = account();
+    a.page.draft.handle = "someone-else";
+    expect(await publishFor(a.q, sent(a))).toMatchObject({ ok: true, changed: true });
+    const html = mem.files.get(pageKey(a.page.id, a.revisions[0]!.id))!.body.toString();
+    expect([html.includes(`?from=${a.page.handle}"`), html.includes("someone-else"), a.revisions[0]!.document.handle]).toEqual([true, false, a.page.handle]);
+    const seen = stand.seen.length;
+    expect(await publishFor(a.q, sent(a))).toMatchObject({ ok: true, changed: false });
+    expect([stand.seen.slice(seen).map((s) => s.service), a.revisions.length]).toEqual([["kv"], 1]);
+  });
+
+  test("snapshot: the HTML the publish function uploads, as stored, apart from the runtime", async () => {
+    // the sample page's own address, so that the snapshot does not depend on the accounts made before it
+    const a = account({ handle: PIA_PAGE.handle });
     await publishFor(a.q, sent(a));
     await expect(stored(mem.files.get(pageKey(a.page.id, a.revisions[0]!.id))!.body.toString())).toMatchFileSnapshot("./__snapshots__/published-pia.html");
   });
@@ -544,6 +583,48 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     const html = mem.files.get(pageKey(pia.pageId, now!.publishedRevisionId!))!.body.toString();
     const [row] = [...await db.$client<{ html_sha256: string }[]>`select html_sha256 from page_revisions where id = ${now!.publishedRevisionId}`];
     expect(row!.html_sha256).toBe(sha256(html));
+  });
+
+  test("a Free page on Postgres: a draft saved with the badge off and another handle, as a request could send it, is published with the badge and the page's own address; the revision carries the badge, the draft keeps its own; published again, nothing is checked, uploaded or written; a draft stored before with the badge left out is published with it too", async () => {
+    const handle = `pg-badge-${Date.now().toString(36)}`;
+    const pia = await someone(handle);
+    const page = (await getPageByUser(db, pia.userId))!;
+    const saved = await saveDraft(db, { pageId: pia.pageId, userId: pia.userId, draft: { ...clone(page.draft), handle: "someone-else", badge: false } });
+    if (!saved.ok) throw new Error(saved.problems.join("; "));
+    expect([saved.page.draft.handle, saved.page.draft.badge]).toEqual([handle, false]);
+    expect(await publishFor(pia.q, { revision: saved.page.draftRevision, badge: false })).toMatchObject({ ok: true, changed: true });
+    const live = (await getPageByUser(db, pia.userId))!;
+    const html = mem.files.get(pageKey(pia.pageId, live.publishedRevisionId!))!.body.toString();
+    expect(/<p class="foot">.*<\/p>/.exec(html)?.[0]).toBe(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${handle}">Made with Scena</a></p>`);
+    expect(html).not.toContain("someone-else");
+    const publication = await publicationOf(db, live);
+    expect([publication.live!.document.badge, live.draft.badge]).toEqual([true, false]);
+    const seen = stand.seen.length;
+    expect(await publishFor(pia.q, { revision: live.draftRevision })).toMatchObject({ ok: true, changed: false });
+    expect([stand.seen.slice(seen).map((s) => s.service), (await publicationOf(db, (await getPageByUser(db, pia.userId))!)).live!.id]).toEqual([["kv"], publication.live!.id]);
+    // a draft an older build stored with no badge at all, which today's validators refuse to save
+    const older = await someone(`${handle}-o`);
+    await db.$client`update pages set draft = draft - 'badge' where id = ${older.pageId}`;
+    expect(await publishFor(older.q, { revision: await older.revision() })).toMatchObject({ ok: true, changed: true });
+    const olderLive = (await getPageByUser(db, older.userId))!;
+    expect([(await publicationOf(db, olderLive)).live!.document.badge, "badge" in olderLive.draft]).toEqual([true, false]);
+    expect(mem.files.get(pageKey(older.pageId, olderLive.publishedRevisionId!))!.body.toString()).toContain(`?from=${handle}-o"`);
+    expect(await publishFor(older.q, { revision: olderLive.draftRevision })).toMatchObject({ ok: true, changed: false });
+  });
+
+  test("on Postgres, a stored draft whose handle is not the page's (changed by hand, as no write of the app leaves it) is published at the page's own address: the page uploaded links it and the revision written has it; published again, nothing is checked, uploaded or written", async () => {
+    const handle = `pg-own-${Date.now().toString(36)}`;
+    const pia = await someone(handle);
+    await db.$client`update pages set draft = jsonb_set(draft, '{handle}', '"someone-else"') where id = ${pia.pageId}`;
+    expect((await getPageByUser(db, pia.userId))!.draft.handle).toBe("someone-else");
+    expect(await publishFor(pia.q, { revision: await pia.revision() })).toMatchObject({ ok: true, changed: true });
+    const live = (await getPageByUser(db, pia.userId))!;
+    const html = mem.files.get(pageKey(pia.pageId, live.publishedRevisionId!))!.body.toString();
+    const revision = (await publicationOf(db, live)).live!;
+    expect([html.includes(`?from=${handle}"`), html.includes("someone-else"), revision.document.handle, revision.document.badge]).toEqual([true, false, handle, true]);
+    const seen = stand.seen.length;
+    expect(await publishFor(pia.q, { revision: live.draftRevision })).toMatchObject({ ok: true, changed: false });
+    expect([stand.seen.slice(seen).map((s) => s.service), (await publicationOf(db, (await getPageByUser(db, pia.userId))!)).live!.id]).toEqual([["kv"], revision.id]);
   });
 
   test("KV refuses inside the transaction: Postgres writes nothing, and the edge keeps what the database says", async () => {

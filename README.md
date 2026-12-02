@@ -322,17 +322,19 @@ understates a budget Android.
 
 On purpose, for the pitch: analytics, billing and custom domains (see the plan).
 The web app has sign-in, saves a signed-in person's draft to their account, gives their page its
-address and publishes it, and has no hosting, no Supabase project, no Cloudflare account and no
+address and publishes it, with the "Made with Scena" badge, which every page carries while every
+account is Free, and counts the browsers its link brings to the app (ADR 0014, Decision 12); and
+has no hosting, no Supabase project, no Cloudflare account and no
 Google key yet: publishing is built and checked against local stand-ins and the Worker run
 locally, and has never reached Cloudflare or Google (what a first real publish needs is in
-[ADR 0014](docs/adr/0014-publish-pipeline.md)). Next come the badge and the plan's rules (item 7),
+[ADR 0014](docs/adr/0014-publish-pipeline.md)). Next come
 the link preview image (item 8), a person's own scene on the server (65), account deletion and
 export. Also not built: the
 pinboard and the shop window (the scene picker lists the desk alone until they are
 drawn); keeping a page's links when another scene is chosen (it starts a new page, after
-asking); the Open Graph image; the badge
-control in the studio (the renderer
-supports it); drawing a custom tap-area shape (the format supports it); gradients painted with
+asking); the Open Graph image; the plan's rules beyond the badge, and the badge's switch for Pro
+(billing, M4); the landing page the badge leads to (issue 48: until then, the app's home page);
+drawing a custom tap-area shape (the format supports it); gradients painted with
 the sentinel colours; `<symbol>` in uploaded SVG; and, for frame animation, motion presets (float,
 sway, blink), path motion and Lottie- or Rive-style runtimes, which are out of scope. Touch input uses pointer events, but only
 mouse input has been automated.

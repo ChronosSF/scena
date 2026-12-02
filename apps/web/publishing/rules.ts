@@ -3,11 +3,11 @@
 // scene package's validators against its ready-made scene as it is today, which hold every text
 // to its limit (LIMITS and the validators' own) and the palette to the scene's. A draft was
 // checked when it was saved; a rule that has tightened since is caught here, before it goes out.
-// Then the links Google's Web Risk lists (unsafeStops), once it has been asked.
+// Then the links Google's Web Risk lists (unsafeStops), once it has been asked. And what a page is
+// held to whatever its draft says: the badge (asPublished).
 //
-// Not here: the plan's rules (a palette kept for paid plans, the badge forced on for Free). Plans
-// and billing do not exist yet, and the badge is item 7's; nothing here pretends to know a plan.
-// docs/adr/0014-publish-pipeline.md
+// Not here: a palette kept for paid plans. Plans and billing do not exist yet (milestone M4), and
+// nothing here pretends to know a plan. docs/adr/0014-publish-pipeline.md
 
 import { shownLinks } from "@scena/renderer";
 import { validatePage, type PageDocument, type SceneDocument } from "@scena/scene";
@@ -22,6 +22,18 @@ export type Stop =
   | { kind: "no-address" | "no-title"; slot: string; name: string }
   | { kind: "unsafe"; slot: string; name: string; url: string }
   | { kind: "rule"; slot: string | null; name: string | null; problem: string };
+
+/**
+ * The draft as its account publishes it, at `address`, the page's address as the server has it:
+ * with the "Made with Scena" badge (plan §2.5, §10), which links there, and which is the plan's to
+ * say and never the browser's. Every account is Free until plans and billing exist (milestone M4),
+ * and a Free page always carries it, whatever its draft says; M4's entitlements are asked here, and
+ * the switch a Pro page gets. What is uploaded, the revision written and what the publish compares
+ * with the page live are all this (decide.ts). The draft itself keeps what the studio sent: the
+ * badge is no part of the person's work, which the tab compares without it (drafts/autosave.ts).
+ * docs/adr/0014-publish-pipeline.md, Decision 12
+ */
+export const asPublished = (draft: PageDocument, address: string): PageDocument => ({ ...draft, handle: address, badge: true });
 
 /** The ready-made scene a page is on, as this build has it, or null for one it does not have. */
 export const sceneOf = (page: PageDocument): SceneDocument | null => BUILT_IN_SCENES.find((b) => b.scene.id === page.scene?.id)?.scene ?? null;

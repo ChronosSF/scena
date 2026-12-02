@@ -182,13 +182,18 @@ export const auditLog = pgTable("audit_log", {
   index("audit_log_user_id").on(t.userId),
 ]).enableRLS();
 
-export const activationStep = pgEnum("activation_step", ["opened", "changed", "signed-in", "published"]);
+export const activationStep = pgEnum("activation_step", ["opened", "changed", "signed-in", "published", "arrived"]);
 
 /**
  * The steps from a first visit to a publish, for the founder's funnel (plan §9.2, Gate 1):
  * activation.ts writes and reads them. `visitor` is a random id a browser made and keeps in its
  * own storage on the app's origin, never a cookie, and nothing else of the browser is kept: no
  * address, no user agent. Only a step taken signed in names the account. docs/adr/0010-try-before-sign-up.md
+ *
+ * `arrived` is not a step of the funnel: the browser came to the app by a published page's badge
+ * (plan §2.5, the landing page's `?from=<handle>`), counted so that badge-driven arrivals, and
+ * the sign-ups among them, can be measured (milestone M6). Which page it came from is not kept.
+ * docs/adr/0014-publish-pipeline.md, Decision 12
  */
 export const activationSteps = pgTable("activation_steps", {
   visitor: uuid("visitor").notNull(),

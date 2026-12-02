@@ -6,7 +6,7 @@
 // built-in scenes and uploads alike.
 
 import {
-  FRAMES, MAT_SHAPE, STATUS_TEXT, STATUS_WORD, fontFile, fragmentProblem, hasSubset, isSafeRasterUrl, isUploadedBackground, safeHref, safeId,
+  ADDRESS_PREFIX, FRAMES, MAT_SHAPE, STATUS_TEXT, STATUS_WORD, fontFile, fragmentProblem, hasSubset, isSafeRasterUrl, isUploadedBackground, safeHref, safeId,
   type Asset, type BBox, type CommissionStatus, type FramePlay, type Layer, type LinkContent, type Palette, type PageDocument, type Part,
   type ProceduralAsset, type SceneDocument, type Slot, type When,
 } from "@scena/scene";
@@ -575,7 +575,10 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
 
   let foot = "";
   if (opts.demo) foot = `<p class="foot">Demo page. The links are placeholders.</p>`;
-  else if (page?.badge) foot = `<p class="foot"><a href="https://scena.example/?from=${encodeURIComponent(page.handle || "")}">Made with Scena</a></p>`;
+  // The badge leads to the landing page, at the public host's own "/" (ADDRESS_PREFIX, the one
+  // place the host is written), with the page's address: encodeURIComponent leaves nothing in it
+  // that means anything in a query or in a quoted attribute.
+  else if (page?.badge) foot = `<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${encodeURIComponent(page.handle || "")}">Made with Scena</a></p>`;
 
   const runtimeData: RuntimeData = {
     links,

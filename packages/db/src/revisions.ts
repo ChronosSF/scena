@@ -1,5 +1,6 @@
 // A page's published revisions (plan §2.4, §5, §6.1): publishing writes the draft, as the account
-// has it, into a revision of its own, which is never changed (migrations/0009), and points the page
+// has it with the badge its plan gives it, into a revision of its own, which is never changed
+// (migrations/0009), and points the page
 // at it; unpublishing takes the pointer away and keeps the revision; "the version before" points
 // the page back at the revision published before the live one. Each is one transaction that locks
 // the page's row first, so two of them on one page take turns, and writes exactly one audit entry
@@ -30,7 +31,7 @@ export interface Revision {
   /** The scene the page is on, as its document pins it. */
   sceneId: string;
   sceneVersion: string;
-  /** The page document as the account had it when it was published. */
+  /** The page document as the account had it when it was published, with the badge it was published with. */
   document: PageDocument;
   publishedAt: Date;
   /** The account that published it. */
@@ -67,6 +68,7 @@ export type Published = Result<{ changed: boolean; publication: Publication }>;
 const REVISION = "revision: the draft revision the person was looking at, a whole number";
 const FROM = "from: the revision the person saw live, an id";
 const MADE = "made: the revision's id, and its file's SHA-256 in hex";
+const BADGE = "badge: whether the page carries the badge, true or false";
 
 /** What publishPage answers a request whose draft revision is not one (a whole number from 1), before anything is asked: the pipeline answers it the same, before it asks anything outside. */
 export const notARevision = (revision: unknown): Refusal | null => (Number.isSafeInteger(revision) && (revision as number) >= 1 ? null : refuse("invalid", REVISION));
@@ -78,7 +80,7 @@ const toRevision = (row: typeof pageRevisions.$inferSelect): Revision => ({
   document: migrate(row.document, "page"), publishedAt: row.publishedAt, publishedBy: row.publishedBy, htmlSha256: row.htmlSha256,
 });
 
-/** The person's page's row, locked until the transaction ends, with whether its live revision has its draft's document. */
+/** The person's page's row, locked until the transaction ends. */
 async function lockPage(tx: Tx, input: { pageId: string; userId: string }) {
   const [locked] = await tx.select({ id: pages.id }).from(pages).where(and(eq(pages.id, input.pageId), eq(pages.userId, input.userId))).for("update");
   if (!locked) return null;
@@ -88,8 +90,6 @@ async function lockPage(tx: Tx, input: { pageId: string; userId: string }) {
     id: pages.id, handle: pages.handle, previousHandle: pages.previousHandle, handleChangedAt: pages.handleChangedAt,
     draft: pages.draft, draftRevision: pages.draftRevision, status: pages.status, publishedRevisionId: pages.publishedRevisionId,
     liveNumber: pageRevisions.number,
-    // jsonb's own equality, which no order of keys changes
-    showsDraft: sql<boolean>`coalesce(${pageRevisions.document} = ${pages.draft}, false)`,
   }).from(pages)
     .leftJoin(pageRevisions, eq(pageRevisions.id, pages.publishedRevisionId))
     .where(eq(pages.id, locked.id));
@@ -120,12 +120,21 @@ export async function publicationOf(db: Pick<Database, "select">, page: Pick<Pag
 }
 
 /**
- * Publishes the person's page: its draft, as the account has it, becomes a new revision, and the
- * page points at it. `revision` is the draft revision the person was looking at: when the draft is
- * at another (saved since from another tab or device, or a save of this tab's not taken yet),
- * nothing is published and the answer is `moved`, so that no draft other than the one the person
- * saw is ever published. A page with no address cannot be published (`no-address`). A page whose
- * live revision has the draft's document already changes nothing.
+ * Publishes the person's page: its draft, as the account has it, at the page's own address and with
+ * the badge `badge`, becomes a new revision, and the page points at it. `revision` is the draft revision the person was looking
+ * at: when the draft is at another (saved since from another tab or device, or a save of this
+ * tab's not taken yet), nothing is published and the answer is `moved`, so that no draft other than
+ * the one the person saw is ever published. A page with no address cannot be published
+ * (`no-address`). A page whose live revision has that document already changes nothing.
+ *
+ * `badge` is the account's plan's, never the draft's (the web app's rule, publishing/rules.ts,
+ * asPublished): the draft keeps what the studio sent, and the revision, which says what the
+ * address serves, has the badge the page was rendered with. So the draft as this publish would
+ * write it is what is compared with the live revision: a draft that differs from it by the badge
+ * alone changes nothing, and one whose badge the plan would change is a change. Its handle is the
+ * page's own, as the pipeline renders and compares it (asPublished), whatever handle a stored draft
+ * carries: what is uploaded, what the pipeline compares and what this writes and compares are one
+ * document.
  *
  * Steps 3 and 7 of the publish pipeline (plan §6.1). The pipeline renders the draft at `revision`
  * and uploads it before this transaction, under an id it makes (`made`), so that the page's row
@@ -135,17 +144,22 @@ export async function publicationOf(db: Pick<Database, "select">, page: Pick<Pag
  * `tell` is told what the address shows now, the live revision, whether this changed it or not
  * (TellEdge). docs/adr/0014-publish-pipeline.md
  */
-export async function publishPage(db: Database, input: { pageId: string; userId: string; revision: number; made: Made | null }, tell?: TellEdge): Promise<Published> {
+export async function publishPage(db: Database, input: { pageId: string; userId: string; revision: number; made: Made | null; badge: boolean }, tell?: TellEdge): Promise<Published> {
   const bad = notARevision(input.revision);
   if (bad) return bad;
   if (input.made !== null && !(isUuid(input.made?.id) && SHA256_HEX.test(String(input.made?.htmlSha256)))) return refuse("invalid", MADE);
+  if (typeof input.badge !== "boolean") return refuse("invalid", BADGE);
   if (!isUuid(input.pageId) || !isUuid(input.userId)) return notFound();
   return db.transaction(async (tx): Promise<Published> => {
     const page = await lockPage(tx, input);
     if (!page) return notFound();
     if (page.draftRevision !== input.revision) return refuse("moved", `revision: the draft is at ${page.draftRevision} now, not ${input.revision}; nothing was published`);
     if (page.handle === null) return refuse("no-address", "handle: the page has no address yet, so it cannot be published");
-    if (page.showsDraft) {
+    const document = { ...page.draft, handle: page.handle, badge: input.badge };
+    // jsonb's own equality, which no order of keys changes
+    const [live] = page.publishedRevisionId === null ? [] : await tx.select({ same: sql<boolean>`${pageRevisions.document} = ${JSON.stringify(document)}::jsonb` })
+      .from(pageRevisions).where(eq(pageRevisions.id, page.publishedRevisionId));
+    if (live?.same) {
       await tell?.(page);
       return { ok: true, changed: false, publication: await publicationOf(tx, { ...page, userId: input.userId }) };
     }
@@ -153,7 +167,7 @@ export async function publishPage(db: Database, input: { pageId: string; userId:
     // the row is locked, so no other publish of this page can take this number
     const [last] = await tx.select({ number: max(pageRevisions.number) }).from(pageRevisions).where(eq(pageRevisions.pageId, page.id));
     const [made] = await tx.insert(pageRevisions).values({
-      id: input.made.id, pageId: page.id, number: (last?.number ?? 0) + 1, sceneId: page.draft.scene.id, sceneVersion: page.draft.scene.version, document: page.draft,
+      id: input.made.id, pageId: page.id, number: (last?.number ?? 0) + 1, sceneId: page.draft.scene.id, sceneVersion: page.draft.scene.version, document,
       publishedBy: input.userId, htmlSha256: input.made.htmlSha256,
     }).returning({ id: pageRevisions.id, number: pageRevisions.number });
     await tx.update(pages).set({ publishedRevisionId: made!.id, status: "published" }).where(eq(pages.id, page.id));

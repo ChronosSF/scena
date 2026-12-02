@@ -216,6 +216,18 @@ describe("which work opens (whichOpens)", () => {
     expect(whichOpens(account(3, at("pia-d"), "pia-d"), at("pia-d", typed), null)).toBe("account");
   });
 
+  test("pages that differ by the badge alone are the same work: the studio makes every page with it off, and a page the account has published carries it, whatever the person did", () => {
+    const badged = (page: PageDocument = clone(PIA_PAGE)): PageDocument => ({ ...page, badge: true });
+    // another device opened what the account published (Revert there), and this browser has the studio's own
+    expect(whichOpens(account(3, badged()), clone(PIA_PAGE), null)).toBe("same");
+    // a record written with the badge off, of work the account has with it on
+    const typed = edited("Typed here");
+    expect(whichOpens(account(3, badged()), typed, record({ local: canonical(badged(typed)) }))).toBe("ahead");
+    expect(whichOpens(account(3, badged(edited("From the phone"))), typed, record({ base: 2, local: canonical(badged(typed)), unsent: false }))).toBe("moved-on");
+    // and work that differs is still told apart
+    expect(whichOpens(account(3, badged()), typed, null)).toBe("account");
+  });
+
   test("a record that is not one reads as none; one that does not say whether its work was sent reads as not sent", () => {
     const s = (v: string | null) => ({ getItem: () => v, setItem: () => {} });
     expect(readRecord(s(JSON.stringify(record({ unsent: false }))))).toEqual(record({ unsent: false }));
@@ -1323,6 +1335,38 @@ describe("what is published, in the autosave (AccountAutosave)", () => {
     expect(keeper.getDiffers()).toBe(false);
     keeper.changed(desk({ ...clone(PIA_PAGE), handle: "your-name" }));
     expect(keeper.getDiffers()).toBe(false);
+  });
+
+  test("the badge is the plan's, put on every page the account publishes, and no change of the person's: work with it off is the same as the live page with it, the strip does not come, and Publish is Published", async () => {
+    const badged = (page: PageDocument): PageDocument => ({ ...page, badge: true });
+    // a tab whose work has it off (every page the studio makes, a visitor's brought in, one from before), the page live with it
+    const b = fakeBrowser((_, n) => okAnswer(3 + n, false, "pia", live(badged(clone(PIA_PAGE)))));
+    const { keeper, studio } = started(account(3, clone(PIA_PAGE), "pia", live(badged(clone(PIA_PAGE)))), desk(), b);
+    const w = watch(keeper);
+    expect(w.now()).toMatchObject({ differs: false });
+    // typed away and back: the same again
+    await edit(keeper, studio, "Typed");
+    expect(keeper.getDiffers()).toBe(true);
+    await edit(keeper, studio, PIA_PAGE.links.newsletter!.title);
+    expect(keeper.getDiffers()).toBe(false);
+    // work with it on (another device's Revert, or a page the account opened) against a page published with it off (before the rule) is no change either
+    const old = started(account(3, badged(clone(PIA_PAGE)), "pia", live()), desk(badged(clone(PIA_PAGE))), fakeBrowser(() => okAnswer(4)));
+    expect(old.keeper.getDiffers()).toBe(false);
+  });
+
+  test("Revert to last published opens the live page with the work's own badge: the live page's is the plan's, and no part of the work, nor of its export", async () => {
+    const b = fakeBrowser((_, n) => okAnswer(3 + n, false, "pia", live({ ...clone(PIA_PAGE), badge: true })));
+    b.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: live({ ...clone(PIA_PAGE), badge: true }) });
+    const { keeper, studio } = started(account(3, edited("Typed since"), "pia", live({ ...clone(PIA_PAGE), badge: true })), desk(edited("Typed since")), b);
+    expect(keeper.getDiffers()).toBe(true);
+    expect(await keeper.revert(LIVE)).toBe("reverted");
+    expect(studio.replaced.map((r) => [r.work.page.links.newsletter!.title, r.work.page.badge])).toEqual([[PIA_PAGE.links.newsletter!.title, false]]);
+    expect(keeper.getDiffers()).toBe(false);
+    // over work that is the live page but for the badge, there is nothing to go back to
+    const same = fakeBrowser(() => okAnswer(4));
+    same.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: live({ ...clone(PIA_PAGE), badge: true }) });
+    const s = started(account(3, clone(PIA_PAGE), "pia", live({ ...clone(PIA_PAGE), badge: true })), desk(), same);
+    expect([await s.keeper.revert(LIVE), s.studio.replaced]).toEqual(["same", []]);
   });
 
   test("nothing differs from a page never published or taken down, nor on drawings of one's own, which are not the account's page", () => {

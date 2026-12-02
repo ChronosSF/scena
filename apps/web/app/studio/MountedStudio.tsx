@@ -27,8 +27,8 @@ import { unstable_isUnrecognizedActionError as isUnknownAction, useRouter } from
 import { CloudOff, ExternalLink, EyeOff, History, PenLine } from "lucide-react";
 import { suggestHandle } from "@scena/scene";
 import { Button, Studio, exposeForChecks, type StudioAddress, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "@scena/studio";
-import { noteSignIn, noteVisit } from "../../activation/actions.ts";
-import { VISITOR_LOCK, Visitor } from "../../activation/visitor.ts";
+import { browserStorage, visitorHere } from "../../activation/here.ts";
+import type { Visitor } from "../../activation/visitor.ts";
 import { checkAddress, claimAddress } from "../../address/actions.ts";
 import { ROW, at, claimed, publicUrl } from "../../address/messages.ts";
 import { AddressPicker, notePutOff, putOff } from "../../address/picker.ts";
@@ -54,13 +54,6 @@ export interface MountedStudioProps {
   /** The signed-in person's page, as the server read it for this page: null when they have none yet. */
   saved: AccountPage | null;
 }
-
-const browserStorage = (): Storage | null => {
-  try { return localStorage; } catch { return null; } // a browser may refuse access outright
-};
-const sessionStore = (): Storage | null => {
-  try { return sessionStorage; } catch { return null; }
-};
 
 /**
  * Where this app serves the curated typefaces (app/fonts/[file]/route.ts), as an address: the
@@ -107,15 +100,7 @@ function heardFrom(data: unknown): Heard | null {
  * made once for all the tabs of the browser, under a lock of the browser's where it has one.
  */
 function useVisitor(signIn: boolean, signedIn: boolean): Visitor | null {
-  const [visitor] = useState(() => (signIn ? new Visitor({
-    storage: browserStorage(),
-    session: sessionStore(),
-    alone: (fn) => (typeof navigator.locks?.request === "function" ? navigator.locks.request(VISITOR_LOCK, fn) : Promise.resolve().then(fn)),
-    newId: () => crypto.randomUUID(),
-    now: () => Date.now(),
-    visit: (sent) => noteVisit(sent),
-    signedIn: (sent) => noteSignIn(sent),
-  }) : null));
+  const [visitor] = useState(() => (signIn ? visitorHere() : null));
   useEffect(() => { void visitor?.opened(signedIn); }, [visitor, signedIn]);
   return visitor;
 }

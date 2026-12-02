@@ -2,9 +2,10 @@
 // is given who is asking and the database package's query rather than a session and a database,
 // so that each decision is tested with stand-ins (test/activation.test.ts), as drafts/save.ts is.
 //
-// - The first two steps are anyone's: a visitor who has not signed in has no session to give. So
-//   nothing sent is trusted beyond its shape, a uuid and one of two words (@scena/db checks both
-//   before it asks the database). Their rows name no account, and no session is read for them.
+// - The first two steps, and an arrival by a page's badge, are anyone's: a visitor who has not
+//   signed in has no session to give. So nothing sent is trusted beyond its shape, a uuid and one
+//   of three words (@scena/db checks both before it asks the database). Their rows name no
+//   account, and no session is read for them.
 // - A sign-in is the session's: who is asking is read first, before anything sent, and its row
 //   names that account and no other. Without a session nothing is written.
 // - What stops the first two from being used to fill the table or skew the funnel, and what
@@ -20,9 +21,9 @@ export interface StepQueries {
   note(input: { visitor: string; step: BrowserStep; userId: string | null }): Promise<Result<{ noted: boolean }>>;
 }
 
-const VISIT_STEPS: readonly unknown[] = ["opened", "changed"] satisfies VisitStep[];
+const VISIT_STEPS: readonly unknown[] = ["opened", "changed", "arrived"] satisfies VisitStep[];
 
-/** Records the first opening of the studio, or the first change, for the browser that sent it: anyone may ask. */
+/** Records the first opening of the studio, the first change, or an arrival by a badge, for the browser that sent it: anyone may ask. */
 export async function visitStep(q: Pick<StepQueries, "note">, sent: unknown): Promise<StepAnswer> {
   const visitor = isObject(sent) ? sent.visitor : undefined, step = isObject(sent) ? sent.step : undefined;
   if (typeof visitor !== "string" || !VISIT_STEPS.includes(step)) return { ok: false, reason: "invalid" };

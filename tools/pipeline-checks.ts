@@ -13,13 +13,15 @@
 // replaced when it runs again; Publish with no address yet, which opens the address picker first
 // and goes on; "Your page is live", Copy, View page and Done; the page at its address, byte for
 // byte what the function rendered, with the Worker's headers, and in Chrome (its script, its
-// typeface from /fonts/, nothing elsewhere); the time a publish takes; a change and a republish,
+// typeface from /fonts/, nothing elsewhere); its badge, at 375 px light and dark, followed to the
+// app's home page, where the browser's arrival is recorded once, and the home page with no ?from=
+// or a wrong one; the studio after the publish, and its Preview; the time a publish takes; a change and a republish,
 // seen within the isolate's minute; a link on Google's unsafe list, with Google's advisory under
 // its row (at 1440 and 375 px, light and dark), a link with no address, and a
 // draft an older studio stored with a link with no title, each a row that brings the link up; too
 // many publishes; Publish pressed twice; the connection cut on the way there, and on the way back;
 // two tabs; another device, and a publish that changes nothing while another device has saved;
-// Back and Forward; an address claimed and never published, which has no pointer and whose claim
+// Back and Forward; a request that tries to turn the badge off; an address claimed and never published, which has no pointer and whose claim
 // asks nothing of KV; the version before and unpublish, each at the address; a change of address,
 // the old one leading to the new; the More menu's View published page; the button's three faces
 // in one place, at laptop widths from 900 to 1366 px and at 1440; a phone; signed out and on
@@ -31,22 +33,24 @@ import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { getPageByUser, publishPage, publishVersionBefore, takePublishTurn, unpublishPage, PUBLISH_LIMIT } from "@scena/db";
-import { renderPage, RUNTIME_SHA256 } from "@scena/renderer";
+import { renderPage, resolvePalette, RUNTIME_SHA256 } from "@scena/renderer";
 import { ADDRESS_PREFIX } from "@scena/scene";
 import { DESK_SCENE } from "@scena/scenes";
 import { startEdge, type LocalWorker } from "../apps/edge/local.ts";
 import { FONT_FILES, SCRIPT_SHA256, handleKey, pageKey } from "../apps/edge/src/contract.ts";
 import { pageHeaders } from "../apps/edge/src/worker.ts";
+import { VISITOR_KEY } from "../apps/web/activation/visitor.ts";
 import { publicUrl } from "../apps/web/address/messages.ts";
 import { NOTICES } from "../apps/web/drafts/messages.ts";
 import { publishedPage, publishFor, type PublishingQueries } from "../apps/web/publishing/decide.ts";
 import { readPublishConfig } from "../apps/web/publishing/config.ts";
 import { BUTTON, LIVE, MENU, STOPPED, said } from "../apps/web/publishing/messages.ts";
 import { outsideOf, type Outside } from "../apps/web/publishing/outside.ts";
-import { repoRoot, type Browser, type Page } from "./cdp.ts";
+import { asPublished } from "../apps/web/publishing/rules.ts";
+import { repoRoot, sleep, type Browser, type Page } from "./cdp.ts";
 import { FIELD } from "./address-checks.ts";
 import { accountPeople, type Stored } from "./autosave-checks.ts";
-import { facesOf, isFace, originOf, settled } from "./checks.ts";
+import { facesOf, input, isFace, originOf, settled } from "./checks.ts";
 import { startOutside, workerStore, type StandIns } from "./outside.ts";
 import type { Stack } from "./stack.ts";
 import { FONTS_DIR } from "./typefaces.ts";
@@ -173,6 +177,20 @@ const HOLD_PUBLISH = `(() => { const send = window.fetch; let release = () => {}
     const args = arguments;
     window.fetch = send;
     return held.then(() => send.apply(this, args)); }; })()`;
+
+/**
+ * The badge on a published page, as a visitor sees it: where it leads, its words, its colour and the
+ * palette's muted colour as the page resolves it now (light or dark), whether it is underlined,
+ * whether it comes right under the list of links, and whether it is whole on the screen.
+ */
+interface Badge { href: string; text: string; color: string; muted: string; mutedVar: string; underline: string; afterList: boolean; inside: boolean }
+const BADGE_NOW = `(() => { const a = document.querySelector(".foot a"); if (!a) return null; const foot = a.parentElement;
+  a.scrollIntoView({ block: "center" });
+  const probe = document.createElement("span"); probe.style.color = "var(--muted)"; foot.append(probe); const muted = getComputedStyle(probe).color; probe.remove();
+  const s = getComputedStyle(a), r = a.getBoundingClientRect();
+  return { href: a.getAttribute("href"), text: a.textContent, color: s.color, muted, mutedVar: getComputedStyle(document.documentElement).getPropertyValue("--muted").trim(), underline: s.textDecorationLine,
+    afterList: !!foot.previousElementSibling && foot.previousElementSibling.matches("nav.links"),
+    inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth }; })()`;
 
 const sha256 = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 
@@ -315,10 +333,10 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     // ── the page at its address ───────────────────────────────────────────────────────────
     const key = pageKey(s1.id, s1.live!);
     const object = await objectOf(key), meta = await here.edge.bindings.FILES.head(key);
-    const rendered = renderPage(DESK_SCENE, s1.draft, { fonts: "/fonts/" }).html;
+    const rendered = renderPage(DESK_SCENE, asPublished(s1.draft, handle), { fonts: "/fonts/" }).html;
     const at1 = await ask(`/${handle}`);
     const headers = Object.fromEntries(Object.entries(pageHeaders(RUNTIME_SHA256)).map(([k, v]) => [k.toLowerCase(), v]));
-    check("the page at its address is, byte for byte, what the function rendered of the draft with the typefaces at /fonts/, the object R2 has under its revision with its script's hash as metadata and the immutable cache header, and the hash the database wrote; with the Worker's headers",
+    check("the page at its address is, byte for byte, what the function rendered of the draft as the account publishes it (with the badge) with the typefaces at /fonts/, the object R2 has under its revision with its script's hash as metadata and the immutable cache header, and the hash the database wrote; with the Worker's headers",
       !!object && object.equals(Buffer.from(rendered)) && at1.status === 200 && at1.body.equals(object) && s1.sha === sha256(object) && meta?.customMetadata?.[SCRIPT_SHA256] === RUNTIME_SHA256
       && meta?.httpMetadata?.cacheControl === "public, max-age=31536000, immutable" && Object.entries(headers).every(([k, v]) => at1.headers[k] === v) && at1.headers["cache-control"] === "public, max-age=60, stale-while-revalidate=600" && !("set-cookie" in at1.headers),
       { status: at1.status, bytes: at1.body.length, same: !!object && at1.body.equals(object), sha: s1.sha === (object && sha256(object)), meta, csp: at1.headers["content-security-policy"] });
@@ -329,9 +347,70 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const fontsAsked = opened.page.requests.filter((u) => new URL(u).pathname.startsWith("/fonts/"));
     const errors = opened.page.logs.filter((l) => /^(error|exception)/i.test(l));
     writeFileSync(join(out, "web-pipeline-at-address.png"), await opened.page.screenshot());
-    await opened.close();
     check("opened in Chrome at its address, the page runs its script under the Worker's policy, its name in its typeface from /fonts/ of its own host, nothing asked of another origin, no error",
       !!inChrome.boil && faces.some((n) => isFace(n, "Shantell Sans")) && fontsAsked.length > 0 && elsewhereAsked.length === 0 && errors.length === 0, { inChrome, faces, fontsAsked, elsewhereAsked, errors });
+
+    // ── the badge, on the page at its address (docs/adr/0014-publish-pipeline.md, Decision 12) ─
+    // The studio sent the draft with the badge off, as it sends every page; the page at its address
+    // has it, at 375 px (visit's), light and dark: a quiet line under the list of links, in the
+    // palette's muted colour, underlined, leading to the landing page with the page's own address.
+    const palette = resolvePalette(DESK_SCENE, s1.draft);
+    const badgeLooks: Record<string, Badge | null> = {};
+    for (const scheme of ["light", "dark"] as const) {
+      await opened.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+      badgeLooks[scheme] = await settled(() => opened.page.eval<Badge | null>(BADGE_NOW), (b) => b?.mutedVar.toLowerCase() === palette[scheme].muted.toLowerCase(), 5000);
+      writeFileSync(join(out, `web-badge-375-${scheme}.png`), await opened.page.screenshot());
+    }
+    check("the page at its address carries the badge, though the studio sent the draft with it off: \"Made with Scena\" under the list of links, leading to the landing page on the public host with the page's own address; at 375 px, in the palette's muted colour light and dark, underlined, whole on the screen",
+      s1.draft.badge === false && Object.entries(badgeLooks).every(([scheme, b]) => !!b && b.href === `https://${ADDRESS_PREFIX}?from=${handle}` && b.text === "Made with Scena" && b.color === b.muted
+        && b.mutedVar.toLowerCase() === palette[scheme as "light" | "dark"].muted.toLowerCase() && b.underline.includes("underline") && b.afterList && b.inside)
+      && badgeLooks.light!.color !== badgeLooks.dark!.color, badgeLooks);
+    // Followed: the Worker sends the public host's "/" on to the app's home page with the same
+    // ?from=, and that browser's arrival is recorded, once (app/Arrival.tsx).
+    const arrivalsSent: string[] = [];
+    const offSent = opened.page.on("Network.requestWillBeSent", (p: { request: { method: string; postData?: string } }) => { if (p.request.method === "POST" && p.request.postData?.includes('"arrived"')) arrivalsSent.push(p.request.postData); });
+    await opened.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await input(opened.page).clickOn(".foot a");
+    const landed = await settled(() => opened.page.call<string>(`() => location.href`).catch(() => ""), (u) => u === `${origin}/?from=${handle}`, 15_000);
+    type Noted = { id: string | null; noted: string[] };
+    const notedHere = () => opened.page.call<Noted>(`(key) => { try { const k = JSON.parse(localStorage.getItem(key) || "null"); return { id: k?.id ?? null, noted: k?.noted ?? [] }; } catch { return { id: null, noted: [] }; } }`, VISITOR_KEY)
+      .catch((): Noted => ({ id: null, noted: [] })); // the page may be between two documents
+    const arrival = await settled(notedHere, (n) => n.noted.includes("arrived"), 10_000);
+    const stepsHere = async () => (arrival.id ? [...await sql<{ step: string }[]>`select step::text as step from activation_steps where visitor = ${arrival.id}`].map((r) => r.step) : []);
+    const firstSteps = await stepsHere();
+    // the home page by the badge again, in the same browser: nothing more is sent
+    await opened.page.goto(`${origin}/?from=${handle}`);
+    await settled(() => opened.page.call<string>(`() => document.readyState`), (s) => s === "complete", 10_000);
+    await sleep(800); // not a wait for something to happen: time for a step that should not be sent again
+    const arrivedAgain = { sent: arrivalsSent.length, steps: await stepsHere(), errors: opened.page.logs.filter((l) => /^(error|exception)/i.test(l)) };
+    offSent();
+    await opened.close();
+    check("the badge followed: the public host's \"/\" leads to the app's home page with the same ?from=, and the browser's arrival is recorded once, by the id the browser keeps, naming no one; opened that way again, nothing more is sent",
+      landed === `${origin}/?from=${handle}` && !!arrival.id && JSON.stringify(firstSteps) === JSON.stringify(["arrived"]) && arrivedAgain.sent === 1 && JSON.stringify(arrivedAgain.steps) === JSON.stringify(["arrived"]) && arrivedAgain.errors.length === 0,
+      { landed, arrival, firstSteps, arrivedAgain });
+    // the home page opened with no ?from=, or one that is no address: no id is made for the browser, and nothing is sent
+    const plain = await chrome.newContext(), plainPage = await chrome.newPage(plain);
+    const plainSent: string[] = [];
+    await plainPage.send("Network.enable");
+    plainPage.on("Network.requestWillBeSent", (p: { request: { method: string } }) => { if (p.request.method === "POST") plainSent.push(p.request.method); });
+    const notArrivals: { path: string; id: string | null }[] = [];
+    for (const path of ["/", "/?from=Not%20an%20address", "/?from=pia&from=kim"]) {
+      await plainPage.goto(`${origin}${path}`);
+      await sleep(800); // not a wait for something to happen: time for a step that should not be sent
+      notArrivals.push({ path, id: await plainPage.call<string | null>(`(key) => localStorage.getItem(key)`, VISITOR_KEY) });
+    }
+    await chrome.closeContext(plain);
+    check("the home page opened with no ?from=, with one that is no address, or with two: no id made for the browser, nothing sent", notArrivals.every((n) => n.id === null) && plainSent.length === 0, { notArrivals, sent: plainSent.length });
+
+    // The studio after the publish: no strip, Published; and its Preview, which is the demo render
+    // of the page (its links show where they would go, and its foot line says so), as before.
+    await pia.keys.clickOn('[data-ui="view-preview"]');
+    const previewFoot = await settled(() => pia.page.frameEval<string | null>(`(document.querySelector(".foot") || {}).innerHTML || null`).catch(() => null), (f) => !!f, 10_000);
+    await pia.keys.clickOn('[data-ui="view-edit"]');
+    await settled(() => pia.page.eval<boolean>(`!!document.querySelector("#stage")`), (there) => there, 5000);
+    const afterPublish = { notice: await h.notice(pia), button: (await button(pia))?.face };
+    check("after the publish the studio shows no strip and the button says Published, the work open (badge off) and the page live (badge on) being the same work; the Preview is the demo render of the page, its foot line the demo's and not the badge, as in the single-file build",
+      !afterPublish.notice && afterPublish.button === "published" && previewFoot === "Demo page. The links are placeholders.", { ...afterPublish, previewFoot });
 
     // ── the three faces in one place, at each width ───────────────────────────────────────
     const piaPage = s1.id, piaUser = s1.user, original = s1.draft.links.newsletter!.title;
@@ -616,6 +695,24 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
       { phoneButton, phonePublish, phonePublishing, phoneTop, phoneBar, phoneItems, inside: phoneLive?.inside });
     await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 
+    // ── a request that tries to turn the badge off ────────────────────────────────────────
+    // From the person's own tab, with their session: the draft saved with the badge off (as the
+    // studio sends every page), then the publish action sent with the badge off beside its
+    // revision, as a script in the tab could send it. The page published has the badge all the same.
+    await forgetAttempts(piaAddress);
+    await change(pia, piaAddress, "Asked to go without the badge");
+    const sOff = await stored(piaAddress);
+    const publishSent = (await actionsSent(pia)).filter((a) => a.body?.includes('"revision"')).at(-1);
+    const offBody = publishSent?.body?.replace(/"revision":\d+/, `"revision":${sOff.revision},"badge":false,"page":{"badge":false}`) ?? "";
+    const offAnswer = publishSent ? await pia.page.call<string>(`async (headers, body) => (await fetch(location.pathname, { method: "POST", headers, body })).text()`, publishSent.headers, offBody) : "";
+    const sOn = await stored(piaAddress);
+    const [offRevision] = sOn.live ? [...await sql<{ badge: boolean }[]>`select (document->'badge')::boolean as badge from page_revisions where id = ${sOn.live}`] : [];
+    const offObject = sOn.live ? (await objectOf(pageKey(sOn.id, sOn.live)))?.toString() ?? "" : "";
+    check("a request that tries to turn the badge off (the draft saved with it off, the publish sent with it off beside its revision) publishes the page with the badge: the revision written carries it, and the object the address serves links to the landing page with the page's address; the draft keeps what was sent",
+      offBody.includes('"badge":false') && /"ok":true/.test(offAnswer) && /"changed":true/.test(offAnswer) && sOn.live !== sOff.live && offRevision?.badge === true && sOn.draft.badge === false
+      && offObject.includes(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${handle}">Made with Scena</a></p>`),
+      { sent: offBody.slice(0, 80), answered: /"ok":true/.test(offAnswer), revision: offRevision, draft: sOn.draft.badge });
+
     // ── the version before and unpublish, at the address; a change of address ─────────────
     const kim = await h.counted(), kimAddress = newAddress("pipe-kim"), kimHandle = `pk-${run}`;
     await toStudio(kim);
@@ -643,6 +740,8 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const kimBefore = await atAddress(kimHandle, (a) => a.status === 200);
     const k1Object = (await objectOf(pageKey(k1.id, k1.live!)))!;
     check("the version before: the address shows the revision before, as it was rendered then", kimBefore.status === 200 && kimBefore.body.equals(k1Object), { status: kimBefore.status });
+    check("the version before carries the badge, with the page's address, as every revision published since item 7 does",
+      kimBefore.body.toString().includes(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${kimHandle}">Made with Scena</a></p>`));
     await chooseFromMore(kim, "menu-unpublish");
     await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
     await kim.keys.clickOn('dialog[open] [data-ui="confirm-go"]');

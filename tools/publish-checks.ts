@@ -116,8 +116,8 @@ export async function publishChecks({ chrome, origin, stack, check, out, outside
   /** Chooses a More menu item, and waits for its confirmation. */
   const choose = async (p: Person, ui: string) => {
     await p.keys.clickOn('[data-ui="more"]');
-    // the menu is open, with its items, before one is chosen; one it does not have is no confirmation
-    if (!(await settled(() => p.keys.center(`[role="menu"] [data-ui="${ui}"]`), (at) => !!at, 3000))) {
+    // the menu is open, with its items in their place, before one is chosen; one it does not have is no confirmation
+    if (!(await p.keys.stillCenter(`[role="menu"] [data-ui="${ui}"]`, 3000))) {
       await p.keys.keyWith("Escape", "Escape", 0, 27);
       return null;
     }

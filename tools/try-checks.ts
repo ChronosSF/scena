@@ -258,8 +258,7 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     await toStudio(kit);
     await kit.keys.clickOn('[data-ui="empty-scenes"]');
     const deskUse = 'dialog.picker[open] [data-scene="desk"] [data-ui="scene-use"]';
-    await settled(() => kit.keys.center(deskUse), (now, before) => !!now && JSON.stringify(now) === JSON.stringify(before), 10_000);
-    const deskAt = (await kit.keys.center(deskUse))!;
+    const deskAt = (await kit.keys.stillCenter(deskUse, 10_000))!;
     await kit.page.click(deskAt[0], deskAt[1]);
     const unsaved = await kit.page.eval<string | null>(`JSON.parse(localStorage.getItem("scene-studio/v1") || "null")?.scene.license ?? null`);
     await kit.page.goto(`${origin}/sign-in?next=%2Fstudio`, 0);
@@ -464,7 +463,7 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     await toStudio(shut);
     // chooseDesk waits for this browser's saved copy, which here there is none of: the studio's store has the desk
     await shut.keys.clickOn('[data-ui="empty-scenes"]');
-    await settled(() => shut.keys.center(deskUse), (now, before) => !!now && JSON.stringify(now) === JSON.stringify(before), 10_000);
+    await shut.keys.stillCenter(deskUse, 10_000);
     await shut.keys.clickOn(deskUse);
     await settled(() => shut.page.eval<string>(`sceneStudio.store.getSnapshot().scene.license`), (l) => l === "builtin");
     await typeTitle(shut, "Kept nowhere");

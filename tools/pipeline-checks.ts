@@ -227,6 +227,20 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
   const fillLinks = (p: Person) => p.page.call(`() => { document.activeElement?.blur(); sceneStudio.store.change(({ page }) => { for (const [id, l] of Object.entries(page.links)) l.url = "https://example.com/" + id; }); }`);
   const selected = (p: Person) => p.page.eval<{ sel: string | null; focus: string }>(`({ sel: sceneStudio.store.getSnapshot().sel, focus: document.activeElement?.getAttribute("name") || document.activeElement?.dataset?.ui || "" })`);
   const drawingOf = (slot: string) => DESK_SCENE.slots.find((s) => s.id === slot)!.objectId;
+  /**
+   * Opens the More menu and chooses `ui` once the item has stopped moving (stillCenter, checks.ts):
+   * the menu is drawn out of sight and then put in its place, 12 to 65 ms after the press as
+   * measured, and a press at where the item was before lands beside the menu and chooses nothing.
+   * Three full runs stopped here with a dialog that did not open after a choice from this menu;
+   * they are read as this, not proven: the hazard could not be made to last past the 250 ms that
+   * clickOn waits, on this machine.
+   */
+  const chooseFromMore = async (p: Person, ui: string) => {
+    await p.keys.clickOn('[data-ui="more"]');
+    const item = `[role="menu"] [data-ui="${ui}"]`;
+    await p.keys.stillCenter(item, 5000);
+    await p.keys.clickOn(item);
+  };
   /** The page the Worker serves at `handle`, once `done` holds of it (a pointer is kept a minute, so this waits at most that, and half a minute more). */
   const atAddress = (handle: string, done: (a: Answer) => boolean) => settled(() => ask(`/${handle}`), done, WATCHED);
 
@@ -563,6 +577,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await pia.page.eval(`(() => { window.__opened = []; window.open = (url, target, features) => { window.__opened.push([url, target, features]); return null; }; })()`);
     await pia.keys.clickOn('[data-ui="more"]');
     const items = await settled(() => pia.page.eval<string[]>(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((i) => i.dataset.ui)`), (i) => i.length > 0);
+    await pia.keys.stillCenter('[role="menu"] [data-ui="menu-view"]', 5000);
     await pia.keys.clickOn('[role="menu"] [data-ui="menu-view"]');
     const viewed = await settled(() => pia.page.eval<string[][]>(`window.__opened`), (o) => o.length > 0, 3000);
     check("the More menu, once the page is published, has View published page first of its three, which opens the public address in a new tab",
@@ -621,16 +636,14 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await change(kim, kimAddress, "Kim's second");
     await publishNow(kim);
     await closeShown(kim);
-    await kim.keys.clickOn('[data-ui="more"]');
-    await kim.keys.clickOn('[data-ui="menu-publish-before"]');
+    await chooseFromMore(kim, "menu-publish-before");
     await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
     await kim.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
     await settled(async () => (await stored(kimAddress)).live, (l) => l === k1.live, 10_000);
     const kimBefore = await atAddress(kimHandle, (a) => a.status === 200);
     const k1Object = (await objectOf(pageKey(k1.id, k1.live!)))!;
     check("the version before: the address shows the revision before, as it was rendered then", kimBefore.status === 200 && kimBefore.body.equals(k1Object), { status: kimBefore.status });
-    await kim.keys.clickOn('[data-ui="more"]');
-    await kim.keys.clickOn('[data-ui="menu-unpublish"]');
+    await chooseFromMore(kim, "menu-unpublish");
     await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
     await kim.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
     await settled(async () => (await stored(kimAddress)).status, (s) => s === "unpublished", 10_000);
@@ -669,8 +682,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
       down.status === 404 && down.body.toString().includes("Nothing here yet") && Date.now() - unpublishedFrom <= WATCHED, { status: down.status, seconds: (Date.now() - unpublishedFrom) / 1000 });
 
     // ── signed out, and drawings of one's own: no Publish ────────────────────────────────
-    await kim.keys.clickOn('[data-ui="more"]');
-    await kim.keys.clickOn('[data-ui="menu-reset"]');
+    await chooseFromMore(kim, "menu-reset");
     await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open]')`), (o) => o, 5000);
     await kim.keys.clickOn('dialog[open] [data-ui="reset-blank"]');
     await settled(() => kim.page.eval<string>(`sceneStudio.store.getSnapshot().scene.license`), (l) => l !== "builtin", 5000);

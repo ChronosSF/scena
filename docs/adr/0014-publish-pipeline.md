@@ -460,6 +460,7 @@ page with the page's address. Plans and billing do not exist (milestone M4): eve
   the person's own file, the work as it is in the studio, which never takes the plan's badge. The
   badge is the plan's rule for what Scena serves at an address; in a file the person hosts
   elsewhere and can edit, it would enforce nothing. A page they import with the badge on keeps it.
+  The founder confirmed it on 2 December 2026 ("No badge in exports").
 - **The arrivals it brings** (plan §2.5, counted for milestone M6): the app's home page, opened
   with a `?from=` that is a handle on a server with sign-in, records the browser's arrival
   (`app/Arrival.tsx`) as a step of its own, `arrived`, in the activation steps' table (migration
@@ -537,15 +538,15 @@ person tries again).
   until the next publish (as the live page's document does, ADR 0011, Costs); the address left
   leads to the new one while it is held.
 - **The studio's Preview does not show the badge**: it is the demo render, whose foot line says
-  the links are placeholders, as before.
+  the links are placeholders, as before. Asked on 2 December 2026 whether the web app's Preview
+  should show it, the founder answered "Leave it for now": it is looked at again with Pro's
+  switch (M4), when the Preview has to show the switch's effect anyway.
 - **The stored draft and the live revision differ by the badge** (the draft as the studio sent
   it); nothing compares the two as they are stored.
 
 ## Open questions
 
 - Whether objects no row names should be removed, and when.
-- Whether the studio's Preview of a Free page should show the badge in place of the demo's foot
-  line, which it shows today in both builds (Decision 12).
 
 ## Checks
 

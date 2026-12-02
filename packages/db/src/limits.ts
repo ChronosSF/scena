@@ -1,5 +1,5 @@
 // How often an account may publish (plan §6.6): every publish that gets as far as asking Google's
-// Safe Browsing and writing to Cloudflare counts, whatever comes of it, including one that finds
+// Web Risk and writing to Cloudflare counts, whatever comes of it, including one that finds
 // the page published already and only tells the edge again. A publish the checks of the page
 // itself stop (a link with no address) asks nothing outside and does not count. Taking a page
 // down, pointing it back and changing its address are never limited: each is one write of a
@@ -15,8 +15,9 @@ import { publishAttempts } from "./schema.ts";
  * fixes a word and publishes again, seconds or minutes apart: ten in ten minutes leaves them
  * room, and a visitor sees a new publish only a minute or two after it anyway (the Worker keeps a
  * pointer a minute, KV as long). An account used to rotate phishing links gets one publish a
- * minute at most, each one checked; and its Safe Browsing lookups stay far within Google's quota
- * for the key, so that one account cannot spend everyone's.
+ * minute at most, each one checked; and its Web Risk lookups, one for each address its links
+ * open, stay far within the project's quota and its free allowance, so that one account cannot
+ * spend everyone's.
  */
 export const PUBLISH_LIMIT = { publishes: 10, minutes: 10 } as const;
 

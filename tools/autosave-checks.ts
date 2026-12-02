@@ -242,7 +242,7 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
     await p.keys.clickOn('[data-ui="menu-scenes"]');
     // the card's button, once the dialog has finished opening: where it is has stopped changing
     const use = 'dialog.picker[open] [data-scene="desk"] [data-ui="scene-use"]';
-    await settled(() => p.keys.center(use), (now, before) => !!now && JSON.stringify(now) === JSON.stringify(before), 10_000);
+    await p.keys.stillCenter(use, 10_000);
     await p.keys.clickOn(use);
     // Every canvas this is used on holds nothing, so the studio asks nothing first. Waited for
     // until it is saved in this browser, 350 ms after the change: a person who leaves sooner, as

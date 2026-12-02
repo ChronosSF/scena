@@ -144,9 +144,9 @@ describe("what the browser gets of the web app", () => {
     const config = readFileSync(join(WEB, "publishing", "config.ts"), "utf8");
     const named = new Set([...config.matchAll(/"(SCENA_[A-Z0-9_]+)"/g)].map((m) => m[1]));
     expect([...named].sort()).toEqual(["SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_KV_API_TOKEN", "SCENA_KV_NAMESPACE_ID", "SCENA_R2_ACCESS_KEY_ID", "SCENA_R2_BUCKET",
-      "SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_URL", "SCENA_SAFE_BROWSING_KEY", "SCENA_SAFE_BROWSING_URL"]);
+      "SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_URL", "SCENA_WEB_RISK_KEY", "SCENA_WEB_RISK_URL"]);
     // no other module of the app names one of them
-    expect(all.filter((f) => rel(f) !== "apps/web/publishing/config.ts" && /SCENA_(R2|KV|SAFE_BROWSING|CLOUDFLARE)_/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
+    expect(all.filter((f) => rel(f) !== "apps/web/publishing/config.ts" && /SCENA_(R2|KV|WEB_RISK|CLOUDFLARE)_/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
     expect(readFileSync(join(WEB, "publishing", "env.ts"), "utf8")).toMatch(/readPublishConfig\(process\.env\)/);
   });
 });

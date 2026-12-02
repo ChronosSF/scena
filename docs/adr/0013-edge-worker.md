@@ -200,7 +200,9 @@ as an optional package), esbuild 0.28.2 (the version the renderer already pins, 
 machine installs 66 (workerd's binaries for the other four platforms are not). pnpm runs esbuild's
 install script, as before, and not workerd's (`ignoredBuiltDependencies`): it only checks the
 binary, or downloads it when the platform's package is missing, and the binary is found without
-it. `pnpm audit` finds nothing.
+it. Miniflare pins ws 8.21.0, against which an advisory was published since
+(GHSA-37g9-w4hg-h9qr); `pnpm-workspace.yaml` overrides it to 8.23.0, the first release with the
+fix, until Miniflare asks for a patched ws itself (2 December 2026). `pnpm audit` finds nothing.
 
 ## Decision 11: deploying is written down, not switched on
 

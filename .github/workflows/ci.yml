@@ -9,7 +9,7 @@
 #           sign-in against the local Supabase stack (supabase/config.toml), which this job
 #           starts in Docker with the pinned Supabase CLI (tools/stack.ts); and publishing from
 #           the studio, to the edge Worker run in workerd, through local stand-ins for R2, KV and
-#           Safe Browsing (tools/outside.ts) that write into its own KV and R2. Then the edge
+#           Web Risk (tools/outside.ts) that write into its own KV and R2. Then the edge
 #           Worker (apps/edge) alone, with KV and R2 of its own. Nothing deploys it yet, and
 #           nothing reaches Cloudflare or Google (docs/adr/0013-edge-worker.md, Decision 11;
 #           docs/adr/0014-publish-pipeline.md).
@@ -84,7 +84,7 @@ jobs:
       # job does connects anywhere; a port that is reserved can still be bound by asking for it,
       # as the stack does. The job's other fixed ports lie below the range and need nothing: the
       # web server's 3190 and 3191, and Chrome's debugging ports, 9336 to 9351. The stand-ins
-      # for R2, KV and Safe Browsing, and the edge Worker, take a free port the system chooses.
+      # for R2, KV and Web Risk, and the edge Worker, take a free port the system chooses.
       - name: Keep the local stack's ports out of the range for outgoing connections
         run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54420-54422,54424
       - uses: actions/checkout@v7

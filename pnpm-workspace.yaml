@@ -16,5 +16,11 @@ ignoredBuiltDependencies:
 # loader that asks for esbuild 0.18.20, a release with an advisory against its development
 # server (GHSA-67mh-4wv8-2f99). It is given the esbuild that drizzle-kit itself uses instead.
 # Drop this when drizzle-kit no longer brings @esbuild-kit.
+#
+# Miniflare (Wrangler's local runtime, apps/edge: what the edge checks run the Worker in; nothing
+# that is deployed) pins ws 8.21.0, which has an advisory against it (GHSA-37g9-w4hg-h9qr: memory
+# exhaustion through the pong answers ws sends by itself). It is given 8.23.0, the first release
+# with the fix. Drop this when Miniflare asks for a patched ws itself.
 overrides:
   "@esbuild-kit/core-utils>esbuild": 0.25.12
+  "miniflare>ws": 8.23.0

@@ -1,6 +1,6 @@
 // The checks of tools/verify-web.ts for the publish pipeline and the Publish button
 // (docs/adr/0014-publish-pipeline.md), against the local stack, the local stand-ins for R2, KV and
-// Safe Browsing (tools/outside.ts) and the edge Worker run in workerd (apps/edge/local.ts), whose
+// Web Risk (tools/outside.ts) and the edge Worker run in workerd (apps/edge/local.ts), whose
 // KV and R2 the stand-ins write into: a page published from the editor is then asked of the
 // Worker at its address, as curl asks, and opened in Chrome there. Chrome is given the public host
 // (https://scena.example, ADDRESS_PREFIX's) through the DevTools protocol: each request it makes
@@ -14,7 +14,8 @@
 // and goes on; "Your page is live", Copy, View page and Done; the page at its address, byte for
 // byte what the function rendered, with the Worker's headers, and in Chrome (its script, its
 // typeface from /fonts/, nothing elsewhere); the time a publish takes; a change and a republish,
-// seen within the isolate's minute; a link on Google's unsafe list, a link with no address, and a
+// seen within the isolate's minute; a link on Google's unsafe list, with Google's advisory under
+// its row (at 1440 and 375 px, light and dark), a link with no address, and a
 // draft an older studio stored with a link with no title, each a row that brings the link up; too
 // many publishes; Publish pressed twice; the connection cut on the way there, and on the way back;
 // two tabs; another device, and a publish that changes nothing while another device has saved;
@@ -121,7 +122,7 @@ const BAR_NOW = `(() => { const e = document.querySelector(".bar-end"); const pa
     over: document.documentElement.scrollWidth - innerWidth }; })()`;
 
 /** The dialog a publish ends in, while it is open. */
-interface Shown { kind: string; reason: string | null; title: string; text: string; heading: boolean; rows: { kind: string; slot: string | null; text: string; button: boolean }[];
+interface Shown { kind: string; reason: string | null; title: string; text: string; heading: boolean; rows: { kind: string; slot: string | null; text: string; button: boolean }[]; advisory: string | null;
   address: string; prefix: string; copy: string; copied: boolean; view: { href: string; target: string; rel: string } | null; steps: string; inside: boolean; open: number }
 const SHOWN_NOW = `(() => { const d = document.querySelector('dialog[open] [data-ui="live-dialog"], dialog[open] [data-ui="stopped-dialog"]'); if (!d) return null;
   const v = d.querySelector('[data-ui="live-view"]'), c = d.querySelector('[data-ui="live-copy"]'), r = d.closest("dialog").getBoundingClientRect(), input = d.querySelector('[data-ui="live-address"]');
@@ -132,8 +133,31 @@ const SHOWN_NOW = `(() => { const d = document.querySelector('dialog[open] [data
     address: input ? input.value : "", prefix: input ? input.previousElementSibling.textContent : "", copy: visible(c), copied: !!c && c.dataset.copied === "true",
     view: v ? { href: v.getAttribute("href"), target: v.getAttribute("target"), rel: v.getAttribute("rel") } : null,
     steps: (d.querySelector("h3") || {}).textContent ? [...d.querySelectorAll("h3, h3 ~ p")].map((p) => p.textContent).join(" | ") : "",
+    advisory: (d.querySelector('[data-ui="advisory"]') || {}).textContent || null,
     inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight + 1 && document.documentElement.scrollWidth <= innerWidth
       && [...d.querySelectorAll("*")].every((e) => { const b = e.getBoundingClientRect(); return b.width === 0 || (b.left >= r.left - 0.5 && b.right <= r.right + 0.5); }), open: document.querySelectorAll("dialog[open]").length }; })()`;
+
+/**
+ * Google's advisory in "This page cannot be published yet", while it shows (sheet N): its words;
+ * its size, line height and colour against the tokens it is drawn with (--ui-sm, --ui-sm-lh and
+ * --ui-text-2, as the page resolves them now, light or dark); how far under the last row it is;
+ * whether it is in the dialog's body, after the rows and above the foot, said once; and whether
+ * it is whole inside the dialog, and the dialog inside the window, nothing cut off.
+ */
+interface Advisory { text: string; size: boolean; line: boolean; color: boolean; colorIs: string; gap: number; inBody: boolean; afterRows: boolean; aboveFoot: boolean; once: boolean; inside: boolean; cut: boolean }
+const ADVISORY_NOW = `(() => { const d = document.querySelector("dialog[open]"), a = d && d.querySelector('[data-ui="advisory"]'); if (!a) return null;
+  const body = d.querySelector(".dlg-body"), rows = d.querySelector("ul"), last = [...d.querySelectorAll('[data-ui="stop"]')].at(-1), foot = d.querySelector(".dlg-foot");
+  const probe = document.createElement("span");
+  probe.style.cssText = "font-size: var(--ui-sm); line-height: var(--ui-sm-lh); color: var(--ui-text-2)";
+  body.append(probe);
+  const want = getComputedStyle(probe), got = getComputedStyle(a);
+  const look = { size: want.fontSize === got.fontSize, line: want.lineHeight === got.lineHeight, color: want.color === got.color, colorIs: got.color };
+  probe.remove();
+  const r = a.getBoundingClientRect(), dr = d.getBoundingClientRect(), lr = last.getBoundingClientRect(), fr = foot.getBoundingClientRect();
+  return { text: a.textContent, ...look, gap: Math.round((r.top - lr.bottom) * 10) / 10, inBody: a.parentElement === body,
+    afterRows: !!rows && !!(rows.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING), aboveFoot: r.bottom <= fr.top + 0.5, once: d.querySelectorAll('[data-ui="advisory"]').length === 1,
+    inside: r.left >= dr.left && r.right <= dr.right && r.top >= dr.top && r.bottom <= dr.bottom && dr.left >= 0 && dr.right <= innerWidth && dr.top >= 0 && dr.bottom <= innerHeight,
+    cut: a.scrollWidth > a.clientWidth || a.scrollHeight > a.clientHeight || d.scrollWidth > d.clientWidth || d.scrollHeight > d.clientHeight || document.documentElement.scrollWidth > innerWidth }; })()`;
 
 /**
  * Holds the publish action this page sends next (its body names a revision) until `__letItGo()`,
@@ -203,6 +227,20 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
   const fillLinks = (p: Person) => p.page.call(`() => { document.activeElement?.blur(); sceneStudio.store.change(({ page }) => { for (const [id, l] of Object.entries(page.links)) l.url = "https://example.com/" + id; }); }`);
   const selected = (p: Person) => p.page.eval<{ sel: string | null; focus: string }>(`({ sel: sceneStudio.store.getSnapshot().sel, focus: document.activeElement?.getAttribute("name") || document.activeElement?.dataset?.ui || "" })`);
   const drawingOf = (slot: string) => DESK_SCENE.slots.find((s) => s.id === slot)!.objectId;
+  /**
+   * Opens the More menu and chooses `ui` once the item has stopped moving (stillCenter, checks.ts):
+   * the menu is drawn out of sight and then put in its place, 12 to 65 ms after the press as
+   * measured, and a press at where the item was before lands beside the menu and chooses nothing.
+   * Three full runs stopped here with a dialog that did not open after a choice from this menu;
+   * they are read as this, not proven: the hazard could not be made to last past the 250 ms that
+   * clickOn waits, on this machine.
+   */
+  const chooseFromMore = async (p: Person, ui: string) => {
+    await p.keys.clickOn('[data-ui="more"]');
+    const item = `[role="menu"] [data-ui="${ui}"]`;
+    await p.keys.stillCenter(item, 5000);
+    await p.keys.clickOn(item);
+  };
   /** The page the Worker serves at `handle`, once `done` holds of it (a pointer is kept a minute, so this waits at most that, and half a minute more). */
   const atAddress = (handle: string, done: (a: Answer) => boolean) => settled(() => ask(`/${handle}`), done, WATCHED);
 
@@ -348,28 +386,50 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
 
     // ── a link on Google's unsafe list ────────────────────────────────────────────────────
     const unsafe = "https://cheap-prints.example/win";
-    here.stand.unsafe.add(unsafe);
+    here.stand.unsafe.set(unsafe, "SOCIAL_ENGINEERING");
     // a title a person typed, with markup in it: the row says it as text
     const marked = `Prints <img src=x onerror="window.__xss=1">`;
     await pia.page.call(`(title) => { sceneStudio.store.change(({ page }) => { page.links.shop.title = title; }); }`, marked);
     await typeUrl(pia, "shop", unsafe);
     await savedAs(pia, piaAddress, "Republished within the minute");
     await settled(async () => (await stored(piaAddress)).draft.links.shop?.url, (u) => u === unsafe, 10_000);
-    const liveBefore = (await stored(piaAddress)).live, putsBefore = r2Puts(), sbBefore = here.stand.seen.filter((s) => s.service === "safe-browsing").length;
+    const liveBefore = (await stored(piaAddress)).live, putsBefore = r2Puts(), riskBefore = here.stand.seen.filter((s) => s.service === "web-risk").length;
     const refused = (await publishNow(pia)).shown;
     const markup = await pia.page.eval<{ img: boolean; ran: boolean }>(`({ img: !!document.querySelector("dialog[open] img"), ran: window.__xss === 1 })`);
-    const sbAsked = here.stand.seen.filter((s) => s.service === "safe-browsing").slice(sbBefore);
-    writeFileSync(join(out, "web-pipeline-unsafe.png"), await pia.page.screenshot());
+    const riskAsked = here.stand.seen.filter((s) => s.service === "web-risk").slice(riskBefore);
+    // Google's advisory, under the row: at 1440 and at 375 px, light and dark
+    const looks: Record<string, Advisory | null> = {};
+    for (const [width, scheme] of [[1440, "light"], [1440, "dark"], [375, "light"], [375, "dark"]] as const) {
+      await pia.page.send("Emulation.setDeviceMetricsOverride", { width, height: width === 375 ? 812 : 900, deviceScaleFactor: width === 375 ? 2 : 1, mobile: width === 375 });
+      await pia.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: scheme }] });
+      looks[`${width} ${scheme}`] = await settled(() => pia.page.eval<Advisory | null>(ADVISORY_NOW), (now, before) => !!now && JSON.stringify(now) === JSON.stringify(before), 3000);
+      writeFileSync(join(out, `web-pipeline-unsafe-${width}-${scheme}.png`), await pia.page.screenshot());
+    }
+    await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await pia.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: "light" }] });
+    await settled(() => pia.page.eval<Advisory | null>(ADVISORY_NOW), (now, before) => !!now && JSON.stringify(now) === JSON.stringify(before), 3000);
+    // what a screen reader is given: the sentence as text of the open dialog, not left out of the tree
+    const dialogNode = (await pia.page.send("Runtime.evaluate", { expression: `document.querySelector('dialog[open] [data-ui="advisory"]')` })) as { result: { objectId?: string } };
+    const tree = dialogNode.result.objectId
+      ? (await pia.page.send("Accessibility.getPartialAXTree", { objectId: dialogNode.result.objectId, fetchRelatives: true })) as { nodes: { ignored: boolean; role?: { value: string }; name?: { value: string } }[] }
+      : { nodes: [] };
+    const heard = { text: tree.nodes.some((n) => !n.ignored && n.role?.value === "StaticText" && n.name?.value === STOPPED.advisory), inDialog: tree.nodes.some((n) => !n.ignored && n.role?.value === "dialog") };
     await pia.keys.clickOn('dialog[open] [data-ui="stop"][data-slot="shop"]');
     const onShop = await settled(() => selected(pia), (s) => s.sel === drawingOf("shop") && s.focus === "link-title", 5000);
-    const sbBody = sbAsked.length ? JSON.parse(sbAsked[0]!.body) : null;
+    // one request for each address, the address alone in its query beside the lists, the key in its header and in no address
+    const askedAbout = riskAsked.map((s) => new URLSearchParams(s.query).getAll("uri")).flat().sort();
     check("a link on Google's unsafe list: \"This page cannot be published yet\", one row naming the link (its title as typed, markup said as text) and the address it opens; nothing uploaded or published; Google was asked about the page's web addresses alone; pressing the row closes the dialog and brings the link up, the focus in its title",
       refused?.reason === "stopped" && refused.title === STOPPED.title && refused.text === "One link leads somewhere Google lists as unsafe. Nothing was published."
-      && JSON.stringify(refused.rows) === JSON.stringify([{ kind: "unsafe", slot: "shop", text: `${marked} opens cheap-prints.example/win, which is on Google's Safe Browsing list. Change or remove it.`, button: true }])
+      && JSON.stringify(refused.rows) === JSON.stringify([{ kind: "unsafe", slot: "shop", text: `${marked} opens cheap-prints.example/win, which Google lists as unsafe. Change or remove it.`, button: true }])
       && !markup.img && !markup.ran
-      && r2Puts() === putsBefore && (await stored(piaAddress)).live === liveBefore && sbAsked.length === 1
-      && JSON.stringify(sbBody?.threatInfo.threatEntries.map((e: { url: string }) => e.url).sort()) === JSON.stringify([unsafe, ...Object.keys(s1.draft.links).filter((id) => id !== "shop").map((id) => `https://example.com/${id}`)].sort())
-      && !(await shown(pia)) && onShop.sel === drawingOf("shop"), { rows: refused?.rows, text: refused?.text, markup, asked: sbBody?.threatInfo.threatEntries, onShop });
+      && r2Puts() === putsBefore && (await stored(piaAddress)).live === liveBefore && riskAsked.every((s) => s.method === "GET" && s.body === "" && new URLSearchParams(s.query).getAll("uri").length === 1 && !new URLSearchParams(s.query).has("key") && s.headers["x-goog-api-key"] === here.env.SCENA_WEB_RISK_KEY)
+      && JSON.stringify(askedAbout) === JSON.stringify([unsafe, ...Object.keys(s1.draft.links).filter((id) => id !== "shop").map((id) => `https://example.com/${id}`)].sort())
+      && !(await shown(pia)) && onShop.sel === drawingOf("shop"), { rows: refused?.rows, text: refused?.text, markup, asked: askedAbout, onShop });
+    const [lightWide, darkWide] = [looks["1440 light"], looks["1440 dark"]];
+    check("the same dialog says Google's advisory once, under the row, 10 px below it in the dialog's body and above its foot: in the small text and the second text colour (the tokens, light and dark), whole inside the dialog at 1440 and 375 px, nothing cut off; and a screen reader is given it as the dialog's text",
+      refused?.advisory === STOPPED.advisory && Object.values(looks).every((l) => !!l && l.text === STOPPED.advisory && l.size && l.line && l.color && l.gap === 10 && l.inBody && l.afterRows && l.aboveFoot && l.once && l.inside && !l.cut)
+      && !!lightWide && !!darkWide && lightWide.colorIs !== darkWide.colorIs && heard.text && heard.inDialog,
+      { looks, heard });
 
     // ── a link with no address ────────────────────────────────────────────────────────────
     await typeUrl(pia, "shop", "");
@@ -378,9 +438,9 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const noAddress = (await publishNow(pia)).shown;
     await pia.keys.clickOn('dialog[open] [data-ui="stop"][data-slot="shop"]');
     const onShopAgain = await settled(() => selected(pia), (s) => s.sel === drawingOf("shop") && s.focus === "link-title", 5000);
-    check("a link with no address to open: a row that says so, by the link's name; nothing was asked of Google or Cloudflare, nor counted against the limit; the row brings the link up",
-      noAddress?.reason === "stopped" && noAddress.text === "One link needs something first. Nothing was published." && JSON.stringify(noAddress.rows) === JSON.stringify([{ kind: "no-address", slot: "shop", text: `${marked} has no address to open.`, button: true }])
-      && asked() === askedBefore && onShopAgain.sel === drawingOf("shop"), { rows: noAddress?.rows, onShopAgain });
+    check("a link with no address to open: a row that says so, by the link's name, and no word of Google's advisory; nothing was asked of Google or Cloudflare, nor counted against the limit; the row brings the link up",
+      noAddress?.reason === "stopped" && noAddress.text === "One link needs something first. Nothing was published." && JSON.stringify(noAddress.rows) === JSON.stringify([{ kind: "no-address", slot: "shop", text: `${marked} has no address to open.`, button: true }]) && noAddress.advisory === null
+      && asked() === askedBefore && onShopAgain.sel === drawingOf("shop"), { rows: noAddress?.rows, advisory: noAddress?.advisory, onShopAgain });
     await typeUrl(pia, "shop", "https://example.com/shop");
     await settled(async () => (await stored(piaAddress)).draft.links.shop?.url, (u) => u === "https://example.com/shop", 10_000);
 
@@ -405,7 +465,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const askedBeforeLimit = asked();
     const limited = (await publishNow(pia)).shown;
     check(`too many publishes in a short time (${PUBLISH_LIMIT.publishes} in ${PUBLISH_LIMIT.minutes} minutes): a sentence in the same dialog, with no rows; nothing asked of Google or Cloudflare`,
-      limited?.reason === "limited" && limited.title === STOPPED.title && limited.text === said("publish", { ok: false, reason: "limited" }, handle, Date.now()) && limited.rows.length === 0 && asked() === askedBeforeLimit,
+      limited?.reason === "limited" && limited.title === STOPPED.title && limited.text === said("publish", { ok: false, reason: "limited" }, handle, Date.now()) && limited.rows.length === 0 && limited.advisory === null && asked() === askedBeforeLimit,
       { limited });
     await closeShown(pia);
     await forgetAttempts(piaAddress);
@@ -517,6 +577,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await pia.page.eval(`(() => { window.__opened = []; window.open = (url, target, features) => { window.__opened.push([url, target, features]); return null; }; })()`);
     await pia.keys.clickOn('[data-ui="more"]');
     const items = await settled(() => pia.page.eval<string[]>(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((i) => i.dataset.ui)`), (i) => i.length > 0);
+    await pia.keys.stillCenter('[role="menu"] [data-ui="menu-view"]', 5000);
     await pia.keys.clickOn('[role="menu"] [data-ui="menu-view"]');
     const viewed = await settled(() => pia.page.eval<string[][]>(`window.__opened`), (o) => o.length > 0, 3000);
     check("the More menu, once the page is published, has View published page first of its three, which opens the public address in a new tab",
@@ -575,16 +636,14 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await change(kim, kimAddress, "Kim's second");
     await publishNow(kim);
     await closeShown(kim);
-    await kim.keys.clickOn('[data-ui="more"]');
-    await kim.keys.clickOn('[data-ui="menu-publish-before"]');
+    await chooseFromMore(kim, "menu-publish-before");
     await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
     await kim.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
     await settled(async () => (await stored(kimAddress)).live, (l) => l === k1.live, 10_000);
     const kimBefore = await atAddress(kimHandle, (a) => a.status === 200);
     const k1Object = (await objectOf(pageKey(k1.id, k1.live!)))!;
     check("the version before: the address shows the revision before, as it was rendered then", kimBefore.status === 200 && kimBefore.body.equals(k1Object), { status: kimBefore.status });
-    await kim.keys.clickOn('[data-ui="more"]');
-    await kim.keys.clickOn('[data-ui="menu-unpublish"]');
+    await chooseFromMore(kim, "menu-unpublish");
     await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
     await kim.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
     await settled(async () => (await stored(kimAddress)).status, (s) => s === "unpublished", 10_000);
@@ -623,8 +682,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
       down.status === 404 && down.body.toString().includes("Nothing here yet") && Date.now() - unpublishedFrom <= WATCHED, { status: down.status, seconds: (Date.now() - unpublishedFrom) / 1000 });
 
     // ── signed out, and drawings of one's own: no Publish ────────────────────────────────
-    await kim.keys.clickOn('[data-ui="more"]');
-    await kim.keys.clickOn('[data-ui="menu-reset"]');
+    await chooseFromMore(kim, "menu-reset");
     await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open]')`), (o) => o, 5000);
     await kim.keys.clickOn('dialog[open] [data-ui="reset-blank"]');
     await settled(() => kim.page.eval<string>(`sceneStudio.store.getSnapshot().scene.license`), (l) => l !== "builtin", 5000);
@@ -636,7 +694,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
       !own.button && own.bar.exportPrimary && own.bar.exportShown && !out1.button && out1.bar.exportPrimary, { own, signedOut: out1 });
 
     // ── what the browser gets ─────────────────────────────────────────────────────────────
-    const secrets = ["SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_ACCESS_KEY_ID", "SCENA_KV_API_TOKEN", "SCENA_SAFE_BROWSING_KEY", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_KV_NAMESPACE_ID"].map((n) => here.env[n]!);
+    const secrets = ["SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_ACCESS_KEY_ID", "SCENA_KV_API_TOKEN", "SCENA_WEB_RISK_KEY", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_KV_NAMESPACE_ID"].map((n) => here.env[n]!);
     const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : [join(dir, f)]);
     const bundle = files(join(repoRoot, "apps", "web", ".next", "static")).filter((f) => /\.(js|css|html|json)$/.test(f));
     const inBundle = bundle.filter((f) => { const text = readFileSync(f, "utf8"); return secrets.some((s) => text.includes(s)); });

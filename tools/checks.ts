@@ -78,6 +78,19 @@ export function input(page: Page) {
   // the selector reaches the page as a value (page.call), never written into code that runs there
   const center = (selector: string) => page.call<[number, number] | null>(`(selector) => { const el = document.querySelector(selector); if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }`, selector);
 
+  /**
+   * The centre of the first element that matches once it has stopped moving (two readings in a
+   * row the same), or null when nothing matches, or it has not stopped, within `ms`. What opens
+   * over the page is placed after it is drawn: an item of the studio's More menu was measured in
+   * the page at (118, -157), out of sight, for 12 to 65 ms after the press on More, before its
+   * menu was put in its place; a press at where it was then lands beside the menu, which closes.
+   */
+  async function stillCenter(selector: string, ms: number): Promise<[number, number] | null> {
+    let still = false;
+    const at = await settled(() => center(selector), (now, before) => (still = !!now && JSON.stringify(now) === JSON.stringify(before)), ms);
+    return still ? at : null;
+  }
+
   async function clickOn(selector: string) {
     const c = await center(selector);
     if (!c) throw new Error(`Nothing matches ${selector}`);
@@ -106,5 +119,5 @@ export function input(page: Page) {
     await sleep(250);
   }
 
-  return { center, clickOn, keyWith, pressEnter, typeInto };
+  return { center, stillCenter, clickOn, keyWith, pressEnter, typeInto };
 }

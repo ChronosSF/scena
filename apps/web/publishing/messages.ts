@@ -51,12 +51,20 @@ export const STOPPED = {
     if (stops.every((s) => s.kind === "unsafe")) return `${counted(links.size, "link leads", "links lead")} somewhere Google lists as unsafe. Nothing was published.`;
     return `${counted(links.size, "link needs", "links need")} something first. Nothing was published.`;
   },
+  /**
+   * Under the rows, once, when any row is a link on Google's list: Google's own advisory, which
+   * the terms for Web Risk ask a warning taken from its list to carry (sheet N, approved by the
+   * founder on 1 December 2026). docs/adr/0014-publish-pipeline.md
+   */
+  advisory: "Google cannot guarantee that its list is complete and free of errors: some risky sites may not be on it, and some safe sites may be listed in error.",
+  /** Whether the advisory is said: when a row is an unsafe link, whatever the other rows are. */
+  advised: (stops: readonly Stop[]): boolean => stops.some((s) => s.kind === "unsafe"),
   /** A row: the link's name, in bold, and what is wrong with it; a rule that names no link, its own words. */
   row(stop: Stop): { name: string | null; text: string } {
     switch (stop.kind) {
       case "no-address": return { name: stop.name, text: " has no address to open." };
       case "no-title": return { name: stop.name, text: " has no title." };
-      case "unsafe": return { name: stop.name, text: ` opens ${readable(stop.url)}, which is on Google's Safe Browsing list. Change or remove it.` };
+      case "unsafe": return { name: stop.name, text: ` opens ${readable(stop.url)}, which Google lists as unsafe. Change or remove it.` };
       case "rule": return stop.name ? { name: stop.name, text: ` ${stop.problem.replace(LINK_PATH, "")}.` } : { name: null, text: `${stop.problem}.` };
     }
   },

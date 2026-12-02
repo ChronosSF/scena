@@ -77,8 +77,17 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
       await pressBeside(pia);
       await sleep(1000); // not a wait for something to happen: time for a strip that should not come
       const plainly = { notice: !!(await notice(pia)), id: await visitorOf(pia), steps: (await actionsSent(pia)).length, slot: await pia.page.eval<boolean>(`!!document.querySelector('[data-ui="sign-in"]')`) };
+      // its home page opened by a published page's badge (docs/adr/0014-publish-pipeline.md, Decision 12)
+      const posted: string[] = [];
+      await pia.page.send("Network.enable");
+      const offPosted = pia.page.on("Network.requestWillBeSent", (p: { request: { method: string; url: string } }) => { if (p.request.method === "POST") posted.push(p.request.url); });
+      await pia.page.goto(`${plain.origin}/?from=pia`);
+      await sleep(800); // not a wait for something to happen: time for a step that should not be sent
+      offPosted();
+      const byBadge = { id: await visitorOf(pia), sent: posted.length };
       plain.stop();
       check("on a server with no sign-in, after a change: no strip, no id made for the browser, and nothing sent", !plainly.notice && plainly.id === null && plainly.steps === 0 && !plainly.slot, plainly);
+      check("on a server with no sign-in, its home page opened by a page's badge (?from=pia): no id made for the browser, and nothing sent", byBadge.id === null && byBadge.sent === 0, byBadge);
     }
 
     // ── a visitor's first opening ─────────────────────────────────────────────────────────

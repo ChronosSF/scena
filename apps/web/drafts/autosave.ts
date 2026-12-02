@@ -160,13 +160,15 @@ export { canonical };
 const withAddress = (json: string, address: string): string => canonical({ ...(JSON.parse(json) as object), handle: address });
 
 /**
- * The person's work in a page, to compare: its canonical JSON without the handle. The handle is
- * the account's address, which the account writes into every draft it keeps and the studio takes
- * in when it is given it (docs/adr/0008-handles.md), or, before there is one, text nobody types
- * in a studio that has an account. Two pages that differ by it alone are the same work, whichever
- * address each was saved or recorded with.
+ * The person's work in a page, to compare: its canonical JSON without the handle and the badge. The
+ * handle is the account's address, which the account writes into every draft it keeps and the
+ * studio takes in when it is given it (docs/adr/0008-handles.md), or, before there is one, text
+ * nobody types in a studio that has an account. The badge is the account's plan's, which every
+ * page the account publishes carries whatever its draft says (publishing/rules.ts, asPublished),
+ * and the studio has no control for. Two pages that differ by these alone are the same work,
+ * whichever address each was saved or recorded with, and whether it is the published page or not.
  */
-const workOf = (page: PageDocument | string): string => canonical({ ...(typeof page === "string" ? JSON.parse(page) as object : page), handle: null });
+const workOf = (page: PageDocument | string): string => canonical({ ...(typeof page === "string" ? JSON.parse(page) as object : page), handle: null, badge: null });
 
 /** Whether two states of what is published are the same: a revision is never changed, so its id says its document. */
 const samePublished = (a: Published | null, b: Published | null): boolean =>
@@ -857,7 +859,8 @@ export class AccountAutosave {
    * The server is asked first what is live now, after a save on its way: the work goes back only to
    * the revision the person was shown, never to an older one this tab last heard of, nor over work
    * that is that revision already. Nothing is set aside over a copy already kept (the studio
-   * refuses: it keeps one).
+   * refuses: it keeps one). The work keeps its own badge: the live page's is the plan's, put there
+   * as it was published (workOf), and no part of the work, nor of the file Export makes of it.
    */
   revert = async (seen: string): Promise<Reverted> => {
     if (!this.studio) return "unavailable";
@@ -877,7 +880,8 @@ export class AccountAutosave {
     if (this.openWork === this.publishedWork) return "same";
     const ready = shipped.get(live.page.scene.id);
     if (!ready || validatePage(live.page, ready).length) return "unopenable";
-    return this.studio.replace({ scene: structuredClone(ready), page: structuredClone(live.page) }, REVERTED_ASIDE) === "refused" ? "refused" : "reverted";
+    const page = { ...structuredClone(live.page), badge: this.studio.work().page.badge };
+    return this.studio.replace({ scene: structuredClone(ready), page }, REVERTED_ASIDE) === "refused" ? "refused" : "reverted";
   };
 
   /**

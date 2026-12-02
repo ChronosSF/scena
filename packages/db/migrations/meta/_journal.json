@@ -78,6 +78,13 @@
       "when": 1796130458332,
       "tag": "0010_publish_pipeline",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796204349579,
+      "tag": "0011_badge_arrivals",
+      "breakpoints": true
     }
   ]
 }

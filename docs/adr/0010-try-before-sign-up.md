@@ -96,6 +96,9 @@ and a publish name the account.
 - `published`: `notePublished(db, userId)` for M2's publish step, which writes the step for every
   browser the account has signed in from, so a visit counts whichever device published. Nothing
   calls it yet.
+- *Since item 7*, kept the same way and no step of the funnel: `arrived`, the browser came to the
+  app's home page by a published page's badge, anyone's, naming no account and not the page
+  ([ADR 0014](0014-publish-pipeline.md), Decision 12).
 
 ## Decision 6: the browser's id is random, kept in its storage, and is the draft id
 

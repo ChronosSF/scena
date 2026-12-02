@@ -4,6 +4,9 @@
 // first three, and the publish step (milestone M2) calls notePublished. One row per browser and
 // step at most, so asking twice records once. docs/adr/0010-try-before-sign-up.md
 //
+// Kept the same way, and no step of the funnel: a browser's arrival at the app by a published
+// page's badge (`arrived`), for badge-driven arrivals and sign-ups (plan §2.5; milestone M6).
+//
 // The funnel in /admin reads them (activationFunnel): the visits whose studio first opened in a
 // range, and how far each went; and, for the accounts that signed up in it, the share that
 // published and the median time from their first visit to their first publish.
@@ -16,19 +19,19 @@ import { activationSteps } from "./schema.ts";
 export type ActivationStep = (typeof activationSteps.$inferSelect)["step"];
 /** The steps a browser asks to have recorded. A publish is recorded by the publish step itself (notePublished). */
 export type BrowserStep = Exclude<ActivationStep, "published">;
-const BROWSER_STEPS: readonly string[] = ["opened", "changed", "signed-in"] satisfies BrowserStep[];
+const BROWSER_STEPS: readonly string[] = ["opened", "changed", "signed-in", "arrived"] satisfies BrowserStep[];
 
 /**
- * Records a browser's step, once. "opened" and "changed" are anyone's and name no account;
- * "signed-in" names the account that signed in, which the caller takes from the session. Answers
- * whether this wrote the row: false when the browser had that step already, whatever account a
- * later call names (the first sign-in from a browser is the one kept).
+ * Records a browser's step, once. "opened", "changed" and "arrived" are anyone's and name no
+ * account; "signed-in" names the account that signed in, which the caller takes from the session.
+ * Answers whether this wrote the row: false when the browser had that step already, whatever
+ * account a later call names (the first sign-in from a browser is the one kept).
  */
 export async function noteStep(db: Database, input: { visitor: string; step: BrowserStep; userId?: string | null }): Promise<Result<{ noted: boolean }>> {
   const userId = input.userId ?? null;
   const problems: string[] = [];
   if (!isUuid(input.visitor)) problems.push("visitor: expected the id the browser made (a uuid)");
-  if (!BROWSER_STEPS.includes(input.step)) problems.push("step: expected opened, changed or signed-in");
+  if (!BROWSER_STEPS.includes(input.step)) problems.push("step: expected opened, changed, signed-in or arrived");
   else if (input.step === "signed-in" ? !isUuid(userId) : userId !== null) problems.push("userId: a sign-in names its account, and only a sign-in does");
   if (problems.length) return refuse("invalid", ...problems);
   try {

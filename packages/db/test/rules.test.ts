@@ -296,18 +296,19 @@ describe("a draft is validated before the database is asked anything", () => {
     ] });
   });
 
-  test("an activation step is a browser's id and one of its three steps, a sign-in naming its account and nothing else naming one, checked before the database is asked", async () => {
+  test("an activation step is a browser's id and one of its four steps, a sign-in naming its account and nothing else naming one, checked before the database is asked", async () => {
     const VISITOR = "11111111-2222-4333-8444-555555555555";
     const refused = (problem: string) => ({ ok: false, reason: "invalid", problems: [problem] });
     expect(await noteStep(untouchable, { visitor: "not-a-uuid", step: "opened" })).toEqual(refused("visitor: expected the id the browser made (a uuid)"));
-    for (const step of ["published", "Opened", "", "visited"]) {
-      expect(await noteStep(untouchable, { visitor: VISITOR, step: step as "opened" }), step).toEqual(refused("step: expected opened, changed or signed-in"));
+    for (const step of ["published", "Opened", "", "visited", "Arrived"]) {
+      expect(await noteStep(untouchable, { visitor: VISITOR, step: step as "opened" }), step).toEqual(refused("step: expected opened, changed, signed-in or arrived"));
     }
     const named = refused("userId: a sign-in names its account, and only a sign-in does");
     expect(await noteStep(untouchable, { visitor: VISITOR, step: "signed-in" })).toEqual(named);
     expect(await noteStep(untouchable, { visitor: VISITOR, step: "signed-in", userId: "nope" })).toEqual(named);
     expect(await noteStep(untouchable, { visitor: VISITOR, step: "opened", userId: USER_ID })).toEqual(named);
     expect(await noteStep(untouchable, { visitor: VISITOR, step: "changed", userId: USER_ID })).toEqual(named);
+    expect(await noteStep(untouchable, { visitor: VISITOR, step: "arrived", userId: USER_ID })).toEqual(named);
     // the publish step's recording, for an id that is no account's: nothing asked, nothing written
     expect(await notePublished(untouchable, "nope")).toBe(0);
     // a range is whole days, up to a year

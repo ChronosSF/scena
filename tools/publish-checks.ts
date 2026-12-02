@@ -27,6 +27,7 @@ import { at, publicUrl } from "../apps/web/address/messages.ts";
 import { NOTICES, dayAndTime } from "../apps/web/drafts/messages.ts";
 import { CONFIRM, HINT, MENU, REVERTED_ASIDE, STRIP, revertSaid, said } from "../apps/web/publishing/messages.ts";
 import { upload } from "../apps/web/publishing/decide.ts";
+import { asPublished } from "../apps/web/publishing/rules.ts";
 import { teller } from "../apps/web/publishing/edge.ts";
 import type { Outside } from "../apps/web/publishing/outside.ts";
 import type { Browser } from "./cdp.ts";
@@ -159,10 +160,10 @@ export async function publishChecks({ chrome, origin, stack, check, out, outside
   // addresses for its links, which a publish from the studio would stop at; these checks are
   // about what the studio shows of a published page, so the draft is rendered and uploaded as it is.
   const tell = teller(outside);
-  /** Publishes the person's page as another device would: the revision made ready by the pipeline's own upload, from the draft the account has now. */
+  /** Publishes the person's page as another device would: the revision made ready by the pipeline's own upload, from the draft the account has now, as the account publishes it (with the badge). */
   const publishElsewhere = async (email: string) => {
-    const s = await stored(email);
-    return ok(await publishPage(db, { pageId: s.id, userId: s.user, revision: s.revision, made: await upload(outside, s.id, s.draft) }, tell)).publication.live!;
+    const s = await stored(email), page = asPublished(s.draft, s.handle!);
+    return ok(await publishPage(db, { pageId: s.id, userId: s.user, revision: s.revision, made: await upload(outside, s.id, page), badge: page.badge }, tell)).publication.live!;
   };
   const unpublishElsewhere = async (email: string) => { const s = await stored(email); ok(await unpublishPage(db, { pageId: s.id, userId: s.user }, tell)); };
   const backElsewhere = async (email: string) => { const s = await stored(email); ok(await publishVersionBefore(db, { pageId: s.id, userId: s.user, from: s.live! }, tell)); };
@@ -263,6 +264,10 @@ export async function publishChecks({ chrome, origin, stack, check, out, outside
       && !cancelled.open && cancelled.title === "Typed before going back" && cancelled.notice
       && reverted.title === original && !reverted.notice && reverted.aside.title === "Typed before going back" && reverted.aside.why === REVERTED_ASIDE && reverted.toast === revertSaid("reverted", r1At, Date.now())
       && revertStored.stored === original, { revertAsked, cancelled, reverted, stored: revertStored });
+    // the published page carries the badge (every publish puts it on, publishing/rules.ts); the work, the studio's, does not
+    const badges = { live: r1.document.badge, work: await pia.page.eval<boolean>(`sceneStudio.store.getSnapshot().page.badge`), draft: (await stored(piaAddress)).draft.badge };
+    check("the badge is no part of the work: the page published carries it and the work open does not, and they are the same all the same (no strip, the hint says published); Revert went back to the published page with the work's own badge, which the account then got",
+      badges.live === true && badges.work === false && badges.draft === false && !reverted.notice && (await row(pia))?.hint === HINT.published(r1At, Date.now()), badges);
 
     // ── with a copy already kept aside ────────────────────────────────────────────────────
     await typeAndLeave(pia, "Typed with a copy kept");

@@ -66,7 +66,9 @@ writes nothing. New refusals: `moved`, `no-address`, `no-earlier`.
   row, under the lock, only when the row is at that revision; otherwise `moved` (another tab or
   device saved since, or this tab's own save has not been taken). No draft other than the one the
   person saw is published. A page with no address: `no-address`. One whose live revision has the
-  draft's document (jsonb equality, the handle included) changes nothing.
+  draft's document (jsonb equality, the handle included) changes nothing. *Since item 7*: the
+  revision is the draft with the badge the publish gives it (`badge`, the account's plan's, never
+  the draft's), and that is what is compared ([ADR 0014](0014-publish-pipeline.md), Decision 12).
 - **Unpublish** takes the pointer away and sets `unpublished`; revisions and address stay. A page
   not published changes nothing, and one never published stays `draft`, so that its address is
   released as an unused one's is (ADR 0008, Decision 5).
@@ -107,7 +109,9 @@ their answers carry no draft revision for a tab to take as its own (the address 
 
 The work open differs from what is published when its `workOf` (canonical JSON without the handle,
 ADR 0008's precedent) is not the live page's: the address is the account's and no change of the
-person's, and work typed back to the published text is the same again. Worked out at each change
+person's, and work typed back to the published text is the same again. *Since item 7*, without
+the badge too: every page the account publishes carries it, whatever the work says, and the studio
+has no control for it ([ADR 0014](0014-publish-pipeline.md), Decision 12). Worked out at each change
 of the studio (`changed`, `saved`, `open`), asking the server nothing; listeners are told only
 when the answer flips. Not for work that is not the account's page: drawings of one's own, or a
 tab that has stopped saving to the account (signed out, or the account's page held out by a copy
@@ -121,7 +125,8 @@ with until a publish. A change the new scene forces into the page (a dropped pal
 From the strip, after its confirmation: the tab waits for a save on its way, then asks the server
 what is live (one request, not per change). It goes back only to the revision the person was
 shown (`moved` otherwise), not when nothing is live (`not-published`), and not over work that is
-that revision already (`same`). The live page opens with `StudioControl.replace`, which sets the
+that revision already (`same`). The live page opens with `StudioControl.replace` (with the work's
+own badge, since item 7: the live page's is the plan's), which sets the
 work aside with the studio's own mechanism, with its own first sentence for the set-aside dialog;
 the autosave sends it as any work (the last write wins, and says so). **With a copy already kept
 the studio refuses**, nothing is lost or written over, and the person is told why, in the

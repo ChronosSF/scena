@@ -3,13 +3,13 @@
 // `pnpm test -u` rewrites the stored HTML snapshot after an intended renderer change.
 
 import { describe, expect, test } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { BACKGROUND_SAMPLES, DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { DEFAULT_TYPEFACE, PAGE_IDS, faceFont, fontFile, typeface, validateScene, type PageDocument, type Part, type SceneDocument } from "@scena/scene";
+import { ADDRESS_PREFIX, DEFAULT_TYPEFACE, PAGE_IDS, faceFont, fontFile, typeface, validateScene, type PageDocument, type Part, type SceneDocument } from "@scena/scene";
 import { renderNotice, renderPage, renderParts, RUNTIME_JS, RUNTIME_SHA256, type Notice } from "../src/index.ts";
 import { buildRuntime } from "../scripts/build-runtime.ts";
 import { stored } from "./stored.ts";
@@ -112,6 +112,21 @@ describe("desk + Pia", () => {
     expect(html).toContain('<p class="foot">Demo page. The links are placeholders.</p>');
     expect(html).toContain("Demo only. On a live page this would open behance.net/piamorandi.");
     expect(html).toContain("Demo only. On a live page this would start an email to studio@piamorandi.it.");
+  });
+
+  test("the badge: a quiet line under the list, leading to the landing page at the public host (ADDRESS_PREFIX's) with the page's address, encoded for a query and a quoted attribute; none without it, and none on a demo page", () => {
+    const foot = (page: PageDocument, demo = false) => /<p class="foot">.*<\/p>/.exec(renderPage(desk, page, { demo }).html)?.[0] ?? null;
+    expect(foot({ ...clone(pia), badge: true })).toBe(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=pia">Made with Scena</a></p>`);
+    expect(foot({ ...clone(pia), badge: true, handle: `a"b<c&d e/f?g#h` })).toBe(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=a%22b%3Cc%26d%20e%2Ff%3Fg%23h">Made with Scena</a></p>`);
+    expect(foot({ ...clone(pia), badge: false })).toBeNull();
+    expect(foot({ ...clone(pia), badge: true }, true)).toBe('<p class="foot">Demo page. The links are placeholders.</p>');
+  });
+
+  test("the public host is written once, in ADDRESS_PREFIX (@scena/scene): the renderer's source names it nowhere of its own", () => {
+    const host = ADDRESS_PREFIX.slice(0, -1);
+    const src = join(here, "..", "src");
+    const naming = readdirSync(src).filter((f) => readFileSync(join(src, f), "utf8").includes(host));
+    expect(naming).toEqual([]);
   });
 
   test("reduced motion, mode and motion settings", () => {

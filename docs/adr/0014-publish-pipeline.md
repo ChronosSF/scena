@@ -10,10 +10,12 @@
   (validation, the link check, `renderPage`, the upload to R2, the pointers in KV,
   `pages.published_revision_id`), every operation that changes what an address shows telling the
   edge, the rate limit, the tool that puts the typefaces' files into R2, the Publish button,
-  "Your page is live" and "This page cannot be published yet". Not part of it: the plan's rules
-  (a palette kept for paid plans, the badge forced on for Free: item 7 and billing), the link
-  preview image (item 8), custom domains (`d:`), analytics, the nightly recheck of published links
-  and the other abuse controls (item 11), a real deploy.
+  "Your page is live" and "This page cannot be published yet"; and, added by item 7
+  ([issue 29](https://github.com/ChronosSF/scena/issues/29)), the badge on every Free page and
+  the count of the arrivals it brings (Decision 12). Not part of it: the other plan's rule (a
+  palette kept for paid plans: billing), the link preview image (item 8), custom domains (`d:`),
+  analytics, the nightly recheck of published links and the other abuse controls (item 11), a real
+  deploy.
 
 ## Context
 
@@ -45,9 +47,9 @@ route:
 2. **The page as the person saw it**: their one page, its draft at the revision their tab sent
    (`moved` otherwise), an address (`no-address` otherwise). Asked again in the transaction; asked
    here so that nothing is rendered or sent outside for a draft that would not be written.
-3. **What is live.** When the draft is the live revision's document already, nothing is
-   checked, rendered or uploaded again: the transaction finds nothing to write and tells the edge
-   again what the address shows (Decision 3).
+3. **What is live.** When the draft as the account publishes it (with the badge, Decision 12) is
+   the live revision's document already, nothing is checked, rendered or uploaded again: the
+   transaction finds nothing to write and tells the edge again what the address shows (Decision 3).
 4. **The page's own rules** (Decision 7): a row for each thing that stops it. Nothing outside has
    been asked, and nothing is counted against the limit.
 5. **The rate limit** (Decision 8): a publish that gets this far is noted, and refused past the
@@ -55,14 +57,16 @@ route:
 6. **Web Risk** on every web address the page's links open, one request for each, all at once
    (Decision 4). A listed address is a row naming the link and the address; an answer that does
    not come, or is an error, for any one of them is `unchecked`: nothing is published unchecked.
-7. **Render and upload**: `renderPage(scene, draft, { fonts: "/fonts/" })` (ADR 0012), a new
+7. **Render and upload**: `renderPage(scene, asPublished(draft, handle), { fonts: "/fonts/" })`
+   (ADR 0012; the badge, Decision 12), a new
    revision id made here (`randomUUID`), the HTML put into R2 under `pageKey(page, revision)` with
    the script's hash as its custom metadata (`SCRIPT_SHA256`, `RUNTIME_SHA256` as it is at that
    moment) and the immutable cache header (`OBJECT_CACHE`), never replacing an object
    (`If-None-Match: *`).
 8. **The transaction** (`packages/db`, `publishPage`): the page's row locked; the draft's revision
-   and the address asked again; the revision row written whole, with the id made in step 7 and
-   the SHA-256 of the HTML uploaded (`html_sha256`); the page pointed at it; the audit entry; then
+   and the address asked again; the revision row written whole, the draft with the badge the
+   pipeline gives it, with the id made in step 7 and the SHA-256 of the HTML uploaded
+   (`html_sha256`); the page pointed at it; the audit entry; then
    **the edge told** (the pointers into KV, Decision 3), last, and the commit.
 9. The "published" activation step (ADR 0010), when the publish changed something.
 
@@ -195,8 +199,9 @@ and section 47, "Web Risk", of Google Cloud's
   and deceptive sites, by up to 90% in some cases, at the cost of a small share of potential false
   positives (under 10%); that its matches are held with "slightly lower confidence" than the
   other lists'; and that browsers may show no red warning for them. A match here refuses a
-  person's publish, so the three lists alone are asked about; whether to add the fourth is a
-  question for the founder. Adding it is one word in `THREATS`.
+  person's publish, so the three lists alone are asked about. **Decided**: asked on 2 December
+  2026, "Also refuse links on Google's fourth, less certain "extended coverage" list?", the founder
+  answered "Leave it out". Adding it is one word in `THREATS`.
 - **Quota**: 6,000 `SearchUris` requests a minute for the Google Cloud project, "shared across
   all applications and IP addresses using that project".
 
@@ -325,8 +330,9 @@ the page opens, by construction; a unit test renders variants and compares them 
 And the page passes `validatePage` against its ready-made scene as it is today, which holds
 every text to the scene package's limits (`LIMITS`, and the validators' own for titles, buttons
 and addresses) and the palette to the scene's. The draft was checked when it was saved; a rule
-that has tightened since is caught here. **Not here**: a palette kept for paid plans and the badge
-forced on for Free. Plans and billing do not exist, and the badge is item 7's.
+that has tightened since is caught here. **Not here**: a palette kept for paid plans: plans and
+billing do not exist. The badge forced on for Free is no stop but what every publish holds the
+page to (Decision 12).
 
 ## Decision 8: the rate limit
 
@@ -392,6 +398,80 @@ follows from the two ids (`pageKey`). `og_r2_key` is item 8's. `publish_attempts
 replaced), with the publishing configuration. Run here against the stand-in alone, twice, in
 `pnpm verify:web`.
 
+## Decision 12: the badge on every Free page, and the arrivals it brings (item 7, issue 29)
+
+Sheet M (approved 30 November 2026) proposes no change to how the renderer draws the badge: a quiet
+line under the list of links, in the palette's muted colour, underlined, leading to the landing
+page with the page's address. Plans and billing do not exist (milestone M4): every account is Free.
+
+- **The rule** (`publishing/rules.ts`, `asPublished`): what an account publishes is its draft at
+  the page's address as the server has it, with `badge: true`, whatever the draft says (the badge
+  off, left out, or not true or false) and whatever the request sends. It is the one place a plan
+  is asked: M4's entitlements go there, and a Pro page's switch is read there. The pipeline checks,
+  compares, renders and uploads that, and the transaction writes it: `publishPage` takes `badge`
+  and writes the locked draft with it, so the revision says what the address serves. The
+  transaction writes and compares the draft at the page's own address too (`handle: page.handle`),
+  so that what is uploaded, what the pipeline compares and what the transaction writes and
+  compares are one document, whatever handle a stored draft carries.
+- **The link** is `https://` + `ADDRESS_PREFIX` + `?from=` + the page's address, through
+  `encodeURIComponent`, which leaves nothing that means anything in a query or a quoted attribute.
+  The renderer's literal host is gone: `ADDRESS_PREFIX` is the one place it is written (with the
+  Worker's `PUBLIC_HOST`, which a test holds to it); no page the renderer made changed by a byte
+  (the stored snapshots, parity, the 62 variants, and 184 more with the badge on). The Worker
+  sends the public host's `/` on to the app's home page with the same `?from=` when it is a handle
+  (ADR 0013); the landing page itself is issue 48.
+- **No difference the person did not make.** The draft keeps what the studio sent (the studio
+  makes every page with the badge off and has no control for it); the badge is held on at publish
+  alone, and both comparisons take it as the plan's. The database compares the live revision with
+  the draft *as this publish would write it* (`publishPage`, the badge given), and the pipeline's
+  own look before it the same way; the tab compares the work without the badge (`workOf`, as it
+  leaves out the handle, ADR 0011, Decision 6). "Revert to last published" opens the live page with
+  the work's own badge, so the plan's badge never enters the work.
+  - *Not chosen: the draft held to the badge at every save* (the pages carrying it from the start).
+    Its reason was that the studio's Preview would then show the page as served; but the Preview is
+    the demo render, whose foot line is always "Demo page. The links are placeholders.", whatever
+    the draft says, in both builds. Held in the account's draft without a seam for the studio to
+    hold it too, the browser's copy and the account's would differ by the badge on the device where
+    the page was typed, while another device opened it with it on: an Export that differs by
+    device. A hold at save covers no draft stored before it, so the publish needed the rule anyway;
+    and issue 29 and plan §3.3 say the badge is set by the publish step.
+  - *Not chosen: the badge left out of both comparisons.* A publish that would change the badge
+    must not be a no-op: M4's switch on a Pro page, or a downgrade, whose "badge returns
+    immediately" (plan §2.7). Compared as it would be published, it is a change; nothing else is.
+- **Each case, walked** (unit tests in `test/pipeline.test.ts`, `test/drafts.test.ts` and
+  `packages/db/test/db.test.ts`; in the browser, `tools/pipeline-checks.ts` and
+  `tools/publish-checks.ts`):
+
+| Case | What comes out |
+|---|---|
+| A publish from the editor (the draft saved with the badge off) | the HTML uploaded and the revision carry it; the address serves it; no strip, the button says Published |
+| Published again with no change | nothing checked, rendered, uploaded or written: the edge told again |
+| A draft stored with the badge off, left out (an older build) or not true or false | published with it; the draft keeps its own; published again, a no-op |
+| A request that sends the badge off beside its revision, or a save with it off | ignored: what is published carries it |
+| A tab that still holds a page with it off, or one from before a reload | the same work as the live page: no strip |
+| Another device, publishing, or opening the account's page | the same: its badge is no part of the comparison either way |
+| Revert to last published | the live page opens with the work's own badge (off); the strip goes; the account gets it |
+| The version before | points at an earlier revision, as rendered then: with the badge, for any published since this change |
+| A publish that changes nothing (another device published this very work) | no revision written, as before |
+| A visitor's work brought in at sign-up | its badge off, like any page the studio makes: published with it |
+| The single-file studio | unchanged: no account, no badge in its export (`pnpm verify:studio`, 120) |
+
+- **The Export** of a signed-in person carries no badge, as the single-file build's does not: it is
+  the person's own file, the work as it is in the studio, which never takes the plan's badge. The
+  badge is the plan's rule for what Scena serves at an address; in a file the person hosts
+  elsewhere and can edit, it would enforce nothing. A page they import with the badge on keeps it.
+  The founder confirmed it on 2 December 2026 ("No badge in exports").
+- **The arrivals it brings** (plan §2.5, counted for milestone M6): the app's home page, opened
+  with a `?from=` that is a handle on a server with sign-in, records the browser's arrival
+  (`app/Arrival.tsx`) as a step of its own, `arrived`, in the activation steps' table (migration
+  `0011_badge_arrivals.sql`), in their manner (ADR 0010): the browser's random id, kept in its
+  storage on the app's origin, once for the browser, sent until recorded, naming no account. Which
+  page it came from is not kept. It is no step of the funnel, and nothing shows it yet; badge-driven
+  sign-ups are the browsers with both `arrived` and `signed-in`.
+- **What M4 changes**: `asPublished` asks the plan; for a page whose plan lets the person turn the
+  badge off, the tab compares it (`workOf`) and Revert takes the live page's (`revert`), being the
+  person's choice there.
+
 ## What the founder has to provide before a first real publish
 
 1. ADR 0013's list: the Cloudflare account, the public zone, the KV namespace, the R2 bucket, and
@@ -425,7 +505,8 @@ replaced), with the publishing configuration. Run here against the stand-in alon
 
 ## Not built
 
-The plan's rules and the badge (item 7, billing); the link preview image and its object (item 8);
+The plan's other rule, a palette kept for paid plans, and the badge's switch for Pro (billing,
+M4); the landing page (issue 48), and anything that shows the arrivals (M6); the link preview image and its object (item 8);
 custom domains' pointers; removing objects no row names; a recheck of published links (item 11);
 retrying a KV write that hit the one-write-a-second limit of a key (it is a failure, and the
 person tries again).
@@ -448,10 +529,23 @@ person tries again).
   Browsing's Lookup API.
 - **Phones narrower than 375 px.** With Publish in it, the phone's top bar needs 371 px; at 360 px
   its three groups touch. Undo and Redo, or the word on "Published", would have to give way there.
+- **The badge and what was published before it** (Decision 12; development machines only, as
+  production has no revision): a revision published before item 7 has no badge. The tab says
+  Published over it (it compares without the badge) while a publish would write a new revision,
+  with the badge; and "the version before" can point back to one, which the address then serves
+  without the badge until the next publish.
+- **The badge's link after a change of address** carries the address the page was published at
+  until the next publish (as the live page's document does, ADR 0011, Costs); the address left
+  leads to the new one while it is held.
+- **The studio's Preview does not show the badge**: it is the demo render, whose foot line says
+  the links are placeholders, as before. Asked on 2 December 2026 whether the web app's Preview
+  should show it, the founder answered "Leave it for now": it is looked at again with Pro's
+  switch (M4), when the Preview has to show the switch's effect anyway.
+- **The stored draft and the live revision differ by the badge** (the draft as the studio sent
+  it); nothing compares the two as they are stored.
 
 ## Open questions
 
-- Whether to ask about `SOCIAL_ENGINEERING_EXTENDED_COVERAGE` as well (Decision 4).
 - Whether objects no row names should be removed, and when.
 
 ## Checks
@@ -469,4 +563,13 @@ the database does not back; the HTML it uploads held to `test/__snapshots__/publ
 and, with `DATABASE_URL`, on Postgres with `@scena/db`'s own operations, a claim and a change of
 address with KV failing among them); `test/drafts.test.ts` (the tab's publish); `test/boundary.test.ts`.
 `pnpm verify:web` (`tools/pipeline-checks.ts`), listed at the top of that file, and
-`tools/publish-checks.ts` for the two links to the live page.
+`tools/publish-checks.ts` for the two links to the live page. The badge (Decision 12): the
+publish with the badge off, left out or not true or false, a request that sends it off, the
+handle in its link and the snapshot of what is uploaded (`test/pipeline.test.ts`, with Postgres
+too); the revision written with the badge given and the comparison as it would be published
+(`packages/db/test/db.test.ts`); the tab's comparison and Revert (`test/drafts.test.ts`); the link
+and the host's one source (`packages/renderer/test/render.test.ts`); the arrival
+(`test/activation.test.ts`, the database's tests); and in the browser, the page at its address with
+the badge at 375 px light and dark, followed to the home page and the arrival recorded once, the
+studio after the publish and its Preview, and a request that tries to turn it off
+(`tools/pipeline-checks.ts`), and Revert (`tools/publish-checks.ts`).

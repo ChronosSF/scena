@@ -7,25 +7,22 @@
 
 import { noteStep } from "@scena/db";
 import { database } from "../auth/db.ts";
-import { authConfig } from "../auth/env.ts";
+import { recordsSteps } from "../auth/env.ts";
 import { whoIsAsking } from "../auth/server.ts";
 import type { StepAnswer } from "./answer.ts";
 import { signInStep, visitStep, type StepQueries } from "./note.ts";
 
 const queries = (): StepQueries => ({ who: whoIsAsking, note: (input) => noteStep(database(), input) });
 
-/** A server with no sign-in has no database to record in (the studio sends nothing there), nor one that is set up wrongly. */
-function recording(): boolean {
-  try { return !!authConfig(); } catch { return false; }
-}
+// a server with no sign-in has no database to record in (the studio sends nothing there), nor one that is set up wrongly
 const OFF: StepAnswer = { ok: false, reason: "unavailable" };
 
-/** Records the first opening of the studio, or the first change, for the browser that sent its id (a VisitSent). */
+/** Records the first opening of the studio, the first change, or an arrival by a badge, for the browser that sent its id (a VisitSent). */
 export async function noteVisit(sent: unknown): Promise<StepAnswer> {
-  return recording() ? visitStep(queries(), sent) : OFF;
+  return recordsSteps() ? visitStep(queries(), sent) : OFF;
 }
 
 /** Records the first sign-in from the browser that sent its id (a SignInSent), for the signed-in person. */
 export async function noteSignIn(sent: unknown): Promise<StepAnswer> {
-  return recording() ? signInStep(queries(), sent) : OFF;
+  return recordsSteps() ? signInStep(queries(), sent) : OFF;
 }

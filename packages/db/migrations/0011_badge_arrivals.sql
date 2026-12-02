@@ -1,0 +1,1 @@
+ALTER TYPE "public"."activation_step" ADD VALUE 'arrived';

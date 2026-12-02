@@ -30,7 +30,7 @@ import { isObject, whatFailed, type Asking, type DraftQueries } from "../drafts/
 import { publishedOf, type Published, type PublishingAnswer } from "./answer.ts";
 import { told } from "./edge.ts";
 import { sha256Hex, type Outside } from "./outside.ts";
-import { addressesToCheck, sceneOf, stopsOf, unsafeStops } from "./rules.ts";
+import { addressesToCheck, asPublished, sceneOf, stopsOf, unsafeStops } from "./rules.ts";
 
 /**
  * What is published of the person's page, as the browser is told it, from the page's row as the
@@ -45,7 +45,7 @@ export async function publishedPage(db: Database, page: Page): Promise<Published
 export interface PublishingQueries extends Pick<DraftQueries, "pageOf" | "published"> {
   /** Who is asking, with whether their email address is verified (auth/verified.ts). */
   who(): Promise<Asking<{ id: string; emailVerified: boolean }>>;
-  publish(input: { pageId: string; userId: string; revision: number; made: Made | null }, tell: TellEdge): Promise<Done>;
+  publish(input: { pageId: string; userId: string; revision: number; made: Made | null; badge: boolean }, tell: TellEdge): Promise<Done>;
   unpublish(input: { pageId: string; userId: string }, tell: TellEdge): Promise<Done>;
   before(input: { pageId: string; userId: string; from: string }, tell: TellEdge): Promise<Done>;
   /** Records the "published" step for each browser the person signed in from (packages/db, notePublished). */
@@ -102,14 +102,15 @@ async function refused(q: PublishingQueries, userId: string, what: string, r: Re
 }
 
 /**
- * Renders the draft as its address will serve it, with the typefaces at /fonts/ (ADR 0012), and
- * uploads it under a new revision's id, its script's hash as the object's metadata (the
- * contract): the revision, made ready for the database to write whole.
+ * Renders the page as its address will serve it (the draft as its account publishes it,
+ * rules.ts), with the typefaces at /fonts/ (ADR 0012), and uploads it under a new revision's id,
+ * its script's hash as the object's metadata (the contract): the revision, made ready for the
+ * database to write whole.
  */
-export async function upload(outside: Outside, pageId: string, draft: PageDocument): Promise<Made> {
-  const scene = sceneOf(draft);
+export async function upload(outside: Outside, pageId: string, page: PageDocument): Promise<Made> {
+  const scene = sceneOf(page);
   if (!scene) throw new Error("the page is on a scene this server does not have");
-  const { html } = renderPage(scene, draft, { fonts: "/fonts/" });
+  const { html } = renderPage(scene, page, { fonts: "/fonts/" });
   const id = randomUUID();
   // a new id is a new key: "there" can only be this very upload, answered once already
   await outside.put(pageKey(pageId, id), html, "text/html; charset=utf-8", { [SCRIPT_SHA256]: RUNTIME_SHA256 });
@@ -121,8 +122,10 @@ export async function upload(outside: Outside, pageId: string, draft: PageDocume
  * what was sent), in the pipeline's order: the checks that need nothing outside (the draft as they
  * saw it, an address, the page's own rules), the rate limit, Web Risk on the addresses its
  * links open, the page rendered and uploaded under a new revision's id, then the database's
- * transaction, which writes the revision whole and tells the edge before it commits. A draft
- * that is live already is not checked, rendered or uploaded again: the transaction finds nothing
+ * transaction, which writes the revision whole and tells the edge before it commits. What is
+ * checked, rendered, written and compared with the live page is the draft as the account publishes
+ * it (rules.ts, asPublished: with the badge, whatever the draft says). A draft that is live
+ * already is not checked, rendered or uploaded again: the transaction finds nothing
  * to write, and tells the edge again what the address shows. Once a publish has gone through, the
  * "published" activation step is recorded; a step that cannot be recorded goes to the server's
  * log, and the publish stands.
@@ -148,24 +151,25 @@ export async function publishFor(q: PublishingQueries, sent: unknown): Promise<P
     // is rendered or asked outside for a draft that would not be written.
     if (page.draftRevision !== revision) return { ok: false, reason: "moved", published };
     if (page.handle === null) return { ok: false, reason: "no-address" };
-    const live = published.status === "published" && canonical(published.page) === canonical(page.draft);
+    const draft = asPublished(page.draft, page.handle);
+    const live = published.status === "published" && canonical(published.page) === canonical(draft);
     if (!live) {
-      const stops = stopsOf(page.draft);
+      const stops = stopsOf(draft);
       if (stops.length) return { ok: false, reason: "stopped", stops };
     }
     if (!(await q.turn(userId))) return { ok: false, reason: "limited" };
     let made: Made | null = null;
     if (!live) {
       let listed: Map<string, string[]>;
-      try { listed = await outside.unsafe(addressesToCheck(page.draft)); } catch (e) {
+      try { listed = await outside.unsafe(addressesToCheck(draft)); } catch (e) {
         console.error(`publishing: the links could not be checked: ${whatFailed(e)}`);
         return { ok: false, reason: "unchecked" };
       }
-      const unsafe = unsafeStops(page.draft, listed);
+      const unsafe = unsafeStops(draft, listed);
       if (unsafe.length) return { ok: false, reason: "stopped", stops: unsafe };
-      made = await upload(outside, page.id, page.draft);
+      made = await upload(outside, page.id, draft);
     }
-    const done = await told(q.pageOf, userId, outside, (tell) => q.publish({ pageId: page.id, userId, revision, made }, tell));
+    const done = await told(q.pageOf, userId, outside, (tell) => q.publish({ pageId: page.id, userId, revision, made, badge: draft.badge }, tell));
     if (!done.ok) return await refused(q, userId, "published", done);
     if (done.changed) await q.notePublished(userId).catch((e: unknown) => console.error(`publishing: the published step was not recorded: ${whatFailed(e)}`));
     return { ok: true, changed: done.changed, published: publishedOf(done.publication) };

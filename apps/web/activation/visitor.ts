@@ -9,8 +9,9 @@
 //   one id between them (`alone`, the Web Locks API). A browser that keeps nothing (storage
 //   refused) sends nothing: an id it could not keep would be a new visit at every load.
 // - It sends each of its steps until the server has recorded it, and then no more: the studio's
-//   first opening here, the first change, and the first sign-in. The server records each once
-//   whatever is sent, so two tabs that both send one are one step.
+//   first opening here, the first change, and the first sign-in; and, from the app's home page,
+//   the browser's arrival by a published page's badge (app/Arrival.tsx). The server records each
+//   once whatever is sent, so two tabs that both send one are one step.
 // - It notes when the work here last changed since the account last had it, which the question of
 //   which version to keep shows, and says whether the "sign in to save and publish" bar is due:
 //   once the work here has changed and the account does not have it, until the person hides it
@@ -30,7 +31,7 @@ export const HIDDEN_KEY = "scena-web/v1/sign-in-bar";
 export const VISITOR_LOCK = "scena-web/visitor";
 
 type Step = VisitSent["step"] | "signed-in";
-const STEPS: readonly unknown[] = ["opened", "changed", "signed-in"] satisfies Step[];
+const STEPS: readonly unknown[] = ["opened", "changed", "signed-in", "arrived"] satisfies Step[];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** What the visitor needs from the browser and the server. */
@@ -86,6 +87,9 @@ export class Visitor {
     if (this.changedAt !== null) await this.send("changed");
     if (signedIn) await this.send("signed-in");
   };
+
+  /** The browser came to the app by a published page's badge: the arrival goes, once for this browser. */
+  arrived = (): Promise<void> => this.send("arrived");
 
   /** The documents changed (StudioSaving.onChange): noted, and the first change goes to the server. */
   changed = (): void => {

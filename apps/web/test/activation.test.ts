@@ -26,10 +26,10 @@ function queries(over: Partial<StepQueries> = {}) {
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe("what the server decides (activation/note.ts)", () => {
-  test("the first two steps are anyone's: no session is read, and the row names no account", async () => {
+  test("the first two steps, and an arrival by a page's badge, are anyone's: no session is read, and the row names no account", async () => {
     const { q, asked } = queries({ who: async () => { throw new Error("the session was read"); } });
-    for (const step of ["opened", "changed"] as const) expect(await visitStep(q, { visitor: BROWSER, step, userId: OTHER })).toEqual({ ok: true });
-    expect(asked).toEqual([`${BROWSER} opened null`, `${BROWSER} changed null`]);
+    for (const step of ["opened", "changed", "arrived"] as const) expect(await visitStep(q, { visitor: BROWSER, step, userId: OTHER })).toEqual({ ok: true });
+    expect(asked).toEqual([`${BROWSER} opened null`, `${BROWSER} changed null`, `${BROWSER} arrived null`]);
   });
 
   test("anything else sent for them is refused before the database is asked: a sign-in, a publish, another step, or no id", async () => {
@@ -99,6 +99,23 @@ describe("the browser's part (Visitor)", () => {
     expect(JSON.parse(b.local.get(VISITOR_KEY)!)).toEqual({ id: ID1, noted: ["opened"] });
     await new Visitor(b.browser).opened(false);
     expect(b.sent).toHaveLength(1);
+  });
+
+  test("an arrival by a page's badge is sent once for the browser, with the id the studio goes on to use; arrived again, or in another tab, nothing is sent", async () => {
+    const b = fakeBrowser();
+    await new Visitor(b.browser).arrived();
+    await new Visitor(b.browser).arrived();
+    await new Visitor(b.browser).opened(false);
+    expect(b.sent).toEqual([`${ID1} arrived`, `${ID1} opened`]);
+    expect(JSON.parse(b.local.get(VISITOR_KEY)!)).toEqual({ id: ID1, noted: ["arrived", "opened"] });
+    // one with no answer goes again at the next arrival
+    const lost = fakeBrowser();
+    lost.answerWith("throw");
+    await new Visitor(lost.browser).arrived();
+    lost.answerWith({ ok: true });
+    await new Visitor(lost.browser).arrived();
+    expect(lost.sent).toEqual([`${ID1} arrived`, `${ID1} arrived`]);
+    expect(JSON.parse(lost.local.get(VISITOR_KEY)!).noted).toEqual(["arrived"]);
   });
 
   test("two tabs opened at once make one id between them, and the server is asked twice at most for one step, which it records once", async () => {

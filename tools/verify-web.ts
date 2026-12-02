@@ -10,7 +10,7 @@
 // account (tools/autosave-checks.ts), their page's address (tools/address-checks.ts), trying
 // the studio before signing up, with the activation funnel (tools/try-checks.ts), what follows
 // from their page being published (tools/publish-checks.ts), and publishing it from the editor,
-// to the edge Worker run locally with stand-ins for R2, KV and Safe Browsing
+// to the edge Worker run locally with stand-ins for R2, KV and Web Risk
 // (tools/pipeline-checks.ts).
 // Screenshots go to tools/out/.
 //
@@ -528,7 +528,7 @@ if (!signInSkipped) {
   if (here) {
     console.log("NOTE  what follows from a page being published");
     await publishChecks({ chrome, origin, stack, check, out, outside: here.outside });
-    console.log("NOTE  publishing from the editor, to the edge Worker in workerd, with stand-ins for R2, KV and Safe Browsing");
+    console.log("NOTE  publishing from the editor, to the edge Worker in workerd, with stand-ins for R2, KV and Web Risk");
     await pipelineChecks({ chrome, origin, stack, check, out, here });
   } else console.log("SKIP  the publishing checks: they need the server this check starts, with the stand-ins' addresses");
 } else if (stack) {

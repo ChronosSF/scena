@@ -47,3 +47,5 @@ button.stop:hover { background: var(--ui-hover); }
 .stop > :global(.lucide):last-child { color: var(--ui-text-3); }
 .stop b { font-weight: 500; color: var(--ui-text); }
 .what { min-width: 0; overflow-wrap: anywhere; }
+/* Google's advisory under the rows (sheet N): the dialog's small text, in the lead sentence's colour */
+.advisory { margin: 10px 0 0; font-size: var(--ui-sm); line-height: var(--ui-sm-lh); color: var(--ui-text-2); }

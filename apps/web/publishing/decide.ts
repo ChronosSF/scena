@@ -52,7 +52,7 @@ export interface PublishingQueries extends Pick<DraftQueries, "pageOf" | "publis
   notePublished(userId: string): Promise<number>;
   /** Notes a publish of the account's when it may publish now, and answers whether it may (packages/db, takePublishTurn). */
   turn(userId: string): Promise<boolean>;
-  /** Storage, the pointers and Safe Browsing (outside.ts), or null when publishing is not set up on this server (config.ts). */
+  /** Storage, the pointers and Web Risk (outside.ts), or null when publishing is not set up on this server (config.ts). */
   outside: Outside | null;
 }
 
@@ -119,7 +119,7 @@ export async function upload(outside: Outside, pageId: string, draft: PageDocume
 /**
  * Publishes the asking person's page, from the draft revision they were looking at (`revision` in
  * what was sent), in the pipeline's order: the checks that need nothing outside (the draft as they
- * saw it, an address, the page's own rules), the rate limit, Safe Browsing on the addresses its
+ * saw it, an address, the page's own rules), the rate limit, Web Risk on the addresses its
  * links open, the page rendered and uploaded under a new revision's id, then the database's
  * transaction, which writes the revision whole and tells the edge before it commits. A draft
  * that is live already is not checked, rendered or uploaded again: the transaction finds nothing

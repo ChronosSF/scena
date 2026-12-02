@@ -1,7 +1,7 @@
 // Local stand-ins for the three services the publish pipeline asks (apps/web/publishing/outside.ts),
 // answering as each is documented to, on one HTTP server on this machine; nothing here reaches
 // Cloudflare or Google. The pipeline is pointed at them by the addresses its configuration takes
-// (SCENA_R2_URL, SCENA_CLOUDFLARE_API_URL, SCENA_SAFE_BROWSING_URL: `env`), and reaches them by
+// (SCENA_R2_URL, SCENA_CLOUDFLARE_API_URL, SCENA_WEB_RISK_URL: `env`), and reaches them by
 // the same code that reaches the real ones.
 //
 // - R2's S3-compatible API, PutObject: the request's AWS Signature Version 4 is worked out again
@@ -11,8 +11,10 @@
 //   metadata (x-amz-meta-*) and its Content-Type and Cache-Control.
 // - Cloudflare's REST API, Write key-value pair and Delete key-value pair: the bearer token, the
 //   account and the namespace are checked, and the value goes into `store.pointers`, or out of it.
-// - Safe Browsing's Lookup API, threatMatches.find: the key and the request's shape are checked,
-//   and the addresses in `unsafe` are answered as matches, the rest not at all ({} when none is).
+// - Web Risk's Lookup API, uris.search: a GET with no body, the key in its header, one address
+//   and the threat types in the query, each checked; an address in `unsafe` is answered with the
+//   list it is on, when that list was asked about, and anything else with {}, as the API answers
+//   no match.
 //
 // `store` is the local Worker's own KV and R2 (apps/edge/local.ts), so that a page the pipeline
 // publishes is then served by the Worker at its address; or maps of a test's own (memoryStore).
@@ -52,18 +54,21 @@ export function memoryStore() {
 
 /** How a service fails, when a check asks it to: a status in place of its answer, no answer until the server closes, or (KV) the write done and then a 500. */
 export type Failing = number | "hang" | "after";
-export interface Seen { service: "r2" | "kv" | "safe-browsing"; method: string; path: string; query: string; headers: Record<string, string>; body: string }
+export interface Seen { service: "r2" | "kv" | "web-risk"; method: string; path: string; query: string; headers: Record<string, string>; body: string }
 
 export interface StandIns {
   origin: string;
   /** The pipeline's configuration for these stand-ins (apps/web/publishing/config.ts). */
   env: Record<string, string>;
-  /** The addresses Safe Browsing lists. */
-  unsafe: Set<string>;
-  fail: { r2?: Failing; kv?: Failing; safeBrowsing?: Failing };
+  /** The addresses Web Risk lists, each with the list it is on (a ThreatType). */
+  unsafe: Map<string, string>;
+  fail: { r2?: Failing; kv?: Failing; webRisk?: Failing };
   seen: Seen[];
   close(): Promise<void>;
 }
+
+/** Web Risk's ThreatType values a request may name (THREAT_TYPE_UNSPECIFIED matches nothing). */
+const THREAT_TYPES = new Set(["MALWARE", "SOCIAL_ENGINEERING", "UNWANTED_SOFTWARE", "SOCIAL_ENGINEERING_EXTENDED_COVERAGE"]);
 
 const sha256 = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 const hmac = (key: Buffer | string, text: string) => createHmac("sha256", key).update(text).digest();
@@ -111,8 +116,8 @@ const json = (res: ServerResponse, status: number, value: unknown) => { res.writ
 
 export async function startOutside(store: Store): Promise<StandIns> {
   const made = (bytes: number) => randomBytes(bytes).toString("hex");
-  const secrets = { account: made(16), bucket: "scena-files", keyId: made(16), secret: made(32), namespace: made(16), token: made(20), sbKey: `AIza${made(16)}` };
-  const unsafe = new Set<string>(), seen: Seen[] = [], fail: StandIns["fail"] = {};
+  const secrets = { account: made(16), bucket: "scena-files", keyId: made(16), secret: made(32), namespace: made(16), token: made(20), webRiskKey: `AIza${made(16)}` };
+  const unsafe = new Map<string, string>(), seen: Seen[] = [], fail: StandIns["fail"] = {};
   const hanging = new Set<ServerResponse>();
 
   const server = createServer((req, res) => {
@@ -125,12 +130,14 @@ export async function startOutside(store: Store): Promise<StandIns> {
 
   async function answer(req: IncomingMessage, res: ServerResponse, body: Buffer) {
     const url = new URL(req.url ?? "/", "http://stand-in");
-    const service = url.pathname.startsWith("/r2/") ? "r2" : url.pathname.startsWith("/client/v4/") ? "kv" : url.pathname === "/v4/threatMatches:find" ? "safe-browsing" : null;
+    const service = url.pathname.startsWith("/r2/") ? "r2" : url.pathname.startsWith("/client/v4/") ? "kv" : url.pathname === "/v1/uris:search" ? "web-risk" : null;
     if (!service) return json(res, 404, { error: "no such service here" });
     seen.push({ service, method: req.method ?? "", path: url.pathname, query: url.search, headers: Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, String(v)])), body: body.toString("utf8") });
-    const failing = fail[service === "safe-browsing" ? "safeBrowsing" : service];
+    const failing = fail[service === "web-risk" ? "webRisk" : service];
     if (failing === "hang") { hanging.add(res); return; }
-    if (typeof failing === "number") return service === "r2" ? xml(res, failing, "InternalError") : json(res, failing, { success: false, errors: [{ code: 10000 + failing }] });
+    if (typeof failing === "number") {
+      return service === "r2" ? xml(res, failing, "InternalError") : service === "kv" ? json(res, failing, { success: false, errors: [{ code: 10000 + failing }] }) : json(res, failing, { error: { code: failing } });
+    }
 
     if (service === "r2") {
       // path-style: /r2/<bucket>/<key>
@@ -159,18 +166,21 @@ export async function startOutside(store: Store): Promise<StandIns> {
       return json(res, 200, { success: true, errors: [], messages: [], result: {} });
     }
 
-    // Safe Browsing: the key in the query, a JSON body of the documented shape
-    if (req.method !== "POST") return json(res, 405, { error: { code: 405 } });
-    if (url.searchParams.get("key") !== secrets.sbKey) return json(res, 400, { error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT" } });
-    let asked: { client?: { clientId?: unknown }; threatInfo?: { threatTypes?: unknown; platformTypes?: unknown; threatEntryTypes?: unknown; threatEntries?: { url?: unknown }[] } };
-    try { asked = JSON.parse(body.toString("utf8")); } catch { return json(res, 400, { error: { code: 400, status: "INVALID_ARGUMENT" } }); }
-    const info = asked.threatInfo;
-    if (typeof asked.client?.clientId !== "string" || !Array.isArray(info?.threatTypes) || !Array.isArray(info?.platformTypes) || JSON.stringify(info?.threatEntryTypes) !== '["URL"]' || !Array.isArray(info?.threatEntries) || info.threatEntries.length > 500) {
-      return json(res, 400, { error: { code: 400, status: "INVALID_ARGUMENT" } });
-    }
-    const matches = info.threatEntries.map((e) => e.url).filter((u): u is string => typeof u === "string" && unsafe.has(u))
-      .map((u) => ({ threatType: "SOCIAL_ENGINEERING", platformType: "ANY_PLATFORM", threatEntryType: "URL", threat: { url: u }, cacheDuration: "300s" }));
-    return json(res, 200, matches.length ? { matches } : {});
+    // Web Risk, uris.search: a GET whose body is empty, the key in the x-goog-api-key header, one
+    // address (`uri`, required) and the lists to search (`threatTypes`, required, repeated), errors
+    // in Google's own shape (AIP-193). Google also takes the key as `key=` in the query, which puts
+    // it in the address where URL scans take it; the pipeline must never send it so, and a key in
+    // the address is refused here, loudly, whatever the header says.
+    const invalid = (message: string) => json(res, 400, { error: { code: 400, message, status: "INVALID_ARGUMENT" } });
+    if (req.method !== "GET") return json(res, 404, { error: { code: 404, status: "NOT_FOUND" } });
+    if (url.searchParams.has("key")) return invalid("the stand-in refuses a key in the address: send it in x-goog-api-key");
+    if (req.headers["x-goog-api-key"] !== secrets.webRiskKey) return invalid("API key not valid. Please pass a valid API key.");
+    if (body.length > 0) return invalid("The request body must be empty.");
+    const uris = url.searchParams.getAll("uri"), types = url.searchParams.getAll("threatTypes");
+    if (uris.length !== 1 || !uris[0]) return invalid("uri: exactly one is required");
+    if (types.length === 0 || types.some((t) => !THREAT_TYPES.has(t))) return invalid("threatTypes: one or more of the ThreatType values is required");
+    const on = unsafe.get(uris[0]);
+    return json(res, 200, on && types.includes(on) ? { threat: { threatTypes: [on], expireTime: new Date(Date.now() + 300_000).toISOString() } } : {});
   }
 
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -181,8 +191,8 @@ export async function startOutside(store: Store): Promise<StandIns> {
       SCENA_CLOUDFLARE_ACCOUNT_ID: secrets.account,
       SCENA_R2_BUCKET: secrets.bucket, SCENA_R2_ACCESS_KEY_ID: secrets.keyId, SCENA_R2_SECRET_ACCESS_KEY: secrets.secret,
       SCENA_KV_NAMESPACE_ID: secrets.namespace, SCENA_KV_API_TOKEN: secrets.token,
-      SCENA_SAFE_BROWSING_KEY: secrets.sbKey,
-      SCENA_R2_URL: `${origin}/r2`, SCENA_CLOUDFLARE_API_URL: `${origin}/client/v4`, SCENA_SAFE_BROWSING_URL: origin,
+      SCENA_WEB_RISK_KEY: secrets.webRiskKey,
+      SCENA_R2_URL: `${origin}/r2`, SCENA_CLOUDFLARE_API_URL: `${origin}/client/v4`, SCENA_WEB_RISK_URL: origin,
     },
     unsafe, fail, seen,
     close: async () => {

@@ -1,5 +1,5 @@
 // The publish pipeline (docs/adr/0014-publish-pipeline.md): its configuration (publishing/config.ts),
-// the requests it sends to R2, KV and Safe Browsing (publishing/outside.ts) as local stand-ins that
+// the requests it sends to R2, KV and Web Risk (publishing/outside.ts) as local stand-ins that
 // answer as the services are documented to receive them (tools/outside.ts), what stops a publish
 // (publishing/rules.ts), the pointers it writes (publishing/edge.ts), and the pipeline itself
 // (publishing/decide.ts), at each place it can stop: with an account of the test's own whose
@@ -37,7 +37,7 @@ beforeAll(async () => { mem = memoryStore(); stand = await startOutside(mem.stor
 afterAll(async () => { await stand.close(); });
 afterEach(() => {
   vi.restoreAllMocks();
-  stand.fail.r2 = stand.fail.kv = stand.fail.safeBrowsing = undefined;
+  stand.fail.r2 = stand.fail.kv = stand.fail.webRisk = undefined;
   stand.unsafe.clear();
 });
 
@@ -47,17 +47,17 @@ describe("the configuration (publishing/config.ts)", () => {
     expect(readPublishConfig({})).toBeNull();
     expect(readPublishConfig({ SCENA_R2_URL: "http://127.0.0.1:1" })).toBeNull();
     const c = config(all);
-    expect([c.r2.url, c.kv.url, c.safeBrowsing.url]).toEqual([
+    expect([c.r2.url, c.kv.url, c.webRisk.url]).toEqual([
       `https://${all.SCENA_CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com/scena-files`,
       `https://api.cloudflare.com/client/v4/accounts/${all.SCENA_CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${all.SCENA_KV_NAMESPACE_ID}/values`,
-      "https://safebrowsing.googleapis.com",
+      "https://webrisk.googleapis.com",
     ]);
   });
   test("half of it, an address that is not https off this machine, or an id with other characters: not set up, saying what is wrong by name and never a value", () => {
-    const half = readPublishConfig({ SCENA_SAFE_BROWSING_KEY: "AIza-secret" });
-    expect(half).toEqual({ ok: false, problems: PUBLISH_VARIABLES.filter((n) => n !== "SCENA_SAFE_BROWSING_KEY").map((n) => `${n} is not set`) });
+    const half = readPublishConfig({ SCENA_WEB_RISK_KEY: "AIza-secret" });
+    expect(half).toEqual({ ok: false, problems: PUBLISH_VARIABLES.filter((n) => n !== "SCENA_WEB_RISK_KEY").map((n) => `${n} is not set`) });
     expect(readPublishConfig({ ...all, SCENA_R2_URL: "http://r2.example" })).toEqual({ ok: false, problems: ["SCENA_R2_URL must use https (plain http is accepted for this machine alone)"] });
-    expect(readPublishConfig({ ...all, SCENA_SAFE_BROWSING_URL: "https://user:pw@sb.example" })).toMatchObject({ ok: false });
+    expect(readPublishConfig({ ...all, SCENA_WEB_RISK_URL: "https://user:pw@webrisk.example" })).toMatchObject({ ok: false });
     expect(readPublishConfig({ ...all, SCENA_CLOUDFLARE_ACCOUNT_ID: "a/../b" })).toEqual({ ok: false, problems: ["SCENA_CLOUDFLARE_ACCOUNT_ID has characters an id or a bucket name does not"] });
     expect(JSON.stringify(half)).not.toContain("AIza-secret");
     // this machine's stand-ins, by plain http
@@ -105,27 +105,36 @@ describe("the wire (publishing/outside.ts), against stand-ins that answer as the
     expect(log.join(" ")).not.toContain(stand.env.SCENA_KV_API_TOKEN);
   });
 
-  test("Safe Browsing: one POST to the Lookup API with the key in the query, the four threats on any platform, and the addresses as they are; a match names one; none is {}", async () => {
-    stand.unsafe.add("https://cheap-prints.example/win");
-    const asked = ["https://piamorandi.shop", "https://cheap-prints.example/win"];
-    expect(await outside.unsafe(asked)).toEqual(new Map([["https://cheap-prints.example/win", ["SOCIAL_ENGINEERING"]]]));
-    const sent = stand.seen.at(-1)!;
-    expect([sent.method, sent.path, sent.query]).toEqual(["POST", "/v4/threatMatches:find", `?key=${stand.env.SCENA_SAFE_BROWSING_KEY}`]);
-    // exactly what is sent to Google: the client's name, the threats, and the addresses, nothing of the person's
-    expect(JSON.parse(sent.body)).toEqual({ client: { clientId: "scena", clientVersion: "1" }, threatInfo: { threatTypes: [...THREATS], platformTypes: ["ANY_PLATFORM"], threatEntryTypes: ["URL"], threatEntries: asked.map((url) => ({ url })) } });
-    expect(await outside.unsafe(["https://piamorandi.shop"])).toEqual(new Map());
+  test("Web Risk: one GET to uris.search for each address, with no body, the key in its header and, in the query, the three lists and the address alone; a listed address comes back with its list, the rest with nothing", async () => {
+    stand.unsafe.set("https://cheap-prints.example/win", "SOCIAL_ENGINEERING");
+    stand.unsafe.set("https://free-fonts.example/setup.exe", "MALWARE");
+    stand.unsafe.set("https://toolbar.example/", "UNWANTED_SOFTWARE");
+    const asked = ["https://piamorandi.shop/prints?size=a4&frame=oak", "https://cheap-prints.example/win", "https://free-fonts.example/setup.exe", "https://toolbar.example/"];
     const before = stand.seen.length;
+    expect(await outside.unsafe(asked)).toEqual(new Map([["https://cheap-prints.example/win", ["SOCIAL_ENGINEERING"]], ["https://free-fonts.example/setup.exe", ["MALWARE"]], ["https://toolbar.example/", ["UNWANTED_SOFTWARE"]]]));
+    // exactly what is sent to Google, for each address: the lists and the address, encoded, in the query, and the key in its header; nothing of the person's
+    const lists = "threatTypes=MALWARE&threatTypes=SOCIAL_ENGINEERING&threatTypes=UNWANTED_SOFTWARE";
+    expect(stand.seen.slice(before).map((s) => [s.method, s.path, s.query, s.body, s.headers["x-goog-api-key"]]).sort()).toEqual([
+      "https%3A%2F%2Fpiamorandi.shop%2Fprints%3Fsize%3Da4%26frame%3Doak", "https%3A%2F%2Fcheap-prints.example%2Fwin", "https%3A%2F%2Ffree-fonts.example%2Fsetup.exe", "https%3A%2F%2Ftoolbar.example%2F",
+    ].map((uri) => ["GET", "/v1/uris:search", `?${lists}&uri=${uri}`, "", stand.env.SCENA_WEB_RISK_KEY]).sort());
+    // the key is in no address
+    expect(stand.seen.slice(before).some((s) => s.query.includes(stand.env.SCENA_WEB_RISK_KEY!))).toBe(false);
+    expect(THREATS).toEqual(["MALWARE", "SOCIAL_ENGINEERING", "UNWANTED_SOFTWARE"]);
+    const none = stand.seen.length;
     expect(await outside.unsafe([])).toEqual(new Map());
-    expect(stand.seen.length).toBe(before);
+    expect(stand.seen.length).toBe(none);
   });
 
-  test("Safe Browsing: a wrong key or a failure throws, and the error says neither the key nor the address", async () => {
+  test("Web Risk: a wrong key, a failure, an address it refuses among others, or no answer throws, and the error says neither the key nor the address", async () => {
     const log: string[] = [];
-    await outsideOf(config({ ...stand.env, SCENA_SAFE_BROWSING_KEY: "AIza-wrong" })).unsafe(["https://a.example"]).catch((e: Error) => log.push(e.message));
-    stand.fail.safeBrowsing = 503;
-    await outside.unsafe(["https://a.example"]).catch((e: Error) => log.push(e.message));
-    expect(log).toEqual(["Safe Browsing answered 400", "Safe Browsing answered 503"]);
-    expect(log.join(" ")).not.toMatch(/AIza|key=/);
+    await outsideOf(config({ ...stand.env, SCENA_WEB_RISK_KEY: "AIza-wrong" })).unsafe(["https://a.example"]).catch((e: Error) => log.push(e.message));
+    // one of the page's addresses failing fails the check, the others answered or not
+    await outside.unsafe(["https://a.example", ""]).catch((e: Error) => log.push(e.message));
+    await outsideOf(config({ ...stand.env, SCENA_WEB_RISK_URL: "http://127.0.0.1:9" })).unsafe(["https://a.example"]).catch((e: Error) => log.push(e.message));
+    stand.fail.webRisk = 503;
+    await outside.unsafe(["https://a.example", "https://b.example"]).catch((e: Error) => log.push(e.message));
+    expect(log).toEqual(["Web Risk answered 400", "Web Risk answered 400", "Web Risk did not answer (TypeError)", "Web Risk answered 503"]);
+    expect(log.join(" ")).not.toMatch(/AIza|key=|a\.example|127\.0\.0\.1/);
   });
 });
 
@@ -155,7 +164,7 @@ describe("what stops a publish (publishing/rules.ts)", () => {
     ]);
     expect(STOPPED.row(stopsOf(p)[1]!)).toEqual({ name: "Framed print", text: ` description: ${LIMITS.description + 1} characters, the limit is ${LIMITS.description}.` });
   });
-  test("Safe Browsing is asked about the web addresses the page's links open, each once: not an email address, nor a link turned off", () => {
+  test("Web Risk is asked about the web addresses the page's links open, each once: not an email address, nor a link turned off", () => {
     const p = page();
     p.links.social!.url = p.links.portfolio!.url;
     p.links.shop = { ...p.links.shop!, enabled: false };
@@ -186,7 +195,15 @@ describe("what stops a publish (publishing/rules.ts)", () => {
     expect([STOPPED.lead([shop, third]), STOPPED.lead([unsafe]), STOPPED.lead([shop])]).toEqual(["Two links need something first. Nothing was published.",
       "One link leads somewhere Google lists as unsafe. Nothing was published.", "One link needs something first. Nothing was published."]);
     expect([STOPPED.row(shop), STOPPED.row(third), STOPPED.row(unsafe)]).toEqual([{ name: "Shop", text: " has no address to open." }, { name: "The third drawing", text: " has no title." },
-      { name: "Shop", text: " opens cheap-prints.example/win, which is on Google's Safe Browsing list. Change or remove it." }]);
+      { name: "Shop", text: " opens cheap-prints.example/win, which Google lists as unsafe. Change or remove it." }]);
+  });
+  test("Google's advisory: its words, to the letter, said under the rows when one of them is a link on Google's list, and not otherwise", () => {
+    expect(STOPPED.advisory).toBe("Google cannot guarantee that its list is complete and free of errors: some risky sites may not be on it, and some safe sites may be listed in error.");
+    const shop = { kind: "no-address", slot: "shop", name: "Shop" } as const, untitled = { kind: "no-title", slot: "x", name: "The third drawing" } as const;
+    const rule = { kind: "rule", slot: null, name: null, problem: "profile.bio: 161 characters, the limit is 160" } as const;
+    const unsafe = { kind: "unsafe", slot: "shop", name: "Shop", url: "https://cheap-prints.example/win" } as const;
+    const other = { ...unsafe, slot: "portfolio", name: "Portfolio", url: "https://free-fonts.example/setup.exe" };
+    expect([[unsafe], [unsafe, other], [shop, unsafe], [shop], [untitled], [rule], [shop, untitled, rule], []].map((stops) => STOPPED.advised(stops))).toEqual([true, true, true, false, false, false, false, false]);
   });
 });
 
@@ -301,8 +318,9 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     expect(mem.files.get(key)!.customMetadata).toEqual({ [SCRIPT_SHA256]: RUNTIME_SHA256 });
     expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: rev!.id });
     expect(a.asked).toEqual(["turn", "publish", "notePublished"]);
-    // the order on the wire: Safe Browsing, then R2, then KV
-    expect(stand.seen.slice(-3).map((s) => s.service)).toEqual(["safe-browsing", "r2", "kv"]);
+    // the order on the wire: Web Risk, once for each web address its links open, then R2, then KV
+    const addresses = addressesToCheck(PIA_PAGE);
+    expect(stand.seen.slice(-addresses.length - 2).map((s) => s.service)).toEqual([...addresses.map(() => "web-risk"), "r2", "kv"]);
     // with local stand-ins this is the pipeline's own time: rendering, hashing, the requests and the account
     expect(took).toBeLessThan(3000);
   });
@@ -345,22 +363,22 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
   test("a link on Google's unsafe list: refused with the link and its address named; nothing uploaded, nothing written, no pointer", async () => {
     const a = account();
     a.page.draft.links.shop!.url = "https://cheap-prints.example/win";
-    stand.unsafe.add("https://cheap-prints.example/win");
+    stand.unsafe.set("https://cheap-prints.example/win", "SOCIAL_ENGINEERING");
     const answer = await publishFor(a.q, sent(a));
     expect(answer).toEqual({ ok: false, reason: "stopped", stops: [{ kind: "unsafe", slot: "shop", name: "Framed print", url: "https://cheap-prints.example/win" }] });
     expect(said("publish", answer, "pia", Date.now())).toBe("One link leads somewhere Google lists as unsafe. Nothing was published.");
     expect([keysFor(a), a.revisions.length, a.pointer()]).toEqual([[], 0, null]);
   });
 
-  test("Safe Browsing does not answer, or answers with an error: nothing is published unchecked", async () => {
+  test("Web Risk does not answer, or answers with an error: nothing is published unchecked", async () => {
     const log = quiet();
     for (const failing of [503, 400] as const) {
       const a = account();
-      stand.fail.safeBrowsing = failing;
+      stand.fail.webRisk = failing;
       expect(await publishFor(a.q, sent(a))).toEqual({ ok: false, reason: "unchecked" });
       expect([keysFor(a), a.revisions.length, a.pointer()]).toEqual([[], 0, null]);
     }
-    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["publishing: the links could not be checked: Safe Browsing answered 503", "publishing: the links could not be checked: Safe Browsing answered 400"]);
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["publishing: the links could not be checked: Web Risk answered 503", "publishing: the links could not be checked: Web Risk answered 400"]);
   });
 
   test("R2 fails: nothing is written and no pointer told; the next publish goes through", async () => {
@@ -475,7 +493,7 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     stand.fail.r2 = undefined;
     answers.push(await publishFor(a.q, sent(a)));
     const said = JSON.stringify([answers, log.mock.calls]);
-    for (const name of ["SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_ACCESS_KEY_ID", "SCENA_KV_API_TOKEN", "SCENA_SAFE_BROWSING_KEY"]) expect(said).not.toContain(stand.env[name]);
+    for (const name of ["SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_ACCESS_KEY_ID", "SCENA_KV_API_TOKEN", "SCENA_WEB_RISK_KEY"]) expect(said).not.toContain(stand.env[name]);
   });
 });
 

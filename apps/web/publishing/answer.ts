@@ -44,7 +44,7 @@ export type NoAnswer = "signed-out" | "unavailable" | "offline" | "unsaved";
  * (`no-address`), no revision before the live one (`no-earlier`), or the account has no page
  * (`no-page`); publishing is not set up on this server (`not-set-up`); or, to publish, the
  * person's email address is not confirmed (`unverified`), they have published too often in a
- * short time (`limited`, packages/db, PUBLISH_LIMIT), or Safe Browsing could not be asked
+ * short time (`limited`, packages/db, PUBLISH_LIMIT), or Web Risk could not be asked
  * (`unchecked`), and nothing is published unchecked. docs/adr/0014-publish-pipeline.md
  */
 export type NotDone = "moved" | "no-address" | "no-earlier" | "no-page" | "unverified" | "not-set-up" | "limited" | "unchecked";

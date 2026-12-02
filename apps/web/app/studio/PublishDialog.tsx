@@ -133,6 +133,8 @@ function Stopped({ answer, address, id, heading, onRow, onClose }: Part & { answ
             })}
           </ul>
         ) : null}
+        {/* Google's advisory, once, under the rows, when one of them is a link on its list: text of the dialog's own, read with the rest of it */}
+        {STOPPED.advised(stops) ? <p className={styles.advisory} data-ui="advisory">{STOPPED.advisory}</p> : null}
       </div>
       <div className="dlg-foot">
         <Button onClick={onClose} data-ui="stopped-close">{STOPPED.close}</Button>

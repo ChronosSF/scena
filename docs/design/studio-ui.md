@@ -384,7 +384,11 @@ the preview only, never to the export.
     sentence of how many links need something first (or that one leads somewhere Google lists as
     unsafe), then a row for each cause, a bordered row with the alert in `--ui-danger`, the link's
     name at 500, what is wrong, and a chevron; pressing one closes the dialog and brings that link
-    up, the focus in its title. Too many publishes, no connection, and the rest are its sentence
+    up, the focus in its title. When a row is a link on Google's list, Google's advisory follows
+    the rows once, 10 px under the last, in `--ui-sm` and `--ui-text-2`: "Google cannot guarantee
+    that its list is complete and free of errors: some risky sites may not be on it, and some
+    safe sites may be listed in error." (sheet N, approved on 1 December 2026; the terms for Web
+    Risk ask for it, ADR 0014). Too many publishes, no connection, and the rest are its sentence
     alone, with no rows. Close.
   - **The More menu** gains "View published page" (an arrow out of a box) before "Publish the
     version before…" and "Unpublish…".

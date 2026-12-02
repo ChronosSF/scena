@@ -3,7 +3,7 @@
 // scene package's validators against its ready-made scene as it is today, which hold every text
 // to its limit (LIMITS and the validators' own) and the palette to the scene's. A draft was
 // checked when it was saved; a rule that has tightened since is caught here, before it goes out.
-// Then the links Google's Safe Browsing lists (unsafeStops), once it has been asked.
+// Then the links Google's Web Risk lists (unsafeStops), once it has been asked.
 //
 // Not here: the plan's rules (a palette kept for paid plans, the badge forced on for Free). Plans
 // and billing do not exist yet, and the badge is item 7's; nothing here pretends to know a plan.
@@ -60,13 +60,13 @@ export function stopsOf(page: PageDocument): Stop[] {
   return stops;
 }
 
-/** The addresses the page's links open that Safe Browsing is asked about: the web addresses, each once (an email address is no page). */
+/** The addresses the page's links open that Web Risk is asked about: the web addresses, each once (an email address is no page). */
 export function addressesToCheck(page: PageDocument): string[] {
   const scene = sceneOf(page);
   return scene ? [...new Set(linksShown(scene, page).map((l) => l.href).filter((h) => h !== "" && new URL(h).protocol === "https:"))] : [];
 }
 
-/** A row for each link whose address Safe Browsing lists (`listed`, by address). */
+/** A row for each link whose address Web Risk lists (`listed`, by address). */
 export function unsafeStops(page: PageDocument, listed: ReadonlyMap<string, unknown>): Stop[] {
   const scene = sceneOf(page);
   return scene ? linksShown(scene, page).filter((l) => listed.has(l.href)).map((l) => ({ kind: "unsafe", slot: l.slot, name: l.name, url: l.href })) : [];

@@ -7,7 +7,7 @@
   dialogs on 30 November 2026 (sheet G and the upper row of sheet I), with Claude as the
   implementer
 - **Scope:** [issue 22](https://github.com/ChronosSF/scena/issues/22): the publish function
-  (validation, Safe Browsing, `renderPage`, the upload to R2, the pointers in KV,
+  (validation, the link check, `renderPage`, the upload to R2, the pointers in KV,
   `pages.published_revision_id`), every operation that changes what an address shows telling the
   edge, the rate limit, the tool that puts the typefaces' files into R2, the Publish button,
   "Your page is live" and "This page cannot be published yet". Not part of it: the plan's rules
@@ -27,6 +27,14 @@ are local stand-ins that answer as the services are documented to (Decision 5); 
 stand-ins write into the local Worker's own KV and R2, and a publish from the editor is then
 fetched from the Worker at its address.
 
+**The link check is Google's Web Risk, not Safe Browsing.** The plan (§2.4, §6.1) and issue 22
+say Google Safe Browsing. Its API is "for non-commercial use only", and Google points products
+that earn money to the Web Risk API, which is paid; Scena sells Pro. Asked on 1 December 2026,
+the founder chose Web Risk ("Switch to Web Risk"). The plan and the issue are left as they are;
+this ADR records the departure. Only the module that talks to Google (`publishing/outside.ts`),
+its stand-in, the names of the service and the row of the dialog that named Safe Browsing
+changed (Decision 4).
+
 ## Decision 1: the order, and ADR 0011's open question
 
 The pipeline (`apps/web/publishing/decide.ts`, `publishFor`), in a server action of the studio's
@@ -44,9 +52,9 @@ route:
    been asked, and nothing is counted against the limit.
 5. **The rate limit** (Decision 8): a publish that gets this far is noted, and refused past the
    limit.
-6. **Safe Browsing** on every web address the page's links open, in one request (Decision 4). A
-   listed address is a row naming the link and the address; an answer that does not come, or is
-   an error, is `unchecked`: nothing is published unchecked.
+6. **Web Risk** on every web address the page's links open, one request for each, all at once
+   (Decision 4). A listed address is a row naming the link and the address; an answer that does
+   not come, or is an error, for any one of them is `unchecked`: nothing is published unchecked.
 7. **Render and upload**: `renderPage(scene, draft, { fonts: "/fonts/" })` (ADR 0012), a new
    revision id made here (`randomUUID`), the HTML put into R2 under `pageKey(page, revision)` with
    the script's hash as its custom metadata (`SCRIPT_SHA256`, `RUNTIME_SHA256` as it is at that
@@ -80,8 +88,8 @@ again mends an edge that was not told.
 | No address | the address picker first (the button opens it); a server refusal, its sentence | — | — |
 | The page's rules | the dialog, a row for each cause; a row brings the link up | what was there | goes through once they are put right |
 | The rate limit | the dialog's sentence, no rows | what was there | goes through once the window has passed |
-| Safe Browsing lists a link | the dialog, a row naming the link and the address | what was there | goes through once the link is changed or removed |
-| Safe Browsing does not answer, or answers with an error | "Your links could not be checked just now…" | what was there | asks again |
+| Web Risk lists a link | the dialog, a row naming the link and the address, and Google's advisory under the rows | what was there | goes through once the link is changed or removed |
+| Web Risk does not answer, or answers with an error, for any of the addresses | "Your links could not be checked just now…" | what was there | asks again |
 | R2 fails (or does not answer within its 5 s) | "That could not be done just now…" | what was there | a new id, a new object; nothing was written |
 | The transaction refuses (the draft moved on in between) | the `moved` sentence | what was there | as above; the object uploaded is under an id no row has, and is never served |
 | KV refuses inside the transaction | "That could not be done just now…" | what was there (the database wrote nothing; the edge is told again what it says) | goes through |
@@ -136,12 +144,21 @@ the edge again: a page missing for a while, never another person's page shown.
 Read on 1 December 2026: Cloudflare's [R2 S3 API compatibility](https://developers.cloudflare.com/r2/api/s3/api/)
 and [extensions](https://developers.cloudflare.com/r2/api/s3/extensions/) pages, Cloudflare's API
 reference for [Workers KV: write key-value pair](https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/update/)
-and [delete key-value pair](https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/delete/),
-Google's [Safe Browsing overview](https://developers.google.com/safe-browsing), its
-[reference](https://developers.google.com/safe-browsing/reference) (v5), the
-[v4 Lookup API](https://developers.google.com/safe-browsing/v4/lookup-api) and its
-[usage limits](https://developers.google.com/safe-browsing/v4/usage-limits), and the
-`ThreatType` and `PlatformType` enums. `publishing/outside.ts` sends:
+and [delete key-value pair](https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/delete/);
+and Google's Web Risk pages: the [overview](https://docs.cloud.google.com/web-risk/docs/overview),
+[Using the Lookup API](https://docs.cloud.google.com/web-risk/docs/lookup-api), the REST
+reference for [`uris.search`](https://docs.cloud.google.com/web-risk/docs/reference/rest/v1/uris/search)
+and [`ThreatType`](https://docs.cloud.google.com/web-risk/docs/reference/rest/v1/ThreatType),
+[Caching](https://docs.cloud.google.com/web-risk/docs/caching),
+[Using the Extended Coverage list](https://docs.cloud.google.com/web-risk/docs/extended-coverage),
+[Quotas and limits](https://docs.cloud.google.com/web-risk/quotas),
+[Detect malicious URLs with Web Risk](https://docs.cloud.google.com/web-risk/docs/quickstart)
+(the setup), [Web Risk pricing](https://cloud.google.com/web-risk/pricing), Google Cloud's
+[Manage API keys](https://docs.cloud.google.com/docs/authentication/api-keys) and
+[Use API keys to access APIs](https://docs.cloud.google.com/docs/authentication/api-keys-use),
+and section 47, "Web Risk", of Google Cloud's
+[Service Specific Terms](https://cloud.google.com/terms/service-terms).
+`publishing/outside.ts` sends:
 
 - **R2, PutObject** (S3-compatible API), `PUT https://<account>.r2.cloudflarestorage.com/<bucket>/<key>`,
   signed with AWS Signature Version 4 for region `auto` and service `s3` by `aws4fetch` 1.0.20,
@@ -157,30 +174,92 @@ Google's [Safe Browsing overview](https://developers.google.com/safe-browsing), 
   no body; success is `{ "success": true }`. 5 s. Only `told` sends it (Decision 3). The page
   does not say what a key that is not there answers; the stand-in answers success, as the Worker
   binding's own delete does, and a failure goes to the log as any failure to mend does.
-- **Safe Browsing, v4 Lookup API**, `POST https://safebrowsing.googleapis.com/v4/threatMatches:find?key=<key>`,
-  `{ "client": { "clientId": "scena", "clientVersion": "1" }, "threatInfo": { "threatTypes":
-  ["MALWARE", "SOCIAL_ENGINEERING", "UNWANTED_SOFTWARE", "POTENTIALLY_HARMFUL_APPLICATION"],
-  "platformTypes": ["ANY_PLATFORM"], "threatEntryTypes": ["URL"], "threatEntries": [{ "url":
-  … }] } }`; `{}` when nothing matches, `{ "matches": [{ "threatType", "threat": { "url" }, … }] }`
-  naming each listed address as it was sent. 4 s.
+- **Web Risk, Lookup API** (`uris.search`), `GET https://webrisk.googleapis.com/v1/uris:search?threatTypes=MALWARE&threatTypes=SOCIAL_ENGINEERING&threatTypes=UNWANTED_SOFTWARE&uri=<the address, encoded>`,
+  `x-goog-api-key: <key>`, with no body ("The request body must be empty"). **The key goes in
+  the header**, as Google's page on using API keys asks for a REST call; the `key` query
+  parameter, which the Lookup API's own example uses, is for when a header cannot be sent, since
+  it puts the key in the address, exposed to URL scans. The address is percent-encoded as a query
+  value ("you must encode `GET` parameters, like the URI") and need not be canonicalised. **One
+  address a request**: "The Lookup API supports one URL per request", so a page's addresses
+  (eight at most) are asked at once, each with its own 4 s; all are waited for, and any one that
+  fails, or does not answer, fails the check. The answer is `{}` when the address is on none of the lists asked about, or
+  `{ "threat": { "threatTypes": [...], "expireTime": "…" } }` naming the lists it is on. Nothing
+  is cached: each publish asks afresh, so `expireTime`, which a client must not cache past, is
+  not kept. Errors are Google's (an HTTP status with `{ "error": { "code", "message", "status" } }`,
+  AIP-193); the Web Risk pages list none of their own, and any status but 2xx is a failure.
+- **The threat types asked for** are three of the four `ThreatType` has: `MALWARE` ("Malware
+  targeting any platform"), `SOCIAL_ENGINEERING` (phishing and deceptive sites) and
+  `UNWANTED_SOFTWARE`, the lists the Safe Browsing check had in common with Web Risk (Safe
+  Browsing's fourth, `POTENTIALLY_HARMFUL_APPLICATION`, does not exist here). Not
+  `SOCIAL_ENGINEERING_EXTENDED_COVERAGE`. Google's page on it says that it catches more phishing
+  and deceptive sites, by up to 90% in some cases, at the cost of a small share of potential false
+  positives (under 10%); that its matches are held with "slightly lower confidence" than the
+  other lists'; and that browsers may show no red warning for them. A match here refuses a
+  person's publish, so the three lists alone are asked about; whether to add the fourth is a
+  question for the founder. Adding it is one word in `THREATS`.
+- **Quota**: 6,000 `SearchUris` requests a minute for the Google Cloud project, "shared across
+  all applications and IP addresses using that project".
 
-**What is sent to Google, and nothing else:** the web addresses the page's links open (the
+**What is sent to Google, and nothing else:** for each web address the page's links open (the
 `https://` addresses `safeHref` makes of what the person typed, each once; not an email address,
-not a link turned off), the client's name and version, the four threat types, and the key. Not the
-page's name, its words, its address, the account, nor anything of the person's but those
-addresses. With the Lookup API, Google receives each address whole. v5's `hashes.search` sends
-only a hash prefix of each, at the cost of canonicalising and hashing every expression of an
-address as the protocol asks; v5's `urls.search` is still `v5alpha1`. v4 is not marked deprecated
-on any of the pages read.
+not a link turned off), one request with that address and the three threat types in its query,
+and the key in its header. Not the page's name, its words, its address, the account, nor
+anything of the person's but those addresses. With the Lookup API, Google receives each address
+whole, and its overview says so: "URLs aren't hashed, so the server knows which URLs you look
+up." The Update API keeps a hashed copy of the lists on our side and sends only hash prefixes,
+at the cost of a local database kept up to date and every address canonicalised and hashed; and
+every `hashes.search` it sends to confirm a match costs $50 per 1,000 (below). The overview also
+says "The information returned by the Web Risk must not be redistributed": the pipeline tells
+the page's owner only that their own link is listed, keeps nothing, and publishes nothing of it.
 
 **What stands in for the other end** (`tools/outside.ts`), on one HTTP server on this machine:
 for R2, the request's Signature Version 4 worked out again from the request as it arrived and
 the secret, by code of the stand-in's own (not `aws4fetch`), and its payload hash against the
 body, then `If-None-Match` answered as R2 answers it, and the object put into the local Worker's
 R2 with its custom and HTTP metadata; for KV, the token, the account and the namespace checked
-and the value put into the Worker's KV; for Safe Browsing, the key and the request's shape
-checked, and the addresses a check lists answered as matches. Each can fail as a check asks: a
-status, no answer, or, for KV, the write done and then a 500.
+and the value put into the Worker's KV; for Web Risk, a `GET` with an empty body, the key in
+`x-goog-api-key`, one address and one or more of the four threat types checked (a wrong one
+answered 400, in Google's error shape), a key in the address refused outright (Google would take
+it; the pipeline must not send it so), and an address a check lists answered with the list it is
+on when that list was asked about, `{}` otherwise. Each can fail as a check asks: a status, no
+answer, or, for KV, the write done and then a 500.
+
+**What Web Risk costs**, from [Web Risk pricing](https://cloud.google.com/web-risk/pricing),
+read on 1 December 2026 (USD; billed monthly, per account): the Lookup API's `uris.search` is
+free for up to 100,000 calls a month, and $0.50 per 1,000 calls above that. The page's own
+example: 500,000 calls in a month cost $200. One publish is one call for each web address the
+page's links open (Pia's page has four, a page eight at most), so 100,000 calls is at least
+12,500 publishes a month; a publish that finds the page live already, or that the page's own
+rules stop, calls nothing. The rate limit holds an account to 80 calls in ten minutes at most.
+Google's setup asks for billing enabled on the project before anything else, the free allowance
+included. The Update API's `hashes.search` is $50 per 1,000 and is not used. **A trap**: the
+page says that calling the Update API's `threatLists.computeDiff` changes the price of
+`uris.search` calls to that of `hashes.search` calls. So nothing billed to this billing account
+may call `threatLists.computeDiff` while the pipeline uses the Lookup API: every lookup would
+then cost $50 per 1,000 (the page's "Lookup + Update API" row, which has no free tier), a
+hundred times as much.
+
+**Google's terms for Web Risk** (section 47 of the Service Specific Terms, read on 1 December
+2026; enabling the API is using it under them). Its "Attribution" clause lets a customer show a
+warning about an unsafe site based on Google's list provided that the answer is fresh (an
+updated list received before the answer's expiry time, or within 30 minutes when none is given),
+and that the warning carries attribution and a conspicuous notice that the protection's
+reliability and accuracy cannot be guaranteed, in words like its "Advisory Notice": in short,
+that Google works to keep its information accurate and current but cannot promise it is complete
+or free of error, so that some risky sites may be missed and some safe ones listed by mistake.
+The dialog does all three. It shows Google's answer the moment it has it, from a request made
+for that publish; it attributes it ("which Google lists as unsafe"); and **the notice is
+decided**: asked on 1 December 2026, with sheet N, "Add a line to the unsafe-link dialog saying
+Google's list can be wrong?", the founder answered "Yes, add it". Sheet N is the design. The
+words, `STOPPED.advisory` in `publishing/messages.ts`: "Google cannot guarantee that its list is
+complete and free of errors: some risky sites may not be on it, and some safe sites may be
+listed in error." They show once, under the rows of "This page cannot be published yet", 10 px
+below the last, whenever a row is a link on Google's list (`STOPPED.advised`), however many rows
+there are, and never otherwise: not for a link with no address or title, which is caught before
+Google is asked, nor for a dialog with no rows. They are the dialog's small text (`--ui-sm`,
+`--ui-sm-lh`) in its second text colour (`--ui-text-2`, the lead sentence's), inside its body
+above the foot, with no icon and no link; a paragraph of the open dialog, which a screen reader
+reaches with the rest of its text.
 
 **Dependencies.** `aws4fetch` 1.0.20 (28 August 2024), exactly, in `apps/web`: MIT, no
 dependencies of its own, one small file, and the client Cloudflare's own R2 documentation uses
@@ -199,9 +278,9 @@ only ever the defaults of the configuration (Decision 6), which no check uses.
 `publishing/config.ts`, read once on the server (`publishing/env.ts`, `server-only`):
 `SCENA_CLOUDFLARE_ACCOUNT_ID`, `SCENA_R2_BUCKET`, `SCENA_R2_ACCESS_KEY_ID`,
 `SCENA_R2_SECRET_ACCESS_KEY`, `SCENA_KV_NAMESPACE_ID`, `SCENA_KV_API_TOKEN` and
-`SCENA_SAFE_BROWSING_KEY`, all of them, or publishing is not set up; and three addresses with the
+`SCENA_WEB_RISK_KEY`, all of them, or publishing is not set up; and three addresses with the
 services' own as defaults, `SCENA_R2_URL`, `SCENA_CLOUDFLARE_API_URL` and
-`SCENA_SAFE_BROWSING_URL`, which must be https or plain http on this machine.
+`SCENA_WEB_RISK_URL`, which must be https or plain http on this machine.
 
 - **None of it set** (a developer's machine as it comes, `pnpm dev:web`): publishing is not set
   up. Publish, Unpublish and the version before are refused with "Publishing is not set up on this
@@ -214,7 +293,8 @@ services' own as defaults, `SCENA_R2_URL`, `SCENA_CLOUDFLARE_API_URL` and
   their addresses and their freshly made credentials.
 
 Secrets are in the environment only: never in an answer, a log line (errors name the service
-and its status, never the address asked, which for Safe Browsing carries the key) or the client
+and its status, never the address asked, which for Web Risk carries the person's link; no key
+or token is ever in an address) or the client
 bundle; `test/boundary.test.ts` holds the modules that read them to the server, and
 `pnpm verify:web` looks for the stand-ins' values in the client bundle's files, the studio's
 document and what its actions send.
@@ -240,7 +320,7 @@ strip has only its few words, and no link; the row's is a link at every width.
 link not turned off; a slot with no link yet shows its own wording) has a title and an address to
 open. Which links those are, in which order, with which address after `safeHref`, is the
 renderer's own list (`shownLinks` in `@scena/renderer`, which `renderParts` draws the page's
-links and its plain list from), so the addresses Safe Browsing is asked about are the addresses
+links and its plain list from), so the addresses Web Risk is asked about are the addresses
 the page opens, by construction; a unit test renders variants and compares them all the same.
 And the page passes `validatePage` against its ready-made scene as it is today, which holds
 every text to the scene package's limits (`LIMITS`, and the validators' own for titles, buttons
@@ -256,7 +336,8 @@ gets as far as asking Google and Cloudflare, whatever comes of it, the ones that
 edge again included. A person publishes, looks, fixes a word and publishes again, seconds or
 minutes apart, and a visitor sees a new publish only a minute or two later anyway (the isolate's
 minute, KV's own); an account rotating phishing links gets one a minute at most, each checked;
-one account cannot spend the key's Safe Browsing quota for everyone. Unpublish, the version
+one account cannot spend the project's Web Risk quota, or its free allowance, for everyone (at
+most 80 lookups in ten minutes, against 6,000 a minute for the project). Unpublish, the version
 before and a change of address are not limited: each is one pointer, and taking a page down must
 always be possible.
 
@@ -295,7 +376,8 @@ follows from the two ids (`pageKey`). `og_r2_key` is item 8's. `publish_attempts
   page has one.
 - **The dialogs** (`app/studio/PublishDialog.tsx`): "Your page is live" after a publish (changed
   or not) and from "Published"; "This page cannot be published yet" for everything else that stops
-  it, rows for what is about a link and a sentence for the rest. The tab sends its work first, and
+  it, rows for what is about a link and a sentence for the rest, and Google's advisory under the
+  rows when one is a link on its list (sheet N, Decision 4). The tab sends its work first, and
   publishes nothing when the account has not taken it.
 - **The More menu** gains "View published page" (a new tab at the public address) before item 5's
   two.
@@ -319,11 +401,23 @@ replaced), with the publishing configuration. Run here against the stand-in alon
    `SCENA_R2_BUCKET`; the account id for `SCENA_CLOUDFLARE_ACCOUNT_ID`.
 3. A **Cloudflare API token** with *Workers KV Storage: Edit* on that account alone, for
    `SCENA_KV_API_TOKEN`; the namespace's id for `SCENA_KV_NAMESPACE_ID`.
-4. A **Google Cloud project** with the Safe Browsing API enabled and an API key restricted to it,
-   for `SCENA_SAFE_BROWSING_KEY`, and **a decision on Google's terms**: the Safe Browsing API is
-   "for non-commercial use only", and Google points commercial products to the Web Risk API, which
-   is paid. Scena charges for Pro (plan §10). Moving to Web Risk's `uris.search` is a change to
-   `outside.ts` (one request per address) and this ADR.
+4. **Web Risk**, as Google's setup page and its API keys page say:
+   - a Google Cloud project (creating one needs the Project Creator role,
+     `roles/resourcemanager.projectCreator`);
+   - **billing enabled** on that project ("Verify that billing is enabled for your Google Cloud
+     project"); the first 100,000 lookups a month are free, and $0.50 per 1,000 after (Decision 4);
+   - the **Web Risk API enabled** on it (`gcloud services enable webrisk.googleapis.com`, or the
+     console's API library; it needs `serviceusage.services.enable`, which the project's Owner
+     has, or the Service Usage Admin role);
+   - an **API key**: in the console, APIs & Services, Credentials, "Create credentials", "API
+     key", with an **API restriction to the Web Risk API** alone (the console asks for at least
+     one restriction). An application restriction by IP address is possible only where the web
+     app's functions have fixed outbound addresses; nothing here relies on one. The key goes into
+     `SCENA_WEB_RISK_KEY`;
+   - knowing that enabling the API means using it under section 47 of Google Cloud's Service
+     Specific Terms, whose attribution and advisory notice the dialog shows (Decision 4);
+   - never calling `threatLists.computeDiff` from the same billing account (Decision 4, the
+     trap).
 5. The seven values set in the web app's environment on Vercel (production only), then
    `pnpm fonts:upload` run once with the same values.
 6. The public domain written into `ADDRESS_PREFIX` (`packages/scene/src/handle.ts`) and
@@ -344,15 +438,20 @@ person tries again).
   person's own saves of that page wait that long.
 - **The time.** Measured here with local stand-ins: about 0.3 s from the press to "Your page is
   live" (the unit test bounds the pipeline's own time under 3 s). Against Google and Cloudflare it
-  adds three round trips, Safe Browsing's, R2's and KV's, each typically a few hundred milliseconds
-  from a Vercel function: under three seconds is expected, not yet measured.
-- **Safe Browsing's commercial terms** (above).
+  adds three round trips, Web Risk's (one for each address, all at once), R2's and KV's, each
+  typically a few hundred milliseconds from a Vercel function: under three seconds is expected,
+  not yet measured.
+- **Web Risk is paid past its free allowance** (Decision 4): 100,000 lookups a month free, then
+  $0.50 per 1,000. Settled: the founder chose it over Safe Browsing, whose API is for
+  non-commercial use only (Context).
+- **Google sees each address whole** (the Lookup API sends it as it is), as it did with Safe
+  Browsing's Lookup API.
 - **Phones narrower than 375 px.** With Publish in it, the phone's top bar needs 371 px; at 360 px
   its three groups touch. Undo and Redo, or the word on "Published", would have to give way there.
 
 ## Open questions
 
-- Web Risk in place of Safe Browsing (above).
+- Whether to ask about `SOCIAL_ENGINEERING_EXTENDED_COVERAGE` as well (Decision 4).
 - Whether objects no row names should be removed, and when.
 
 ## Checks
@@ -362,7 +461,8 @@ operation telling the edge inside its transaction, changed or not, and a throw u
 operations at once telling in order, the rate limit); `apps/web/test/pipeline.test.ts` (the
 configuration; the wire against the stand-ins: the signature, the payload's hash, the metadata,
 never replacing, the token, the key and the request's shape, no secret in an error; what stops a
-publish, and the addresses asked about against those the rendered page opens; the pointers, none
+publish, and the addresses asked about against those the rendered page opens; Google's
+advisory, its words and when it shows; the pointers, none
 before a first publish, and the Worker's host; the pipeline at each place of Decision 2, a
 publish naming no revision refused before anything is asked, and the mend that deletes a pointer
 the database does not back; the HTML it uploads held to `test/__snapshots__/published-pia.html`;

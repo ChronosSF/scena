@@ -9,7 +9,7 @@ import { outsideOf, type Outside } from "./outside.ts";
 let outside: Outside | null | undefined;
 
 /**
- * Storage, the pointers and Safe Browsing as the environment sets them up, or null when it does
+ * Storage, the pointers and Web Risk as the environment sets them up, or null when it does
  * not. A configuration that is half there, or wrong, is said once in the server's log, by the
  * variables' names, and is no configuration: nothing is published, and nothing pretends to be.
  */

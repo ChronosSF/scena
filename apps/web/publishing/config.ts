@@ -2,7 +2,7 @@
 // so that it can be tested (test/pipeline.test.ts). env.ts reads process.env through it.
 //
 // Publishing is set up when all of it is: R2 for the pages (Cloudflare's S3-compatible API), KV
-// for the pointers (Cloudflare's REST API) and Google Safe Browsing for the links. None of it set:
+// for the pointers (Cloudflare's REST API) and Google Web Risk for the links. None of it set:
 // not set up, and a publish is refused with a sentence that says so, here and in production
 // alike; nothing is ever published without the check, and nothing pretends to be. Some of it set,
 // or an address that is not https: a wrong configuration, refused the same way, and the server's
@@ -17,8 +17,8 @@ export interface PublishConfig {
   r2: { url: string; accessKeyId: string; secretAccessKey: string };
   /** The KV namespace's values in Cloudflare's API: https://api.cloudflare.com/client/v4/accounts/<account>/storage/kv/namespaces/<namespace>/values, with a token that may write it. */
   kv: { url: string; token: string };
-  /** Safe Browsing's Lookup API: https://safebrowsing.googleapis.com, with the project's key. */
-  safeBrowsing: { url: string; key: string };
+  /** Web Risk's Lookup API: https://webrisk.googleapis.com, with a key of the project's restricted to it. */
+  webRisk: { url: string; key: string };
 }
 
 /** The variables that must all be set for publishing to be set up. */
@@ -26,7 +26,7 @@ export const PUBLISH_VARIABLES = [
   "SCENA_CLOUDFLARE_ACCOUNT_ID",
   "SCENA_R2_BUCKET", "SCENA_R2_ACCESS_KEY_ID", "SCENA_R2_SECRET_ACCESS_KEY",
   "SCENA_KV_NAMESPACE_ID", "SCENA_KV_API_TOKEN",
-  "SCENA_SAFE_BROWSING_KEY",
+  "SCENA_WEB_RISK_KEY",
 ] as const;
 
 /** Set up; or not, with what is missing or wrong (by name), or nothing when none of it is set. */
@@ -56,14 +56,14 @@ export function readPublishConfig(env: Env): PublishSetup | null {
   const account = value("SCENA_CLOUDFLARE_ACCOUNT_ID");
   const r2 = address("SCENA_R2_URL", value("SCENA_R2_URL") || `https://${account}.r2.cloudflarestorage.com`, problems);
   const api = address("SCENA_CLOUDFLARE_API_URL", value("SCENA_CLOUDFLARE_API_URL") || "https://api.cloudflare.com/client/v4", problems);
-  const sb = address("SCENA_SAFE_BROWSING_URL", value("SCENA_SAFE_BROWSING_URL") || "https://safebrowsing.googleapis.com", problems);
+  const webRisk = address("SCENA_WEB_RISK_URL", value("SCENA_WEB_RISK_URL") || "https://webrisk.googleapis.com", problems);
   if (problems.length) return { ok: false, problems };
   return {
     ok: true,
     config: {
       r2: { url: `${r2}/${value("SCENA_R2_BUCKET")}`, accessKeyId: value("SCENA_R2_ACCESS_KEY_ID"), secretAccessKey: value("SCENA_R2_SECRET_ACCESS_KEY") },
       kv: { url: `${api}/accounts/${account}/storage/kv/namespaces/${value("SCENA_KV_NAMESPACE_ID")}/values`, token: value("SCENA_KV_API_TOKEN") },
-      safeBrowsing: { url: sb, key: value("SCENA_SAFE_BROWSING_KEY") },
+      webRisk: { url: webRisk, key: value("SCENA_WEB_RISK_KEY") },
     },
   };
 }

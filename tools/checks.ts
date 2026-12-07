@@ -79,15 +79,19 @@ export function input(page: Page) {
   const center = (selector: string) => page.call<[number, number] | null>(`(selector) => { const el = document.querySelector(selector); if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }`, selector);
 
   /**
-   * The centre of the first element that matches once it has stopped moving (two readings in a
-   * row the same), or null when nothing matches, or it has not stopped, within `ms`. What opens
-   * over the page is placed after it is drawn: an item of the studio's More menu was measured in
-   * the page at (118, -157), out of sight, for 12 to 65 ms after the press on More, before its
-   * menu was put in its place; a press at where it was then lands beside the menu, which closes.
+   * The centre of the first element that matches once it has stopped moving on the screen (two
+   * readings in a row the same, inside the window), or null when nothing matches, or it has not
+   * stopped there, within `ms`. What opens over the page is placed after it is drawn: an item of
+   * the studio's More menu was measured in the page at (118, -157), out of sight, for 12 to 65 ms
+   * after the press on More, before its menu was put in its place; a press at where it was then
+   * lands beside the menu, which closes. On a busy page it was read there twice in a row, at
+   * (118, -265), which is why a stillness out of sight is not taken.
    */
   async function stillCenter(selector: string, ms: number): Promise<[number, number] | null> {
+    const [width, height] = await page.eval<[number, number]>(`[innerWidth, innerHeight]`);
+    const onScreen = (c: [number, number] | null) => !!c && c[0] >= 0 && c[0] <= width && c[1] >= 0 && c[1] <= height;
     let still = false;
-    const at = await settled(() => center(selector), (now, before) => (still = !!now && JSON.stringify(now) === JSON.stringify(before)), ms);
+    const at = await settled(() => center(selector), (now, before) => (still = onScreen(now) && JSON.stringify(now) === JSON.stringify(before)), ms);
     return still ? at : null;
   }
 

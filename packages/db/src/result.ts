@@ -17,8 +17,10 @@ import postgres from "postgres";
  *   revision is live (revisions.ts)
  * - `no-address`: the page has no address yet, so it cannot be published
  * - `no-earlier`: the page has no revision before the one that is live
+ * - `held`: the admin took the page down, and it cannot be published until they allow it again
+ *   (revisions.ts, takePageDown)
  */
-export type RefusalReason = "invalid" | "reserved" | "taken" | "exists" | "deleted" | "not-found" | "moved" | "no-address" | "no-earlier";
+export type RefusalReason = "invalid" | "reserved" | "taken" | "exists" | "deleted" | "not-found" | "moved" | "no-address" | "no-earlier" | "held";
 
 /** A refused write. Nothing was written. Each problem is a sentence a person can act on. */
 export interface Refusal {

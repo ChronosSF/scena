@@ -36,19 +36,23 @@ export const teller = (outside: Pick<Outside, "point">): TellEdge => async (page
 /**
  * Runs an operation, giving it what tells the edge through `outside`. When it throws, it may have
  * told the edge something its transaction then undid (KV took a pointer, and the database did
- * not commit): the edge is told again what the person's page shows as the database has it now,
- * if it can be, each key the operation told that the database's page does not point is deleted
- * (the address a first publish would have pointed, a change of address undone), and the error
- * goes on. A failure to mend goes to the log; the next operation on the page tells it anyway.
+ * not commit): the edge is told again what the page shows as the database has it now, if it can
+ * be, each key the operation told that the database's page does not point is deleted (the address
+ * a first publish would have pointed, a change of address undone), and the error goes on. A
+ * failure to mend goes to the log; the next operation on the page tells it anyway.
+ *
+ * The page is found again by `findAgain(by)`: by its owner's id for the person's own operations
+ * (getPageByUser: one page per person), and by the page's own id for a take-down, which is not its
+ * owner's (getPageById, takedown.ts).
  */
-export async function told<T>(pageOf: (userId: string) => Promise<AtTheEdge | null>, userId: string, outside: Pick<Outside, "point" | "forget">, operation: (tell: TellEdge) => Promise<T>): Promise<T> {
+export async function told<T>(findAgain: (by: string) => Promise<AtTheEdge | null>, by: string, outside: Pick<Outside, "point" | "forget">, operation: (tell: TellEdge) => Promise<T>): Promise<T> {
   const tell = teller(outside), keys = new Set<string>();
   try {
     // each key before it is written: KV may take a write whose answer is lost
     return await operation(async (page) => { for (const [key] of pointersOf(page, new Date())) keys.add(key); await tell(page); });
   } catch (e) {
     try {
-      const page = await pageOf(userId);
+      const page = await findAgain(by);
       const backed = new Set(page ? pointersOf(page, new Date()).map(([key]) => key) : []);
       if (page) await tell(page);
       for (const key of keys) if (!backed.has(key)) await outside.forget(key);

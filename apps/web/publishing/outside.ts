@@ -2,10 +2,11 @@
 // through its S3-compatible API (PutObject, signed with AWS Signature Version 4 by aws4fetch),
 // Cloudflare KV through Cloudflare's REST API (Write key-value pair; Delete key-value pair, to
 // mend an edge told something its operation then undid), and Google Web Risk's Lookup API
-// (uris.search). Nothing else is sent anywhere. What the requests are, and the
-// pages of the services' documentation they follow, are in docs/adr/0014-publish-pipeline.md;
-// the checks send them to local stand-ins that answer as the services are documented to
-// (tools/outside.ts).
+// (uris.search); and, to tell a page's owner it was taken down, Resend's API (Send email).
+// Nothing else is sent anywhere. What the requests are, and the pages of the services'
+// documentation they follow, are in docs/adr/0014-publish-pipeline.md and
+// docs/adr/0016-abuse-controls.md; the checks send them to local stand-ins that answer as the
+// services are documented to (tools/outside.ts).
 //
 // An error says which service failed and how (its status, or that it did not answer), and never
 // the address asked, which for Web Risk carries the person's link, nor anything sent. No key or
@@ -14,10 +15,28 @@
 
 import { AwsClient } from "aws4fetch";
 import { OBJECT_CACHE, type Pointer } from "@scena/edge/contract";
-import type { PublishConfig } from "./config.ts";
+import type { EmailConfig, PublishConfig } from "./config.ts";
+import { oneLine } from "./messages.ts";
 
 /** How long each service is given. Together they stay well inside the function's own limit (app/studio/page.tsx, maxDuration). */
-export const WAIT_MS = { r2: 5000, kv: 5000, webRisk: 4000 } as const;
+export const WAIT_MS = { r2: 5000, kv: 5000, webRisk: 4000, email: 5000 } as const;
+
+/** One email, plain text, to one address. */
+export interface Email {
+  to: string;
+  subject: string;
+  text: string;
+}
+
+/**
+ * What sends email: Resend's API (Send email), with the settings of the server's environment
+ * (config.ts, EmailConfig); or, with none, nothing, and one line in the server's log naming to whom
+ * and with what subject, so that a server with no email service tells nobody and fails nothing.
+ */
+export interface Mailer {
+  /** Sends `email`. Throws when the service did not take it. */
+  send(email: Email): Promise<void>;
+}
 
 /** What publishing asks of the world outside. */
 export interface Outside {
@@ -56,6 +75,28 @@ async function asked(what: string, request: () => Promise<Response>): Promise<Re
   } catch (e) {
     throw new Error(`${what} did not answer (${e instanceof Error ? e.name : "an error"})`);
   }
+}
+
+/**
+ * Email through Resend's API: one POST to /emails, the key in its Authorization header, a JSON body
+ * of the sender, the one address it goes to, where replies go, the subject and the text, and no
+ * HTML. Any status but 2xx is a failure, said by its status alone. The subject is kept on one line,
+ * whatever it was given. docs/adr/0016-abuse-controls.md
+ */
+export function mailerOf(config: EmailConfig | null): Mailer {
+  if (!config) return { send: async ({ to, subject }) => { console.warn(`email: not set up on this server, so nothing was sent to ${to}: "${oneLine(subject)}"`); } };
+  return {
+    async send({ to, subject, text }) {
+      const res = await asked("Resend", () => fetch(`${config.url}/emails`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from: config.from, to: [to], reply_to: config.replyTo, subject: oneLine(subject), text }),
+        signal: AbortSignal.timeout(WAIT_MS.email),
+      }));
+      await res.body?.cancel();
+      if (!res.ok) throw new Error(`Resend answered ${res.status}`);
+    },
+  };
 }
 
 export function outsideOf(config: PublishConfig): Outside {

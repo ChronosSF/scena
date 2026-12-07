@@ -88,6 +88,10 @@ writes nothing. New refusals: `moved`, `no-address`, `no-earlier`.
   greatest work below the live one's, at the page's address, rendering it there first when it was
   published at another (a publish turn, and `limited` with none left). The same request twice
   still changes nothing, and another tab is still told `moved`.
+- *Since item 11a* ([ADR 0016](0016-abuse-controls.md), Decision 2): **a take-down for abuse ends
+  "the version before" for everything published until then** (`pages.closed_through`, migration
+  0014): no work published up to it is gone back to, by the menu or by the operation, which says
+  there is nothing earlier (`no-earlier`); what is published after it is walked as ever.
 
 ## Decision 4: server actions, in the manner of drafts and address
 
@@ -194,8 +198,9 @@ in, asks nothing more: the server has just read for it.
   change renders the live work again at the new address, so the live page names it; only when that
   render cannot be done (no turn left, an upload that fails) does it keep the old one, until a
   publish of a change (the studio offers no publish of the same work, nor a claim of the address the
-  page has). The retry with nobody pressing anything is the nightly job's, item 11, by the founder's
-  decision of 7 December 2026 ([ADR 0015](0015-link-preview-image.md), "What item 8b adds").
+  page has), or until the nightly job retries it, which it does since item 11a, by the founder's
+  decision of 7 December 2026 ([ADR 0015](0015-link-preview-image.md), "What item 8b adds";
+  [ADR 0016](0016-abuse-controls.md)).
 - **Two messages at once**: when Revert finds another device's save, "Changed elsewhere" and the
   revert's sentence are said together, and the live region says the last; the save then says it
   replaced the other version.

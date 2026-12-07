@@ -21,7 +21,8 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
    is shown, places the Preview's frame and the toast (--ui-h-above); the toast is one of the
    app's following siblings. */
 :root { --ui-h-above: var(--ui-h-bar); }
-.app[data-notice], .app[data-notice] ~ * { --ui-h-above: calc(var(--ui-h-bar) + var(--ui-h-note)); }
+/* a strip whose words wrap sets --ui-h-strip to its height (NoticeBar.tsx); any other is --ui-h-note high */
+.app[data-notice], .app[data-notice] ~ * { --ui-h-above: calc(var(--ui-h-bar) + var(--ui-h-strip, var(--ui-h-note))); }
 .app {
   display: grid;
   height: 100vh; height: 100dvh;
@@ -87,6 +88,12 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 .notice-words { flex: 1; min-width: 0; padding-block: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notice-words a { color: var(--ui-text); text-decoration: underline; text-underline-offset: 2px; border-radius: var(--ui-r-sm); }
 .notice-words b { font-weight: 500; color: var(--ui-text); }
+/* news that stops the person from doing something: its icon in the warning colour */
+.notice-bar[data-tone="warn"] > .lucide { color: var(--ui-warn); }
+/* news with no few words for a phone: all of it, at every width, on as many lines as it takes,
+   the strip 40 px high at the least and 6 px above and below its words, as sheet S draws it */
+.notice-bar[data-wrap] { height: auto; min-height: var(--ui-h-note); padding-block: 2px; }
+.notice-bar[data-wrap] .notice-words { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 
 /* ------------------------------------------------------------------ icon buttons (.btn is in theme.css) */
 .icon-btn {

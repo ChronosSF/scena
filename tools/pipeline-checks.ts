@@ -207,6 +207,40 @@ const pngSize = (b: Buffer) => (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50,
 /** The path of the image a page names in its og:image, or null when it names none. */
 const imageOf = (html: Buffer) => { const m = /<meta property="og:image" content="([^"]+)">/.exec(html.toString()); return m ? new URL(m[1]!).pathname : null; };
 
+/**
+ * What the checks of a person's publishing share (this file's and tools/takedown-checks.ts), for
+ * the people of `h` and the edge of `here`: the Publish button and the dialog a publish ends in as a
+ * person sees them, a press of Publish and the dialog closed again, a link's address typed or every
+ * link given one, and the page the Worker serves at an address once it shows what is awaited.
+ */
+export function publishingPeople(h: ReturnType<typeof accountPeople>, here: PublishingHere) {
+  type Person = Awaited<ReturnType<typeof h.person>>;
+  const button = (p: Person) => p.page.eval<Button | null>(BUTTON_NOW);
+  const shown = (p: Person) => p.page.eval<Shown | null>(SHOWN_NOW);
+  /** Presses Publish, and waits for the dialog the publish ends in. */
+  const publishNow = async (p: Person) => {
+    const from = Date.now();
+    await p.keys.clickOn('[data-ui="publish"]');
+    const s = await settled(() => shown(p), (d) => !!d && d.heading, 15_000);
+    return { shown: s, ms: Date.now() - from };
+  };
+  const closeShown = async (p: Person) => {
+    const close = await p.page.eval<string>(`document.querySelector('dialog[open] [data-ui="live-done"]') ? "live-done" : "stopped-close"`);
+    await p.keys.clickOn(`dialog[open] [data-ui="${close}"]`);
+    await settled(() => shown(p), (d) => !d, 5000);
+  };
+  const typeUrl = async (p: Person, slot: string, url: string) => {
+    await p.keys.clickOn(`[data-link-row="${slot}"] .layer-main`);
+    await p.keys.typeInto('#inspector [name="url"]', url);
+    await h.pressBeside(p);
+  };
+  /** Gives every link an address of its own, through the studio's store, as typing them would: a page on a ready-made scene starts with none. */
+  const fillLinks = (p: Person) => p.page.call(`() => { document.activeElement?.blur(); sceneStudio.store.change(({ page }) => { for (const [id, l] of Object.entries(page.links)) l.url = "https://example.com/" + id; }); }`);
+  /** The page the Worker serves at `handle`, once `done` holds of it (a pointer is kept a minute, so this waits at most that, and half a minute more). */
+  const atAddress = (handle: string, done: (a: Answer) => boolean) => settled(() => here.ask(`/${handle}`), done, WATCHED);
+  return { button, shown, publishNow, closeShown, typeUrl, fillLinks, atAddress };
+}
+
 export async function pipelineChecks({ chrome, origin, stack, check, out, here }: PipelineRun): Promise<void> {
   const h = accountPeople({ chrome, origin, stack });
   const { db, sql, person, toStudio, chooseDesk, typeTitle, pressBeside, actionsSent, savesSent, newAddress, stored, saveElsewhere, savedAs } = h;
@@ -232,40 +266,21 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
   const forgetAttempts = (email: string) => sql`delete from publish_attempts where user_id = (select id from users where email = ${email})`;
 
   // ── the studio ──────────────────────────────────────────────────────────────────────────
-  const button = (p: Person) => p.page.eval<Button | null>(BUTTON_NOW);
+  const { button, shown, publishNow, closeShown, typeUrl, fillLinks, atAddress } = publishingPeople(h, here);
   const bar = (p: Person) => p.page.eval<{ parts: string[]; exportShown: boolean; exportPrimary: boolean; primaries: number; over: number }>(BAR_NOW);
-  const shown = (p: Person) => p.page.eval<Shown | null>(SHOWN_NOW);
   const faceIs = (p: Person, face: string, ms = 10_000) => settled(() => button(p), (b) => b?.face === face, ms);
-  /** Presses Publish, and waits for the dialog the publish ends in. */
-  const publishNow = async (p: Person) => {
-    const from = Date.now();
-    await p.keys.clickOn('[data-ui="publish"]');
-    const s = await settled(() => shown(p), (d) => !!d && d.heading, 15_000);
-    return { shown: s, ms: Date.now() - from };
-  };
-  const closeShown = async (p: Person) => {
-    const close = await p.page.eval<string>(`document.querySelector('dialog[open] [data-ui="live-done"]') ? "live-done" : "stopped-close"`);
-    await p.keys.clickOn(`dialog[open] [data-ui="${close}"]`);
-    await settled(() => shown(p), (d) => !d, 5000);
-  };
   /** Types `title` into the newsletter link, leaves the field, and waits until the account has it. */
   const change = async (p: Person, email: string, title: string) => { await typeTitle(p, title); await pressBeside(p); await savedAs(p, email, title); };
-  const typeUrl = async (p: Person, slot: string, url: string) => {
-    await p.keys.clickOn(`[data-link-row="${slot}"] .layer-main`);
-    await p.keys.typeInto('#inspector [name="url"]', url);
-    await pressBeside(p);
-  };
-  /** Gives every link an address of its own, through the studio's store, as typing them would: a page on a ready-made scene starts with none. */
-  const fillLinks = (p: Person) => p.page.call(`() => { document.activeElement?.blur(); sceneStudio.store.change(({ page }) => { for (const [id, l] of Object.entries(page.links)) l.url = "https://example.com/" + id; }); }`);
   const selected = (p: Person) => p.page.eval<{ sel: string | null; focus: string }>(`({ sel: sceneStudio.store.getSnapshot().sel, focus: document.activeElement?.getAttribute("name") || document.activeElement?.dataset?.ui || "" })`);
   const drawingOf = (slot: string) => DESK_SCENE.slots.find((s) => s.id === slot)!.objectId;
   /**
    * Opens the More menu and chooses `ui` once the item has stopped moving (stillCenter, checks.ts):
    * the menu is drawn out of sight and then put in its place, 12 to 65 ms after the press as
    * measured, and a press at where the item was before lands beside the menu and chooses nothing.
-   * Three full runs stopped here with a dialog that did not open after a choice from this menu;
-   * they are read as this, not proven: the hazard could not be made to last past the 250 ms that
-   * clickOn waits, on this machine.
+   * Three full runs stopped here with a dialog that did not open after a choice from this menu,
+   * and three more in a row in item 11a, at Kim's Unpublish: there the item was read twice in a
+   * row out of sight, before its menu was placed, and taken as still; it is taken only on the
+   * screen now.
    */
   const chooseFromMore = async (p: Person, ui: string) => {
     await p.keys.clickOn('[data-ui="more"]');
@@ -273,8 +288,6 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await p.keys.stillCenter(item, 5000);
     await p.keys.clickOn(item);
   };
-  /** The page the Worker serves at `handle`, once `done` holds of it (a pointer is kept a minute, so this waits at most that, and half a minute more). */
-  const atAddress = (handle: string, done: (a: Answer) => boolean) => settled(() => ask(`/${handle}`), done, WATCHED);
 
   /** A page of the public host opened in Chrome, in a browser of its own: every request to that host answered by the Worker, as it answers curl. */
   async function visit(url: string) {

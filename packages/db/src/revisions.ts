@@ -19,14 +19,19 @@
 // Like the other writes, each takes the signed-in person's id as well as the page's, and touches
 // the page only when it is theirs. Each also tells the edge what the page's address shows now,
 // inside its transaction (pages.ts, TellEdge), whether it changed anything or not.
+//
+// A page can also be taken down for abuse (takePageDown), by the nightly check when Google's Web
+// Risk lists a link of its live revision, or by the admin for one of four reasons; the second
+// holds publishing until the admin allows it again (allowPublishing). These are not the owner's:
+// they lock the page whoever it belongs to. docs/adr/0016-abuse-controls.md
 // docs/adr/0011-page-revisions.md, docs/adr/0014-publish-pipeline.md
 
-import { and, desc, eq, lt, max, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, lt, max, sql } from "drizzle-orm";
 import { migrate, type PageDocument } from "@scena/scene";
 import { writeAudit } from "./audit.ts";
 import type { Database } from "./client.ts";
 import { withHandle, type CheckedDraft } from "./draft.ts";
-import { notFound, type Page, type PageStatus, type TellEdge } from "./pages.ts";
+import { notFound, takenDownOf, TAKE_DOWN_REASONS, type ListedLink, type Page, type PageStatus, type TakeDownReason, type TakenDown, type TellEdge } from "./pages.ts";
 import { isUuid, refuse, type Refusal, type Result } from "./result.ts";
 import { pageRevisions, pages } from "./schema.ts";
 
@@ -74,6 +79,12 @@ export interface Rendered extends Made {
   badge: boolean;
 }
 
+/**
+ * What takes a page down: the nightly check, naming the revision whose links it asked about and
+ * the ones Web Risk listed; or the admin, by their account's id, for a reason.
+ */
+export type TakeDown = { by: "check"; revision: string; links: ListedLink[] } | { by: "admin"; adminId: string; reason: TakeDownReason };
+
 /** What is published of a page. */
 export interface Publication {
   status: PageStatus;
@@ -85,6 +96,8 @@ export interface Publication {
    * which would be rendered there; null when there is none, or none is live.
    */
   before: { id: string; number: number; publishedAt: Date } | null;
+  /** Why the page is not live, when it was taken down; null otherwise, and always while a revision is live. */
+  takenDown: TakenDown | null;
 }
 
 /**
@@ -100,6 +113,15 @@ const MADE = "made: the revision's id, and its file's SHA-256 in hex";
 const RENDERED = "made: the revision's id, its file's SHA-256 in hex, the revision it renders, the address it is rendered at, and its badge";
 const BADGE = "badge: whether the page carries the badge, true or false";
 const MOVED = "the page is not as it was when its revision was rendered: another revision is live, or it is at another address; nothing was changed";
+const CHECKED = "the nightly check's take-down names the revision it checked, an id, and the links Web Risk listed, each a slot, a name and an address";
+const BY_ADMIN = `the admin's take-down names the admin's account, an id, and a reason: ${TAKE_DOWN_REASONS.join(", ")}`;
+const isListed = (l: unknown): l is ListedLink => ["slot", "name", "url"].every((k) => typeof (l as Record<string, unknown> | null)?.[k] === "string");
+/** What is wrong with a take-down as it was asked for, or null. */
+function takeDownProblem(down: TakeDown): string | null {
+  if (down?.by === "check") return isUuid(down.revision) && Array.isArray(down.links) && down.links.length > 0 && down.links.every(isListed) ? null : CHECKED;
+  if (down?.by === "admin") return isUuid(down.adminId) && TAKE_DOWN_REASONS.includes(down.reason) ? null : BY_ADMIN;
+  return "by: the nightly check or the admin";
+}
 
 /** What publishPage answers a request whose draft revision is not one (a whole number from 1), before anything is asked: the pipeline answers it the same, before it asks anything outside. */
 export const notARevision = (revision: unknown): Refusal | null => (Number.isSafeInteger(revision) && (revision as number) >= 1 ? null : refuse("invalid", REVISION));
@@ -120,26 +142,35 @@ const toRevision = (row: typeof pageRevisions.$inferSelect): Revision => ({
   document: migrate(row.document, "page"), publishedAt: row.publishedAt, publishedBy: row.publishedBy, htmlSha256: row.htmlSha256,
 });
 
-/** The person's page's row, locked until the transaction ends, with its live revision's work and address. */
-async function lockPage(tx: Tx, input: { pageId: string; userId: string }) {
-  const [locked] = await tx.select({ id: pages.id }).from(pages).where(and(eq(pages.id, input.pageId), eq(pages.userId, input.userId))).for("update");
+/**
+ * The person's page's row, locked until the transaction ends, with its live revision's work and
+ * address. `userId` null: the page whoever it belongs to, for a take-down, which is not its owner's.
+ */
+async function lockPage(tx: Tx, input: { pageId: string; userId: string | null }) {
+  const [locked] = await tx.select({ id: pages.id }).from(pages).where(and(eq(pages.id, input.pageId), input.userId === null ? undefined : eq(pages.userId, input.userId))).for("update");
   if (!locked) return null;
   // Read in a statement of its own, once the lock is held: a statement that waited for the lock
   // sees the page as the write before it left it, but not the revision that write made.
   const [row] = await tx.select({
-    id: pages.id, handle: pages.handle, previousHandle: pages.previousHandle, handleChangedAt: pages.handleChangedAt,
-    draft: pages.draft, draftRevision: pages.draftRevision, status: pages.status, publishedRevisionId: pages.publishedRevisionId,
+    id: pages.id, userId: pages.userId, handle: pages.handle, previousHandle: pages.previousHandle, handleChangedAt: pages.handleChangedAt,
+    draft: pages.draft, draftRevision: pages.draftRevision, status: pages.status, publishedRevisionId: pages.publishedRevisionId, takenDown: pages.takenDown,
     liveWork: workNumber, liveHandle: handleOf,
   }).from(pages)
     .leftJoin(pageRevisions, eq(pageRevisions.id, pages.publishedRevisionId))
     .where(eq(pages.id, locked.id));
-  return row!;
+  return { ...row!, takenDown: takenDownOf(row!.takenDown) };
 }
 type Locked = NonNullable<Awaited<ReturnType<typeof lockPage>>>;
 
-/** The work the person published before `work`, or null. */
+/**
+ * The work the person published before `work`, or null. Never one published up to the page's last
+ * take-down for abuse (pages.closed_through): a take-down ends "the version before" for everything
+ * published until then, whose links were what was taken down, or usually the same. Every reader of
+ * "the version before" comes through here: what is offered (versionBefore) and the step itself.
+ */
 async function workBefore(db: Reader, pageId: string, work: number): Promise<number | null> {
-  const [row] = await db.select({ work: max(workNumber) }).from(pageRevisions).where(and(eq(pageRevisions.pageId, pageId), lt(workNumber, work)));
+  const closed = sql`coalesce((select ${pages.closedThrough} from ${pages} where ${pages.id} = ${pageId}), 0)`;
+  const [row] = await db.select({ work: max(workNumber) }).from(pageRevisions).where(and(eq(pageRevisions.pageId, pageId), lt(workNumber, work), gt(workNumber, closed)));
   return row?.work == null ? null : Number(row.work);
 }
 
@@ -167,16 +198,17 @@ async function versionBefore(db: Reader, page: { id: string; handle: string | nu
  * row an operation has locked): its status, and the revision it names with what "the version
  * before" goes to. While the row names none, which is every page until it is first published, the
  * database is not asked. Otherwise one statement reads the live revision, still only of the page's
- * owner, and two more what is before it.
+ * owner, and two more what is before it. A take-down is said while no revision is live, from the
+ * row: a publish that goes through clears it (pages_taken_down_rule).
  */
-export async function publicationOf(db: Reader, page: Pick<Page, "id" | "userId" | "handle" | "status" | "publishedRevisionId">): Promise<Publication> {
-  if (page.publishedRevisionId === null) return { status: page.status, live: null, before: null };
+export async function publicationOf(db: Reader, page: Pick<Page, "id" | "userId" | "handle" | "status" | "publishedRevisionId" | "takenDown">): Promise<Publication> {
+  if (page.publishedRevisionId === null) return { status: page.status, live: null, before: null, takenDown: page.takenDown };
   const [row] = await db.select({ live: pageRevisions }).from(pageRevisions)
     .innerJoin(pages, eq(pages.id, pageRevisions.pageId))
     .where(and(eq(pageRevisions.id, page.publishedRevisionId), eq(pages.id, page.id), eq(pages.userId, page.userId)));
   const live = row ? toRevision(row.live) : null;
   const before = live ? (await versionBefore(db, page, live.work))?.revision : undefined;
-  return { status: page.status, live, before: before ? { id: before.id, number: before.number, publishedAt: before.publishedAt } : null };
+  return { status: page.status, live, before: before ? { id: before.id, number: before.number, publishedAt: before.publishedAt } : null, takenDown: null };
 }
 
 /** What every answer of a locked page says: the page's publication as it is now. */
@@ -197,7 +229,8 @@ async function writeRevision(tx: Tx, page: { id: string }, r: { made: Made; docu
     id: r.made.id, pageId: page.id, number, work: r.work ?? number, sceneId: r.document.scene.id, sceneVersion: r.document.scene.version, document: r.document,
     publishedBy: r.userId, htmlSha256: r.made.htmlSha256, ...(r.publishedAt ? { publishedAt: r.publishedAt } : {}),
   }).returning({ id: pageRevisions.id, number: pageRevisions.number });
-  await tx.update(pages).set({ publishedRevisionId: written!.id, status: "published" }).where(eq(pages.id, page.id));
+  // live again: a take-down by the nightly check is over (a held page never gets this far)
+  await tx.update(pages).set({ publishedRevisionId: written!.id, status: "published", takenDown: null }).where(eq(pages.id, page.id));
   return written!;
 }
 
@@ -251,9 +284,13 @@ async function showWork(tx: Tx, page: Locked, work: number, made: Rendered | nul
  * work was not rendered again there) is written as that work (`work`), the live one's, and so is no
  * step of "the version before", as a render at the address would not have been. The studio sends
  * no such publish today (its button says Published for the same work); the retry of a render that
- * failed is item 11's nightly job, by the founder's decision of 7 December 2026. Any other
+ * failed is the nightly job's (followAddress, by the founder's decision of 7 December 2026). Any other
  * difference, the badge's included, is a publish of its own, as on a page whose address never
  * changed.
+ *
+ * A page the admin took down is not published until the admin allows it again (`held`), asked
+ * here under the lock, whatever the pipeline asked before: a take-down that commits while a publish
+ * is on its way refuses it. A publish that goes through clears the nightly check's take-down.
  *
  * Steps 3 and 7 of the publish pipeline (plan §6.1). The pipeline renders the draft at `revision`
  * and uploads it before this transaction, under an id it makes (`made`), so that the page's row
@@ -272,6 +309,7 @@ export async function publishPage(db: Database, input: { pageId: string; userId:
   return db.transaction(async (tx): Promise<Published> => {
     const page = await lockPage(tx, input);
     if (!page) return notFound();
+    if (page.takenDown?.by === "admin") return refuse("held", "the admin took the page down, and it cannot be published until they allow it; nothing was published");
     if (page.draftRevision !== input.revision) return refuse("moved", `revision: the draft is at ${page.draftRevision} now, not ${input.revision}; nothing was published`);
     if (page.handle === null) return refuse("no-address", "handle: the page has no address yet, so it cannot be published");
     const document = { ...page.draft, handle: page.handle, badge: input.badge };
@@ -380,4 +418,105 @@ export async function publishVersionBefore(db: Database, input: { pageId: string
     if (work === null) return refuse("no-earlier", "from: no revision was published before this one");
     return showWork(tx, page, work, input.made, input.userId, "page.publish-before", tell);
   });
+}
+
+/**
+ * Takes a page down for abuse, whoever it belongs to: the pointer goes, as after an unpublish (the
+ * address shows "Nothing here yet"), and the page keeps why (TakenDown); its address, its draft and
+ * its revisions stay. One audit entry, `page.take-down`, by the admin or by nobody (the check),
+ * saying which, the revision that was live and why. `tell` is told what the address shows now,
+ * inside the transaction, whether this changed it or not (TellEdge).
+ *
+ * - **By the nightly check** (`revision`, the one whose links Web Risk listed): only while that
+ *   revision is live. Another one live by then (its owner published in between, and that publish
+ *   asked about its links), or none, and nothing changes.
+ * - **By the admin**: whatever the page is, live or not (its owner may have unpublished it a moment
+ *   ago), since what matters is the hold: no publish goes through until allowPublishing. A page held
+ *   already changes nothing; one the check took down is held from now on, for the admin's reason.
+ *
+ * Asked again for what is so already, it changes nothing and says so (`changed: false`): the caller
+ * tells the page's owner only when something changed.
+ *
+ * A take-down that changes something also ends "the version before" for everything published until
+ * then (`closed_through`, workBefore): nothing it took down, nor the works before it, which usually
+ * have the same links, can be pointed at again without a publish, which asks Web Risk afresh.
+ * docs/adr/0016-abuse-controls.md
+ */
+export async function takePageDown(db: Database, input: { pageId: string } & TakeDown, tell?: TellEdge): Promise<Published> {
+  const bad = takeDownProblem(input);
+  if (bad) return refuse("invalid", bad);
+  if (!isUuid(input.pageId)) return notFound();
+  return db.transaction(async (tx): Promise<Published> => {
+    const page = await lockPage(tx, { pageId: input.pageId, userId: null });
+    if (!page) return notFound();
+    const live = page.publishedRevisionId;
+    if (input.by === "check" ? live !== input.revision : page.takenDown?.by === "admin") {
+      await tell?.(page);
+      return answerOf(tx, page, page.userId, false);
+    }
+    const why = input.by === "check" ? { by: input.by, links: input.links.map(({ slot, name, url }) => ({ slot, name, url })) } : { by: input.by, reason: input.reason };
+    // when, by the database's clock, as every other moment it keeps; and the newest revision until then
+    const [row] = await tx.update(pages).set({
+      publishedRevisionId: null, status: live === null ? page.status : "unpublished", takenDown: sql`${JSON.stringify(why)}::jsonb || jsonb_build_object('at', now())`,
+      closedThrough: sql`coalesce((select max(${pageRevisions.number}) from ${pageRevisions} where ${pageRevisions.pageId} = ${page.id}), ${pages.closedThrough})`,
+    }).where(eq(pages.id, page.id)).returning({ status: pages.status, takenDown: pages.takenDown });
+    await writeAudit(tx, { userId: input.by === "admin" ? input.adminId : null, action: "page.take-down", target: `page:${page.id}`, meta: { ...why, revision: live } });
+    const down = { ...page, publishedRevisionId: null, status: row!.status, takenDown: takenDownOf(row!.takenDown) };
+    await tell?.(down);
+    return answerOf(tx, down, page.userId, true);
+  });
+}
+
+/**
+ * The admin allows a page they took down to be published again: the hold goes, with an audit entry
+ * (`page.allow-publishing`, by the admin), and the page is as after its owner's unpublish, not live
+ * until its owner publishes it. A page not held changes nothing (`changed: false`). Nothing at its
+ * address changes, so the edge is not told.
+ */
+export async function allowPublishing(db: Database, input: { pageId: string; adminId: string }): Promise<Published> {
+  if (!isUuid(input.adminId)) return refuse("invalid", BY_ADMIN);
+  if (!isUuid(input.pageId)) return notFound();
+  return db.transaction(async (tx): Promise<Published> => {
+    const page = await lockPage(tx, { pageId: input.pageId, userId: null });
+    if (!page) return notFound();
+    if (page.takenDown?.by !== "admin") return answerOf(tx, page, page.userId, false);
+    await tx.update(pages).set({ takenDown: null }).where(eq(pages.id, page.id));
+    await writeAudit(tx, { userId: input.adminId, action: "page.allow-publishing", target: `page:${page.id}`, meta: { reason: page.takenDown.reason } });
+    return answerOf(tx, { ...page, takenDown: null }, page.userId, true);
+  });
+}
+
+/**
+ * How often the nightly check asks about a page's links: once in this many hours, however often it
+ * runs. Under a day, so that a run each night finds every page due whatever minute it starts in, and
+ * a run each hour reaches each page within the day; and Web Risk is paid by the lookup.
+ */
+export const LINKS_CHECKED_EVERY_HOURS = 20;
+
+/**
+ * The live pages due in the nightly check's turn: never asked about, or last asked about more than
+ * LINKS_CHECKED_EVERY_HOURS ago by the database's clock; the ones it never asked about first of all,
+ * then the one asked about longest ago, so that a check that runs out of time before the last page
+ * reaches it on its next run. A run straight after another finds none due.
+ */
+export async function pagesToCheck(db: Reader): Promise<string[]> {
+  const due = sql`(${pages.linksCheckedAt} is null or ${pages.linksCheckedAt} < now() - make_interval(hours => ${LINKS_CHECKED_EVERY_HOURS}::int))`;
+  const rows = await db.select({ id: pages.id }).from(pages).where(and(isNotNull(pages.publishedRevisionId), due)).orderBy(sql`${pages.linksCheckedAt} asc nulls first`, pages.id);
+  return rows.map((r) => r.id);
+}
+
+/** The nightly check asked about the page's links (pagesToCheck): no change of the page, so updated_at stays as it was. */
+export async function noteLinksChecked(db: Database, pageId: string): Promise<void> {
+  if (!isUuid(pageId)) return;
+  await db.update(pages).set({ linksCheckedAt: sql`now()`, updatedAt: sql`${pages.updatedAt}` }).where(eq(pages.id, pageId));
+}
+
+/**
+ * The live pages whose live revision was rendered for another address than the page's: a change of
+ * address whose render could not be done then (followAddress), for the nightly job to do again.
+ */
+export async function pagesAstray(db: Reader): Promise<{ id: string; userId: string; handle: string | null }[]> {
+  return db.select({ id: pages.id, userId: pages.userId, handle: pages.handle }).from(pages)
+    .innerJoin(pageRevisions, eq(pageRevisions.id, pages.publishedRevisionId))
+    .where(sql`${handleOf} is distinct from ${pages.handle}::text`).orderBy(pages.id);
 }

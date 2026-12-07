@@ -12,16 +12,20 @@
 //
 // Dimmed by aria-disabled rather than disabled: a disabled button gives up the keyboard's focus,
 // and the person who pressed Publish with a key would find the focus at the top of the page.
+//
+// `off`: the admin took the page down and holds it (sheet S, docs/adr/0016-abuse-controls.md). The
+// first face, dimmed as the middle one is, pressing it does nothing; the strip says why.
 import { Check, Globe, type LucideIcon } from "lucide-react";
 import { BUTTON, type Face } from "../../publishing/messages.ts";
 import styles from "./publish.module.css";
 
 const FACES: { face: Face; Icon: LucideIcon }[] = [{ face: "publish", Icon: Globe }, { face: "publishing", Icon: Globe }, { face: "published", Icon: Check }];
 
-export function PublishButton({ face, onPress }: { face: Face; onPress: () => void }) {
+export function PublishButton({ face, off, onPress }: { face: Face; off: boolean; onPress: () => void }) {
+  const idle = face === "publishing" || off;
   return (
-    <button type="button" className={`btn${face === "published" ? "" : " btn-primary"} ${styles.publish}`} aria-disabled={face === "publishing" || undefined} aria-busy={face === "publishing" || undefined}
-      data-ui="publish" data-face={face} onClick={() => { if (face !== "publishing") onPress(); }}>
+    <button type="button" className={`btn${face === "published" ? "" : " btn-primary"} ${styles.publish}`} aria-disabled={idle || undefined} aria-busy={face === "publishing" || undefined}
+      data-ui="publish" data-face={face} data-off={off || undefined} onClick={() => { if (!idle) onPress(); }}>
       <span className={styles.faces}>
         {FACES.map(({ face: f, Icon }) => (
           <span key={f} className={f === face ? styles.face : `${styles.face} ${styles.room}`}>

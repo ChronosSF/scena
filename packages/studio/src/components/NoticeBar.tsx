@@ -72,20 +72,36 @@ function Linked({ text, link }: Pick<StudioNotice, "text" | "link">) {
  * App.tsx draws a strip of other news (another first sentence) as a new one, which is said too.
  */
 export function NoticeBar({ notice }: { notice: StudioNotice }) {
-  const { icon: Icon, lead, text, link, short, action, onHide } = notice;
+  const { icon: Icon, tone, lead, text, link, short, action, onHide } = notice;
   useEffect(() => { announce(`${lead} ${text}`); }, []);
   // The focus may be in the strip as it goes (its X, pressed by the keyboard): before the strip
   // leaves the page, it goes to the More button, not to the top of the page.
   const bar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => () => { if (bar.current?.contains(document.activeElement)) focusMoreButton(); }, []);
+  // A strip whose words wrap is as tall as they are: what is placed under the bar and the strip
+  // (the Preview's frame, the toast) is told its height (--ui-h-strip, studio.css).
+  const wraps = short === undefined;
+  useLayoutEffect(() => {
+    const el = bar.current, root = document.documentElement.style;
+    if (!wraps || !el) return;
+    const fit = () => root.setProperty("--ui-h-strip", `${el.offsetHeight}px`);
+    const resized = new ResizeObserver(fit);
+    resized.observe(el);
+    fit();
+    return () => { resized.disconnect(); root.removeProperty("--ui-h-strip"); };
+  }, [wraps]);
   return (
-    <div className="notice-bar" data-ui="notice" ref={bar}>
+    <div className="notice-bar" data-ui="notice" data-tone={tone} data-wrap={wraps || undefined} ref={bar}>
       <Icon aria-hidden="true" strokeWidth={1.75} />
-      {/* both sentences on one line from 900 px, where the layout is a desktop's; a phone has the few words */}
-      <span className="notice-words">
-        <b className="hide-narrow">{lead}</b><span className="hide-narrow"> <Linked text={text} link={link} /></span>
-        <b className="show-narrow">{short}</b>
-      </span>
+      {/* both sentences on one line from 900 px, where the layout is a desktop's; a phone has the few words; news with no few words wraps */}
+      {wraps ? (
+        <span className="notice-words"><b>{lead}</b> <Linked text={text} link={link} /></span>
+      ) : (
+        <span className="notice-words">
+          <b className="hide-narrow">{lead}</b><span className="hide-narrow"> <Linked text={text} link={link} /></span>
+          <b className="show-narrow">{short}</b>
+        </span>
+      )}
       {action}
       {onHide ? <IconButton icon={X} label="Hide" onClick={onHide} data-ui="notice-hide" /> : null}
     </div>

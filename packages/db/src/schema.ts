@@ -17,6 +17,7 @@ import { sql } from "drizzle-orm";
 import { bigint, boolean, check, customType, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn, type PgTableExtraConfigValue } from "drizzle-orm/pg-core";
 import { HANDLE_PATTERN } from "@scena/scene";
 import type { CheckedDraft } from "./draft.ts";
+import type { StoredTakeDown } from "./pages.ts";
 
 if (HANDLE_PATTERN.includes("'")) throw new Error("The handle pattern has a quote in it, so it cannot be written into the constraint as it is.");
 
@@ -79,6 +80,23 @@ export const pages = pgTable("pages", {
   // The revision live at the page's address, or null while none is (never published, or taken
   // down). Only one of this page's own revisions: the foreign key below names the page as well.
   publishedRevisionId: uuid("published_revision_id"),
+  // Why the page is not live, when it was taken down for abuse (revisions.ts, takePageDown): by the
+  // nightly check, with the links Google's Web Risk listed; or by the admin, for one of four
+  // reasons, which holds publishing until the admin allows it again. Null otherwise, and always
+  // while a revision is live (the check below). Beside the status, which is 'unpublished' as after
+  // the owner's own unpublish, rather than a status of its own: what reads the status (the edge's
+  // pointers, the release of an address, the studio) needs nothing new. docs/adr/0016-abuse-controls.md
+  takenDown: jsonb("taken_down").$type<StoredTakeDown>(),
+  // The number of the page's newest revision when it was last taken down for abuse, set by the
+  // take-down and cleared by nothing: "the version before" goes back to no work published up to it
+  // (revisions.ts, workBefore), so that what was taken down, and what was published before it,
+  // usually with the same links, never comes back unasked. Null for a page never taken down.
+  closedThrough: integer("closed_through"),
+  // When the nightly check last asked Web Risk about the live revision's links: it takes the pages
+  // asked about longest ago first, and the ones never asked about first of all, so that every page
+  // is reached however many there are. Null until it first is. Written without stamping updated_at:
+  // a check is no change of the page.
+  linksCheckedAt: at("links_checked_at"),
   createdAt: at("created_at").notNull().defaultNow(),
   // Every update made through Drizzle stamps it, with the database's clock like created_at.
   updatedAt: at("updated_at").notNull().defaultNow().$onUpdate(() => sql`now()`),
@@ -102,6 +120,11 @@ export const pages = pgTable("pages", {
   foreignKey({ name: "pages_published_revision_fk", columns: [t.id, t.publishedRevisionId], foreignColumns: [pageRevisions.pageId, pageRevisions.id] }),
   // A page is 'published' exactly while a revision is live at its address.
   check("pages_published_rule", sql`(${t.status} = 'published') = (${t.publishedRevisionId} is not null)`),
+  // A page taken down is not live, and says by which of the two: a publish that goes through has
+  // to clear the check's record, and nothing points a held page at a revision.
+  check("pages_taken_down_rule", sql`${t.takenDown} is null or (${t.publishedRevisionId} is null and ${t.takenDown}->>'by' in ('check', 'admin'))`),
+  // the nightly check's turn: the live pages, the ones asked about longest ago first
+  index("pages_links_checked_at").on(t.linksCheckedAt.asc().nullsFirst(), t.id).where(sql`${t.publishedRevisionId} is not null`),
 ]).enableRLS();
 
 /**

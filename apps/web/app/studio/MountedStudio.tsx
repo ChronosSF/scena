@@ -21,10 +21,12 @@
 // before…" and "Unpublish…" (StudioProps.menu); the address row's hint; and their confirmations
 // (PublishingDialog.tsx). No dialog opens over another: the question of which version to keep
 // first, then the address picker, and a confirmation or a publish's dialog only while neither is open.
+// A page taken down for abuse has a strip of its own, which says when and why, and the row's hint
+// says when; Publish is off while the admin holds it (docs/adr/0016-abuse-controls.md).
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { unstable_isUnrecognizedActionError as isUnknownAction, useRouter } from "next/navigation";
-import { CloudOff, ExternalLink, EyeOff, History, PenLine } from "lucide-react";
+import { CloudOff, ExternalLink, EyeOff, History, PenLine, TriangleAlert } from "lucide-react";
 import { suggestHandle } from "@scena/scene";
 import { Button, Studio, exposeForChecks, type StudioAddress, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "@scena/studio";
 import { browserStorage, visitorHere } from "../../activation/here.ts";
@@ -38,7 +40,7 @@ import { AccountAutosave, CHANNEL, type Heard, type Keep } from "../../drafts/au
 import { BAR } from "../../drafts/messages.ts";
 import { publishPage, publishVersionBefore, unpublishPage } from "../../publishing/actions.ts";
 import type { Published } from "../../publishing/answer.ts";
-import { HINT, MENU, STRIP, revertSaid, said, type Face } from "../../publishing/messages.ts";
+import { DOWN, HINT, MENU, STRIP, revertSaid, said, type Face } from "../../publishing/messages.ts";
 import { AccountSlot, SIGN_IN, type SignedIn } from "./AccountSlot.tsx";
 import { AddressDialog, type Taken } from "./AddressDialog.tsx";
 import { KeepDialog } from "./KeepDialog.tsx";
@@ -169,9 +171,9 @@ const noKept = () => false;
 const noQuestion = () => null;
 const noPublished = () => null;
 
-/** What the address row says under an address of the account's: whether the page is published, and when, and whether the work has moved on since. */
+/** What the address row says under an address of the account's: whether the page is published, and when, and whether the work has moved on since; or when it was taken down. */
 function publishedHint(published: Published | null, differs: boolean): string {
-  if (published?.status !== "published") return published?.status === "unpublished" ? HINT.unpublished : HINT.draft;
+  if (published?.status !== "published") return published?.down ? HINT.down(published.down.at, Date.now()) : published?.status === "unpublished" ? HINT.unpublished : HINT.draft;
   return (differs ? HINT.changed : HINT.published)(published.at, Date.now());
 }
 
@@ -212,6 +214,19 @@ function unpublishedBar(published: Published | null, differs: boolean, address: 
       </Button>
     ),
   };
+}
+
+/**
+ * The strip for a signed-in person whose page was taken down for abuse (sheet S,
+ * docs/adr/0016-abuse-controls.md), on the account's page: when, and why, with the warning icon in
+ * the warning colour. It has no X and no control, and no few words for a phone: it says all of it at
+ * every width, wrapped, since it is the reason Publish is off or what to change before publishing.
+ * It goes when the page is published again (the check's) or allowed again (the admin's), as the
+ * server's next answer says.
+ */
+function takenDownBar(published: Published | null, kept: boolean): StudioNotice | undefined {
+  if (!kept || published?.status === "published" || !published?.down) return undefined;
+  return { icon: TriangleAlert, tone: "warn", lead: DOWN.lead(published.down, Date.now()), text: DOWN.text(published.down), action: null };
 }
 
 /**
@@ -406,11 +421,13 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
   // Publish, for a signed-in person whose work the account keeps (a ready-made scene's page): not
   // on drawings of one's own, nor signed out, where Export stays the primary
   const face: Face = publishing ? "publishing" : account?.status === "published" && !differs ? "published" : "publish";
-  const publishButton = signedIn && keeper && kept ? <PublishButton face={face} onPress={() => (face === "published" ? openLive() : void publish())} /> : undefined;
+  // the admin took the page down: Publish is off until they allow it again, and the strip says why
+  const held = account?.status !== "published" && account?.down?.by === "admin";
+  const publishButton = signedIn && keeper && kept ? <PublishButton face={face} off={held} onPress={() => (face === "published" ? openLive() : void publish())} /> : undefined;
   return (
     <>
       <Studio account={signIn ? <AccountSlot signedIn={signedIn} /> : undefined} saving={saving} address={addressRow(signIn, signedIn ? keeper : null, address, kept, account, publishedHint(published, differs), pick)}
-        notice={signInBar(!!signedIn, changed, hidden, () => visitor?.hide()) ?? unpublishedBar(account, differs, address, revert)}
+        notice={signInBar(!!signedIn, changed, hidden, () => visitor?.hide()) ?? takenDownBar(account, kept) ?? unpublishedBar(account, differs, address, revert)}
         menu={publishedMenu(account, address, confirm)} publish={publishButton} fonts={fontsHere()} />
       {keeper ? <KeepDialog question={question} onKeep={keep} /> : null}
       {keeper ? <AddressDialog picker={picking?.picker ?? null} current={picking?.current ?? null} onClose={close} /> : null}

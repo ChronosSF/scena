@@ -25,9 +25,11 @@ const untouchable = new Proxy({}, {
 // page, and a page that names no live revision, which is every page until its first publish, costs
 // no question to the database.
 describe("what is published of a page", () => {
-  test("a page row that names no live revision is answered from the row alone", async () => {
+  test("a page row that names no live revision is answered from the row alone, its take-down too", async () => {
+    const down = { by: "admin", at: new Date(0), reason: "spam" } as const;
     for (const status of ["draft", "unpublished"] as const) {
-      expect(await publicationOf(untouchable, { id: PAGE_ID, userId: USER_ID, handle: "pia", status, publishedRevisionId: null })).toEqual({ status, live: null, before: null });
+      expect(await publicationOf(untouchable, { id: PAGE_ID, userId: USER_ID, handle: "pia", status, publishedRevisionId: null, takenDown: null })).toEqual({ status, live: null, before: null, takenDown: null });
+      expect(await publicationOf(untouchable, { id: PAGE_ID, userId: USER_ID, handle: "pia", status, publishedRevisionId: null, takenDown: down })).toEqual({ status, live: null, before: null, takenDown: down });
     }
   });
 });

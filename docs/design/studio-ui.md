@@ -445,6 +445,40 @@ the preview only, never to the export.
 
   - **Dates** are the person's own time zone's, in British English ("24 November, 14:02", with the
     year when it is not this one).
+- **A page taken down** (the web app, signed in; sheet S, approved by the founder on 7 December
+  2026; [ADR 0016](../adr/0016-abuse-controls.md)). By the nightly check, when Google lists one of
+  its links as unsafe; or by the admin, for one of four reasons, which holds publishing until the
+  admin allows it again.
+  - **The strip**, through the same seam as the others, on the account's page: the bar's
+    `--ui-panel` and hairline, no accent, no shadow, **no X and no control**; the warning triangle
+    in `--ui-warn` (`StudioNotice.tone`); "Your page was taken down on 7 December." in `--ui-text` at
+    500, then "Its link Shop opens somewhere Google lists as unsafe. Change or remove the link, then
+    publish again." in `--ui-text-2`; or, the admin's, "Your page was taken down on 6 December and
+    cannot be published:" and "phishing or a scam. If this is a mistake, reply to the email we sent
+    you." With more than one listed link they are all named in the one sentence ("Its links Shop
+    and Blog open…", "…remove the links…"). **It has no few words for a phone**: all of it shows at
+    every width, wrapped onto as many lines as it takes, the strip 40 px at the least and 6 px above
+    and below its words; what is placed under the bar and the strip (the Preview's device and window,
+    the toast) starts where it ends. It comes and goes at a quiet moment, as the others do, and stays
+    until the page is published again (the check's) or allowed again (the admin's), after a reload,
+    after Back and Forward, and in another tab at its next answer from the server.
+
+    <img src="studio-takedown-light.png" alt="The studio with each strip of a page taken down, and the address row's hint" width="560">
+    <img src="studio-takedown-dark.png" alt="The same, dark" width="560">
+
+  - **Publish** is as for a page not published; while the admin holds the page it is off: dimmed
+    as "Publishing…" is, `aria-disabled` so the focus stays, and pressing it does nothing. A tab
+    that had not heard sends its publish, and "This page cannot be published yet" says the strip's
+    sentence.
+  - **The address row's hint**: "Taken down on 7 December." where it would say "Not published."
+  - **The emails** to the page's owner (sheet T, emails 1 and 2): plain text, from Scena, replies to
+    the founder's address. The paragraph about Google's list is the dialog's own sentence (sheet N).
+
+    <img src="email-takedown.png" alt="The two emails to a page's owner, after the nightly check and after the admin" width="560">
+
+  - A visitor to the address sees "Nothing here yet", as after an unpublish: nothing says the page
+    was taken down. Everything else in the studio works as before: the work is kept, saved and
+    exported, and the address can be changed.
 - **Links-only mode** (a scene with `license: "builtin"`; the plan's phase 1). The scene is
   filled in, not designed, so the tool takes away everything that changes a drawing and keeps
   the same places for what is left:

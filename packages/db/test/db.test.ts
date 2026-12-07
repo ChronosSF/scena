@@ -12,11 +12,12 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate as applyMigrations } from "drizzle-orm/postgres-js/migrator";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, changeHandle, createPage, createUser, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, notePublished, noteSeen, noteStep, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type TellEdge, type User } from "../src/index.ts";
+import { activationFunnel, allowPublishing, changeHandle, createPage, createUser, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteLinksChecked, notePublished, noteSeen, noteStep, pagesAstray, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type TellEdge, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
 import { brokenUnique, serverError } from "../src/result.ts";
+import { LINKS_CHECKED_EVERY_HOURS } from "../src/revisions.ts";
 import { activationSteps, auditLog, handlesReserved, pageRevisions, pages, publishAttempts, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
@@ -131,7 +132,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const type = (table: string, column: string) => columns.find((c) => c.table_name === table && c.column_name === column)?.udt_name;
       for (const [table, column] of [["users", "email"], ["pages", "handle"], ["pages", "previous_handle"], ["handles_reserved", "handle"]]) expect(type(table!, column!), `${table}.${column}`).toBe("citext");
       const times = columns.filter((c) => c.column_name.endsWith("_at"));
-      expect(times).toHaveLength(10);
+      expect(times).toHaveLength(11);
       for (const c of times) expect(c.data_type, `${c.table_name}.${c.column_name}`).toBe("timestamp with time zone");
       expect(type("pages", "draft")).toBe("jsonb");
     });
@@ -960,7 +961,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await publicationOf(db, page!)).toEqual(r.publication);
       expect((await entries(pia)).at(-1)).toEqual({ action: "page.publish", userId: pia.user.id, meta: { revision: live.id, number: 1 } });
       // another person's page is no one's to read
-      expect(await publicationOf(db, { ...page!, userId: (await person()).id })).toEqual({ status: "published", live: null, before: null });
+      expect(await publicationOf(db, { ...page!, userId: (await person()).id })).toEqual({ status: "published", live: null, before: null, takenDown: null });
     });
 
     test("publishing what is live already changes nothing and writes nothing, also after a draft typed back to it; a draft that differs is a new revision, numbered on", async () => {
@@ -1037,7 +1038,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const pia = await pageFor("rev-down");
       const live = published(await publish(pia)).publication.live!;
       const down = published(await unpublish(pia));
-      expect([down.changed, down.publication]).toEqual([true, { status: "unpublished", live: null, before: null }]);
+      expect([down.changed, down.publication]).toEqual([true, { status: "unpublished", live: null, before: null, takenDown: null }]);
       const page = await getPageByUser(db, pia.user.id);
       expect([page!.status, page!.publishedRevisionId, page!.handle, page!.draftRevision]).toEqual(["unpublished", null, "rev-down", pia.page.draftRevision]);
       expect((await revisionsOf(pia)).map((r) => r.id)).toEqual([live.id]);
@@ -1048,7 +1049,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       // never published: it stays a draft, so that its address is released as an unused one's is (handles.ts)
       const fresh = await pageFor("rev-never");
       const untouched = await everything(fresh);
-      expect(published(await unpublish(fresh))).toEqual({ ok: true, changed: false, publication: { status: "draft", live: null, before: null } });
+      expect(published(await unpublish(fresh))).toEqual({ ok: true, changed: false, publication: { status: "draft", live: null, before: null, takenDown: null } });
       expect(await everything(fresh)).toEqual(untouched);
       // and published again, it is a new revision
       expect(published(await publish(pia)).publication).toMatchObject({ status: "published", live: { number: 2 } });
@@ -1208,7 +1209,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(ok(await follow(pia, null))).toMatchObject({ changed: false, publication: { status: "unpublished", live: null } });
       const fresh = await pageFor("fol-never");
       await claim(fresh, "fol-never-2");
-      expect(ok(await follow(fresh, null))).toEqual({ ok: true, changed: false, publication: { status: "draft", live: null, before: null } });
+      expect(ok(await follow(fresh, null))).toEqual({ ok: true, changed: false, publication: { status: "draft", live: null, before: null, takenDown: null } });
     });
 
     test("the walk: A, then B; a change of address; from B, the version before is A, rendered at the page's address; from A, no earlier; the same request twice changes nothing; forward by a new publish, then back through B and A at this address; back to a held address, A as it was there", async () => {
@@ -1331,9 +1332,9 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         await applyMigrations(t.db, { migrationsFolder: folder });
         const user = await createUser(t.db, { id: randomUUID(), email: "older@example.com" });
         if (!user.ok) throw new Error("no user");
-        const page = await createPage(t.db, { userId: user.user.id, draft: draftAt("older") });
-        if (!page.ok) throw new Error("no page");
-        await changeHandle(t.db, { pageId: page.page.id, userId: user.user.id, handle: "older" });
+        // the page at its address, by hand: the package writes the columns of migrations since
+        const page = { page: { id: randomUUID() } };
+        await t.db.execute(sql`insert into pages (id, user_id, handle, handle_changed_at, draft) values (${page.page.id}, ${user.user.id}, 'older', now(), ${JSON.stringify(draftAt("older"))}::jsonb)`);
         // two publishes as the code before the column wrote them
         const [r1, r2] = [randomUUID(), randomUUID()];
         for (const [id, number] of [[r1, 1], [r2, 2]] as const) {
@@ -1493,6 +1494,299 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       // the account goes, and its attempts with it
       await db.delete(users).where(eq(users.id, pia.id));
       expect((await db.select().from(publishAttempts).where(eq(publishAttempts.userId, pia.id)))).toEqual([]);
+    });
+  });
+
+  // docs/adr/0016-abuse-controls.md: a page taken down by the nightly check, or by the admin, who holds it
+  describe("taking a page down (docs/adr/0016-abuse-controls.md)", () => {
+    type Someone = { user: User; page: Page };
+    const LINKS = [{ slot: "shop", name: "Shop", url: "https://shop.example/sale" }];
+    const ok = <T extends { ok: boolean }>(r: T) => { if (!r.ok) throw new Error(JSON.stringify(r)); return r as Extract<T, { ok: true }>; };
+    const publish = async (who: Someone, tell?: TellEdge) => {
+      const now = (await getPageByUser(db, who.user.id))!;
+      return ok(await publishPage(db, { pageId: who.page.id, userId: who.user.id, revision: now.draftRevision, made: made(), badge: true }, tell)).publication.live!;
+    };
+    const byCheck = (who: Someone, revision: string, tell?: TellEdge) => takePageDown(db, { pageId: who.page.id, by: "check", revision, links: LINKS }, tell);
+    const byAdmin = (who: Someone, admin: User, tell?: TellEdge, reason: "phishing" | "spam" = "phishing") => takePageDown(db, { pageId: who.page.id, by: "admin", adminId: admin.id, reason }, tell);
+    const entries = (who: Someone) => db.select({ action: auditLog.action, userId: auditLog.userId, meta: auditLog.meta }).from(auditLog).where(eq(auditLog.target, `page:${who.page.id}`)).orderBy(auditLog.id);
+    const everything = async (who: Someone) => ({ page: await getPageByUser(db, who.user.id), revisions: await db.select().from(pageRevisions).where(eq(pageRevisions.pageId, who.page.id)), entries: await entries(who) });
+    async function save(who: Someone, title: string) {
+      const now = (await getPageByUser(db, who.user.id))!, draft = clone(now.draft);
+      draft.links.newsletter!.title = title;
+      ok(await saveDraft(db, { pageId: who.page.id, userId: who.user.id, draft }));
+    }
+    /** What a teller was told, and whether another connection could see the change then (it must not: the transaction is open). */
+    function teller() {
+      const told: { live: string | null; status: string; outside: string | null }[] = [];
+      const tell: TellEdge = async (page) => {
+        const [outside] = await db.select({ live: pages.publishedRevisionId }).from(pages).where(eq(pages.id, page.id));
+        told.push({ live: page.publishedRevisionId, status: page.status, outside: outside?.live ?? null });
+      };
+      return { told, tell };
+    }
+
+    test("by the nightly check: the pointer goes, the page keeps why (when, and each listed link), its address, its draft and its revisions; one entry, by nobody, saying which, the revision and the links; the edge told inside; asked twice, nothing changes", async () => {
+      const pia = await pageFor("down-check");
+      const live = await publish(pia);
+      const was = await getPageByUser(db, pia.user.id);
+      const { told, tell } = teller();
+      const before = Date.now();
+      const r = ok(await byCheck(pia, live.id, tell));
+      const page = (await getPageByUser(db, pia.user.id))!;
+      expect([r.changed, r.publication.status, r.publication.live, r.publication.takenDown]).toEqual([true, "unpublished", null, page.takenDown]);
+      expect(page.takenDown).toEqual({ by: "check", at: expect.any(Date), links: LINKS });
+      expect(page.takenDown!.at.getTime()).toBeGreaterThanOrEqual(before - 5000);
+      expect([page.status, page.publishedRevisionId, page.handle, page.draft, page.draftRevision]).toEqual(["unpublished", null, "down-check", was!.draft, was!.draftRevision]);
+      expect((await db.select().from(pageRevisions).where(eq(pageRevisions.pageId, pia.page.id))).map((x) => x.id)).toEqual([live.id]);
+      expect((await entries(pia)).at(-1)).toEqual({ action: "page.take-down", userId: null, meta: { by: "check", links: LINKS, revision: live.id } });
+      expect(told).toEqual([{ live: null, status: "unpublished", outside: live.id }]);
+      // what is published of it says so, read from its row
+      expect(await publicationOf(db, page)).toEqual({ status: "unpublished", live: null, before: null, takenDown: page.takenDown });
+      // asked twice (two runs at once, one after the other): nothing changes, the edge told again
+      const once = await everything(pia);
+      expect(ok(await byCheck(pia, live.id, tell))).toMatchObject({ changed: false, publication: { takenDown: page.takenDown } });
+      expect(await everything(pia)).toEqual(once);
+      expect(told).toHaveLength(2);
+      // the owner's own operations: unpublish changes nothing; the version before is not offered (nothing live); a change of address goes through
+      expect(ok(await unpublishPage(db, { pageId: pia.page.id, userId: pia.user.id })).changed).toBe(false);
+      expect(await publishVersionBefore(db, { pageId: pia.page.id, userId: pia.user.id, from: live.id, made: null })).toMatchObject({ ok: false, reason: "moved" });
+      expect(ok(await changeHandle(db, { pageId: pia.page.id, userId: pia.user.id, handle: "down-check-2" })).page.takenDown).toEqual(page.takenDown);
+      expect(ok(await followAddress(db, { pageId: pia.page.id, userId: pia.user.id, made: null })).changed).toBe(false);
+    });
+
+    test("by the nightly check, of a revision that is no longer live (its owner published in between), or of a page with none live: nothing changes, and it says so", async () => {
+      const pia = await pageFor("down-moved");
+      const checked = await publish(pia);
+      await save(pia, "Published since");
+      const now = await publish(pia);
+      const was = await everything(pia);
+      expect(ok(await byCheck(pia, checked.id))).toMatchObject({ changed: false, publication: { status: "published", live: { id: now.id }, takenDown: null } });
+      expect(await everything(pia)).toEqual(was);
+      await unpublishPage(db, { pageId: pia.page.id, userId: pia.user.id });
+      const down = await everything(pia);
+      expect(ok(await byCheck(pia, now.id))).toMatchObject({ changed: false, publication: { status: "unpublished", takenDown: null } });
+      expect(await everything(pia)).toEqual(down);
+    });
+
+    test("a publish that goes through clears the check's take-down: the page is live, and nothing says it was taken down", async () => {
+      const pia = await pageFor("down-again");
+      const live = await publish(pia);
+      ok(await byCheck(pia, live.id));
+      await save(pia, "The link changed");
+      const again = await publish(pia);
+      const page = (await getPageByUser(db, pia.user.id))!;
+      expect([page.status, page.publishedRevisionId, page.takenDown]).toEqual(["published", again.id, null]);
+      expect((await publicationOf(db, page)).takenDown).toBeNull();
+    });
+
+    test("by the admin: live or not, the page is held; a publish is refused in the transaction, writing nothing; asked again, nothing changes; the entry is the admin's, with the reason; allowed again, the hold goes with an entry of the admin's, and the owner publishes when they like", async () => {
+      const admin = await person();
+      const pia = await pageFor("down-admin");
+      const live = await publish(pia);
+      const { told, tell } = teller();
+      const r = ok(await byAdmin(pia, admin, tell));
+      const page = (await getPageByUser(db, pia.user.id))!;
+      expect([r.changed, page.status, page.publishedRevisionId, page.takenDown]).toEqual([true, "unpublished", null, { by: "admin", at: expect.any(Date), reason: "phishing" }]);
+      expect((await entries(pia)).at(-1)).toEqual({ action: "page.take-down", userId: admin.id, meta: { by: "admin", reason: "phishing", revision: live.id } });
+      expect(told).toEqual([{ live: null, status: "unpublished", outside: live.id }]);
+      // held: refused under the lock, whatever was asked before it
+      const was = await everything(pia);
+      expect(await publishPage(db, { pageId: pia.page.id, userId: pia.user.id, revision: page.draftRevision, made: made(), badge: true }, tell))
+        .toEqual({ ok: false, reason: "held", problems: ["the admin took the page down, and it cannot be published until they allow it; nothing was published"] });
+      expect(await everything(pia)).toEqual(was);
+      expect(told).toHaveLength(1);
+      // asked again, for another reason too: nothing changes
+      expect(ok(await byAdmin(pia, admin, tell, "spam"))).toMatchObject({ changed: false, publication: { takenDown: { reason: "phishing" } } });
+      expect(await everything(pia)).toEqual(was);
+      // the check's take-down of what was live then changes nothing either
+      expect(ok(await byCheck(pia, live.id)).changed).toBe(false);
+      // allowed again
+      const allowed = ok(await allowPublishing(db, { pageId: pia.page.id, adminId: admin.id }));
+      const after = (await getPageByUser(db, pia.user.id))!;
+      expect([allowed.changed, allowed.publication, after.status, after.takenDown]).toEqual([true, { status: "unpublished", live: null, before: null, takenDown: null }, "unpublished", null]);
+      expect((await entries(pia)).at(-1)).toEqual({ action: "page.allow-publishing", userId: admin.id, meta: { reason: "phishing" } });
+      const once = await everything(pia);
+      expect(ok(await allowPublishing(db, { pageId: pia.page.id, adminId: admin.id })).changed).toBe(false);
+      expect(await everything(pia)).toEqual(once);
+      expect((await publish(pia)).id).not.toBe(live.id);
+    });
+
+    test("by the admin, of a page that is not live (its owner unpublished it a moment ago), or that the check took down: held all the same, the revision that was live none", async () => {
+      const admin = await person();
+      const pia = await pageFor("down-not-live");
+      await publish(pia);
+      await unpublishPage(db, { pageId: pia.page.id, userId: pia.user.id });
+      const { told, tell } = teller();
+      expect(ok(await byAdmin(pia, admin, tell)).changed).toBe(true);
+      expect([(await getPageByUser(db, pia.user.id))!.takenDown?.by, (await entries(pia)).at(-1)!.meta]).toEqual(["admin", { by: "admin", reason: "phishing", revision: null }]);
+      expect(told).toEqual([{ live: null, status: "unpublished", outside: null }]);
+      const kim = await pageFor("down-was-checked");
+      ok(await byCheck(kim, (await publish(kim)).id));
+      expect(ok(await byAdmin(kim, admin, undefined, "spam")).publication.takenDown).toMatchObject({ by: "admin", reason: "spam" });
+      // a page never published stays one: its address is no one's page yet, and is released as an unused one's is
+      const fresh = await pageFor("down-never");
+      ok(await byAdmin(fresh, admin));
+      expect((await getPageByUser(db, fresh.user.id))!.status).toBe("draft");
+    });
+
+    test("a publish in flight when the admin takes the page down: whichever transaction commits first; the take-down first refuses the publish in its transaction, the publish first is then taken down, and the page ends down and held either way", async () => {
+      const admin = await person();
+      for (const first of ["take-down", "publish"] as const) {
+        const pia = await pageFor(`down-race-${first}`);
+        await publish(pia);
+        await save(pia, "In flight");
+        const revision = (await getPageByUser(db, pia.user.id))!.draftRevision;
+        const held = await holding([pia.page.id]);
+        const takeDown = () => byAdmin(pia, admin), publishing = () => publishPage(db, { pageId: pia.page.id, userId: pia.user.id, revision, made: made(), badge: true });
+        const one = first === "take-down" ? takeDown() : publishing();
+        await waiting(1);
+        const two = first === "take-down" ? publishing() : takeDown();
+        await waiting(2);
+        await held.release();
+        const [a, b] = await Promise.all([one, two]);
+        const page = (await getPageByUser(db, pia.user.id))!;
+        expect([page.publishedRevisionId, page.takenDown?.by], first).toEqual([null, "admin"]);
+        if (first === "take-down") expect([a.ok, b.ok ? "" : b.reason], first).toEqual([true, "held"]);
+        else expect([a.ok && a.changed, b.ok && b.changed, (await entries(pia)).at(-1)!.meta.revision === (a.ok && a.publication.live!.id)], first).toEqual([true, true, true]);
+      }
+    });
+
+    /** What a take-down closed to "the version before": the number of the page's newest revision then. */
+    const closedThrough = async (who: Someone) => (await rows<{ n: number | null }>(sql`select closed_through as n from pages where id = ${who.page.id}`))[0]!.n;
+    const back = (who: Someone, from: string) => publishVersionBefore(db, { pageId: who.page.id, userId: who.user.id, from, made: null });
+    const NO_EARLIER = { ok: false, reason: "no-earlier", problems: ["from: no revision was published before this one"] };
+
+    test("a take-down by the check ends \"the version before\" for everything published until then: published again, there is none, neither offered nor taken; two works before it, and neither comes back; one more publish, and the version before is the first published after it; nothing clears it", async () => {
+      const pia = await pageFor("back-check");
+      await publish(pia);
+      await save(pia, "Second");
+      const b = await publish(pia);
+      ok(await byCheck(pia, b.id));
+      expect(await closedThrough(pia)).toBe(b.number);
+      await save(pia, "The link changed");
+      const c = await publish(pia);
+      expect((await publicationOf(db, (await getPageByUser(db, pia.user.id))!)).before).toBeNull();
+      const was = await everything(pia);
+      expect(await back(pia, c.id)).toEqual(NO_EARLIER);
+      expect(await everything(pia)).toEqual(was);
+      await save(pia, "Fourth");
+      const d = await publish(pia);
+      expect((await publicationOf(db, (await getPageByUser(db, pia.user.id))!)).before?.id).toBe(c.id);
+      expect(ok(await back(pia, d.id)).publication).toMatchObject({ live: { id: c.id }, before: null });
+      expect(await back(pia, c.id)).toEqual(NO_EARLIER);
+      expect(await closedThrough(pia)).toBe(b.number);
+    });
+
+    test("a take-down of a page that had stepped back closes the newer work too: live at the version before, taken down there, and the work published after that version does not come back either", async () => {
+      const pia = await pageFor("back-stepped");
+      const a = await publish(pia);
+      await save(pia, "Second");
+      const b = await publish(pia);
+      expect(ok(await back(pia, b.id)).publication.live?.id).toBe(a.id);
+      ok(await byCheck(pia, a.id));
+      // the newest revision then, not the one that was live: B was published before the take-down too
+      expect(await closedThrough(pia)).toBe(b.number);
+      await save(pia, "The link changed");
+      const c = await publish(pia);
+      expect((await publicationOf(db, (await getPageByUser(db, pia.user.id))!)).before).toBeNull();
+      expect(await back(pia, c.id)).toEqual(NO_EARLIER);
+    });
+
+    test("the same after the admin's take-down, once publishing is allowed again; and a take-down of a page not live closes what was published before it all the same", async () => {
+      const admin = await person();
+      const kim = await pageFor("back-admin");
+      await publish(kim);
+      await save(kim, "Second");
+      const b = await publish(kim);
+      ok(await byAdmin(kim, admin));
+      ok(await allowPublishing(db, { pageId: kim.page.id, adminId: admin.id }));
+      expect(await closedThrough(kim)).toBe(b.number);
+      await save(kim, "After the hold");
+      const c = await publish(kim);
+      expect((await publicationOf(db, (await getPageByUser(db, kim.user.id))!)).before).toBeNull();
+      expect(await back(kim, c.id)).toEqual(NO_EARLIER);
+      await save(kim, "Fourth");
+      const d = await publish(kim);
+      expect(ok(await back(kim, d.id)).publication.live?.id).toBe(c.id);
+      // unpublished by its owner, then held: the newest revision then is closed
+      await unpublishPage(db, { pageId: kim.page.id, userId: kim.user.id });
+      ok(await byAdmin(kim, admin));
+      expect(await closedThrough(kim)).toBe(d.number);
+      // a page never taken down closes nothing
+      const lee = await pageFor("back-never");
+      await publish(lee);
+      expect(await closedThrough(lee)).toBeNull();
+    });
+
+    test("allowing again leaves a take-down by the check as it is: nothing changes, the record stays, no entry is written", async () => {
+      const admin = await person();
+      const pia = await pageFor("allow-check");
+      ok(await byCheck(pia, (await publish(pia)).id));
+      const was = await everything(pia);
+      expect(ok(await allowPublishing(db, { pageId: pia.page.id, adminId: admin.id }))).toMatchObject({ changed: false, publication: { takenDown: { by: "check", links: LINKS } } });
+      expect(await everything(pia)).toEqual(was);
+      expect((await getPageByUser(db, pia.user.id))!.takenDown?.by).toBe("check");
+    });
+
+    test("two take-downs by the check at once: one changes the page, the other nothing", async () => {
+      const pia = await pageFor("down-twice");
+      const live = await publish(pia);
+      const held = await holding([pia.page.id]);
+      const both = [byCheck(pia, live.id), byCheck(pia, live.id)];
+      await waiting(2);
+      await held.release();
+      expect((await Promise.all(both)).map((r) => r.ok && r.changed).sort()).toEqual([false, true]);
+      expect((await entries(pia)).filter((e) => e.action === "page.take-down")).toHaveLength(1);
+    });
+
+    test("what is refused before anything is asked; another page's id, none; the database's own rule: a page taken down is not live, and says by which of the two", async () => {
+      const pia = await pageFor("down-refused");
+      const live = await publish(pia);
+      const was = await everything(pia);
+      for (const bad of [{ by: "check", revision: "not-an-id", links: LINKS }, { by: "check", revision: live.id, links: [] }, { by: "check", revision: live.id, links: [{ slot: "shop", name: 1, url: "x" }] },
+        { by: "admin", adminId: "not-an-id", reason: "spam" }, { by: "admin", adminId: randomUUID(), reason: "rude" }, { by: "someone", revision: live.id }]) {
+        expect((await takePageDown(db, { pageId: pia.page.id, ...bad } as Parameters<typeof takePageDown>[1])).ok ? "" : "refused", JSON.stringify(bad)).toBe("refused");
+      }
+      expect(await takePageDown(db, { pageId: randomUUID(), by: "check", revision: live.id, links: LINKS })).toMatchObject({ ok: false, reason: "not-found" });
+      expect(await allowPublishing(db, { pageId: pia.page.id, adminId: "not-an-id" })).toMatchObject({ ok: false, reason: "invalid" });
+      expect(await everything(pia)).toEqual(was);
+      expect(await refusal(db.execute(sql`update pages set taken_down = '{"by":"check","at":"2026-12-07T03:10:00Z","links":[]}' where id = ${pia.page.id}`))).toMatch(/pages_taken_down_rule/);
+      await unpublishPage(db, { pageId: pia.page.id, userId: pia.user.id });
+      expect(await refusal(db.execute(sql`update pages set taken_down = '{"by":"someone"}' where id = ${pia.page.id}`))).toMatch(/pages_taken_down_rule/);
+    });
+
+    test(`the nightly check's turn: the live pages due, never checked first of all, then the ones checked longest ago; one asked about within ${LINKS_CHECKED_EVERY_HOURS} hours is not due; noting a check stamps no change of the page; the pages live at an address their revision was not rendered for`, async () => {
+      // the pages before this test's are checked now, and so not due: this test's are the only ones, in the order of their ids
+      for (const id of await pagesToCheck(db)) await noteLinksChecked(db, id);
+      expect(await pagesToCheck(db)).toEqual([]);
+      const [a, b, c] = [await pageFor("turn-a"), await pageFor("turn-b"), await pageFor("turn-c")];
+      for (const who of [a, b, c]) await publish(who);
+      const ids = [a, b, c].map((w) => w.page.id).sort();
+      expect(await pagesToCheck(db)).toEqual(ids);
+      const was = (await getPageByUser(db, b.user.id))!;
+      // asked about a moment ago: not due, however often the check runs
+      await noteLinksChecked(db, ids[0]!);
+      expect(await pagesToCheck(db)).toEqual(ids.slice(1));
+      // just inside the period, still not due; past it, due again, after the ones never asked about
+      const askedAgo = (id: string, hours: number) => db.execute(sql`update pages set links_checked_at = now() - make_interval(hours => ${hours}::int) where id = ${id}`);
+      await askedAgo(ids[0]!, LINKS_CHECKED_EVERY_HOURS - 1);
+      expect(await pagesToCheck(db)).toEqual(ids.slice(1));
+      await askedAgo(ids[0]!, LINKS_CHECKED_EVERY_HOURS + 1);
+      expect(await pagesToCheck(db)).toEqual([...ids.slice(1), ids[0]]);
+      // the one asked about longest ago first
+      await askedAgo(ids[1]!, LINKS_CHECKED_EVERY_HOURS + 3);
+      await askedAgo(ids[2]!, LINKS_CHECKED_EVERY_HOURS + 2);
+      expect(await pagesToCheck(db)).toEqual([ids[1], ids[2], ids[0]]);
+      for (const id of ids) await noteLinksChecked(db, id);
+      expect(await pagesToCheck(db)).toEqual([]);
+      expect((await getPageByUser(db, b.user.id))!.updatedAt).toEqual(was.updatedAt);
+      // not live: not in the turn, however long ago
+      await unpublishPage(db, { pageId: a.page.id, userId: a.user.id });
+      await askedAgo(a.page.id, LINKS_CHECKED_EVERY_HOURS + 1);
+      expect(await pagesToCheck(db)).not.toContain(a.page.id);
+      // a change of address whose render was not done: astray, until it is
+      await changeHandle(db, { pageId: c.page.id, userId: c.user.id, handle: "turn-c-2" });
+      expect((await pagesAstray(db)).filter((p) => ids.includes(p.id))).toEqual([{ id: c.page.id, userId: c.user.id, handle: "turn-c-2" }]);
     });
   });
 

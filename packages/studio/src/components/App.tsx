@@ -53,7 +53,8 @@ export interface StudioProps {
   /**
    * A strip under the top bar with the host's news and its control (the web app: "sign in to
    * save and publish", for a visitor who is not signed in, once they have changed something; "you
-   * have unpublished changes", for a published page whose work has moved on). The host decides
+   * have unpublished changes", for a published page whose work has moved on; "your page was taken
+   * down", which wraps at every width). The host decides
    * when there is one, and takes it away; the studio shows it and takes it away at a moment that
    * moves nothing under the person's hands (host.ts, StudioNotice). The single-file build leaves
    * it out.

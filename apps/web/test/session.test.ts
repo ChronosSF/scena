@@ -145,7 +145,7 @@ describe("a page", () => {
     let pageRead: () => Promise<unknown> = async () => page;
     const seen: unknown[] = [];
     let noteSeen: (db: unknown, profile: unknown) => Promise<boolean> = async (_, p) => { seen.push(p); return true; };
-    vi.doMock("@scena/db", () => ({ connect: () => ({}), createUser: vi.fn(), getUser: () => read(), getPageByUser: () => pageRead(), publicationOf: async () => ({ status: "draft", live: null, before: null }), noteSeen: (db: unknown, p: unknown) => noteSeen(db, p) }));
+    vi.doMock("@scena/db", () => ({ connect: () => ({}), createUser: vi.fn(), getUser: () => read(), getPageByUser: () => pageRead(), publicationOf: async () => ({ status: "draft", live: null, before: null, takenDown: null }), noteSeen: (db: unknown, p: unknown) => noteSeen(db, p) }));
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const asked = async () => { vi.resetModules(); return (await import("../auth/server.ts")).whoIsAsking(); };

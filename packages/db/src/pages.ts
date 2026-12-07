@@ -26,6 +26,30 @@ import { handlesReserved, pages, users } from "./schema.ts";
 
 export type PageStatus = (typeof pages.$inferSelect)["status"];
 
+/** The four reasons the admin takes a page down for; their words are the web app's (publishing/messages.ts). */
+export const TAKE_DOWN_REASONS = ["phishing", "impersonation", "illegal", "spam"] as const;
+export type TakeDownReason = (typeof TAKE_DOWN_REASONS)[number];
+
+/** A link of a page whose address Google's Web Risk lists: its slot, the name the person knows it by, and the address it opens. */
+export interface ListedLink {
+  slot: string;
+  name: string;
+  url: string;
+}
+
+/**
+ * Why a page is not live, kept from when it was taken down (revisions.ts, takePageDown) until it is
+ * published again, for the check's, or allowed again, for the admin's: when, and by the nightly
+ * check with the links it found listed, or by the admin for a reason, which holds publishing.
+ */
+export type TakenDown = { by: "check"; at: Date; links: ListedLink[] } | { by: "admin"; at: Date; reason: TakeDownReason };
+type WithAt<T, At> = T extends unknown ? Omit<T, "at"> & { at: At } : never;
+/** A take-down with its moment as `At`: text as pages.taken_down keeps it, milliseconds as the studio is told it (apps/web, publishing/answer.ts). */
+export type TakenDownAt<At> = WithAt<TakenDown, At>;
+/** The same as pages.taken_down keeps it: the moment as JSON has it, text. */
+export type StoredTakeDown = TakenDownAt<string>;
+export const takenDownOf = (stored: StoredTakeDown | null): TakenDown | null => (stored ? ({ ...stored, at: new Date(stored.at) } as TakenDown) : null);
+
 export interface Page {
   id: string;
   userId: string;
@@ -45,6 +69,8 @@ export interface Page {
   status: PageStatus;
   /** The revision live at the page's address, or null while none is (revisions.ts). */
   publishedRevisionId: string | null;
+  /** Why the page is not live, while it is taken down for abuse; null otherwise (revisions.ts, takePageDown). */
+  takenDown: TakenDown | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -69,8 +95,9 @@ const noHandle = (): Refusal => refuse("invalid", `handle: ${HANDLE_RULE}`);
 
 // A stored draft is brought up to the current schema as it is read. Today there is one
 // version and this is a copy; a later version's migration runs here without a rewrite of
-// every row.
-const toPage = (row: typeof pages.$inferSelect): Page => ({ ...row, draft: migrate(row.draft, "page") });
+// every row. When the nightly check last asked about the page's links is the check's alone, and
+// what a take-down closed to "the version before" is that step's (revisions.ts, workBefore).
+const toPage = ({ linksCheckedAt: _, closedThrough: __, ...row }: typeof pages.$inferSelect): Page => ({ ...row, draft: migrate(row.draft, "page"), takenDown: takenDownOf(row.takenDown) });
 
 /** Whether the database's own reserved list has the handle, in any case (citext). */
 async function reservedInDatabase(db: Pick<Database, "select">, handle: string): Promise<boolean> {
@@ -108,6 +135,13 @@ export async function createPage(db: Database, input: { userId: string; draft: u
 export async function getPageByUser(db: Database, userId: string): Promise<Page | null> {
   if (!isUuid(userId)) return null;
   const [row] = await db.select().from(pages).where(eq(pages.userId, userId));
+  return row ? toPage(row) : null;
+}
+
+/** A page by its id, or null: for what is done to a page that is not its owner's, its take-down for abuse (revisions.ts). */
+export async function getPageById(db: Database, id: string): Promise<Page | null> {
+  if (!isUuid(id)) return null;
+  const [row] = await db.select().from(pages).where(eq(pages.id, id));
   return row ? toPage(row) : null;
 }
 

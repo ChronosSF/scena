@@ -11,7 +11,8 @@
   the page, the Worker's route for it, and the tags a published page names it by. Not part of it: a
   preview of the card in the studio ("Your page is live" has none, and none is designed), custom
   domains (M4: the image's address is on the public host), a static image per scene (the plan's
-  cut, not needed), the nightly recheck and take-down by an admin (item 11).
+  cut, not needed), the nightly recheck and take-down by an admin (item 11,
+  [ADR 0016](0016-abuse-controls.md)).
 
 ## Context
 
@@ -306,7 +307,8 @@ address the fonts' route reads too).
   the live page again at the new address ("What item 8b adds"); only when that cannot be done (no
   publish turn left, a failed upload) do the old tags stay, the image sent on with the page while
   the old address is held (Decision 6), and none shown after it until a publish of a change, or the
-  nightly job of item 11, which retries it (the founder's decision of 7 December 2026).
+  nightly job, which retries it (the founder's decision of 7 December 2026; built in item 11a,
+  [ADR 0016](0016-abuse-controls.md)).
 - **What resvg draws is not quite Chrome's**: unhinted and in grey, against Chrome's hinted text;
   region by region the cards differ by 1.5 at most in a pixel's mean (0 to 255), 0.8% of pixels at
   most, the ink within 0.14 px. Fredoka's "fi" and "fl" are drawn as two letters, not its ligature.
@@ -366,9 +368,11 @@ the page that is live live at its address (`address/choose.ts`, `follow`; `publi
   person. The server mends it too when asked to claim the address the page has, or to publish the
   same work (the publish of the same work is that work, below), but the studio offers neither: the
   picker does not take the address the page has, and the button of a page whose work is live says
-  Published. The retry with nobody pressing anything is the nightly job's, item 11, by the
-  founder's decision of 7 December 2026 ("Leave the retry to the nightly job"); nothing here is
-  built for it.
+  Published. The retry with nobody pressing anything is the nightly job's, by the founder's
+  decision of 7 December 2026 ("Leave the retry to the nightly job"): since item 11a it renders
+  each live page that is not at its address there, through `followAddressFor` as it is, a publish
+  turn for each, and with none left the page waits for the next night
+  ([ADR 0016](0016-abuse-controls.md), Decision 4).
 - The entry, for a step back as for a follow, is `{ from, to }`: the revision `to` names says the
   address it is at.
 
@@ -391,8 +395,9 @@ their own number, and its check holds only for rows written since (`NOT VALID`, 
   adds").
 - ~~What to do for a published page whose address changes.~~ Published again by itself ("What item
   8b adds").
-- A page whose render at its new address failed keeps its old address in its tags until a publish
-  of a change: the retry is item 11's nightly job, by the founder's decision of 7 December 2026.
+- ~~A page whose render at its new address failed keeps its old address in its tags until a
+  publish of a change.~~ The nightly job retries it, by the founder's decision of 7 December 2026
+  (item 11a, [ADR 0016](0016-abuse-controls.md)).
 - Apple advises against text in preview images; sheet K is text and a drawing.
 - A preview of the card in the studio's "Your page is live" (not designed).
 - A drawing or background a person gave as WebP (the studio takes PNG and WebP) is missing from

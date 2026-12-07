@@ -2,15 +2,17 @@
 // (packages/db) and the world outside as it is set up (env.ts). Here, and not in actions.ts, which
 // as a "use server" file may export only actions, because the address picker's claim needs them
 // too: a change of address makes the live page live at its new address (decide.ts,
-// followAddressFor). docs/adr/0014-publish-pipeline.md
+// followAddressFor); and so does the nightly job, with the take-downs' own (takedown.ts).
+// docs/adr/0014-publish-pipeline.md, docs/adr/0016-abuse-controls.md
 
-import { followAddress, getPageByUser, notePublished, publishPage, publishVersionBefore, takePublishTurn, unpublishPage } from "@scena/db";
+import { followAddress, getPageById, getPageByUser, getUser, notePublished, noteLinksChecked, pagesAstray, pagesToCheck, publishPage, publishVersionBefore, takePageDown, takePublishTurn, unpublishPage } from "@scena/db";
 import { database } from "../auth/db.ts";
 import { whoIsAsking } from "../auth/server.ts";
 import { FONTS_DIR } from "../typefaces.ts";
 import { drawCard } from "./card.ts";
 import { publishedPage, type PublishingQueries } from "./decide.ts";
-import { publishingOutside } from "./env.ts";
+import { emailing, publishingOutside } from "./env.ts";
+import type { TakeDownQueries } from "./takedown.ts";
 
 export const publishingQueries = (): PublishingQueries => ({
   who: whoIsAsking,
@@ -24,4 +26,16 @@ export const publishingQueries = (): PublishingQueries => ({
   turn: (userId) => takePublishTurn(database(), userId),
   outside: publishingOutside(),
   card: (scene, page) => drawCard(scene, page, FONTS_DIR),
+});
+
+export const takeDownQueries = (): TakeDownQueries => ({
+  ...publishingQueries(),
+  pageById: (pageId) => getPageById(database(), pageId),
+  takeDown: (input, tell) => takePageDown(database(), input, tell),
+  toCheck: () => pagesToCheck(database()),
+  checked: (pageId) => noteLinksChecked(database(), pageId),
+  astray: () => pagesAstray(database()),
+  emailOf: async (userId) => (await getUser(database(), userId))?.email ?? null,
+  mail: emailing(),
+  now: () => Date.now(),
 });

@@ -31,10 +31,10 @@ import { upload } from "../apps/web/publishing/decide.ts";
 import { asPublished } from "../apps/web/publishing/rules.ts";
 import { teller } from "../apps/web/publishing/edge.ts";
 import type { Outside } from "../apps/web/publishing/outside.ts";
-import type { Browser } from "./cdp.ts";
+import type { Browser, Page } from "./cdp.ts";
 import { FIELD, ROW_NOW, type Row } from "./address-checks.ts";
 import { HEAR, accountPeople, type Notice, type Place } from "./autosave-checks.ts";
-import { settled } from "./checks.ts";
+import { settled, type input } from "./checks.ts";
 import type { Stack } from "./stack.ts";
 import { FONTS_DIR } from "./typefaces.ts";
 
@@ -58,6 +58,15 @@ const CONFIRMING_NOW = `(() => { const d = document.querySelector('dialog[open] 
 /** The More menu's items while it is open: each one's data-ui and its words, and whether all are in the window. */
 const MENU_NOW = `(() => { const m = document.querySelector('[role="menu"]'); if (!m) return null; const r = m.getBoundingClientRect();
   return { items: [...m.querySelectorAll('[role="menuitem"]')].map((i) => i.dataset.ui + " " + i.querySelector(".menu-text").textContent), inside: r.left >= 0 && r.right <= innerWidth }; })()`;
+
+/** The More menu's items, as `p` sees them: opened, read, and closed again (this file's checks, and tools/takedown-checks.ts). */
+export async function moreMenu(p: { page: Page; keys: ReturnType<typeof input> }) {
+  await p.keys.clickOn('[data-ui="more"]');
+  const seen = await settled(() => p.page.eval<{ items: string[]; inside: boolean } | null>(MENU_NOW), (m) => !!m && m.items.length > 0);
+  await p.keys.keyWith("Escape", "Escape", 0, 27);
+  await settled(() => p.page.eval<boolean>(`!document.querySelector('[role="menu"]')`), (gone) => gone);
+  return seen ?? { items: [], inside: false };
+}
 
 /**
  * The live page's two links, the strip's address and the row's, each where it is drawn (null where
@@ -107,14 +116,7 @@ export async function publishChecks({ chrome, origin, stack, check, out, outside
   const confirming = (p: Person) => p.page.eval<Confirming | null>(CONFIRMING_NOW);
   /** The toast once it says `text`, or as it is when it never does. */
   const toastSays = (p: Person, text: string) => settled(() => toast(p), (t) => t.text === text, 10_000);
-  /** The More menu's items: opened, read, and closed again. */
-  const menu = async (p: Person) => {
-    await p.keys.clickOn('[data-ui="more"]');
-    const seen = await settled(() => p.page.eval<{ items: string[]; inside: boolean } | null>(MENU_NOW), (m) => !!m && m.items.length > 0);
-    await p.keys.keyWith("Escape", "Escape", 0, 27);
-    await settled(() => p.page.eval<boolean>(`!document.querySelector('[role="menu"]')`), (gone) => gone);
-    return seen ?? { items: [], inside: false };
-  };
+  const menu = moreMenu;
   const publishing = (items: string[]) => items.filter((i) => i.startsWith("menu-publish-before") || i.startsWith("menu-unpublish"));
   /** Chooses a More menu item, and waits for its confirmation. */
   const choose = async (p: Person, ui: string) => {

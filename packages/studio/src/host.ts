@@ -125,16 +125,19 @@ export interface StudioAddress {
 
 /**
  * A strip under the top bar with the host's news and its control (StudioProps.notice; the web
- * app's "sign in to save and publish" bar, and its "you have unpublished changes"). The words and
- * the control are the host's, and the host decides when there is one; the studio draws it in its
- * own style, shows it and takes it away at the first moment the person is not in the middle of
- * something (a pointer down, or typing in a field), since it moves what is under it, says it once
- * in its live region as it appears, and offers an X that calls `onHide` when the host gives one.
- * docs/adr/0010-try-before-sign-up.md, docs/adr/0011-page-revisions.md
+ * app's "sign in to save and publish" bar, its "you have unpublished changes", and its "your page
+ * was taken down"). The words and the control are the host's, and the host decides when there is
+ * one; the studio draws it in its own style, shows it and takes it away at the first moment the
+ * person is not in the middle of something (a pointer down, or typing in a field), since it moves
+ * what is under it, says it once in its live region as it appears, and offers an X that calls
+ * `onHide` when the host gives one. docs/adr/0010-try-before-sign-up.md,
+ * docs/adr/0011-page-revisions.md, docs/adr/0016-abuse-controls.md
  */
 export interface StudioNotice {
   /** Its icon, before the words. */
   icon: LucideIcon;
+  /** The icon in the theme's warning colour, for news that stops the person from doing something; otherwise it is quiet. */
+  tone?: "warn";
   /** Its first sentence, in the text colour. */
   lead: string;
   /** What follows it, where the bar has room for both. */
@@ -144,8 +147,12 @@ export interface StudioNotice {
    * `text` has them, and where it leads, opened in a new tab with no opener and no referrer.
    */
   link?: { words: string; href: string };
-  /** All a phone has room for, in place of both. */
-  short: string;
+  /**
+   * All a phone has room for, in place of both, which are then on one line from 900 px. Without
+   * it, both are shown at every width, on as many lines as they take, and the strip is as tall as
+   * they are: news none of which can be left out.
+   */
+  short?: string;
   /** The host's control after the words: a link or a button, which may give way on a phone (.hide-narrow, .show-narrow). */
   action: ReactNode;
   /**

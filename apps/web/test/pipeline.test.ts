@@ -252,7 +252,7 @@ function account(start: Partial<Page> = {}) {
   // an address of its own, as the edge's pointers are by address, which its draft carries, as the database writes it into every draft it keeps
   const handle = start.handle === undefined ? `pia-${++accounts}` : start.handle;
   const page: Page = { id: randomUUID(), userId: USER, handle, previousHandle: null, handleChangedAt: null, draft: { ...clone(PIA_PAGE), handle: handle ?? PIA_PAGE.handle }, draftRevision: 3,
-    status: "draft", publishedRevisionId: null, createdAt: new Date(0), updatedAt: new Date(0), ...start };
+    status: "draft", publishedRevisionId: null, takenDown: null, createdAt: new Date(0), updatedAt: new Date(0), ...start };
   const revisions: { id: string; number: number; document: Page["draft"]; htmlSha256: string; at: Date }[] = [];
   const asked: string[] = [];
   let lock = Promise.resolve();
@@ -260,7 +260,7 @@ function account(start: Partial<Page> = {}) {
   const publication = () => {
     const i = revisions.findIndex((r) => r.id === page.publishedRevisionId), live = revisions[i];
     return { status: page.status, live: live ? { id: live.id, number: live.number, work: live.number, sceneId: "desk", sceneVersion: "1.0.0", document: live.document, publishedAt: live.at, publishedBy: USER, htmlSha256: live.htmlSha256 } : null,
-      before: i > 0 ? { id: revisions[i - 1]!.id, number: revisions[i - 1]!.number, publishedAt: revisions[i - 1]!.at } : null };
+      before: i > 0 ? { id: revisions[i - 1]!.id, number: revisions[i - 1]!.number, publishedAt: revisions[i - 1]!.at } : null, takenDown: null };
   };
   const ok = (changed: boolean) => ({ ok: true as const, changed, publication: publication() });
   /** The change happens on a copy, and counts once the edge has been told. */

@@ -170,9 +170,14 @@ const withAddress = (json: string, address: string): string => canonical({ ...(J
  */
 const workOf = (page: PageDocument | string): string => canonical({ ...(typeof page === "string" ? JSON.parse(page) as object : page), handle: null, badge: null });
 
-/** Whether two states of what is published are the same: a revision is never changed, so its id says its document. */
+/**
+ * Whether two states of what is published are the same: a revision is never changed, so its id
+ * says its document; a page not live is the same while it is taken down for the same reason, or not.
+ */
 const samePublished = (a: Published | null, b: Published | null): boolean =>
-  a === b || (!!a && !!b && a.status === b.status && (a.status !== "published" || (b.status === "published" && a.revision === b.revision && a.before?.revision === b.before?.revision)));
+  a === b || (!!a && !!b && (a.status === "published"
+    ? b.status === "published" && a.revision === b.revision && a.before?.revision === b.before?.revision
+    : a.status === b.status && canonical(a.down ?? null) === canonical(b.down ?? null)));
 
 /**
  * Whether the record speaks of a newer version of the account's page than the one handed in: a

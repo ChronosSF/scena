@@ -122,15 +122,22 @@ export const KEEP = {
 const timeOf = (d: Date): string => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
 
 /**
- * A moment with its day, in the person's own time zone (the browser's) and in the words the app
- * writes in: "24 November, 14:02", or "24 November 2025, 14:02" in a year other than this one.
- * The one way the studio's host writes a moment (publishing/messages.ts says when a page was
- * published with it).
+ * A day, in the person's own time zone (the browser's) and in the words the app writes in: "24
+ * November", or "24 November 2025" in a year other than this one (publishing/messages.ts says when
+ * a page was taken down with it).
+ */
+export function dayOf(at: number, now: number): string {
+  const d = new Date(at);
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", ...(d.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" }) }).format(d);
+}
+
+/**
+ * A moment with its day, as dayOf says the day: "24 November, 14:02", or "24 November 2025, 14:02"
+ * in a year other than this one. The one way the studio's host writes a moment
+ * (publishing/messages.ts says when a page was published with it).
  */
 export function dayAndTime(at: number, now: number): string {
-  const d = new Date(at);
-  const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", ...(d.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" }) }).format(d);
-  return `${day}, ${timeOf(d)}`;
+  return `${dayOf(at, now)}, ${timeOf(new Date(at))}`;
 }
 
 /** A moment as the question says it: "today, 10:41", or as dayAndTime says it on any other day. */

@@ -16,9 +16,10 @@ export const at = (address: string): string => ADDRESS_PREFIX + address;
 /**
  * An address as a browser opens it and a person pastes it: the page's own address on the public
  * host, which is ADDRESS_PREFIX's, the one place the site's host is set (docs/adr/0008-handles.md),
- * always https. Made from the checked handle, never from a request.
+ * always https, as the scene package writes it for a published page's own tags too. Made from the
+ * checked handle, never from a request.
  */
-export const publicUrl = (address: string): string => `https://${at(address)}`;
+export { publicUrl } from "@scena/scene";
 
 /**
  * A day, in the person's own time zone (the browser's) and in the words the app writes in:

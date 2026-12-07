@@ -8,7 +8,8 @@
   their record, the table, the renderer's `@font-face` output with a fallback face per family, the
   web app serving the files to its studio and Inter to its own pages, and the checks. Not part of
   it: R2 and the Worker (item 9), the pipeline's upload (item 10), subsets beyond Latin, Latin
-  Extended and Cyrillic, Lighthouse CI (item 14), the link preview image's lettering (item 8).
+  Extended and Cyrillic, Lighthouse CI (item 14), the link preview image's lettering (item 8,
+  which adds its own files: below).
 
 ## Context
 
@@ -151,6 +152,22 @@ one constant, `FONT_HEADERS`, now in the contract between the pipeline and the W
 (`@scena/edge/contract`), which the web app's route imports instead of keeping its own; and any
 other name is a plain-text 404 kept five minutes. `pnpm verify:edge` serves a page from the Worker
 itself, its typeface from `/fonts/` there.
+
+## What item 8 adds: the link preview image's files
+
+The link preview image is drawn at publish by resvg, which reads neither woff2 nor a variable
+file's weights ([ADR 0015](0015-link-preview-image.md)). So each face also has, in `fonts/`, one
+static TrueType file at each of its `weights`, every script it has in one file: thirteen, 3,179,692
+bytes, downloaded from Google Fonts on 2 December 2026 with the founder's yes and recorded in
+`fonts/README.md` under the licences already here. Their data is beside the faces' own, in a module
+of its own keyed by the face, `@scena/scene/card` (`CardFace`, by `cardFace()`: the files and their
+hashes, named by `cardFile()`; the letters they have; the x-height running text is scaled by; the
+pairs they join; the pairs resvg misplaces), which `pnpm typefaces` makes from the files and checks.
+Only the card's code reaches it, so the studio, the web app's pages and the Worker, which load
+`TYPEFACES`, carry none of it. They are never served: not in `FONT_FILES`,
+not by the web app's route, not by the Worker; the publish function reads them from `fonts/`, whose
+whole folder the build's trace takes with the studio's route (and, as before, with the fonts'
+route, which serves none of them). Pages keep their woff2 files.
 
 ## Checks
 

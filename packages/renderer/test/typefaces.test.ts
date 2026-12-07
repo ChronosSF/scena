@@ -6,14 +6,19 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
+import * as scene from "@scena/scene";
 import { DEFAULT_TYPEFACE, SUBSETS, TYPEFACES, faceFont, faceSlug, fontFile, hasSubset, type FaceFile, type PageDocument, type SceneDocument, type Subset, type Typeface } from "@scena/scene";
+import { cardFace, cardFile, cardHas } from "@scena/scene/card";
 import { FACES } from "@scena/studio/fonts";
+import * as renderer from "../src/index.ts";
 import { fontFaces, renderPage, renderParts } from "../src/index.ts";
 import { FONTS_DIR, readFont, weightsOf } from "../../../tools/typefaces.ts";
 
 const bytes = (name: string) => readFileSync(join(FONTS_DIR, name));
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const files = FACES.flatMap((face) => face.files.map((file) => ({ face, file, name: fontFile(face, file) })));
+/** The link preview image's files (ADR 0015): the curated faces', never Inter's. */
+const cards = TYPEFACES.flatMap((face) => cardFace(face).files.map((file) => ({ face, file, name: cardFile(face, file) })));
 const range = (w: FaceFile["weight"]): readonly [number, number] => (typeof w === "number" ? [w, w] : w);
 /** The desk in a curated face, as the studio sets one (board.ts, setTypeface). */
 const inFace = (face: Typeface): SceneDocument => {
@@ -57,6 +62,8 @@ describe("the files, and the table that names them", () => {
   test("fonts/ holds those files and no other, and each family's licence", () => {
     const there = readdirSync(FONTS_DIR);
     expect(there.filter((f) => f.endsWith(".woff2")).sort()).toEqual(files.map((f) => f.name).sort());
+    expect(there.filter((f) => f.endsWith(".ttf")).sort()).toEqual(cards.map((f) => f.name).sort());
+    expect(there.filter((f) => !/\.(woff2|ttf)$/.test(f) && !f.endsWith("-OFL.txt")).sort()).toEqual(["README.md"]);
     for (const face of FACES) {
       const licence = readFileSync(join(FONTS_DIR, `${faceSlug(face)}-OFL.txt`), "latin1");
       expect(licence, face.family).toContain("SIL OPEN FONT LICENSE Version 1.1");
@@ -106,6 +113,60 @@ describe("the files, and the table that names them", () => {
       ["Shantell Sans", "latin latin-ext cyrillic"], ["Caveat", "latin latin-ext cyrillic"], ["Patrick Hand", "latin latin-ext"],
       ["Kalam", "latin latin-ext"], ["Fredoka", "latin latin-ext"], ["Instrument Serif", "latin latin-ext"],
     ]);
+  });
+
+  test("the link preview image's files: one for each weight of each face, with the bytes it hashes, its name changing with them", () => {
+    // Shantell Sans, Caveat and Fredoka three weights each, Kalam two, Patrick Hand and Instrument Serif one
+    expect(cards).toHaveLength(13);
+    for (const face of TYPEFACES) expect(cardFace(face).files.map((f) => f.weight), face.family).toEqual([...face.weights]);
+    for (const { file, name } of cards) {
+      const hash = sha256(bytes(name));
+      expect(hash, name).toBe(file.sha256);
+      expect(name, name).toMatch(new RegExp(`-${file.weight}-${hash.slice(0, 8)}\\.ttf$`));
+    }
+  });
+
+  test("each of them is what the rasteriser can read and the table says it is: TrueType outlines, a static face of its family at its weight, with the letters, x-height and joined pairs the table gives it", () => {
+    for (const face of TYPEFACES) {
+      const card = cardFace(face);
+      const read = card.files.map((f) => ({ f, font: readFont(bytes(cardFile(face, f))), raw: bytes(cardFile(face, f)) }));
+      for (const { f, font, raw } of read) {
+        const name = cardFile(face, f);
+        // a TrueType file (not woff2, not CFF), its outlines in glyf, no variation axes
+        expect([raw.readUInt32BE(0), raw.includes(Buffer.from("glyf")), font.axes.length], name).toEqual([0x00010000, true, 0]);
+        expect([font.family, font.weightClass], name).toEqual([face.family, f.weight]);
+        // the same letters at every weight, and the table's
+        expect(font.letters(), name).toBe(card.letters);
+        // the pairs it joins by default unless stopped, which a letter-spaced name keeps apart
+        const pairs = new Set(font.ligatures().filter((l) => l.optional).flatMap((l) => [...l.text].slice(1).map((c, i) => [...l.text][i]! + c)));
+        expect([...pairs].sort(), name).toEqual([...card.joins].sort());
+      }
+      // the pairs the rasteriser misplaces are some of those (apps/web/test/card.test.ts finds them)
+      for (const pair of card.apart ?? []) expect(card.joins, `${face.family} ${pair}`).toContain(pair);
+      // running text is set to Shantell's x-height as a page's is: the regular file's, but in the default face, which is not adjusted
+      const regular = read.find((r) => r.f.weight === 400)!.font;
+      expect(card.xHeight, face.family).toBe(face === DEFAULT_TYPEFACE ? undefined : regular.xHeight / regular.unitsPerEm);
+      // the ascent and descent the card lays a line out with are the files' own (its fallback face's, made from the woff2 files)
+      for (const { font } of read) {
+        expect(Math.abs((face.fallbackFace.ascent * face.fallbackFace.size) / 1e4 - font.ascent / font.unitsPerEm), face.family).toBeLessThan(0.001);
+        expect(Math.abs((face.fallbackFace.descent * face.fallbackFace.size) / 1e4 + font.descent / font.unitsPerEm), face.family).toBeLessThan(0.001);
+      }
+    }
+  });
+
+  test("a face's card letters are drawn by its files: a letter they have, or one made of letters they have (ę of e and an ogonek), and nothing else", () => {
+    const fredoka = byFamily("Fredoka"), shantell = DEFAULT_TYPEFACE, patrick = byFamily("Patrick Hand");
+    expect(["a", "Ł", "ę", "é", "ש"].map((c) => cardHas(fredoka, c))).toEqual([true, true, true, true, true]);
+    expect(["ą".normalize("NFD").length, cardHas(fredoka, "Ж"), cardHas(fredoka, "🌸"), cardHas(fredoka, "王")]).toEqual([2, false, false, false]);
+    expect(["Ж", "ễ", "€"].map((c) => cardHas(shantell, c))).toEqual([true, true, true]);
+    expect(cardHas(patrick, "Ж")).toBe(false);
+  });
+
+  test("the card's data is a module of its own (@scena/scene/card): the typefaces that the studio, the pages and the edge Worker load carry none of it", () => {
+    expect(TYPEFACES.filter((face) => "card" in face).map((face) => face.family)).toEqual([]);
+    expect(Object.keys(scene).filter((name) => /card/i.test(name))).toEqual([]);
+    // nor does the renderer's index, which both load: the image is @scena/renderer/card's
+    expect(["renderOg", "ZWNJ"].filter((name) => name in renderer)).toEqual([]);
   });
 
   test("each fallback face stands on a system face that Windows, macOS and iOS all ship", () => {

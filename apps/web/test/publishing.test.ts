@@ -43,6 +43,7 @@ function queries(over: Partial<PublishingQueries> = {}) {
     notePublished: async (userId) => { asked.push(`notePublished ${userId}`); return 1; },
     turn: async (userId) => { asked.push(`turn ${userId}`); return true; },
     outside: { put: async () => "written", point: async () => {}, forget: async () => {}, unsafe: async () => new Map() },
+    card: async () => new Uint8Array(),
     ...over,
   };
   return { q, asked };

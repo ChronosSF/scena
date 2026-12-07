@@ -12,8 +12,10 @@
   edge, the rate limit, the tool that puts the typefaces' files into R2, the Publish button,
   "Your page is live" and "This page cannot be published yet"; and, added by item 7
   ([issue 29](https://github.com/ChronosSF/scena/issues/29)), the badge on every Free page and
-  the count of the arrivals it brings (Decision 12). Not part of it: the other plan's rule (a
-  palette kept for paid plans: billing), the link preview image (item 8), custom domains (`d:`),
+  the count of the arrivals it brings (Decision 12); and, added by item 8
+  ([issue 24](https://github.com/ChronosSF/scena/issues/24)), the link preview image drawn and
+  uploaded beside the page ([ADR 0015](0015-link-preview-image.md)). Not part of it: the other
+  plan's rule (a palette kept for paid plans: billing), custom domains (`d:`),
   analytics, the nightly recheck of published links and the other abuse controls (item 11), a real
   deploy.
 
@@ -57,11 +59,14 @@ route:
 6. **Web Risk** on every web address the page's links open, one request for each, all at once
    (Decision 4). A listed address is a row naming the link and the address; an answer that does
    not come, or is an error, for any one of them is `unchecked`: nothing is published unchecked.
-7. **Render and upload**: `renderPage(scene, asPublished(draft, handle), { fonts: "/fonts/" })`
-   (ADR 0012; the badge, Decision 12), a new
-   revision id made here (`randomUUID`), the HTML put into R2 under `pageKey(page, revision)` with
-   the script's hash as its custom metadata (`SCRIPT_SHA256`, `RUNTIME_SHA256` as it is at that
-   moment) and the immutable cache header (`OBJECT_CACHE`), never replacing an object
+7. **Render, draw and upload**: a new revision id made here (`randomUUID`);
+   `renderPage(scene, asPublished(draft, handle), { fonts: "/fonts/", card })` (ADR 0012; the
+   badge, Decision 12; `card` is the link preview image's address, which puts its tags in the
+   page, ADR 0015); the image drawn (`drawCard`, `publishing/card.ts`, through
+   `PublishingQueries.card`); then the two put into R2 at once and both waited for, the HTML under
+   `pageKey(page, revision)` with the script's hash as its custom metadata (`SCRIPT_SHA256`,
+   `RUNTIME_SHA256` as it is at that moment), the PNG under `cardKey(page, revision)` as
+   `image/png`, each with the immutable cache header (`OBJECT_CACHE`), never replacing an object
    (`If-None-Match: *`).
 8. **The transaction** (`packages/db`, `publishPage`): the page's row locked; the draft's revision
    and the address asked again; the revision row written whole, the draft with the badge the
@@ -94,7 +99,8 @@ again mends an edge that was not told.
 | The rate limit | the dialog's sentence, no rows | what was there | goes through once the window has passed |
 | Web Risk lists a link | the dialog, a row naming the link and the address, and Google's advisory under the rows | what was there | goes through once the link is changed or removed |
 | Web Risk does not answer, or answers with an error, for any of the addresses | "Your links could not be checked just now…" | what was there | asks again |
-| R2 fails (or does not answer within its 5 s) | "That could not be done just now…" | what was there | a new id, a new object; nothing was written |
+| The link preview image cannot be drawn (ADR 0015) | "That could not be done just now…" | what was there | draws it again; nothing was uploaded or written |
+| R2 fails (or does not answer within its 5 s), for the page, the image or both | "That could not be done just now…" | what was there | a new id, new objects; nothing was written, and the one of the two that went up is under an id no row has, never served |
 | The transaction refuses (the draft moved on in between) | the `moved` sentence | what was there | as above; the object uploaded is under an id no row has, and is never served |
 | KV refuses inside the transaction | "That could not be done just now…" | what was there (the database wrote nothing; the edge is told again what it says) | goes through |
 | KV takes the pointer and its answer is lost (a timeout) | as above | the new page for a moment, then, once the edge is told again what the database says, what was there (for a first publish: no pointer, the one KV took deleted) | goes through |
@@ -170,7 +176,8 @@ and section 47, "Web Risk", of Google Cloud's
   (R2 evaluates it atomically, and answers 412 when the key has an object: "there", never
   replaced), `x-amz-meta-script-sha256: <base64>` (R2 keeps `x-amz-meta-*` as the custom metadata
   a Worker reads), and `X-Amz-Content-Sha256: <hex>`, so that the payload is signed as well. A
-  5xx is tried again twice; 5 s in all.
+  5xx is tried again twice; 5 s in all. A publish sends two at once: the page, and its link
+  preview image as `image/png` with no custom metadata (ADR 0015).
 - **KV, write key-value pair**, `PUT https://api.cloudflare.com/client/v4/accounts/<account>/storage/kv/namespaces/<namespace>/values/<url-encoded key>`,
   `Authorization: Bearer <token>`, the pointer's JSON as an `application/octet-stream` body, no
   expiry; success is `{ "success": true }`. 5 s.
@@ -353,7 +360,8 @@ Migration `0010_publish_pipeline.sql`: `page_revisions.html_sha256` (the SHA-256
 page as uploaded), with `page_revisions_html_rule` requiring it of every row written from now on,
 **added `NOT VALID`** by hand: a row can never be filled in later (0009), and development machines
 have revisions written before the pipeline; production has none. `r2_key` is not stored: it
-follows from the two ids (`pageKey`). `og_r2_key` is item 8's. `publish_attempts` (`user_id`,
+follows from the two ids (`pageKey`), and so does the link preview image's (`cardKey`, item 8: no
+`og_r2_key` either). `publish_attempts` (`user_id`,
 `attempted_at`), row-level security on and no policy, as every table.
 
 ## Decision 10: the studio, through its seams
@@ -506,7 +514,7 @@ page with the page's address. Plans and billing do not exist (milestone M4): eve
 ## Not built
 
 The plan's other rule, a palette kept for paid plans, and the badge's switch for Pro (billing,
-M4); the landing page (issue 48), and anything that shows the arrivals (M6); the link preview image and its object (item 8);
+M4); the landing page (issue 48), and anything that shows the arrivals (M6);
 custom domains' pointers; removing objects no row names; a recheck of published links (item 11);
 retrying a KV write that hit the one-write-a-second limit of a key (it is a failure, and the
 person tries again).
@@ -518,10 +526,11 @@ person tries again).
 - **Each publish holds the page's row for a KV write**, a few hundred milliseconds on the wire; the
   person's own saves of that page wait that long.
 - **The time.** Measured here with local stand-ins: about 0.3 s from the press to "Your page is
-  live" (the unit test bounds the pipeline's own time under 3 s). Against Google and Cloudflare it
-  adds three round trips, Web Risk's (one for each address, all at once), R2's and KV's, each
-  typically a few hundred milliseconds from a Vercel function: under three seconds is expected,
-  not yet measured.
+  live" before item 8, and the link preview image adds its drawing, about a tenth of a second
+  (ADR 0015; `pnpm verify:web` prints the time a publish takes). Against Google and Cloudflare it
+  adds three round trips, Web Risk's (one for each address, all at once), R2's (the page and the
+  image at once) and KV's, each typically a few hundred milliseconds from a Vercel function: under
+  three seconds is expected, not yet measured.
 - **Web Risk is paid past its free allowance** (Decision 4): 100,000 lookups a month free, then
   $0.50 per 1,000. Settled: the founder chose it over Safe Browsing, whose API is for
   non-commercial use only (Context).
@@ -536,7 +545,8 @@ person tries again).
   without the badge until the next publish.
 - **The badge's link after a change of address** carries the address the page was published at
   until the next publish (as the live page's document does, ADR 0011, Costs); the address left
-  leads to the new one while it is held.
+  leads to the new one while it is held. So do the page's link preview tags, whose image follows
+  the page from the address left while it is held, and is not shown after (ADR 0015, Costs).
 - **The studio's Preview does not show the badge**: it is the demo render, whose foot line says
   the links are placeholders, as before. Asked on 2 December 2026 whether the web app's Preview
   should show it, the founder answered "Leave it for now": it is looked at again with Pro's
@@ -559,7 +569,11 @@ publish, and the addresses asked about against those the rendered page opens; Go
 advisory, its words and when it shows; the pointers, none
 before a first publish, and the Worker's host; the pipeline at each place of Decision 2, a
 publish naming no revision refused before anything is asked, and the mend that deletes a pointer
-the database does not back; the HTML it uploads held to `test/__snapshots__/published-pia.html`;
+the database does not back; the link preview image drawn and uploaded beside the page, an image
+that cannot be drawn and either upload failing, and nothing drawn for a no-op or the version
+before (ADR 0015); the pipeline's own time with the stand-ins under three seconds, as the best of
+three first publishes of three accounts, so that other work beside the run does not decide it;
+the HTML it uploads held to `test/__snapshots__/published-pia.html`;
 and, with `DATABASE_URL`, on Postgres with `@scena/db`'s own operations, a claim and a change of
 address with KV failing among them); `test/drafts.test.ts` (the tab's publish); `test/boundary.test.ts`.
 `pnpm verify:web` (`tools/pipeline-checks.ts`), listed at the top of that file, and

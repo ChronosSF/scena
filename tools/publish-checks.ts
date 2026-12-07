@@ -26,6 +26,7 @@ import { changeHandle, publishPage, publishVersionBefore, unpublishPage, type Pu
 import { at, publicUrl } from "../apps/web/address/messages.ts";
 import { NOTICES, dayAndTime } from "../apps/web/drafts/messages.ts";
 import { CONFIRM, HINT, MENU, REVERTED_ASIDE, STRIP, revertSaid, said } from "../apps/web/publishing/messages.ts";
+import { drawCard } from "../apps/web/publishing/card.ts";
 import { upload } from "../apps/web/publishing/decide.ts";
 import { asPublished } from "../apps/web/publishing/rules.ts";
 import { teller } from "../apps/web/publishing/edge.ts";
@@ -35,6 +36,7 @@ import { FIELD, ROW_NOW, type Row } from "./address-checks.ts";
 import { HEAR, accountPeople, type Notice, type Place } from "./autosave-checks.ts";
 import { settled } from "./checks.ts";
 import type { Stack } from "./stack.ts";
+import { FONTS_DIR } from "./typefaces.ts";
 
 export interface PublishRun {
   chrome: Browser;
@@ -163,7 +165,7 @@ export async function publishChecks({ chrome, origin, stack, check, out, outside
   /** Publishes the person's page as another device would: the revision made ready by the pipeline's own upload, from the draft the account has now, as the account publishes it (with the badge). */
   const publishElsewhere = async (email: string) => {
     const s = await stored(email), page = asPublished(s.draft, s.handle!);
-    return ok(await publishPage(db, { pageId: s.id, userId: s.user, revision: s.revision, made: await upload(outside, s.id, page), badge: page.badge }, tell)).publication.live!;
+    return ok(await publishPage(db, { pageId: s.id, userId: s.user, revision: s.revision, made: await upload(outside, s.id, page, (scene, document) => drawCard(scene, document, FONTS_DIR)), badge: page.badge }, tell)).publication.live!;
   };
   const unpublishElsewhere = async (email: string) => { const s = await stored(email); ok(await unpublishPage(db, { pageId: s.id, userId: s.user }, tell)); };
   const backElsewhere = async (email: string) => { const s = await stored(email); ok(await publishVersionBefore(db, { pageId: s.id, userId: s.user, from: s.live! }, tell)); };

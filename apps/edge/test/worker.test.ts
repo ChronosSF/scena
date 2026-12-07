@@ -9,7 +9,8 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { RESERVED_HANDLES } from "@scena/db";
 import { RUNTIME_SHA256 } from "@scena/renderer";
 import { HANDLE_PATTERN, TYPEFACES, fontFile, isHandle } from "@scena/scene";
-import { FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, fontKey, handleKey, hostKey, pageKey, readPointer } from "../src/contract.ts";
+import { cardFace, cardFile } from "@scena/scene/card";
+import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, pageKey, readPointer } from "../src/contract.ts";
 import { noticePage } from "../src/pages.ts";
 import { POINTERS_KEPT, POINTER_MS, makeHandler, pageHeaders, type EdgeCache, type Env } from "../src/worker.ts";
 
@@ -344,12 +345,15 @@ describe("/fonts/<name>", () => {
   const faceFiles = TYPEFACES.flatMap((face) => face.files.map((file) => fontFile(face, file)));
   // the files in fonts/ that are no curated face's: Inter's, the studio's own
   const otherFiles = readdirSync(fileURLToPath(new URL("../../../fonts", import.meta.url))).filter((n) => n.endsWith(".woff2") && !faceFiles.includes(n));
+  const cardFiles = TYPEFACES.flatMap((face) => cardFace(face).files.map((file) => cardFile(face, file)));
 
-  test("serves exactly the names fontFile gives for the curated faces, sixteen, never Inter's", () => {
+  test("serves exactly the names fontFile gives for the curated faces, sixteen, never Inter's, nor the link preview image's files, which are the publish function's alone", () => {
     expect([...FONT_FILES]).toEqual(faceFiles);
     expect(FONT_FILES.size).toBe(16);
     expect(otherFiles.length).toBeGreaterThan(0);
     for (const name of otherFiles) expect(name.startsWith("inter-") && !FONT_FILES.has(name), name).toBe(true);
+    expect(cardFiles).toHaveLength(13);
+    for (const name of cardFiles) expect(FONT_FILES.has(name), name).toBe(false);
   });
 
   test("each file from R2, its bytes unchanged, with the headers the web app serves it with, on every host; and from the edge cache after", async () => {
@@ -367,15 +371,110 @@ describe("/fonts/<name>", () => {
 
   test("a plain 404, kept five minutes, for any other name, Inter's included, asking R2 nothing; and for a name R2 does not have", async () => {
     const e = edge();
-    for (const name of otherFiles) e.r2.set(fontKey(name), { body: "inter" });
+    for (const name of [...otherFiles, ...cardFiles]) e.r2.set(fontKey(name), { body: "not served" });
     const shantell = TYPEFACES[0]!;
-    for (const name of [...otherFiles, fontFile(shantell, { ...shantell.files[0]!, sha256: "0".repeat(64) }), "shantell-sans-latin.woff2", "", "a/b.woff2", `${faceFiles[0]}/`, `x/${faceFiles[0]}`]) {
+    for (const name of [...otherFiles, ...cardFiles, fontFile(shantell, { ...shantell.files[0]!, sha256: "0".repeat(64) }), "shantell-sans-latin.woff2", "", "a/b.woff2", `${faceFiles[0]}/`, `x/${faceFiles[0]}`]) {
       const r = await e.ask(`/fonts/${name}`);
       expect([r.status, r.headers.get("content-type"), r.headers.get("cache-control")], name).toEqual([404, "text/plain; charset=utf-8", "public, max-age=300"]);
     }
     expect(e.reads.r2).toEqual([]);
     expect((await e.ask(`/fonts/${faceFiles[0]}`)).status).toBe(404);
     expect(e.reads.r2).toEqual([fontKey(faceFiles[0]!)]);
+  });
+});
+
+describe("a page's link preview image", () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  /** Pia's page published at REV2, with REV1 published before it: each revision's image beside its page. */
+  const published = () => {
+    const e = edge();
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV2 });
+    for (const rev of [REV1, REV2]) { e.publish(PAGE, rev, `<p>${rev}</p>`); e.r2.set(cardKey(PAGE, rev), { body: new Uint8Array([...PNG, rev.charCodeAt(0)]) }); }
+    return e;
+  };
+
+  test("is under the page's address by its revision: the image of the revision live, and of one before while the page is published; a PNG, never sniffed, kept a year; a HEAD the same with no body; from the edge cache after", async () => {
+    const e = published();
+    for (const rev of [REV2, REV1]) {
+      const r = await e.ask(cardPath("pia", rev));
+      expect(r.status).toBe(200);
+      expect(Object.fromEntries(r.headers)).toEqual({ "content-type": "image/png", "x-content-type-options": "nosniff", "cache-control": "public, max-age=31536000, immutable" });
+      expect(new Uint8Array(await r.arrayBuffer())).toEqual(new Uint8Array([...PNG, rev.charCodeAt(0)]));
+    }
+    const head = await e.ask(cardPath("pia", REV2), { method: "HEAD" });
+    expect([head.status, head.headers.get("content-type"), await head.text()]).toEqual([200, "image/png", ""]);
+    expect(CARD_HEADERS).toEqual({ "Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": OBJECT_CACHE });
+    // one read of the pointer for all of it, and each image read from R2 once
+    expect(e.reads).toEqual({ kv: [handleKey("pia")], r2: [cardKey(PAGE, REV2), cardKey(PAGE, REV1)] });
+  });
+
+  test("goes when the page does, within the isolate's minute: taken down, or the address released with nothing at it, is a plain 404, and R2 is not asked", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00Z") });
+    for (const after of [{ pageId: PAGE, revisionId: null }, null]) {
+      const e = published();
+      expect((await e.ask(cardPath("pia", REV2))).status).toBe(200);
+      if (after) e.point(handleKey("pia"), after); else e.kv.delete(handleKey("pia"));
+      vi.advanceTimersByTime(POINTER_MS - 1);
+      expect((await e.ask(cardPath("pia", REV2))).status, JSON.stringify(after)).toBe(200);
+      vi.advanceTimersByTime(1);
+      const r = await e.ask(cardPath("pia", REV2));
+      expect([r.status, r.headers.get("content-type"), r.headers.get("location")], JSON.stringify(after)).toEqual([404, "text/plain; charset=utf-8", null]);
+      expect(e.reads.r2, JSON.stringify(after)).toEqual([cardKey(PAGE, REV2)]);
+    }
+  });
+
+  test("follows the page when its address changes: while the address it left is held, an image there is sent on to the same revision's at the new address, as the page is, by a redirect nothing keeps, and that image answers; once the hold has ended, the address answers an image as it answers the page", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00Z") });
+    const e = published(), until = new Date("2026-12-01T12:00:30Z");
+    // Pia's page moved to pia-new without a publish: its live page's tags still name /pia/<REV2>.png
+    e.point(handleKey("pia-new"), { pageId: PAGE, revisionId: REV2 });
+    e.point(handleKey("pia"), { movedTo: "pia-new", until: until.toISOString() });
+    for (const rev of [REV2, REV1]) {
+      const image = await e.ask(cardPath("pia", rev)), page = await e.ask("/pia");
+      expect([image.status, Object.fromEntries(image.headers)], rev).toEqual([page.status, { location: cardPath("pia-new", rev), "cache-control": page.headers.get("cache-control") }]);
+      expect([page.status, page.headers.get("location"), page.headers.get("cache-control")]).toEqual([302, "/pia-new", "no-store"]);
+      const there = await e.ask(image.headers.get("location")!);
+      expect([there.status, there.headers.get("content-type")], rev).toEqual([200, "image/png"]);
+      expect(new Uint8Array(await there.arrayBuffer()), rev).toEqual(new Uint8Array([...PNG, rev.charCodeAt(0)]));
+    }
+    // the end of the hold is read at each request, to the millisecond, as the page's is
+    vi.setSystemTime(until.getTime() - 1);
+    expect((await e.ask(cardPath("pia", REV2))).status).toBe(302);
+    vi.setSystemTime(until);
+    const image = await e.ask(cardPath("pia", REV2)), page = await e.ask("/pia");
+    expect([image.status, image.headers.get("location"), image.headers.get("content-type"), image.headers.get("cache-control"), await image.text()])
+      .toEqual([404, null, page.headers.get("content-type"), page.headers.get("cache-control"), await page.text()]);
+    // R2 was asked for the images at the new address alone
+    expect(e.reads.r2).toEqual([cardKey(PAGE, REV2), cardKey(PAGE, REV1)]);
+  });
+
+  test("is only ever the pointer's page's own: a revision of another page is nothing at this address, and a path that is not a handle and a revision's id to the letter asks nothing of KV or R2", async () => {
+    const e = published();
+    const OTHER = "6f1d2a3b-4c5d-4e6f-8a9b-000000000000", THEIRS = "33333333-2222-4333-8444-555555555555";
+    e.point(handleKey("kim"), { pageId: OTHER, revisionId: THEIRS });
+    e.r2.set(cardKey(OTHER, THEIRS), { body: PNG });
+    // Kim's revision under Pia's address is a key of Pia's page, which R2 does not have
+    expect((await e.ask(cardPath("pia", THEIRS))).status).toBe(404);
+    expect(e.reads.r2).toEqual([cardKey(PAGE, THEIRS)]);
+    const reads = { kv: e.reads.kv.length, r2: e.reads.r2.length };
+    const lettered = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    for (const path of [`/Pia/${REV2}.png`, `/pia/${lettered.toUpperCase()}.png`, `/pia/${REV2}.PNG`, `/pia/${REV2}.png/`, `/pia/${REV2}`, `/pia/${REV2}.html`, `/pia/${REV2}.png.png`,
+      `//pia/${REV2}.png`, `/pia//${REV2}.png`, `/pia/x/${REV2}.png`, `/pia/../${REV2}.png`, `/pia/%2e%2e%2f${REV2}.png`, `/pia/rev.png`, `/p/${REV2}.png`, `/_/${REV2}.png`, `/${"a".repeat(31)}/${REV2}.png`, `/pia/.png`]) {
+      const r = await e.ask(path);
+      expect([r.status, r.headers.get("content-type")], path).toEqual([404, "text/html; charset=utf-8"]);
+    }
+    expect({ kv: e.reads.kv.length, r2: e.reads.r2.length }).toEqual(reads);
+    // on a custom hostname, which has its page at "/" alone, there is none
+    e.point(hostKey("links.piamorandi.it"), { pageId: PAGE, revisionId: REV2 });
+    expect((await e.ask(cardPath("pia", REV2), { host: "links.piamorandi.it" })).status).toBe(404);
+    expect(e.reads.kv).not.toContain(hostKey("links.piamorandi.it"));
+  });
+
+  test("its key and its address are the contract's: the key is the page's beside its page's, and the path is read back to the handle and the revision it was made from, and from nothing else", () => {
+    expect(cardKey(PAGE, REV1)).toBe(pageKey(PAGE, REV1).replace(/\.html$/, ".png"));
+    expect(cardOf(cardPath("pia", REV1))).toEqual({ handle: "pia", revisionId: REV1 });
+    expect(cardOf(cardPath("a-handle-as-long-as-one-can-b", REV2))).toEqual({ handle: "a-handle-as-long-as-one-can-b", revisionId: REV2 });
+    for (const path of ["/pia", "/pia/", `/pia/${REV1}`, `pia/${REV1}.png`, `/pia/${REV1}.png?x`, `/pia/${REV1}.png#x`]) expect(cardOf(path), path).toBeNull();
   });
 });
 

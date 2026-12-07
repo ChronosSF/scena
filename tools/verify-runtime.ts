@@ -3,7 +3,8 @@
 // gate, lite mode, slow-frame fallback, Save-Data, reduced motion, offscreen, hidden tab
 // and the 45 s idle pause. Then demo-frames.html for frame-flip animation (ADR 0002): frames
 // flip, hold frame 1 for reduced motion and Save-Data, and pause with the boil. Then a page rendered
-// for publishing, served with its typefaces from one origin (tools/typeface-checks.ts). Run `pnpm build` first.
+// for publishing, served with its typefaces from one origin (tools/typeface-checks.ts); and the
+// link preview image against sheet K as Chrome draws the sheet's card (tools/card-checks.ts). Run `pnpm build` first.
 //   pnpm verify:runtime
 import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -13,6 +14,7 @@ import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { launch, sleep, type Page } from "./cdp.ts";
 import { checks, drawingInFrame, settled } from "./checks.ts";
 import { typefaceChecks } from "./typeface-checks.ts";
+import { cardChecks } from "./card-checks.ts";
 
 const distPath = (f: string) => join(dirname(fileURLToPath(import.meta.url)), "..", "apps/studio/dist", f);
 const dist = (f: string) => pathToFileURL(distPath(f)).href;
@@ -235,6 +237,9 @@ await p.close();
 
 // ---------------------------------------------------------------- a published page's typefaces, from its own origin
 await typefaceChecks({ chrome, check });
+
+// ---------------------------------------------------------------- the link preview image against sheet K, as Chrome draws the sheet's card
+await cardChecks({ chrome, check });
 
 await chrome.close();
 process.exit(failed() ? 1 : 0);

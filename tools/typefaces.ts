@@ -16,7 +16,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliDecompressSync } from "node:zlib";
-import { fontFile, type Face } from "@scena/scene";
+import { DEFAULT_TYPEFACE, TYPEFACES, fontFile, type Face } from "@scena/scene";
+import { cardFace, cardFile } from "@scena/scene/card";
 import { FACES } from "@scena/studio/fonts";
 
 /** Where the files are: one folder, beside their licences and the record of where each came from. */
@@ -75,8 +76,8 @@ function sfntTables(file: Buffer): Map<string, { data: Buffer; transformed: bool
   return tables;
 }
 
-/** A character's glyph, from the cmap's Unicode subtable (format 12 or 4). */
-function glyphMap(cmap: Buffer): (code: number) => number {
+/** A character's glyph, from the cmap's Unicode subtable (format 12 or 4), and every character the subtable maps. */
+function glyphMap(cmap: Buffer): { glyph: (code: number) => number; codes: () => number[] } {
   const records = Array.from({ length: cmap.readUInt16BE(2) }, (_, i) => ({ platform: cmap.readUInt16BE(4 + i * 8), encoding: cmap.readUInt16BE(6 + i * 8), offset: cmap.readUInt32BE(8 + i * 8) }));
   const pick = records.find((r) => r.platform === 3 && r.encoding === 10) || records.find((r) => r.platform === 3 && r.encoding === 1) || records.find((r) => r.platform === 0);
   if (!pick) throw new Error("cmap: no Unicode subtable");
@@ -84,11 +85,12 @@ function glyphMap(cmap: Buffer): (code: number) => number {
   const format = t.readUInt16BE(0);
   if (format === 12) {
     const groups = Array.from({ length: t.readUInt32BE(12) }, (_, i) => [t.readUInt32BE(16 + i * 12), t.readUInt32BE(20 + i * 12), t.readUInt32BE(24 + i * 12)] as const);
-    return (code) => { const g = groups.find(([s, e]) => code >= s && code <= e); return g ? g[2] + code - g[0] : 0; };
+    const glyph = (code: number) => { const g = groups.find(([s, e]) => code >= s && code <= e); return g ? g[2] + code - g[0] : 0; };
+    return { glyph, codes: () => groups.flatMap(([s, e]) => Array.from({ length: e - s + 1 }, (_, k) => s + k)).filter((c) => glyph(c) !== 0) };
   }
   if (format === 4) {
     const segs = t.readUInt16BE(6) / 2, ends = 14, starts = ends + segs * 2 + 2, deltas = starts + segs * 2, ranges = deltas + segs * 2;
-    return (code) => {
+    const glyph = (code: number) => {
       for (let i = 0; i < segs; i++) {
         if (code > t.readUInt16BE(ends + i * 2)) continue;
         const start = t.readUInt16BE(starts + i * 2);
@@ -100,8 +102,77 @@ function glyphMap(cmap: Buffer): (code: number) => number {
       }
       return 0;
     };
+    // each segment's characters, but the last segment's 0xFFFF, which marks the table's end
+    const codes = () => Array.from({ length: segs }, (_, i) => [t.readUInt16BE(starts + i * 2), t.readUInt16BE(ends + i * 2)] as const)
+      .flatMap(([s, e]) => Array.from({ length: e - s + 1 }, (_, k) => s + k)).filter((c) => c !== 0xffff && glyph(c) !== 0);
+    return { glyph, codes };
   }
   throw new Error(`cmap: format ${format}, which this does not read`);
+}
+
+/** Characters as a unicode-range list, the way SUBSETS writes one: "U+0020-007E, U+00A0". */
+const asRanges = (codes: readonly number[]): string => {
+  const hex = (c: number) => c.toString(16).toUpperCase().padStart(4, "0");
+  const out: string[] = [];
+  for (let i = 0; i < codes.length;) {
+    let j = i;
+    while (j + 1 < codes.length && codes[j + 1] === codes[j]! + 1) j++;
+    out.push(i === j ? `U+${hex(codes[i]!)}` : `U+${hex(codes[i]!)}-${hex(codes[j]!)}`);
+    i = j + 1;
+  }
+  return out.join(", ");
+};
+
+/** The glyphs of an OpenType coverage table (format 1, a list; format 2, ranges), in its order. */
+function covered(b: Buffer, at: number): number[] {
+  const format = b.readUInt16BE(at), n = b.readUInt16BE(at + 2);
+  if (format === 1) return Array.from({ length: n }, (_, i) => b.readUInt16BE(at + 4 + i * 2));
+  return Array.from({ length: n }, (_, i) => [b.readUInt16BE(at + 4 + i * 6), b.readUInt16BE(at + 6 + i * 6)] as const).flatMap(([s, e]) => Array.from({ length: e - s + 1 }, (_, k) => s + k));
+}
+
+/**
+ * The features a shaper applies to text by default that can join letters into one glyph: the two a
+ * browser leaves out of letter-spaced text (optional ligatures, CSS Text 3, letter-spacing), and
+ * the two it never does.
+ */
+const OPTIONAL_LIGATURES = ["liga", "clig"], REQUIRED_LIGATURES = ["ccmp", "rlig"];
+
+/**
+ * The ligatures a font makes of its letters by default: GSUB's ligature substitutions (lookup type
+ * 4, also inside an extension, type 7) in those features, each as the glyphs it joins, the glyph it
+ * makes and the features it is in. A ligature of glyphs that other substitutions make (no character
+ * maps to them) is left out: no text typed makes it directly.
+ */
+function ligaturesOf(gsub: Buffer): { parts: number[]; glyph: number; features: string[] }[] {
+  const features = gsub.readUInt16BE(6), lookups = gsub.readUInt16BE(8);
+  const used = new Map<number, string[]>();
+  for (let i = 0, n = gsub.readUInt16BE(features); i < n; i++) {
+    const tag = tagAt(gsub, features + 2 + i * 6);
+    if (!OPTIONAL_LIGATURES.includes(tag) && !REQUIRED_LIGATURES.includes(tag)) continue;
+    const at = features + gsub.readUInt16BE(features + 6 + i * 6);
+    for (let k = 0, c = gsub.readUInt16BE(at + 2); k < c; k++) {
+      const index = gsub.readUInt16BE(at + 4 + k * 2);
+      used.set(index, [...new Set([...(used.get(index) ?? []), tag])]);
+    }
+  }
+  const out: { parts: number[]; glyph: number; features: string[] }[] = [];
+  for (const [index, tags] of used) {
+    const lookup = lookups + gsub.readUInt16BE(lookups + 2 + index * 2);
+    for (let s = 0, count = gsub.readUInt16BE(lookup + 4); s < count; s++) {
+      let type = gsub.readUInt16BE(lookup), sub = lookup + gsub.readUInt16BE(lookup + 6 + s * 2);
+      if (type === 7) { type = gsub.readUInt16BE(sub + 2); sub += gsub.readUInt32BE(sub + 4); }
+      if (type !== 4) continue;
+      const firsts = covered(gsub, sub + gsub.readUInt16BE(sub + 2));
+      for (let k = 0, sets = gsub.readUInt16BE(sub + 4); k < sets; k++) {
+        const set = sub + gsub.readUInt16BE(sub + 6 + k * 2);
+        for (let j = 0, n = gsub.readUInt16BE(set); j < n; j++) {
+          const lig = set + gsub.readUInt16BE(set + 2 + j * 2);
+          out.push({ glyph: gsub.readUInt16BE(lig), features: tags, parts: [firsts[k]!, ...Array.from({ length: gsub.readUInt16BE(lig + 2) - 1 }, (_, q) => gsub.readUInt16BE(lig + 4 + q * 2))] });
+        }
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -187,11 +258,21 @@ export interface FontInfo {
   /** OS/2's: the weight of a static face, and whether the font asks for its typographic metrics */
   weightClass: number;
   useTypoMetrics: boolean;
+  /** OS/2's x-height, what a browser scales a face by for font-size-adjust; 0 when the table is too old to say. */
+  xHeight: number;
   /** The variation axes of a variable font, with their range and default. */
   axes: Axis[];
   /** A character's advance width at a weight (a variable font's; a static face has one), in font units; 0 when the font has no glyph for it. */
   advance: (char: string, weight?: number) => number;
   has: (char: string) => boolean;
+  /** Every character it has a glyph for, from the space on, as a unicode-range list (asRanges). */
+  letters: () => string;
+  /**
+   * The ligatures it makes by default of characters it has (ligaturesOf), each as the text that
+   * makes it, the ligature's own advance width in a static face (its default instance's), and
+   * whether it is optional (a browser makes none in letter-spaced text).
+   */
+  ligatures: () => { text: string; advance: number; optional: boolean }[];
 }
 
 /** What a font file says of itself (woff2, TrueType or OpenType). */
@@ -203,7 +284,7 @@ export function readFont(file: Buffer): FontInfo {
   // a transformed hmtx starts with a byte of flags; its advance widths are kept either way (WOFF2, 5.4)
   const widths = hmtx.data.subarray(hmtx.transformed ? 1 : 0);
   const advanceOf = (glyph: number) => (glyph ? widths.readUInt16BE(Math.min(glyph, metricsCount - 1) * (hmtx.transformed ? 2 : 4)) : 0);
-  const glyph = glyphMap(table("cmap").data);
+  const cmap = glyphMap(table("cmap").data), glyph = cmap.glyph;
   const fvar = tables.get("fvar")?.data;
   const axes = !fvar ? [] : Array.from({ length: fvar.readUInt16BE(8) }, (_, i) => {
     const a = fvar.readUInt16BE(4) + i * fvar.readUInt16BE(10);
@@ -219,12 +300,22 @@ export function readFont(file: Buffer): FontInfo {
   return {
     family: nameOf(name, 16) || nameOf(name, 1), fullName: nameOf(name, 4),
     unitsPerEm: head.readUInt16BE(18), ascent: hhea.readInt16BE(4), descent: hhea.readInt16BE(6), lineGap: hhea.readInt16BE(8),
-    weightClass: os2.readUInt16BE(4), useTypoMetrics: !!(os2.readUInt16BE(62) & 0x80), axes,
+    weightClass: os2.readUInt16BE(4), useTypoMetrics: !!(os2.readUInt16BE(62) & 0x80), xHeight: os2.readUInt16BE(0) >= 2 ? os2.readInt16BE(86) : 0, axes,
     advance: (c, weight = 400) => {
       const g = glyph(c.codePointAt(0)!);
       return g ? advanceOf(g) + deltaAt(weight)(g) : 0;
     },
     has: (c) => glyph(c.codePointAt(0)!) !== 0,
+    letters: () => asRanges(cmap.codes().filter((c) => c >= 0x20).sort((a, b) => a - b)),
+    ligatures: () => {
+      const gsub = tables.get("GSUB")?.data;
+      if (!gsub) return [];
+      // each glyph's character, the lowest that maps to it
+      const charOf = new Map<number, string>();
+      for (const c of cmap.codes().sort((a, b) => b - a)) charOf.set(glyph(c), String.fromCodePoint(c));
+      return ligaturesOf(gsub).filter((l) => l.parts.every((g) => charOf.has(g)))
+        .map((l) => ({ text: l.parts.map((g) => charOf.get(g)!).join(""), advance: advanceOf(l.glyph), optional: l.features.every((f) => OPTIONAL_LIGATURES.includes(f)) }));
+    },
   };
 }
 
@@ -293,6 +384,22 @@ function main(): void {
     console.log(`${face.family} (${axes}; ${real.unitsPerEm} units, hhea ${real.ascent}/${real.descent}/${real.lineGap}${real.useTypoMetrics ? ", typographic metrics asked for" : ""}; ` +
       `average width ${averageWidth(real).toFixed(4)} em) over ${local.fullName} (${file}, ${averageWidth(local).toFixed(4)} em)`);
     console.log(`  fallbackFace: ${JSON.stringify(made).replace(/"(\w+)":/g, "$1: ")}${same ? "" : "   <- the table has " + JSON.stringify(face.fallbackFace)}`);
+    // the link preview image's files (ADR 0015): the letters they have, the x-height running text
+    // is scaled by (not the default face's), and the pairs they join, which a letter-spaced name keeps apart
+    const typeface = TYPEFACES.find((t) => t === face);
+    if (!typeface) continue;
+    const table = cardFace(typeface);
+    const cards = table.files.map((f) => readFont(readFileSync(join(FONTS_DIR, cardFile(typeface, f)))));
+    const regular = cards[table.files.findIndex((f) => f.weight === 400)]!;
+    const card = {
+      letters: regular.letters(),
+      xHeight: typeface === DEFAULT_TYPEFACE ? undefined : regular.xHeight / regular.unitsPerEm,
+      joins: [...new Set(cards.flatMap((c) => c.ligatures().filter((l) => l.optional).flatMap((l) => [...l.text].slice(1).map((ch, i) => [...l.text][i]! + ch))))].sort(),
+    };
+    const has = { letters: table.letters, xHeight: table.xHeight, joins: [...table.joins].sort() };
+    const cardSame = JSON.stringify(card) === JSON.stringify(has) && cards.every((c) => c.letters() === card.letters);
+    if (!cardSame) differs++;
+    console.log(`  card: ${cards.map((c, i) => `${table.files[i]!.weight} (${c.family}, ${c.weightClass})`).join(", ")}; xHeight ${card.xHeight ?? "(not adjusted)"}, joins ${card.joins.join(" ")}, ${card.letters.split(", ").length} ranges of letters${cardSame ? "" : "   <- the table has others"}`);
   }
   console.log(differs ? `\n${differs} face(s) differ from the table` : "\nTYPEFACES and THEME_FACE have these numbers");
   process.exit(differs ? 1 : 0);

@@ -45,6 +45,28 @@ export function readPointer(value: unknown): Pointer | null {
 export const pageKey = (pageId: string, revisionId: string): string => `p/${pageId}/${revisionId}.html`;
 
 /**
+ * R2: a page's link preview image (renderOg, drawn at publish), beside the page under the same
+ * revision, so it changes with every publish and never for a revision.
+ */
+export const cardKey = (pageId: string, revisionId: string): string => `p/${pageId}/${revisionId}.png`;
+
+/**
+ * Where the public host serves a page's link preview image: under the page's own address, by its
+ * revision (scena.example/pia/<revision>.png). The handle lets the Worker ask the page's pointer,
+ * so that the image goes when the page does; the revision makes it another address at each publish,
+ * which link previews, keeping an image by its address for a long time, then fetch afresh.
+ */
+export const cardPath = (handle: string, revisionId: string): string => `/${handle}/${revisionId}.png`;
+
+/** The handle and revision a path names, when it is cardPath's to the letter; null for anything else, which is no image. */
+export function cardOf(path: string): { handle: string; revisionId: string } | null {
+  const [root, handle, file, ...more] = path.split("/");
+  if (root !== "" || more.length || !isHandle(handle) || !file?.endsWith(".png")) return null;
+  const revisionId = file.slice(0, -".png".length);
+  return isId(revisionId) ? { handle, revisionId } : null;
+}
+
+/**
  * A page object's custom metadata: the SHA-256 of its script, in base64, as RUNTIME_SHA256 was
  * when the page was rendered. The policy the Worker sends with the page names it, so a page keeps
  * its own runtime's hash whatever the renderer's is today.
@@ -57,6 +79,13 @@ export const SCRIPT_SHA256 = "script-sha256";
  * edge cache keeps, and the typefaces' files are served with it.
  */
 export const OBJECT_CACHE = "public, max-age=31536000, immutable";
+
+/** What a link preview image is stored and served with: a PNG, never sniffed for anything else, kept a year. */
+export const CARD_HEADERS = {
+  "Content-Type": "image/png",
+  "Cache-Control": OBJECT_CACHE,
+  "X-Content-Type-Options": "nosniff",
+} as const;
 
 /** R2: a typeface's file, under the name fontFile gives it; the bytes of fonts/<name>, never replaced. */
 export const fontKey = (name: string): string => `fonts/${name}`;

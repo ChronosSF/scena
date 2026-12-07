@@ -27,7 +27,7 @@ const untouchable = new Proxy({}, {
 describe("what is published of a page", () => {
   test("a page row that names no live revision is answered from the row alone", async () => {
     for (const status of ["draft", "unpublished"] as const) {
-      expect(await publicationOf(untouchable, { id: PAGE_ID, userId: USER_ID, status, publishedRevisionId: null })).toEqual({ status, live: null, before: null });
+      expect(await publicationOf(untouchable, { id: PAGE_ID, userId: USER_ID, handle: "pia", status, publishedRevisionId: null })).toEqual({ status, live: null, before: null });
     }
   });
 });

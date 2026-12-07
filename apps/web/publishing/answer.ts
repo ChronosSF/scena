@@ -18,7 +18,8 @@ export interface RevisionSeen {
 /**
  * What is published of the account's page: never yet, taken down, or a revision live at its
  * address, with its page document (which the studio compares its work with, and goes back to)
- * and the revision published before it, if there is one.
+ * and what "the version before" goes to, if there is one: the work published before it
+ * (packages/db, Publication). `at` is when the person published the work shown.
  */
 export type Published =
   | { status: "draft" | "unpublished" }

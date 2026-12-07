@@ -11,8 +11,9 @@ export interface AuditEntry {
   /**
    * What was done, as a dotted name: "page.publish". A page's address writes three: its first
    * ("handle.choose"), a change ("handle.change"), and one taken from it ("handle.release").
-   * Publishing writes three too (revisions.ts): "page.publish", "page.unpublish" and
-   * "page.publish-before".
+   * Publishing writes four (revisions.ts): "page.publish", "page.unpublish",
+   * "page.publish-before", and "page.follow-address", the live page made live at its new
+   * address after a change of address, which nobody pressed Publish for.
    */
   action: string;
   /** What it was done to, as kind and id: "page:<id>". */

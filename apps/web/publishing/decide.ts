@@ -16,12 +16,17 @@
 //   "published" activation step (docs/adr/0010-try-before-sign-up.md) once it has gone through.
 // - Without publishing set up on this server, none of the three is done: the edge could not be
 //   told, and nothing is published unchecked.
+// - A page that is live is live at its address (docs/adr/0015-link-preview-image.md): after a
+//   change of address the live work is rendered again there (followAddressFor), and "the version
+//   before" renders the work it goes back to when that was published at another address. Either
+//   render takes a publish turn, as a publish does; neither asks Web Risk again (the same links,
+//   checked when they were published), runs the page's rules again, or records a step.
 //
 // The order of a publish, and what each place it can stop leaves behind: docs/adr/0014-publish-pipeline.md.
 // docs/adr/0011-page-revisions.md
 
 import { randomUUID } from "node:crypto";
-import { notARevision, publicationOf, type Database, type Made, type Page, type Published as Done, type Refusal, type TellEdge } from "@scena/db";
+import { notARevision, publicationOf, type Database, type Made, type Page, type Published as Done, type Refusal, type Rendered, type TellEdge } from "@scena/db";
 import { CARD_HEADERS, cardKey, cardPath, pageKey, SCRIPT_SHA256 } from "@scena/edge/contract";
 import { RUNTIME_SHA256, renderPage } from "@scena/renderer";
 import { publicUrl, type PageDocument, type SceneDocument } from "@scena/scene";
@@ -47,7 +52,9 @@ export interface PublishingQueries extends Pick<DraftQueries, "pageOf" | "publis
   who(): Promise<Asking<{ id: string; emailVerified: boolean }>>;
   publish(input: { pageId: string; userId: string; revision: number; made: Made | null; badge: boolean }, tell: TellEdge): Promise<Done>;
   unpublish(input: { pageId: string; userId: string }, tell: TellEdge): Promise<Done>;
-  before(input: { pageId: string; userId: string; from: string }, tell: TellEdge): Promise<Done>;
+  before(input: { pageId: string; userId: string; from: string; made: Rendered | null }, tell: TellEdge): Promise<Done>;
+  /** The live work made live at the page's address after a change of it (packages/db, followAddress). */
+  follow(input: { pageId: string; userId: string; made: Rendered | null }, tell: TellEdge): Promise<Done>;
   /** Records the "published" step for each browser the person signed in from (packages/db, notePublished). */
   notePublished(userId: string): Promise<number>;
   /** Notes a publish of the account's when it may publish now, and answers whether it may (packages/db, takePublishTurn). */
@@ -60,13 +67,15 @@ export interface PublishingQueries extends Pick<DraftQueries, "pageOf" | "publis
 
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 const NOT_SET_UP = { ok: false, reason: "not-set-up" } as const;
+const LIMITED = { ok: false, reason: "limited" } as const;
 
 /**
  * Asks who is asking, finds their page, and runs `operation` on it, telling the edge through
- * `tell`; the database's answer becomes the browser's. `verified`: only for a person whose email
- * address is verified.
+ * `tell`; the database's answer becomes the browser's, and so does LIMITED, an operation that had
+ * to render and had no publish turn left. `verified`: only for a person whose email address is
+ * verified.
  */
-async function onTheirPage(q: PublishingQueries, verified: boolean, what: string, operation: (page: { pageId: string; userId: string }, tell: TellEdge) => Promise<Done>): Promise<PublishingAnswer> {
+async function onTheirPage(q: PublishingQueries, verified: boolean, what: string, operation: (page: { pageId: string; userId: string }, tell: TellEdge, outside: Outside) => Promise<Done | typeof LIMITED>): Promise<PublishingAnswer> {
   // First, and before anything sent is read: without a session nothing is asked of the database.
   const asking = await q.who();
   if (!asking.ok) return { ok: false, reason: asking.reason };
@@ -76,8 +85,9 @@ async function onTheirPage(q: PublishingQueries, verified: boolean, what: string
   try {
     const page = await q.pageOf(userId);
     if (!page) return { ok: false, reason: "no-page" };
-    const done = await told(q.pageOf, userId, outside, (tell) => operation({ pageId: page.id, userId }, tell));
+    const done = await told(q.pageOf, userId, outside, (tell) => operation({ pageId: page.id, userId }, tell, outside));
     if (done.ok) return { ok: true, changed: done.changed, published: publishedOf(done.publication) };
+    if (done.reason === "limited") return LIMITED;
     return await refused(q, userId, what, done);
   } catch (e) {
     console.error(`publishing: the page could not be ${what}: ${whatFailed(e)}`);
@@ -129,6 +139,23 @@ export async function upload(outside: Outside, pageId: string, page: PageDocumen
 }
 
 /**
+ * Asks the database (`ask`) with nothing made, and answers what it answers; when that is `render`
+ * (after a change of address, or for "the version before": a revision of the page to be shown at
+ * an address it was not rendered for), takes a publish turn (LIMITED with none left, nothing
+ * changed), renders that revision as the account publishes it at that address (rules.ts,
+ * asPublished, the one place a plan is asked), uploads it as a publish's is, and asks again with it
+ * made, for the database to write as the same work (packages/db, Rendered). The work is not checked
+ * again, nor its links asked about: it was, when it was published.
+ */
+async function rendering(q: Pick<PublishingQueries, "turn" | "card">, outside: Outside, page: { pageId: string; userId: string }, ask: (made: Rendered | null) => Promise<Done>): Promise<Done | typeof LIMITED> {
+  const done = await ask(null);
+  if (!done.ok || !done.render) return done;
+  if (!(await q.turn(page.userId))) return LIMITED;
+  const { revision, handle } = done.render, document = asPublished(revision.document, handle);
+  return ask({ ...(await upload(outside, page.pageId, document, q.card)), of: revision.id, handle, badge: document.badge === true });
+}
+
+/**
  * Publishes the asking person's page, from the draft revision they were looking at (`revision` in
  * what was sent), in the pipeline's order: the checks that need nothing outside (the draft as they
  * saw it, an address, the page's own rules), the rate limit, Web Risk on the addresses its
@@ -168,7 +195,7 @@ export async function publishFor(q: PublishingQueries, sent: unknown): Promise<P
       const stops = stopsOf(draft);
       if (stops.length) return { ok: false, reason: "stopped", stops };
     }
-    if (!(await q.turn(userId))) return { ok: false, reason: "limited" };
+    if (!(await q.turn(userId))) return LIMITED;
     let made: Made | null = null;
     if (!live) {
       let listed: Map<string, string[]>;
@@ -195,7 +222,44 @@ export async function unpublishFor(q: PublishingQueries): Promise<PublishingAnsw
   return onTheirPage(q, false, "unpublished", (page, tell) => q.unpublish(page, tell));
 }
 
-/** Points the asking person's page back at the revision before the one they saw live (`from` in what was sent). */
+/**
+ * Points the asking person's page back at the work they published before the one they saw live
+ * (`from` in what was sent). When that work was published at another address, the database says
+ * so (`render`), and it is rendered at the page's address and uploaded, with a publish turn, as a
+ * publish is, before the database writes it: with no turn left, LIMITED, and nothing changes. Only
+ * moving the pointer takes no turn.
+ */
 export async function versionBeforeFor(q: PublishingQueries, sent: unknown): Promise<PublishingAnswer> {
-  return onTheirPage(q, false, "pointed back", (page, tell) => q.before({ ...page, from: text(isObject(sent) ? sent.from : undefined) }, tell));
+  return onTheirPage(q, false, "pointed back", (page, tell, outside) => {
+    const from = text(isObject(sent) ? sent.from : undefined);
+    return rendering(q, outside, page, (made) => q.before({ ...page, from, made }, tell));
+  });
+}
+
+/**
+ * After a claim of an address has gone through (address/choose.ts): a page that is live is made
+ * live at its address, as the account publishes the live work there ("Publish again by itself",
+ * the founder, 2 December 2026). A revision of the live work already there (an address the page
+ * went back to) is pointed at, with no turn; otherwise the live work is rendered there and
+ * uploaded, with a publish turn, and the database writes it. Nothing live, or live there already:
+ * nothing is done. It never fails the claim, which has gone through: no turn left, an image that
+ * cannot be drawn, an upload that fails, a scene this server does not have, or another operation
+ * that got in between, and the page stays live as it was, the reason in the server's log, while the
+ * Worker sends the address it left on for the hold; nothing retries it here (item 11's nightly job
+ * will, by the founder's decision of 7 December 2026). It answers what is published now, read
+ * again when the render was refused; it throws only when that cannot be read.
+ */
+export async function followAddressFor(q: Pick<PublishingQueries, "pageOf" | "published" | "turn" | "outside" | "card" | "follow">, userId: string, pageId: string): Promise<Published> {
+  const outside = q.outside;
+  if (outside) {
+    try {
+      const done = await told(q.pageOf, userId, outside, (tell) => rendering(q, outside, { pageId, userId }, (made) => q.follow({ pageId, userId, made }, tell)));
+      if (done.ok) return publishedOf(done.publication);
+      console.error(`publishing: the page was not rendered again at its address (${done.reason})${"problems" in done ? `: ${done.problems.join("; ")}` : ""}`);
+    } catch (e) {
+      console.error(`publishing: the page was not rendered again at its address: ${whatFailed(e)}`);
+    }
+  }
+  const page = await q.pageOf(userId);
+  return page ? q.published(page) : { status: "draft" };
 }

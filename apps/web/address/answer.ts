@@ -30,7 +30,9 @@ export type ClaimAnswer =
    * The page is at `address` now, and its draft at `revision`: a change of address moves the
    * draft on by one, and writes the address into it. `held` is what the address it left does
    * now: it leads to the new one, and stays the page's, until `until`; null for a first address.
-   * `published` is what is published of the page, as every answer says it.
+   * `published` is what is published of the page after the claim, as every answer says it: a page
+   * that is live is then live as a revision at its new address, the same work as before, when it
+   * could be rendered there (publishing/decide.ts, followAddressFor).
    */
   | { ok: true; address: string; revision: number; held: { address: string; until: Date } | null; published: Published }
   /** `no-page`: the account has no page yet for the address to be given to. */

@@ -168,7 +168,7 @@ export async function publishChecks({ chrome, origin, stack, check, out, outside
     return ok(await publishPage(db, { pageId: s.id, userId: s.user, revision: s.revision, made: await upload(outside, s.id, page, (scene, document) => drawCard(scene, document, FONTS_DIR)), badge: page.badge }, tell)).publication.live!;
   };
   const unpublishElsewhere = async (email: string) => { const s = await stored(email); ok(await unpublishPage(db, { pageId: s.id, userId: s.user }, tell)); };
-  const backElsewhere = async (email: string) => { const s = await stored(email); ok(await publishVersionBefore(db, { pageId: s.id, userId: s.user, from: s.live! }, tell)); };
+  const backElsewhere = async (email: string) => { const s = await stored(email); ok(await publishVersionBefore(db, { pageId: s.id, userId: s.user, from: s.live!, made: null }, tell)); };
   /** The tab is looked at again: it asks the server what the account has now (at most once in 15 seconds). */
   const lookAgain = (p: Person) => p.page.eval(`document.dispatchEvent(new Event("visibilitychange"))`);
   /** Types `title` into the newsletter link's title, and leaves the field. */
@@ -597,15 +597,17 @@ export async function publishChecks({ chrome, origin, stack, check, out, outside
     // A 30-character address of ordinary letters, and the longest date the strip can show: a
     // revision published in another year, on the day and at the time whose words are the widest
     // ("30 September 2025, 04:44", read in UTC here). Written into the database as a publish of a
-    // year ago would have left it; nothing serves it, and nothing here needs it served.
+    // year ago would have left it, a publish of its own (its work its number, migration 0012);
+    // nothing serves it, and nothing here needs it served.
     const long = `pia-morandi-illustrat-${run}`;
     await savedAs(pia, piaAddress, "Differs, for the widths");
     const sNow = await stored(piaAddress);
     const movedTo = await changeHandle(db, { pageId: sNow.id, userId: sNow.user, handle: long });
     const longAgo = Date.UTC(2025, 8, 30, 4, 44);
     const document = { ...sNow.draft, handle: long, links: { ...sNow.draft.links, newsletter: { ...sNow.draft.links.newsletter!, title: "Published a year ago" } } };
-    const [old] = await sql<{ id: string }[]>`insert into page_revisions (page_id, number, scene_id, scene_version, document, published_at, published_by, html_sha256)
-      values (${sNow.id}, (select max(number) + 1 from page_revisions where page_id = ${sNow.id}), ${document.scene.id}, ${document.scene.version}, ${JSON.stringify(document)}::jsonb, ${new Date(longAgo).toISOString()}, ${sNow.user}, ${"0".repeat(64)}) returning id::text as id`;
+    const [old] = await sql<{ id: string }[]>`insert into page_revisions (page_id, number, work, scene_id, scene_version, document, published_at, published_by, html_sha256)
+      select ${sNow.id}, next.number, next.number, ${document.scene.id}, ${document.scene.version}, ${JSON.stringify(document)}::jsonb, ${new Date(longAgo).toISOString()}, ${sNow.user}, ${"0".repeat(64)}
+      from (select max(number) + 1 as number from page_revisions where page_id = ${sNow.id}) next returning id::text as id`;
     await sql`update pages set published_revision_id = ${old!.id}, status = 'published' where id = ${sNow.id}`;
     await pia.page.send("Emulation.setTimezoneOverride", { timezoneId: "UTC" });
     const longest: Record<number, { words: string; cut: boolean; action: string; icon: boolean; inside: boolean; apart: boolean; longFits: boolean }> = {};

@@ -21,7 +21,7 @@ const livePage = (over: Partial<Page> = {}): Page => pageRow({ handle: "pia", st
 const AT = new Date(Date.UTC(2026, 10, 24, 13, 2)), BEFORE_AT = new Date(Date.UTC(2026, 10, 20, 8, 15));
 const publication = (over: Partial<Publication> = {}): Publication => ({
   status: "published",
-  live: { id: LIVE, number: 3, sceneId: "desk", sceneVersion: PIA_PAGE.scene.version, document: clone(PIA_PAGE), publishedAt: AT, publishedBy: USER, htmlSha256: "0".repeat(64) },
+  live: { id: LIVE, number: 3, work: 3, sceneId: "desk", sceneVersion: PIA_PAGE.scene.version, document: clone(PIA_PAGE), publishedAt: AT, publishedBy: USER, htmlSha256: "0".repeat(64) },
   before: { id: BEFORE, number: 2, publishedAt: BEFORE_AT },
   ...over,
 });
@@ -40,6 +40,7 @@ function queries(over: Partial<PublishingQueries> = {}) {
     publish: async (input) => { asked.push(`publish ${input.pageId} ${input.userId} ${input.revision}`); return done(true); },
     unpublish: async (input) => { asked.push(`unpublish ${input.pageId} ${input.userId}`); return done(true, { status: "unpublished", live: null, before: null }); },
     before: async (input) => { asked.push(`before ${input.pageId} ${input.userId} ${input.from}`); return done(true); },
+    follow: async (input) => { asked.push(`follow ${input.pageId} ${input.userId}`); return done(false); },
     notePublished: async (userId) => { asked.push(`notePublished ${userId}`); return 1; },
     turn: async (userId) => { asked.push(`turn ${userId}`); return true; },
     outside: { put: async () => "written", point: async () => {}, forget: async () => {}, unsafe: async () => new Map() },
@@ -130,7 +131,7 @@ describe("what the server decides (publishing/decide.ts)", () => {
 });
 
 describe("what every other answer says of it", () => {
-  test("a save, the question of a tab looked at again and a claim say what is published, read before the write: a read that fails writes nothing", async () => {
+  test("a save, the question of a tab looked at again and a claim say what is published, read before the write: a read that fails writes nothing; a claim says it after its follow too", async () => {
     const asked: string[] = [];
     // as publishedPage says it, from the row it is given (packages/db, publicationOf)
     const published = async (page: Page) => { asked.push(`published ${page.publishedRevisionId}`); return page.publishedRevisionId ? publishedOf(publication()) : publishedOf(null); };
@@ -161,9 +162,14 @@ describe("what every other answer says of it", () => {
       availability: async () => ({ ok: true, state: "free" }),
       change: async () => { asked.push("change"); return { ok: true, page: livePage({ handle: "pia-m", draftRevision: 4 }) }; },
       edge: null,
+      follow: async () => { asked.push("follow"); return published(livePage({ handle: "pia-m", draftRevision: 4 })); },
     };
     expect(await addressClaim(claimQueries, { address: "pia-m" })).toMatchObject({ ok: true, address: "pia-m", published: LIVE_SEEN });
-    expect(asked).toEqual([`published ${LIVE}`, "change"]);
+    expect(asked).toEqual([`published ${LIVE}`, "change", "follow", `published ${LIVE}`]);
+    // the read before the change fails: nothing is changed
+    asked.length = 0;
+    expect(await addressClaim({ ...claimQueries, published: async () => { throw new Error("connection refused"); } }, { address: "pia-m" })).toEqual({ ok: false, reason: "unavailable" });
+    expect(asked).toEqual([]);
     log.mockRestore();
   });
 });

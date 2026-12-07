@@ -223,4 +223,16 @@ describe("the tags (renderPage's card)", () => {
     const longest = renderPage(DESK_SCENE, page({ displayName: "W".repeat(40), bio: "W".repeat(120) }, { handle: "a".repeat(30) }), { card: image }).html;
     expect(unescape(/<meta name="twitter:image:alt" content="([^"]*)">/.exec(longest)![1]!).length).toBeLessThanOrEqual(420);
   });
+
+  test("a published page always has a description: its own, else its bio, else the founder's sentence, to the letter; the sentence only for a publish, and only when both are empty; the image shows no bio for it", () => {
+    const tags = (html: string) => [/<meta name="description" content="([^"]*)">/.exec(html)?.[1] ?? null, /<meta property="og:description" content="([^"]*)">/.exec(html)?.[1] ?? null];
+    const bare = page({ bio: "" }, { seo: {} });
+    expect(tags(renderPage(DESK_SCENE, bare, { fonts: "/fonts/", card: image }).html)).toEqual(["An illustrated page of links.", "An illustrated page of links."]);
+    expect(tags(renderPage(DESK_SCENE, page(), { card: image }).html)).toEqual(["Illustrator in Turin. Picture books, plants, and one orange cat.", "Illustrator in Turin. Picture books, plants, and one orange cat."]);
+    expect(tags(renderPage(DESK_SCENE, { ...bare, seo: { description: "Prints & picture books." } }, { card: image }).html)).toEqual(["Prints &amp; picture books.", "Prints &amp; picture books."]);
+    // every other render of a page with neither has no description, as before
+    for (const opts of [{}, { fonts: "/fonts/" }, { demo: true }]) expect(tags(renderPage(DESK_SCENE, bare, opts).html), JSON.stringify(opts)).toEqual([null, null]);
+    // and its image shows no bio
+    expect(parts(renderOg(DESK_SCENE, bare, measure)).bio).toBeNull();
+  });
 });

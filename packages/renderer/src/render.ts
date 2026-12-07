@@ -59,7 +59,8 @@ export interface RenderOptions {
   /**
    * A publish only: the address of the page's link preview image (renderOg), which the publish
    * function made and uploaded beside the page. The page then names it, and itself, to link
-   * previews (cardTags); every other render is as it was without it.
+   * previews (cardTags), and has a description when it has none of its own (PUBLISHED_DESCRIPTION);
+   * every other render is as it was without it.
    */
   card?: string;
 }
@@ -612,6 +613,13 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
 // ------------------------------------------------------------------ page
 
 /**
+ * What a published page with no description of its own and no bio says of itself, in its
+ * description and to link previews, which WhatsApp's documentation asks to be there and not empty:
+ * the founder's words, to the letter (2 December 2026). docs/adr/0015-link-preview-image.md
+ */
+const PUBLISHED_DESCRIPTION = "An illustrated page of links.";
+
+/**
  * What a page published with its link preview image at `image` says of itself to a link preview,
  * beside the og:title and og:description every page has: its kind and its address, the image with
  * its type, size and words for whoever cannot see it, and the large card for X. The words are
@@ -680,7 +688,8 @@ ${body}
 export function renderPage(scene: SceneDocument, page: PageDocument, opts: RenderOptions = {}): { html: string; warnings: string[] } {
   const p = renderParts(scene, page, { ...opts, scope: undefined, editor: false });
   const title = page?.seo?.title || page?.profile?.displayName || scene.name;
-  const desc = page?.seo?.description || page?.profile?.bio || "";
+  // a publish's page always has a description; every other render keeps to the page's own
+  const desc = page?.seo?.description || page?.profile?.bio || (opts.card === undefined ? "" : PUBLISHED_DESCRIPTION);
   const own = p.header + p.svg + p.panel + p.list + p.foot;
   const tags = opts.card === undefined ? undefined : cardTags(scene, page, opts.card);
   const html = documentOf(scene, p, { title, desc, script: `'sha256-${RUNTIME_SHA256}'`, own, fonts: opts.fonts, tags }, `<main class="page">

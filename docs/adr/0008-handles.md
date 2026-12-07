@@ -320,7 +320,11 @@ made a test or a check fail. The pull request lists them.
 ## Costs and risks
 
 - **A person can keep two handles** by moving back and forth before each hold ends, since
-  changes are not limited. One address and one held handle at a time, never more.
+  changes are not limited. One address and one held handle at a time, never more. *Since item 8b*
+  ([ADR 0015](0015-link-preview-image.md), "What item 8b adds") a change of address of a published
+  page renders the live page again at the new address, and that render takes a publish turn; the
+  change itself still goes through with none left, and back at an address the page held, the
+  revision there is pointed at, with no render and no turn.
 - **The release read the page row's `updated_at` alone**, so a person who signed in every day
   but wrote nothing to that row could lose their address: someone working on a page of their own
   drawings, which the account does not store yet, or someone only looking. The founder decided

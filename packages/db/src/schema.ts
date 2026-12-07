@@ -118,10 +118,16 @@ export const pageRevisions = pgTable("page_revisions", {
   id: uuid("id").primaryKey().defaultRandom(),
   // A revision goes with its page, and so with the account (account deletion, issue 27).
   pageId: uuid("page_id").notNull().references((): AnyPgColumn => pages.id, { onDelete: "cascade" }),
-  // 1 for the page's first publish, one more with each: the order "the version before" goes by.
-  // A counter, not published_at, which two publishes in one moment, or a clock that moves back,
-  // could make lie.
+  // 1 for the page's first revision, one more with each. A counter, not published_at, which two
+  // writes in one moment, or a clock that moves back, could make lie.
   number: integer("number").notNull(),
+  // Which of the person's publishes this revision's work is, the order "the version before" goes
+  // by: its own number for a publish; for the page's live work rendered again at a new address, or
+  // published again as the same work (only its address differs), the number of that work's
+  // publish, so that neither is a step of "the version before" (revisions.ts). Null only for a
+  // row written before the column, every one of them a publish of its own: it is read as its own
+  // number, and no row can be filled in later (migrations/0012).
+  work: integer("work"),
   // The scene the page is on, as its document pins it (PageDocument.scene).
   sceneId: text("scene_id").notNull(),
   sceneVersion: text("scene_version").notNull(),
@@ -143,6 +149,8 @@ export const pageRevisions = pgTable("page_revisions", {
   unique("page_revisions_page_id").on(t.pageId, t.id),
   check("page_revisions_number_rule", sql`${t.number} >= 1`),
   check("page_revisions_html_rule", sql`${t.htmlSha256} is not null and ${t.htmlSha256} ~ '^[0-9a-f]{64}$'`),
+  // a work is a publish of this revision's or of an earlier one's
+  check("page_revisions_work_rule", sql`${t.work} is not null and ${t.work} between 1 and ${t.number}`),
 ]).enableRLS();
 
 /**

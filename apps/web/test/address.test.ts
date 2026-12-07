@@ -20,7 +20,7 @@ const taken = (h: string): Refusal => ({ ok: false, reason: "taken", problems: [
 /** The address queries, failing if they are called. */
 const noDatabase = (): Omit<AddressQueries, "who"> => {
   const asked = (what: string) => async (): Promise<never> => { throw new Error(`the database was asked to ${what}`); };
-  return { pageOf: asked("read the page"), published: asked("read what is published"), availability: asked("check an address"), change: asked("change the address"), edge: null };
+  return { pageOf: asked("read the page"), published: asked("read what is published"), availability: asked("check an address"), change: asked("change the address"), edge: null, follow: asked("render the live page at its address") };
 };
 
 /** Queries that answer as told (`gone`: the addresses someone else has) and remember what they were asked. */
@@ -33,6 +33,7 @@ function queries(over: Partial<AddressQueries> = {}, gone: string[] = []) {
     availability: async (userId, handle) => { asked.push(`availability ${userId} ${handle}`); return gone.includes(handle) ? taken(handle) : { ok: true, state: "free" }; },
     change: async (input) => { asked.push(`change ${input.pageId} ${input.userId} ${input.handle}`); return { ok: true, page: pageRow({ handle: input.handle, draftRevision: 4, handleChangedAt: new Date() }) }; },
     edge: null,
+    follow: async (userId, pageId) => { asked.push(`follow ${userId} ${pageId}`); return { status: "draft" }; },
     ...over,
   };
   return { q, asked };
@@ -52,7 +53,7 @@ describe("what the server decides (address/choose.ts)", () => {
     const { q, asked } = queries();
     expect(await addressCheck(q, { address: "pia", name: "Pia", userId: OTHER })).toEqual({ ok: true, state: "free" });
     expect(await addressClaim(q, { address: "pia", userId: OTHER, pageId: OTHER })).toMatchObject({ ok: true, address: "pia", revision: 4 });
-    expect(asked).toEqual([`availability ${USER} pia`, `pageOf ${USER}`, `change ${PAGE} ${USER} pia`]);
+    expect(asked).toEqual([`availability ${USER} pia`, `pageOf ${USER}`, `change ${PAGE} ${USER} pia`, `follow ${USER} ${PAGE}`]);
   });
 
   test("each answer of the rules is the browser's, and a hold's end is a Date", async () => {
@@ -110,6 +111,25 @@ describe("what the server decides (address/choose.ts)", () => {
     // the write's own "taken", whatever the check said before it
     const gone = queries({ change: async () => taken("pia") }).q;
     expect(await addressClaim(gone, { address: "pia" })).toEqual({ ok: false, reason: "taken" });
+  });
+
+  test("a claim that has gone through answers what is published after it, as the pipeline made it live at the new address (follow), not what was read before; a refused claim asks nothing of it", async () => {
+    const before = { status: "published", revision: "r-old", at: 1, page: pageRow().draft, before: null } as const;
+    const after = { ...before, revision: "r-new" };
+    const { q, asked } = queries({ published: async () => before, follow: async (userId, pageId) => { asked.push(`follow ${userId} ${pageId}`); return after; } });
+    expect(await addressClaim(q, { address: "pia-m" })).toMatchObject({ ok: true, address: "pia-m", published: after });
+    expect(asked.at(-1)).toBe(`follow ${USER} ${PAGE}`);
+    const refused = queries({ change: async () => taken("pia"), follow: async () => { throw new Error("the follow was asked after a refused claim"); } });
+    expect(await addressClaim(refused.q, { address: "pia" })).toEqual({ ok: false, reason: "taken" });
+  });
+
+  test("once the claim has gone through, what follows it cannot undo it: a follow that cannot even say what is published leaves the answer the claim's success, with what was published before, and the reason in the log", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const before = { status: "published", revision: "r-old", at: 1, page: pageRow().draft, before: null } as const;
+    const q = queries({ published: async () => before, follow: async () => { throw new Error("connect ECONNREFUSED 127.0.0.1:5435"); } }).q;
+    expect(await addressClaim(q, { address: "pia-m" })).toMatchObject({ ok: true, address: "pia-m", revision: 4, published: before });
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["address: what is published after the change could not be read: connect ECONNREFUSED 127.0.0.1:5435"]);
+    log.mockRestore();
   });
 
   test("with no page in the account there is nothing to give an address to, and nothing is changed", async () => {

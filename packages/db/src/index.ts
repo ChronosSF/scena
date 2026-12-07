@@ -8,7 +8,7 @@
 export { connect, disconnect, type ConnectOptions, type Database } from "./client.ts";
 export { createUser, getUser, noteSeen, type NewUser, type User } from "./users.ts";
 export { changeHandle, createPage, getPageByHandle, getPageByUser, handleAvailability, saveDraft, type AtTheEdge, type Page, type PageStatus, type TellEdge } from "./pages.ts";
-export { notARevision, publicationOf, publishPage, publishVersionBefore, unpublishPage, type Made, type Publication, type Published, type Revision } from "./revisions.ts";
+export { followAddress, notARevision, publicationOf, publishPage, publishVersionBefore, unpublishPage, type Made, type Publication, type Published, type Rendered, type Revision } from "./revisions.ts";
 export { PUBLISH_LIMIT, takePublishTurn } from "./limits.ts";
 export { writeAudit, type AuditEntry } from "./audit.ts";
 export { activationFunnel, notePublished, noteStep, type Activation, type BrowserStep } from "./activation.ts";

@@ -14,12 +14,17 @@
 //   address leads to the page, and the one it left to the new one while it is held. A page never
 //   published has no pointers, and its claim asks nothing of KV. On a server where publishing is
 //   not set up there is no edge to tell, and the claim is the database's alone.
+// - Once it has gone through, a page that is live is made live at its address (`follow`, the
+//   publish pipeline's, publishing/decide.ts): the live work rendered again there, so that its
+//   tags, its badge's link and its link preview image name it. That never undoes the claim, and
+//   the answer says what is published after it.
 //
 // docs/adr/0008-handles.md, docs/adr/0014-publish-pipeline.md
 
 import { heldHandle, type HandleAvailability, type Page, type Result, type TellEdge } from "@scena/db";
 import { HANDLE_MAX, isHandle, suggestHandle } from "@scena/scene";
 import { isObject, whatFailed, type DraftQueries } from "../drafts/save.ts";
+import type { Published } from "../publishing/answer.ts";
 import { told } from "../publishing/edge.ts";
 import type { Outside } from "../publishing/outside.ts";
 import type { AddressQuestion, CheckAnswer, ClaimAnswer, NotTakeable } from "./answer.ts";
@@ -30,6 +35,12 @@ export interface AddressQueries extends Pick<DraftQueries, "who" | "pageOf" | "p
   change(input: { pageId: string; userId: string; handle: string }, tell: TellEdge | undefined): Promise<Result<{ page: Page }>>;
   /** Where the edge is told what the page's addresses show (KV, publishing/edge.ts), or null where publishing is not set up. */
   edge: Pick<Outside, "point" | "forget"> | null;
+  /**
+   * After a claim: the page that is live made live at its address, and what is published then
+   * (publishing/decide.ts, followAddressFor). It fails nothing it cannot do; it throws only when
+   * what is published cannot be read.
+   */
+  follow(userId: string, pageId: string): Promise<Published>;
 }
 
 /** The most addresses near one that cannot be taken that a single check asks about. */
@@ -103,9 +114,10 @@ export async function addressCheck(q: AddressQueries, sent: unknown): Promise<Ch
 }
 
 /**
- * Gives the asking person's page the address they chose, or moves it there. The answer says
- * where the page is now, the draft revision the change moved it to, and what the address it
- * left does now (heldHandle), for the browser to carry on from.
+ * Gives the asking person's page the address they chose, or moves it there, then makes the page
+ * that is live live there (`follow`). The answer says where the page is now, the draft revision
+ * the change moved it to, what the address it left does now (heldHandle), and what is published
+ * after it all, for the browser to carry on from.
  */
 export async function addressClaim(q: AddressQueries, sent: unknown): Promise<ClaimAnswer> {
   const asking = await q.who();
@@ -115,12 +127,17 @@ export async function addressClaim(q: AddressQueries, sent: unknown): Promise<Cl
   try {
     const page = await q.pageOf(userId);
     if (!page) return { ok: false, reason: "no-page" };
-    // read before the change, which does not change it: a read that fails then changes nothing
-    const published = await q.published(page);
+    // Read before the change: a read that fails then changes nothing, and once the change has gone
+    // through, this is what the answer says should what is published after it not be read.
+    const before = await q.published(page);
     const input = { pageId: page.id, userId, handle: address };
     const changed = q.edge ? await told(q.pageOf, userId, q.edge, (tell) => q.change(input, tell)) : await q.change(input, undefined);
     if (!changed.ok) return notTakeable(changed.reason) ? { ok: false, reason: changed.reason } : notAnswered("changed", changed.reason, changed.problems);
     const held = heldHandle(changed.page, new Date());
+    const published = await q.follow(userId, page.id).catch((e: unknown) => {
+      console.error(`address: what is published after the change could not be read: ${whatFailed(e)}`);
+      return before;
+    });
     return { ok: true, address: changed.page.handle ?? address, revision: changed.page.draftRevision, held: held && { address: held.handle, until: held.until }, published };
   } catch (e) {
     console.error(`address: the address could not be changed: ${whatFailed(e)}`);

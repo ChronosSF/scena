@@ -227,8 +227,8 @@ What each service is documented to need, read on 2 December 2026:
 - **WhatsApp** (Meta's "Link previews" for the WhatsApp Business Platform): `og:title`,
   `og:description` and `og:url` in the `<head>` and not empty, within the first 300 KB of the HTML;
   `og:image` an absolute address, under 600 KB, 300 px wide or more, 4:1 at most. The tags are in
-  the page's first two kilobytes; a page with no bio and no description of its own has no
-  `og:description` (Open questions).
+  the page's first two kilobytes; a page with no bio and no description of its own had no
+  `og:description`, and since item 8b has the founder's sentence ("What item 8b adds").
 - **Slack** ("Slackbot" and "Unfurling links in messages"): reads Open Graph and X's card tags, as
   little of the page as it can (with range requests), keeps what it read about 30 minutes, does not
   read `robots.txt`; it documents no image limit.
@@ -281,8 +281,12 @@ address the fonts' route reads too).
   after. `pnpm verify:web` (`tools/pipeline-checks.ts`): a publish from the editor, the tags in
   Chrome, the image at their address with the Worker's headers and the bytes the function drew;
   another at a republish, the one before still answering; the version before's own; after a
-  change of address, the image the live page's tags name sent on to the new address; gone with
-  the page at an unpublish, and back at the next publish.
+  change of address (item 8b), the page published again at the new address, named in its tags and
+  its badge's link, its image there, the old address's page and image sent on, the studio as it
+  was, after Back and Forward too, "the version before" serving the earlier work at the new address
+  and then none, and back at a held address the work's revision there; a page with no bio and one
+  with a bio, each with its description; gone with the page at an unpublish, and back at the next
+  publish.
 
 ## Costs and risks
 
@@ -297,11 +301,12 @@ address the fonts' route reads too).
   issue asks: a name or bio changed since is still in that image, for whoever has its address (it
   was in the page's tags; the revision is a random UUID). Link previews keep their own copies
   anyway.
-- **After a change of address** the live page's tags still name the image at the address it was
-  published at, as its badge's link does. While that address is held the image is sent on with
-  the page (Decision 6); once the hold has ended, the tags name an address with no image there, so
-  link previews made from them show none until the next publish. What to do for a published page
-  whose address changes is a question for the founder; nothing is built for it.
+- **After a change of address** the live page's tags still named the image at the address it was
+  published at, as its badge's link did, until the next publish. *Since item 8b* the change renders
+  the live page again at the new address ("What item 8b adds"); only when that cannot be done (no
+  publish turn left, a failed upload) do the old tags stay, the image sent on with the page while
+  the old address is held (Decision 6), and none shown after it until a publish of a change, or the
+  nightly job of item 11, which retries it (the founder's decision of 7 December 2026).
 - **What resvg draws is not quite Chrome's**: unhinted and in grey, against Chrome's hinted text;
   region by region the cards differ by 1.5 at most in a pixel's mean (0 to 255), 0.8% of pixels at
   most, the ink within 0.14 px. Fredoka's "fi" and "fl" are drawn as two letters, not its ligature.
@@ -312,10 +317,82 @@ address the fonts' route reads too).
   checked, and their x-height scaling is the woff2 regular file's, which is a little off for a bold
   handle (Kalam's 700 has a larger x-height than its 400).
 
+## What item 8b adds: a description for every published page, and a published page that follows its address
+
+Two answers of the founder's, on 2 December 2026, built in the pull request after this one's (Refs
+#24).
+
+**The description.** A page with no `seo.description` and no bio had no description, and
+WhatsApp's documentation asks for `og:description`, not empty. The founder's words, to the letter:
+"An illustrated page of links." It is `PUBLISHED_DESCRIPTION` in `packages/renderer/src/render.ts`,
+beside the other words a published page says (the badge's, the alt text's), written into the two
+tags the page already has from its description (`<meta name="description">` and `og:description`)
+only for a publish (a render given `card`) and only when both are empty. Every other render is byte
+for byte as before, and so is the publish of a page with a bio or a description: 1419 renders
+compared with HEAD's renderer, 108 of them publishes (`tools/out/item-8b-evidence/compare.ts`). The
+image does not change: a page with no bio shows none.
+
+**A published page follows its address** ("Publish again by itself"). After a change of address,
+the live page named its old address in `og:url`, `og:image` and the badge's link, and its image
+showed it; once the old address's hold ended, its image's address was dead. Now, once a claim has
+gone through (`changeHandle`, its own transaction, as before), the claim asks the pipeline to make
+the page that is live live at its address (`address/choose.ts`, `follow`; `publishing/decide.ts`,
+`followAddressFor`; `packages/db`, `followAddress`):
+
+- The database decides, under the page's lock: nothing live, or live at its address already, is
+  nothing to do; a revision of the live work already at the address (an address the page went back
+  to) is pointed at as it is, with no turn; otherwise it answers which revision to render there
+  (`render`), and nothing changes.
+- The pipeline then takes a publish turn, renders that revision's document as the account publishes
+  it at the address (`asPublished`, the one place a plan is asked), draws its card, and uploads both
+  under a new id (`upload`, as a publish does); then one transaction writes it as a new revision,
+  the same work as the live one (`work`, below) with the date the person published it, points the
+  page at it, tells the edge inside (`told`), and writes an entry of its own,
+  `page.follow-address` (the person changed an address and pressed no Publish). The transaction
+  checks what the render assumed: the page is still at the address it was rendered for, and the
+  same work is live; otherwise it writes nothing (`moved`), and whatever got in between takes care
+  of itself.
+- It is no publish by the person: no "published" step, Web Risk is not asked again (the same links,
+  checked when they were published), the email address's verification and the page's rules are
+  not asked again (a rule tightened since must not hold up a change of address), and the draft is
+  not touched beyond the claim.
+- It never undoes the claim: no turn left, an image that cannot be drawn, an upload that fails, a
+  scene this server does not have, or publishing not set up, and the page stays live as it was, the
+  reason in the server's log, the Worker sending the address it left on for the hold. The claim's
+  answer says what is published after it; the tab hears the same work, so no strip, Published, no
+  dialog.
+- After a render that failed, the page keeps its old address in its tags, its badge's link and its
+  image until the next publish of a change, which renders at the page's address; nothing tells the
+  person. The server mends it too when asked to claim the address the page has, or to publish the
+  same work (the publish of the same work is that work, below), but the studio offers neither: the
+  picker does not take the address the page has, and the button of a page whose work is live says
+  Published. The retry with nobody pressing anything is the nightly job's, item 11, by the
+  founder's decision of 7 December 2026 ("Leave the retry to the nightly job"); nothing here is
+  built for it.
+- The entry, for a step back as for a follow, is `{ from, to }`: the revision `to` names says the
+  address it is at.
+
+**"The version before" stays the order of the person's publishes.** A revision rendered again at a
+new address is the same work at another address, and must never be a step of the walk; nor is a
+publish of the same work after a render that failed (only the address differs from the live one).
+Migration 0012 adds `page_revisions.work`: its own number for a publish, the work's for those two.
+"The version before" is the greatest work below the live one's: its revision at the page's
+address, pointed at as it is, or, when that work was published at another address, rendered at this
+one first (a publish turn; `limited`, and nothing changed, with none left, whose words became "Your
+page has been published many times in a short while…" since the page, not the person, may have
+been published again by a change of address). The documents alone could not do it: A rendered again
+at a new address cannot be told from A published again by the person after B, and the two walk
+differently. Rows written before 0012 are publishes of their own: `work` is null for them, read as
+their own number, and its check holds only for rows written since (`NOT VALID`, as 0010's).
+
 ## Open questions
 
-- WhatsApp asks for an `og:description` that is not empty; a page with no bio and no description of
-  its own has none. A default (the address? the scene's label?) is the founder's to choose.
+- ~~WhatsApp asks for an `og:description` that is not empty.~~ The founder's sentence ("What item 8b
+  adds").
+- ~~What to do for a published page whose address changes.~~ Published again by itself ("What item
+  8b adds").
+- A page whose render at its new address failed keeps its old address in its tags until a publish
+  of a change: the retry is item 11's nightly job, by the founder's decision of 7 December 2026.
 - Apple advises against text in preview images; sheet K is text and a drawing.
 - A preview of the card in the studio's "Your page is live" (not designed).
 - A drawing or background a person gave as WebP (the studio takes PNG and WebP) is missing from

@@ -3,13 +3,16 @@
 // here is reported as skipped. Locally: `docker compose up -d --wait`, then DATABASE_URL from
 // .env.example. CI gives the job a Postgres service and sets it.
 import { createHash, randomUUID } from "node:crypto";
-import { readdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
+import { migrate as applyMigrations } from "drizzle-orm/postgres-js/migrator";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, changeHandle, createPage, createUser, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, notePublished, noteSeen, noteStep, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type TellEdge, type User } from "../src/index.ts";
+import { activationFunnel, changeHandle, createPage, createUser, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, notePublished, noteSeen, noteStep, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type TellEdge, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
@@ -924,7 +927,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     type Someone = { user: User; page: Page };
     const publish = (who: Someone, revision = who.page.draftRevision, tell?: TellEdge) => publishPage(db, { pageId: who.page.id, userId: who.user.id, revision, made: made(), badge: false }, tell);
     const unpublish = (who: Someone) => unpublishPage(db, { pageId: who.page.id, userId: who.user.id });
-    const before = (who: Someone, from: string) => publishVersionBefore(db, { pageId: who.page.id, userId: who.user.id, from });
+    const before = (who: Someone, from: string) => publishVersionBefore(db, { pageId: who.page.id, userId: who.user.id, from, made: null });
     /** Saves the draft with this newsletter title, as the studio would, and keeps the page as it is now. */
     async function save(who: Someone, title: string) {
       const draft = clone(who.page.draft);
@@ -1131,6 +1134,234 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     });
   });
 
+  // docs/adr/0011-page-revisions.md, docs/adr/0015-link-preview-image.md: a page that is live is live
+  // at its address, and "the version before" walks back through what the person published, in the
+  // order they published it, whatever addresses the page has had since.
+  describe("the live page at its address, and the version before across changes of address", () => {
+    type Someone = { user: User; page: Page };
+    const told: AtTheEdge[] = [];
+    const tell: TellEdge = async (page) => { told.push(page); };
+    const publish = async (who: Someone, badge = false) => {
+      const r = await publishPage(db, { pageId: who.page.id, userId: who.user.id, revision: who.page.draftRevision, made: made(), badge }, tell);
+      if (!r.ok) throw new Error(r.problems.join("; "));
+      return r.publication.live!;
+    };
+    const follow = (who: Someone, made: Rendered | null) => followAddress(db, { pageId: who.page.id, userId: who.user.id, made }, tell);
+    const before = (who: Someone, from: string, made: Rendered | null = null) => publishVersionBefore(db, { pageId: who.page.id, userId: who.user.id, from, made }, tell);
+    /** What the pipeline makes when the database asks for `of` rendered at `handle`: here, ids alone, as nothing is uploaded. */
+    const rendered = (of: { id: string }, handle: string, badge = false): Rendered => ({ ...made(), of: of.id, handle, badge });
+    async function claim(who: Someone, handle: string) {
+      const r = await changeHandle(db, { pageId: who.page.id, userId: who.user.id, handle }, tell);
+      if (!r.ok) throw new Error(r.problems.join("; "));
+      who.page = r.page;
+    }
+    async function save(who: Someone, title: string) {
+      const draft = clone(who.page.draft);
+      draft.links.newsletter!.title = title;
+      const saved = await saveDraft(db, { pageId: who.page.id, userId: who.user.id, draft });
+      if (!saved.ok) throw new Error(saved.problems.join("; "));
+      who.page = saved.page;
+    }
+    const ok = <T extends { ok: boolean }>(r: T) => { if (!r.ok) throw new Error(JSON.stringify(r)); return r as Extract<T, { ok: true }>; };
+    const revisionsOf = (who: Someone) => db.select().from(pageRevisions).where(eq(pageRevisions.pageId, who.page.id)).orderBy(pageRevisions.number);
+    const entries = (who: Someone) => db.select({ action: auditLog.action, meta: auditLog.meta }).from(auditLog).where(eq(auditLog.target, `page:${who.page.id}`)).orderBy(auditLog.id);
+    const everything = async (who: Someone) => ({ page: await getPageByUser(db, who.user.id), revisions: await revisionsOf(who), entries: await entries(who) });
+    const liveOf = async (who: Someone) => (await publicationOf(db, (await getPageByUser(db, who.user.id))!)).live!;
+
+    test("after a change of address, the live work is made live at the new address: with nothing made, the answer asks for the live revision rendered there and nothing changes; with it made, it is written as the same work, published when the work was, and pointed at, with an entry of its own; an address the page went back to points at the work's revision there, with nothing made", async () => {
+      const pia = await pageFor("fol-a");
+      const a = await publish(pia);
+      // a change not yet published: the draft is not what is rendered
+      await save(pia, "Not published yet");
+      // live at its address already: nothing to do, the edge told again
+      told.length = 0;
+      expect(ok(await follow(pia, null))).toMatchObject({ changed: false, publication: { live: { id: a.id } } });
+      expect(told.map((p) => p.publishedRevisionId)).toEqual([a.id]);
+      await claim(pia, "fol-b");
+      const was = await everything(pia);
+      told.length = 0;
+      const asked = ok(await follow(pia, null));
+      expect([asked.changed, asked.render?.revision.id, asked.render?.handle, asked.publication.live?.id]).toEqual([false, a.id, "fol-b", a.id]);
+      expect([await everything(pia), told]).toEqual([was, []]);
+      // the revision made from it, rendered at the new address
+      const m = rendered(a, "fol-b");
+      const done = ok(await follow(pia, m));
+      const live = done.publication.live!;
+      expect([done.changed, live.id, live.number, live.work, live.document, live.publishedAt, done.publication.before]).toEqual([true, m.id, 2, 1, { ...a.document, handle: "fol-b" }, a.publishedAt, null]);
+      expect((await revisionsOf(pia)).at(-1)!.htmlSha256).toBe(m.htmlSha256);
+      expect((await entries(pia)).at(-1)).toEqual({ action: "page.follow-address", meta: { from: a.id, to: m.id } });
+      expect(told.map((p) => [p.handle, p.publishedRevisionId])).toEqual([["fol-b", m.id]]);
+      // the draft is not touched beyond what the claim did, and its change not yet published stays its own
+      const draft = (await getPageByUser(db, pia.user.id))!;
+      expect([draft.draftRevision, draft.draft.links.newsletter!.title, live.document.links.newsletter!.title]).toEqual([pia.page.draftRevision, "Not published yet", a.document.links.newsletter!.title]);
+      // asked again, it is live at its address: nothing changes
+      const once = await everything(pia);
+      expect(ok(await follow(pia, rendered(a, "fol-b"))).changed).toBe(false);
+      expect(await everything(pia)).toEqual(once);
+      // back to the address it holds: the work's revision there, as it is
+      await claim(pia, "fol-a");
+      expect(ok(await follow(pia, null))).toMatchObject({ changed: true, publication: { live: { id: a.id } } });
+      expect([(await revisionsOf(pia)).length, (await entries(pia)).at(-1)]).toEqual([2, { action: "page.follow-address", meta: { from: m.id, to: a.id } }]);
+      // taken down, and a page never published: nothing to render
+      await unpublishPage(db, { pageId: pia.page.id, userId: pia.user.id });
+      await claim(pia, "fol-c");
+      expect(ok(await follow(pia, null))).toMatchObject({ changed: false, publication: { status: "unpublished", live: null } });
+      const fresh = await pageFor("fol-never");
+      await claim(fresh, "fol-never-2");
+      expect(ok(await follow(fresh, null))).toEqual({ ok: true, changed: false, publication: { status: "draft", live: null, before: null } });
+    });
+
+    test("the walk: A, then B; a change of address; from B, the version before is A, rendered at the page's address; from A, no earlier; the same request twice changes nothing; forward by a new publish, then back through B and A at this address; back to a held address, A as it was there", async () => {
+      const pia = await pageFor("walk-x");
+      const a = await publish(pia);
+      await save(pia, "Second");
+      const b = await publish(pia);
+      await claim(pia, "walk-y");
+      const by = ok(await follow(pia, rendered(b, "walk-y"))).publication.live!;
+      expect([by.work, by.document.handle]).toEqual([b.work, "walk-y"]);
+      // "the version before" is A, which was published at the other address: rendered here first
+      const draft = (await getPageByUser(db, pia.user.id))!.draft;
+      const asked = ok(await before(pia, by.id));
+      expect([asked.changed, asked.render?.revision.id, asked.render?.handle, asked.publication.before?.id]).toEqual([false, a.id, "walk-y", a.id]);
+      const m = rendered(a, "walk-y");
+      const back = ok(await before(pia, by.id, m));
+      const ay = back.publication.live!;
+      expect([back.changed, ay.id, ay.work, ay.document, ay.publishedAt, back.publication.before]).toEqual([true, m.id, a.work, { ...a.document, handle: "walk-y" }, a.publishedAt, null]);
+      expect((await entries(pia)).at(-1)).toEqual({ action: "page.publish-before", meta: { from: by.id, to: m.id } });
+      expect(await before(pia, ay.id)).toEqual({ ok: false, reason: "no-earlier", problems: ["from: no revision was published before this one"] });
+      // the same request again: the page shows the version before B already, at its address
+      const once = await everything(pia);
+      expect(ok(await before(pia, by.id, rendered(a, "walk-y"))).changed).toBe(false);
+      expect(await everything(pia)).toEqual(once);
+      expect((await getPageByUser(db, pia.user.id))!.draft).toEqual(draft);
+      // forward by a new publish (the draft, B's work, published again by the person): a step of its own
+      const b2 = await publish(pia);
+      expect([b2.work, b2.number]).toEqual([b2.number, 5]);
+      const toB = ok(await before(pia, b2.id));
+      expect([toB.publication.live!.id, toB.publication.before?.id, toB.render]).toEqual([by.id, ay.id, undefined]);
+      expect(ok(await before(pia, by.id)).publication.live!.id).toBe(ay.id);
+      // back to the address it holds: A's revision there, as it is, and no earlier
+      await claim(pia, "walk-x");
+      expect(ok(await follow(pia, null)).publication.live!.id).toBe(a.id);
+      expect(await before(pia, a.id)).toMatchObject({ ok: false, reason: "no-earlier" });
+      expect((await revisionsOf(pia)).map((r) => [r.number, r.work, r.document.handle])).toEqual([[1, 1, "walk-x"], [2, 2, "walk-x"], [3, 2, "walk-y"], [4, 1, "walk-y"], [5, 5, "walk-y"]]);
+    });
+
+    test("a render at the new address that failed, then a publish of the same work: it is that work, no step; any other difference is a step, the badge's included, as on a page whose address never changed", async () => {
+      const pia = await pageFor("same-x");
+      const a = await publish(pia);
+      await save(pia, "Second");
+      const b = await publish(pia);
+      // the address changes, and nothing is rendered there: B is live at the old one
+      await claim(pia, "same-y");
+      const again = await publish(pia);
+      expect([again.number, again.work, again.document.handle]).toEqual([3, b.work, "same-y"]);
+      // the same work with another badge, at the same address, is a step of its own (a plan's switch, milestone M4)
+      const badged = await publish(pia, true);
+      expect([badged.number, badged.work]).toEqual([4, 4]);
+      expect(ok(await before(pia, badged.id)).publication.live!.id).toBe(again.id);
+      // from B, the version before is A, rendered here first, then none
+      const asked = ok(await before(pia, again.id));
+      expect(asked.render?.revision.id).toBe(a.id);
+      const ay = ok(await before(pia, again.id, rendered(a, "same-y"))).publication.live!;
+      expect(await before(pia, ay.id)).toMatchObject({ ok: false, reason: "no-earlier" });
+    });
+
+    test("each transaction writes nothing for what no longer fits: made for an address the page has left since, or from another work than the live one (a publish or a step got in between), is moved; what is not a made revision, or another person's page, is refused", async () => {
+      const pia = await pageFor("fit-x");
+      const a = await publish(pia);
+      await save(pia, "Second");
+      const b = await publish(pia);
+      await claim(pia, "fit-y");
+      const forY = rendered(b, "fit-y");
+      // another claim got in between: what was made for fit-y does not fit fit-z
+      await claim(pia, "fit-z");
+      const was = await everything(pia);
+      const moved = { ok: false, reason: "moved", problems: ["the page is not as it was when its revision was rendered: another revision is live, or it is at another address; nothing was changed"] };
+      expect(await follow(pia, forY)).toEqual(moved);
+      // made from A, while B is live
+      expect(await follow(pia, rendered(a, "fit-z"))).toEqual(moved);
+      // the version before made for an address the page has left
+      expect(await before(pia, b.id, rendered(a, "fit-y"))).toEqual(moved);
+      // made from B for the version before, which is A
+      expect(await before(pia, b.id, rendered(b, "fit-z"))).toEqual(moved);
+      // made from another person's revision of the same work number (their second publish, as B is
+      // Pia's): never this page's revision, whatever its document says
+      const kim = await pageFor("fit-kim");
+      await publish(kim);
+      await save(kim, "Kim's second");
+      const theirs = await publish(kim);
+      expect([theirs.work, b.work]).toEqual([2, 2]);
+      expect(await follow(pia, rendered(theirs, "fit-z"))).toEqual(moved);
+      expect(await everything(pia)).toEqual(was);
+      const bad = [{ ...forY, of: "not-an-id" }, { ...forY, handle: undefined }, { ...forY, badge: "yes" }, { ...forY, htmlSha256: "ABC" }, made()] as unknown as Rendered[];
+      for (const m of bad) {
+        expect(await follow(pia, m), JSON.stringify(m)).toMatchObject({ ok: false, reason: "invalid" });
+        expect(await before(pia, b.id, m), JSON.stringify(m)).toMatchObject({ ok: false, reason: "invalid" });
+      }
+      const other = await person();
+      expect(await followAddress(db, { pageId: pia.page.id, userId: other.id, made: null })).toMatchObject({ ok: false, reason: "not-found" });
+      expect(await everything(pia)).toEqual(was);
+    });
+
+    test("two renders of the live work at one address at once take turns: the first is written, the second finds the page live there and writes nothing, its revision left unwritten", async () => {
+      const pia = await pageFor("twice-x");
+      const a = await publish(pia);
+      await claim(pia, "twice-y");
+      const held = await holding([pia.page.id]);
+      const both = [follow(pia, rendered(a, "twice-y")), follow(pia, rendered(a, "twice-y"))];
+      await waiting(2);
+      await held.release();
+      const [one, two] = await Promise.all(both);
+      expect([one, two].map((r) => r.ok && r.changed).sort()).toEqual([false, true]);
+      expect((await revisionsOf(pia)).map((r) => r.document.handle)).toEqual(["twice-x", "twice-y"]);
+      expect((await entries(pia)).filter((e) => e.action === "page.follow-address")).toHaveLength(1);
+    });
+
+    test("the rows a development machine wrote before migration 0012, each a publish of its own with no work, come out right: read as their own number, the walk goes by them, a new publish is numbered on; the work's check holds for every row written since", async () => {
+      const t = await createTestDatabase();
+      try {
+        // the migrations up to 0011, as such a machine had them
+        const folder = mkdtempSync(join(tmpdir(), "scena-0011-"));
+        mkdirSync(join(folder, "meta"));
+        const journal = JSON.parse(readFileSync(join(MIGRATIONS_FOLDER, "meta", "_journal.json"), "utf8")) as { entries: { idx: number; tag: string }[] };
+        journal.entries = journal.entries.filter((e) => e.idx <= 11);
+        writeFileSync(join(folder, "meta", "_journal.json"), JSON.stringify(journal));
+        for (const e of journal.entries) copyFileSync(join(MIGRATIONS_FOLDER, `${e.tag}.sql`), join(folder, `${e.tag}.sql`));
+        await applyMigrations(t.db, { migrationsFolder: folder });
+        const user = await createUser(t.db, { id: randomUUID(), email: "older@example.com" });
+        if (!user.ok) throw new Error("no user");
+        const page = await createPage(t.db, { userId: user.user.id, draft: draftAt("older") });
+        if (!page.ok) throw new Error("no page");
+        await changeHandle(t.db, { pageId: page.page.id, userId: user.user.id, handle: "older" });
+        // two publishes as the code before the column wrote them
+        const [r1, r2] = [randomUUID(), randomUUID()];
+        for (const [id, number] of [[r1, 1], [r2, 2]] as const) {
+          await t.db.execute(sql`insert into page_revisions (id, page_id, number, scene_id, scene_version, document, published_by, html_sha256)
+            values (${id}, ${page.page.id}, ${number}, 'desk', ${PIA_PAGE.scene.version}, ${JSON.stringify({ ...draftAt("older"), badge: true, profile: { ...PIA_PAGE.profile, bio: `bio ${number}` } })}::jsonb, ${user.user.id}, ${"a".repeat(64)})`);
+        }
+        await t.db.execute(sql`update pages set published_revision_id = ${r2}, status = 'published' where id = ${page.page.id}`);
+        await migrate(t.db);
+        const rows = await t.db.select({ number: pageRevisions.number, work: pageRevisions.work }).from(pageRevisions).orderBy(pageRevisions.number);
+        expect(rows).toEqual([{ number: 1, work: null }, { number: 2, work: null }]);
+        const now = (await getPageByUser(t.db, user.user.id))!;
+        const publication = await publicationOf(t.db, now);
+        expect([publication.live!.work, publication.before?.id]).toEqual([2, r1]);
+        const back = await publishVersionBefore(t.db, { pageId: now.id, userId: user.user.id, from: r2, made: null });
+        expect(back).toMatchObject({ ok: true, changed: true, publication: { live: { id: r1, work: 1 }, before: null } });
+        // a publish now: numbered on, and a work of its own
+        const third = await publishPage(t.db, { pageId: now.id, userId: user.user.id, revision: now.draftRevision, made: made(), badge: true });
+        expect(third.ok && [third.publication.live!.number, third.publication.live!.work, third.publication.before?.id]).toEqual([3, 3, r2]);
+        // a row written now without its work is refused
+        expect(await refusal(t.db.execute(sql`insert into page_revisions (id, page_id, number, scene_id, scene_version, document, published_by, html_sha256)
+          values (${randomUUID()}, ${now.id}, 9, 'desk', '1', '{}'::jsonb, ${user.user.id}, ${"b".repeat(64)})`))).toMatch(/page_revisions_work_rule/);
+        rmSync(folder, { recursive: true, force: true });
+      } finally {
+        await t.drop();
+      }
+    }, 60_000);
+  });
+
   describe("the publish pipeline's part (docs/adr/0014-publish-pipeline.md)", () => {
     type Someone = { user: User; page: Page };
     /** A teller that records what it was told, with whether the operation's write was visible to another connection then (it must not be: the transaction is still open). */
@@ -1184,13 +1415,13 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       ok(await publishPage(db, { ...at, revision: pia.page.draftRevision, made: null, badge: false }, tell));
       const saved = ok(await saveDraft(db, { ...at, draft: { ...clone(pia.page.draft), profile: { ...pia.page.draft.profile, bio: "Second" } } }));
       const r2 = ok(await publishPage(db, { ...at, revision: saved.page.draftRevision, made: made(), badge: false }, tell)).publication.live!;
-      ok(await publishVersionBefore(db, { ...at, from: r2.id }, tell));
-      ok(await publishVersionBefore(db, { ...at, from: r2.id }, tell));
+      ok(await publishVersionBefore(db, { ...at, from: r2.id, made: null }, tell));
+      ok(await publishVersionBefore(db, { ...at, from: r2.id, made: null }, tell));
       ok(await unpublishPage(db, at, tell));
       ok(await unpublishPage(db, at, tell));
       // refusals: moved, no-earlier, another revision than the one live
       expect((await publishPage(db, { ...at, revision: 1, made: made(), badge: false }, tell)).ok).toBe(false);
-      expect((await publishVersionBefore(db, { ...at, from: r1.id }, tell)).ok).toBe(false);
+      expect((await publishVersionBefore(db, { ...at, from: r1.id, made: null }, tell)).ok).toBe(false);
       expect(told.map((t) => t.publishedRevisionId)).toEqual([r1.id, r1.id, r2.id, r1.id, r1.id, null, null]);
       // with the page's status as written, by which the web app writes no pointer for a page never published
       expect(told.map((t) => t.status)).toEqual(["published", "published", "published", "published", "published", "unpublished", "unpublished"]);

@@ -146,7 +146,9 @@ export function said(operation: Operation, answer: PublishingAnswer, address: st
     case "no-earlier": return "There is no earlier version to publish, so nothing was changed.";
     case "no-address": return "Your page needs an address before it can be published.";
     case "stopped": return STOPPED.lead(answer.stops);
-    case "limited": return "You have published many times in a short while, so nothing was published. Try again in a few minutes.";
+    // the page, not the person: a change of address publishes the page again by itself, and so may
+    // the version before, each taking a turn as a publish does (packages/db, limits.ts)
+    case "limited": return "Your page has been published many times in a short while, so nothing was published. Try again in a few minutes.";
     case "unchecked": return "Your links could not be checked just now, so nothing was published. Try again in a moment.";
     case "no-page": return "Your page is not in your account yet, so nothing is published.";
     case "unverified": return "Your email address is not confirmed yet, so your page cannot be published. Sign in with a code sent to it, and it is.";

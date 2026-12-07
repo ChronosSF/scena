@@ -35,8 +35,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
-import { getPageByUser, publishPage, publishVersionBefore, takePublishTurn, unpublishPage, PUBLISH_LIMIT } from "@scena/db";
-import { renderPage, resolvePalette, RUNTIME_SHA256 } from "@scena/renderer";
+import { followAddress, getPageByUser, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, PUBLISH_LIMIT } from "@scena/db";
+import { esc, renderPage, resolvePalette, RUNTIME_SHA256 } from "@scena/renderer";
 import { ADDRESS_PREFIX } from "@scena/scene";
 import { DESK_SCENE } from "@scena/scenes";
 import { startEdge, type LocalWorker } from "../apps/edge/local.ts";
@@ -46,7 +46,7 @@ import { VISITOR_KEY } from "../apps/web/activation/visitor.ts";
 import { publicUrl } from "../apps/web/address/messages.ts";
 import { NOTICES } from "../apps/web/drafts/messages.ts";
 import { drawCard } from "../apps/web/publishing/card.ts";
-import { publishedPage, publishFor, type PublishingQueries } from "../apps/web/publishing/decide.ts";
+import { publishedPage, publishFor, versionBeforeFor, type PublishingQueries } from "../apps/web/publishing/decide.ts";
 import { readPublishConfig } from "../apps/web/publishing/config.ts";
 import { BUTTON, LIVE, MENU, STOPPED, said } from "../apps/web/publishing/messages.ts";
 import { outsideOf, type Outside } from "../apps/web/publishing/outside.ts";
@@ -224,6 +224,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     who: async () => ({ ok: true, account: { id: s.user, emailVerified: true } }),
     pageOf: (userId) => getPageByUser(db, userId), published: (page) => publishedPage(db, page),
     publish: (input, tell) => publishPage(db, input, tell), unpublish: (input, tell) => unpublishPage(db, input, tell), before: (input, tell) => publishVersionBefore(db, input, tell),
+    follow: (input, tell) => followAddress(db, input, tell),
     notePublished: async () => 0, turn: async () => true, outside: here.outside, card: (scene, page) => drawCard(scene, page, FONTS_DIR),
   });
   const publishElsewhere = async (email: string) => { const s = await stored(email); const a = await publishFor(elsewhere(s), { revision: s.revision }); if (!a.ok) throw new Error(`not published elsewhere: ${a.reason}`); return a; };
@@ -765,6 +766,9 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
     await kim.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
     await settled(async () => (await stored(kimAddress)).live, (l) => l === k1.live, 10_000);
+    // the database commits before the tab has its answer: the dialog closes on the answer, and the
+    // next one is opened only then (one found still waiting has no button to confirm with)
+    await settled(() => kim.page.eval<boolean>(`!document.querySelector("dialog[open]")`), (closed) => closed, 10_000);
     const kimBefore = await atAddress(kimHandle, (a) => a.status === 200);
     const k1Object = (await objectOf(pageKey(k1.id, k1.live!)))!;
     check("the version before: the address shows the revision before, as it was rendered then", kimBefore.status === 200 && kimBefore.body.equals(k1Object), { status: kimBefore.status });
@@ -796,24 +800,84 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await lee.keys.clickOn('[data-ui="address-take"]');
     await settled(() => shown(lee), (d) => !!d?.heading, 15_000);
     await closeShown(lee);
-    await lee.page.eval(`sceneStudio.store.select(null)`);
-    await lee.keys.clickOn('[data-ui="address-pick"]');
-    await settled(() => lee.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="address-dialog"]')`), (o) => o, 10_000);
-    await lee.keys.typeInto(FIELD, `${leeHandle}-m`);
-    await settled(() => lee.page.eval<string>(`(document.querySelector('[data-ui="address-line"]') || {}).dataset?.line || ""`), (l) => l === "free", 10_000);
-    await lee.keys.clickOn('[data-ui="address-take"]');
-    await settled(async () => (await stored(leeAddress)).handle, (hd) => hd === `${leeHandle}-m`, 10_000);
+    const lA = await stored(leeAddress);
+    // a second publish, B, at the same address: the work "the version before" goes back from
+    await change(lee, leeAddress, "Lee's second");
+    await publishNow(lee);
+    await closeShown(lee);
+    const lB = await stored(leeAddress);
+    // the studio from the home page's link, so that Back and Forward below bring its route back as first sent
+    await h.viaHome(lee);
+    const studioOf = async (p: Person) => ({ notice: await h.notice(p), button: (await button(p))?.face ?? null, dialog: await p.page.eval<boolean>(`!!document.querySelector("dialog[open]")`),
+      label: await p.page.eval<string>(`(document.querySelector(".frame-url") || {}).textContent || ""`), handle: await p.page.eval<string>(`sceneStudio.store.getSnapshot().page.handle`) });
+    const beforeChange = await studioOf(lee);
+    // the change of address, from the row: the page is published again by itself, at the new address
+    const pick = async (p: Person, address: string) => {
+      await p.page.eval(`sceneStudio.store.select(null)`);
+      await p.keys.clickOn('[data-ui="address-pick"]');
+      await settled(() => p.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="address-dialog"]')`), (o) => o, 10_000);
+      await p.keys.typeInto(FIELD, address);
+      await settled(() => p.page.eval<string>(`(document.querySelector('[data-ui="address-line"]') || {}).dataset?.line || ""`), (l) => l === "free" || l === "held", 10_000);
+      const from = Date.now();
+      await p.keys.clickOn('[data-ui="address-take"]');
+      await settled(() => studioOf(p), (s) => s.handle === address && !s.dialog, 15_000);
+      return Date.now() - from;
+    };
+    const renderedIn = await pick(lee, `${leeHandle}-m`);
     const l1 = await stored(leeAddress);
     const [leeNew, leeOld] = [await ask(`/${leeHandle}-m`), await ask(`/${leeHandle}`)];
-    const leeObject = (await objectOf(pageKey(l1.id, l1.live!)))!;
+    const leeObject = (await objectOf(pageKey(l1.id, l1.live!)))!, leeHtml = leeObject.toString();
     check("a change of address: the new address shows the page, and the one it left leads there, by a redirect nothing keeps, while it is held",
       leeNew.status === 200 && leeNew.body.equals(leeObject) && leeOld.status === 302 && leeOld.headers.location === `/${leeHandle}-m` && leeOld.headers["cache-control"] === "no-store"
       && JSON.parse((await here.edge.bindings.POINTERS.get(handleKey(leeHandle)))!).movedTo === `${leeHandle}-m`, { new: leeNew.status, old: [leeOld.status, leeOld.headers.location] });
-    // the live page, published at the address it left, names its image there: the image follows the page
-    const leeImage = imageOf(leeObject), leeImageOld = leeImage ? await ask(leeImage) : null, leeImageNew = leeImageOld?.headers.location ? await ask(leeImageOld.headers.location) : null;
-    check("a change of address: the image the live page's tags name, at the address it left, leads to the same revision's image at the new address, by the redirect the page has, and that is the PNG uploaded beside the page",
-      leeImage === cardPath(leeHandle, l1.live!) && leeImageOld?.status === 302 && leeImageOld.headers.location === cardPath(`${leeHandle}-m`, l1.live!) && leeImageOld.headers["cache-control"] === "no-store"
-      && leeImageNew?.status === 200 && leeImageNew.body.equals((await objectOf(cardKey(l1.id, l1.live!)))!), { image: leeImage, old: [leeImageOld?.status, leeImageOld?.headers.location], new: leeImageNew?.status });
+    const leeImage = imageOf(leeObject), leeImageAt = leeImage ? await ask(leeImage) : null;
+    check("a change of address publishes the page again by itself, B's work: the page at the new address names it in og:url, og:image and the badge's link, never the address it left; its image there is a PNG of 1200 x 630 with the Worker's headers, uploaded beside it",
+      l1.live !== lB.live && leeHtml.includes("Lee&#39;s second") && leeHtml.includes(`<meta property="og:url" content="${publicUrl(`${leeHandle}-m`)}">`) && leeImage === cardPath(`${leeHandle}-m`, l1.live!)
+      && leeHtml.includes(`<a href="https://${ADDRESS_PREFIX}?from=${leeHandle}-m">Made with Scena</a>`) && !leeHtml.includes(`${ADDRESS_PREFIX}${leeHandle}"`) && !leeHtml.includes(`?from=${leeHandle}"`)
+      && leeImageAt?.status === 200 && pngSize(leeImageAt.body) === "1200x630" && Object.entries(CARD_HEADERS).every(([k, v]) => leeImageAt.headers[k.toLowerCase()] === v) && leeImageAt.body.equals((await objectOf(cardKey(l1.id, l1.live!)))!),
+      { live: [lB.live, l1.live], image: leeImage, status: leeImageAt?.status, size: leeImageAt && pngSize(leeImageAt.body) });
+    // the image the page's tags named before the change, at the address it left, leads on to that revision's at the new one
+    const oldImage = await ask(cardPath(leeHandle, lB.live!)), oldImageOn = oldImage.headers.location ? await ask(oldImage.headers.location) : null;
+    check("the address it left leads on while it is held, for its page and for the image of a revision that was served there: to the same revision's image at the new address, which is the PNG uploaded then",
+      oldImage.status === 302 && oldImage.headers.location === cardPath(`${leeHandle}-m`, lB.live!) && oldImage.headers["cache-control"] === "no-store"
+      && oldImageOn?.status === 200 && oldImageOn.body.equals((await objectOf(cardKey(lB.id, lB.live!)))!), { status: oldImage.status, location: oldImage.headers.location, on: oldImageOn?.status });
+    const afterChange = await studioOf(lee);
+    check("the studio after the change shows the same as before it, but for the address: no strip, the button still Published, no dialog open",
+      !beforeChange.notice && beforeChange.button === "published" && !afterChange.notice && afterChange.button === "published" && !afterChange.dialog
+      && afterChange.label === `${ADDRESS_PREFIX}${leeHandle}-m` && afterChange.handle === `${leeHandle}-m`, { beforeChange, afterChange });
+    await h.backAndForward(lee);
+    const cameBack = await studioOf(lee);
+    check("Back and then Forward to the studio after the change: the address and what is published come out as they are, not as the route was first sent: no strip, Published, the new address",
+      !cameBack.notice && cameBack.button === "published" && !cameBack.dialog && cameBack.label === `${ADDRESS_PREFIX}${leeHandle}-m` && cameBack.handle === `${leeHandle}-m`, cameBack);
+    // "Publish the version before" after the change: A, rendered at the new address
+    await chooseFromMore(lee, "menu-publish-before");
+    await settled(() => lee.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
+    await lee.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
+    const l2 = await settled(() => stored(leeAddress), (s) => s.live !== l1.live, 15_000);
+    const leeBack = await atAddress(`${leeHandle}-m`, (a) => a.status === 200 && !a.body.equals(leeObject));
+    const backHtml = leeBack.body.toString(), backImage = imageOf(leeBack.body), backImageAt = backImage ? await ask(backImage) : null;
+    const aHtml = (await objectOf(pageKey(lA.id, lA.live!)))!.toString();
+    check("Publish the version before after the change serves the earlier work, A, at the new address: its links as first published, and the new address in its tags, its image's address and its badge's link",
+      leeBack.body.equals((await objectOf(pageKey(l2.id, l2.live!)))!) && !backHtml.includes("Lee&#39;s second") && aHtml.includes(`?from=${leeHandle}"`)
+      && backHtml.includes(`<meta property="og:url" content="${publicUrl(`${leeHandle}-m`)}">`) && backImage === cardPath(`${leeHandle}-m`, l2.live!) && backImageAt?.status === 200
+      && backHtml.includes(`?from=${leeHandle}-m"`) && !backHtml.includes(`?from=${leeHandle}"`), { live: l2.live, image: backImage, status: backImageAt?.status });
+    // once more: there is none earlier, which the studio no longer offers, and which the server says when asked anyway
+    await settled(() => lee.page.eval<boolean>(`!document.querySelector("dialog[open]")`), (closed) => closed, 5000);
+    await lee.keys.clickOn('[data-ui="more"]');
+    const offered = await settled(() => lee.page.eval<string[]>(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((i) => i.dataset.ui || "")`), (items) => items.length > 0, 5000);
+    await lee.keys.keyWith("Escape", "Escape", 0, 27);
+    await settled(() => lee.page.eval<boolean>(`!document.querySelector('[role="menu"]')`), (gone) => gone, 5000);
+    const askedAnyway = await versionBeforeFor(elsewhere(l2), { from: l2.live });
+    check("once more there is no earlier version: the studio's More menu no longer offers one, and the server, asked anyway, says there is none",
+      !offered.includes("menu-publish-before") && !askedAnyway.ok && askedAnyway.reason === "no-earlier" && said("before", askedAnyway, `${leeHandle}-m`, Date.now()) === "There is no earlier version to publish, so nothing was changed.",
+      { offered, askedAnyway });
+    // back to the address it holds: A as it was published there, pointed at, nothing rendered
+    const leePuts = r2Puts();
+    const pointedIn = await pick(lee, leeHandle);
+    const l3 = await stored(leeAddress), leeHome = await atAddress(leeHandle, (a) => a.status === 200);
+    check("back to the address it holds: the page there is A's revision as it was published there, pointed at as it is; nothing was drawn or uploaded",
+      l3.live === lA.live && leeHome.body.equals((await objectOf(pageKey(lA.id, lA.live!)))!) && r2Puts() === leePuts, { live: l3.live, a: lA.live, puts: r2Puts() - leePuts });
+    console.log(`NOTE  a change of address of a published page, from the press to the address in the studio: ${renderedIn} ms with the page rendered again at it, ${pointedIn} ms back to one it holds, a pointer alone (local stand-ins)`);
     const down = await kimDown, imageDown = await kimImageDown;
     check("unpublish: the address says \"Nothing here yet\", within the isolate's minute of the last read",
       down.status === 404 && down.body.toString().includes("Nothing here yet") && Date.now() - unpublishedFrom <= WATCHED, { status: down.status, seconds: (Date.now() - unpublishedFrom) / 1000 });
@@ -842,6 +906,21 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const kimAgain = await kimBack;
     check("published again after the unpublish: its new revision's image answers at its own address within the isolate's minute, and the image before answers again with the page",
       k3.live !== k1.live && kimAgain.fresh === 200 && kimAgain.before === 200, kimAgain);
+
+    // ── a published page's description (docs/adr/0015-link-preview-image.md) ──────────────
+    // Lee's has a bio: it is the description. Kim's, saved from another device with no bio and no
+    // description of its own and published there: the founder's sentence, to the letter.
+    const leeBio = l1.draft.profile.bio;
+    const k4 = await stored(kimAddress);
+    const bare = await saveDraft(db, { pageId: k4.id, userId: k4.user, draft: { ...k4.draft, profile: { ...k4.draft.profile, bio: "" }, seo: { ...k4.draft.seo, description: "" } }, base: k4.revision });
+    if (!bare.ok) throw new Error(bare.problems.join("; "));
+    await forgetAttempts(kimAddress);
+    await publishElsewhere(kimAddress);
+    const k5 = await stored(kimAddress), bareHtml = (await objectOf(pageKey(k5.id, k5.live!)))!.toString();
+    const descriptions = (html: string) => [/<meta name="description" content="([^"]*)">/.exec(html)?.[1] ?? null, /<meta property="og:description" content="([^"]*)">/.exec(html)?.[1] ?? null];
+    check("a published page with no bio and no description of its own describes itself as \"An illustrated page of links.\" in both its description tags; one with a bio, by its bio",
+      JSON.stringify(descriptions(bareHtml)) === JSON.stringify(["An illustrated page of links.", "An illustrated page of links."]) && !!leeBio && JSON.stringify(descriptions(leeHtml)) === JSON.stringify([esc(leeBio), esc(leeBio)]),
+      { bare: descriptions(bareHtml), lee: descriptions(leeHtml) });
 
     // ── what the browser gets ─────────────────────────────────────────────────────────────
     const secrets = ["SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_ACCESS_KEY_ID", "SCENA_KV_API_TOKEN", "SCENA_WEB_RISK_KEY", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_KV_NAMESPACE_ID"].map((n) => here.env[n]!);

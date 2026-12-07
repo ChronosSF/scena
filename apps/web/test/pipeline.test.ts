@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { changeHandle, createPage, createUser, getPageByUser, heldHandle, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, type AtTheEdge, type Database, type Made, type Page, type TellEdge } from "@scena/db";
+import { changeHandle, createPage, createUser, followAddress, getPageByUser, heldHandle, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, PUBLISH_LIMIT, type AtTheEdge, type Database, type Made, type Page, type TellEdge } from "@scena/db";
 import { CARD_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, handleKey, pageKey, readPointer } from "@scena/edge/contract";
 import { RUNTIME_SHA256, renderPage } from "@scena/renderer";
 import { ADDRESS_PREFIX, HANDLE_HOLD_DAYS, LIMITS } from "@scena/scene";
@@ -22,7 +22,7 @@ import { FONTS_DIR } from "../../../tools/typefaces.ts";
 import { publishedOf } from "../publishing/answer.ts";
 import { drawCard } from "../publishing/card.ts";
 import { PUBLISH_VARIABLES, readPublishConfig } from "../publishing/config.ts";
-import { publishFor, unpublishFor, versionBeforeFor, type PublishingQueries } from "../publishing/decide.ts";
+import { followAddressFor, publishFor, unpublishFor, versionBeforeFor, type PublishingQueries } from "../publishing/decide.ts";
 import { addressClaim, type AddressQueries } from "../address/choose.ts";
 import { publicUrl } from "../address/messages.ts";
 import { pointersOf, teller } from "../publishing/edge.ts";
@@ -259,7 +259,7 @@ function account(start: Partial<Page> = {}) {
   const alone = <T>(fn: () => Promise<T>): Promise<T> => { const run = lock.then(fn); lock = run.then(() => {}, () => {}); return run; };
   const publication = () => {
     const i = revisions.findIndex((r) => r.id === page.publishedRevisionId), live = revisions[i];
-    return { status: page.status, live: live ? { id: live.id, number: live.number, sceneId: "desk", sceneVersion: "1.0.0", document: live.document, publishedAt: live.at, publishedBy: USER, htmlSha256: live.htmlSha256 } : null,
+    return { status: page.status, live: live ? { id: live.id, number: live.number, work: live.number, sceneId: "desk", sceneVersion: "1.0.0", document: live.document, publishedAt: live.at, publishedBy: USER, htmlSha256: live.htmlSha256 } : null,
       before: i > 0 ? { id: revisions[i - 1]!.id, number: revisions[i - 1]!.number, publishedAt: revisions[i - 1]!.at } : null };
   };
   const ok = (changed: boolean) => ({ ok: true as const, changed, publication: publication() });
@@ -293,6 +293,8 @@ function account(start: Partial<Page> = {}) {
       await commit({ publishedRevisionId: revisions[i - 1]!.id }, tell);
       return ok(true);
     }),
+    // its page never changes address, so it is always live at it: nothing to render, the edge told again
+    follow: (_input, tell) => alone(async () => { await tell(page); return ok(false); }),
     notePublished: async () => { asked.push("notePublished"); return 1; },
     turn: async () => { asked.push("turn"); return true; },
     outside,
@@ -602,10 +604,18 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     publish: (input, tell) => publishPage(db, input, tell),
     unpublish: (input, tell) => unpublishPage(db, input, tell),
     before: (input, tell) => publishVersionBefore(db, input, tell),
+    follow: (input, tell) => followAddress(db, input, tell),
     notePublished: async () => 0,
     turn: (u) => takePublishTurn(db, u),
     outside,
     card: (scene, page) => drawCard(scene, page, FONTS_DIR),
+  });
+
+  /** The address picker's claim as the app makes it (address/choose.ts, address/actions.ts), for the account `userId`, publishing through `q`. */
+  const claimsOf = (userId: string, q: PublishingQueries = queriesOf(userId)): AddressQueries => ({
+    who: async () => ({ ok: true, account: { id: userId } }), pageOf: (u) => getPageByUser(db, u), published: async (p) => publishedOf(await publicationOf(db, p)),
+    availability: async () => ({ ok: true, state: "free" }), change: (input, tell) => changeHandle(db, input, tell), edge: q.outside,
+    follow: (u, pageId) => followAddressFor(q, u, pageId),
   });
 
   /** An account with a page on Pia's draft, `handle` not yet claimed. */
@@ -698,10 +708,7 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     const handle = `pg-first-${Date.now().toString(36)}`;
     const { userId, pageId } = await unclaimed(handle);
     // the address picker's claim as the app makes it (address/choose.ts), with KV failing throughout
-    const claims: AddressQueries = {
-      who: async () => ({ ok: true, account: { id: userId } }), pageOf: (u) => getPageByUser(db, u), published: async () => ({ status: "draft" }),
-      availability: async () => ({ ok: true, state: "free" }), change: (input, tell) => changeHandle(db, input, tell), edge: outside,
-    };
+    const claims = claimsOf(userId);
     stand.fail.kv = 500;
     const seen = stand.seen.length;
     expect(await addressClaim(claims, { address: handle })).toMatchObject({ ok: true, address: handle });
@@ -718,6 +725,178 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     // taken down: the address is still the page's, with no revision ("Nothing here yet")
     expect(await unpublishFor(q)).toMatchObject({ ok: true, changed: true });
     expect(JSON.parse(mem.pointers.get(handleKey(`${handle}-2`))!)).toEqual({ pageId, revisionId: null });
+  });
+
+  /** How many publish turns the account has taken (packages/db, takePublishTurn). */
+  const turnsOf = async (userId: string) => (await db.$client<{ n: number }[]>`select count(*)::int as n from publish_attempts where user_id = ${userId}`)[0]!.n;
+  /** The page's HTML live at its address, as R2 has it. */
+  const liveHtml = async (userId: string) => { const p = (await getPageByUser(db, userId))!; return mem.files.get(pageKey(p.id, p.publishedRevisionId!))!.body.toString(); };
+
+  test("a claim of a new address for a published page renders the live work there, uploaded with a publish turn: the page at the new address names it in og:url, og:image and the badge's link, its image beside it; nothing is asked of Web Risk, no step is recorded, the draft is the claim's; the claim answers what is published after it", async () => {
+    const handle = `pg-fol-${Date.now().toString(36)}`;
+    const pia = await someone(handle);
+    let noted = 0;
+    const q = { ...pia.q, notePublished: async () => ++noted };
+    expect(await publishFor(q, { revision: await pia.revision() })).toMatchObject({ ok: true, changed: true });
+    const was = (await getPageByUser(db, pia.userId))!;
+    const [turns, seen] = [await turnsOf(pia.userId), stand.seen.length];
+    const answer = await addressClaim(claimsOf(pia.userId, q), { address: `${handle}-m` });
+    const now = (await getPageByUser(db, pia.userId))!;
+    expect(now.publishedRevisionId).not.toBe(was.publishedRevisionId);
+    expect(answer).toEqual({ ok: true, address: `${handle}-m`, revision: was.draftRevision + 1, held: { address: handle, until: heldHandle(now, new Date())!.until }, published: publishedOf(await publicationOf(db, now)) });
+    expect([await turnsOf(pia.userId), noted, now.draftRevision, now.draft]).toEqual([turns + 1, 1, was.draftRevision + 1, { ...was.draft, handle: `${handle}-m` }]);
+    // the claim's two pointers, the image and the page, and the new revision's two pointers: no Web Risk
+    expect(stand.seen.slice(seen).map((s) => s.service)).toEqual(["kv", "kv", "r2", "r2", "kv", "kv"]);
+    const html = await liveHtml(pia.userId), image = `https://${ADDRESS_PREFIX}${handle}-m/${now.publishedRevisionId}.png`;
+    expect(html).toContain(`<meta property="og:url" content="https://${ADDRESS_PREFIX}${handle}-m">`);
+    expect(html).toContain(`<meta property="og:image" content="${image}">`);
+    expect(html).toContain(`<a href="https://${ADDRESS_PREFIX}?from=${handle}-m">Made with Scena</a>`);
+    expect(html).not.toContain(`${ADDRESS_PREFIX}${handle}"`);
+    expect(mem.files.get(cardKey(pia.pageId, now.publishedRevisionId!))!.body.subarray(1, 4).toString()).toBe("PNG");
+    expect(JSON.parse(mem.pointers.get(handleKey(`${handle}-m`))!)).toEqual({ pageId: pia.pageId, revisionId: now.publishedRevisionId });
+    expect(JSON.parse(mem.pointers.get(handleKey(handle))!)).toMatchObject({ movedTo: `${handle}-m` });
+    // the work is the one that was live, at the new address: the tab hears the same work, and its comparison says nothing
+    const [then, after] = [(await publicationOf(db, was)).live!, (await publicationOf(db, now)).live!];
+    expect([after.document, after.work, after.publishedAt]).toEqual([{ ...then.document, handle: `${handle}-m` }, then.work, then.publishedAt]);
+  });
+
+  test("the draft is not what is rendered: a page with changes not yet published changes address, and the live work is rendered there, the changes staying a draft that differs from it, as the strip says", async () => {
+    const handle = `pg-draft-${Date.now().toString(36)}`;
+    const pia = await someone(handle);
+    await publishFor(pia.q, { revision: await pia.revision() });
+    const live = (await getPageByUser(db, pia.userId))!;
+    const saved = await saveDraft(db, { pageId: pia.pageId, userId: pia.userId, draft: { ...clone(live.draft), profile: { ...live.draft.profile, bio: "Not published yet." } } });
+    if (!saved.ok) throw new Error("not saved");
+    const answer = await addressClaim(claimsOf(pia.userId), { address: `${handle}-m` });
+    const now = (await getPageByUser(db, pia.userId))!, html = await liveHtml(pia.userId);
+    expect([html.includes("Not published yet."), html.includes(`?from=${handle}-m"`), now.draft.profile.bio, now.publishedRevisionId === live.publishedRevisionId]).toEqual([false, true, "Not published yet.", false]);
+    expect(answer.ok && answer.published.status === "published" && answer.published.page.profile.bio).toBe(live.draft.profile.bio);
+  });
+
+  test("the turn is taken only when something is rendered: back to an address the page holds, the work's revision there is pointed at, with no turn; a page never published, or taken down, renders nothing; a claim of the address the page has renders it there when the render failed before, and otherwise does nothing", async () => {
+    const handle = `pg-turn-${Date.now().toString(36)}`;
+    const pia = await someone(handle);
+    await publishFor(pia.q, { revision: await pia.revision() });
+    const first = (await getPageByUser(db, pia.userId))!.publishedRevisionId;
+    const claims = claimsOf(pia.userId);
+    await addressClaim(claims, { address: `${handle}-m` });
+    let turns = await turnsOf(pia.userId);
+    expect(await addressClaim(claims, { address: handle })).toMatchObject({ ok: true, address: handle, published: { revision: first } });
+    expect(await turnsOf(pia.userId)).toBe(turns);
+    // the claim of the address it has: live there already, nothing
+    expect(await addressClaim(claims, { address: handle })).toMatchObject({ ok: true, published: { revision: first } });
+    expect(await turnsOf(pia.userId)).toBe(turns);
+    // a render that failed (the image could not be drawn): the same claim again renders it, as it mends the edge
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = claimsOf(pia.userId, { ...queriesOf(pia.userId), card: async () => { throw new Error("no drawing"); } });
+    expect(await addressClaim(failing, { address: `${handle}-n` })).toMatchObject({ ok: true, address: `${handle}-n`, published: { revision: first } });
+    turns = await turnsOf(pia.userId);
+    expect(await addressClaim(claims, { address: `${handle}-n` })).toMatchObject({ ok: true, address: `${handle}-n` });
+    const mended = (await getPageByUser(db, pia.userId))!;
+    expect([mended.publishedRevisionId === first, (await publicationOf(db, mended)).live!.document.handle, await turnsOf(pia.userId)]).toEqual([false, `${handle}-n`, turns + 1]);
+    log.mockRestore();
+    // taken down: nothing to render, no turn
+    await unpublishFor(pia.q);
+    turns = await turnsOf(pia.userId);
+    expect(await addressClaim(claims, { address: `${handle}-o` })).toMatchObject({ ok: true, published: { status: "unpublished" } });
+    expect(await turnsOf(pia.userId)).toBe(turns);
+  });
+
+  test("each way a render can fail leaves the claim done and the page live as it was, the reason in the server's log with no secret in it: no turn left, an image that cannot be drawn, an upload that fails, a scene this server does not have, publishing not set up", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const handle = `pg-fail-${Date.now().toString(36)}`;
+    const pia = await someone(handle);
+    await publishFor(pia.q, { revision: await pia.revision() });
+    const live = (await getPageByUser(db, pia.userId))!.publishedRevisionId;
+    const stays = async (address: string, q: PublishingQueries, also?: () => void) => {
+      also?.();
+      const answer = await addressClaim(claimsOf(pia.userId, q), { address });
+      stand.fail.r2 = undefined;
+      const now = (await getPageByUser(db, pia.userId))!;
+      expect([answer.ok && answer.address, answer.ok && answer.published.status === "published" && answer.published.revision, now.handle, now.publishedRevisionId], address).toEqual([address, live, address, live]);
+    };
+    // no turn left: the account's turns taken by publishes elsewhere
+    for (let i = await turnsOf(pia.userId); i < PUBLISH_LIMIT.publishes; i++) await takePublishTurn(db, pia.userId);
+    await stays(`${handle}-a`, pia.q);
+    await db.$client`delete from publish_attempts where user_id = ${pia.userId}`;
+    await stays(`${handle}-b`, { ...pia.q, card: async () => { throw new Error("resvg could not parse the SVG"); } });
+    await stays(`${handle}-c`, pia.q, () => { stand.fail.r2 = 500; });
+    await stays(`${handle}-d`, { ...pia.q, outside: null });
+    const lines = log.mock.calls.map((c) => String(c[0]));
+    expect(lines.slice(0, 3)).toEqual([
+      "publishing: the page was not rendered again at its address (limited)",
+      "publishing: the page was not rendered again at its address: the link preview image could not be made: resvg could not parse the SVG",
+      expect.stringContaining("publishing: the page was not rendered again at its address: "),
+    ]);
+    for (const secret of [stand.env.SCENA_R2_SECRET_ACCESS_KEY!, stand.env.SCENA_KV_API_TOKEN!]) for (const line of lines) expect(line).not.toContain(secret);
+    // a scene this server does not have: a revision written by hand (no write of the app leaves one so)
+    const gone = randomUUID();
+    await db.$client`insert into page_revisions (id, page_id, number, work, scene_id, scene_version, document, published_by, html_sha256)
+      select ${gone}, page_id, 99, 99, 'gone', '1', jsonb_set(document, '{scene,id}', '"gone"'), published_by, html_sha256 from page_revisions where id = ${live}`;
+    await db.$client`update pages set published_revision_id = ${gone} where id = ${pia.pageId}`;
+    const answer = await addressClaim(claimsOf(pia.userId), { address: `${handle}-e` });
+    expect([answer.ok, (await getPageByUser(db, pia.userId))!.publishedRevisionId]).toEqual([true, gone]);
+    expect(String(log.mock.calls.at(-1)![0])).toBe("publishing: the page was not rendered again at its address: the page is on a scene this server does not have");
+    log.mockRestore();
+  });
+
+  test("another claim that gets in while the render is drawn: the render's transaction writes nothing, the claim stands, and its answer says what is live now, read again, not what was read before it", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const handle = `pg-race-${Date.now().toString(36)}`;
+    const pia = await someone(handle);
+    await publishFor(pia.q, { revision: await pia.revision() });
+    const live = (await getPageByUser(db, pia.userId))!.publishedRevisionId;
+    let meanwhile = false;
+    const q: PublishingQueries = { ...pia.q, card: async (scene, page) => {
+      if (!meanwhile) {
+        meanwhile = true;
+        const r = await changeHandle(db, { pageId: pia.pageId, userId: pia.userId, handle: `${handle}-n` }, teller(outside));
+        if (!r.ok) throw new Error("not claimed meanwhile");
+      }
+      return drawCard(scene, page, FONTS_DIR);
+    } };
+    const answer = await addressClaim(claimsOf(pia.userId, q), { address: `${handle}-m` });
+    const now = (await getPageByUser(db, pia.userId))!;
+    expect([meanwhile, answer.ok && answer.address, now.handle, now.publishedRevisionId]).toEqual([true, `${handle}-m`, `${handle}-n`, live]);
+    expect([...await db.$client`select 1 from page_revisions where page_id = ${pia.pageId}`]).toHaveLength(1);
+    expect(answer.ok && answer.published).toEqual(publishedOf(await publicationOf(db, now)));
+    expect(answer.ok && answer.published.status).toBe("published");
+    expect(String(log.mock.calls.at(-1)![0])).toMatch(/^publishing: the page was not rendered again at its address \(moved\): /);
+    log.mockRestore();
+  });
+
+  test("the version before after a change of address is the earlier work, rendered at the page's address with a publish turn; with none left it is limited and nothing changes; a step that only moves the pointer takes no turn, and is not limited", async () => {
+    const handle = `pg-step-${Date.now().toString(36)}`;
+    const pia = await someone(handle);
+    await publishFor(pia.q, { revision: await pia.revision() });
+    const a = (await getPageByUser(db, pia.userId))!.publishedRevisionId!;
+    const saved = await saveDraft(db, { pageId: pia.pageId, userId: pia.userId, draft: { ...clone((await getPageByUser(db, pia.userId))!.draft), profile: { ...PIA_PAGE.profile, bio: "Second." } } });
+    if (!saved.ok) throw new Error("not saved");
+    await publishFor(pia.q, { revision: saved.page.draftRevision });
+    await addressClaim(claimsOf(pia.userId), { address: `${handle}-m` });
+    const b = (await getPageByUser(db, pia.userId))!.publishedRevisionId!;
+    // no turn left: limited, and nothing changes
+    for (let i = await turnsOf(pia.userId); i < PUBLISH_LIMIT.publishes; i++) await takePublishTurn(db, pia.userId);
+    const was = await publicationOf(db, (await getPageByUser(db, pia.userId))!);
+    expect(await versionBeforeFor(pia.q, { from: b })).toEqual({ ok: false, reason: "limited" });
+    expect(await publicationOf(db, (await getPageByUser(db, pia.userId))!)).toEqual(was);
+    // its words true of this too: the page, with each change of address, has been published again
+    expect(said("before", { ok: false, reason: "limited" }, `${handle}-m`, Date.now())).toBe("Your page has been published many times in a short while, so nothing was published. Try again in a few minutes.");
+    // a turn again: A, rendered at the new address
+    await db.$client`delete from publish_attempts where user_id = ${pia.userId}`;
+    const back = await versionBeforeFor(pia.q, { from: b });
+    const now = (await getPageByUser(db, pia.userId))!;
+    expect([back.ok && back.changed, now.publishedRevisionId === a, await turnsOf(pia.userId)]).toEqual([true, false, 1]);
+    const html = await liveHtml(pia.userId);
+    expect([html.includes(`content="https://${ADDRESS_PREFIX}${handle}-m"`), html.includes(`?from=${handle}-m"`), html.includes("Second.")]).toEqual([true, true, false]);
+    expect(await versionBeforeFor(pia.q, { from: now.publishedRevisionId })).toMatchObject({ ok: false, reason: "no-earlier" });
+    // forward by a publish (B's work again), then back to A at this address: the pointer alone, with no turn, at the limit too
+    await publishFor(pia.q, { revision: now.draftRevision });
+    for (let i = await turnsOf(pia.userId); i < PUBLISH_LIMIT.publishes; i++) await takePublishTurn(db, pia.userId);
+    const forward = (await getPageByUser(db, pia.userId))!.publishedRevisionId!;
+    expect(await versionBeforeFor(pia.q, { from: forward })).toMatchObject({ ok: true, changed: true, published: { revision: b } });
+    expect(await versionBeforeFor(pia.q, { from: b })).toMatchObject({ ok: true, changed: true, published: { revision: now.publishedRevisionId } });
+    await db.$client`delete from publish_attempts where user_id = ${pia.userId}`;
   });
 
   test("a change of address points the new address at the page and the old one at the new, until the hold's end", async () => {

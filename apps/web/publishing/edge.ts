@@ -1,6 +1,7 @@
 // What the edge is told: the pointers in KV that say what a page's addresses show, written from
 // the page's row by every operation that changes them (publish, unpublish, the version before, a
-// claim or change of address), inside that operation's transaction (packages/db, TellEdge), and
+// claim or change of address, and the render of the live page at its new address that follows a
+// change), inside that operation's transaction (packages/db, TellEdge), and
 // by the same operation when it changes nothing, so that doing it again mends an edge that was
 // not told. A page never published has no pointers: its address is no one's page yet, and a
 // claim of one asks nothing of KV. The database is the truth: when an operation fails after it

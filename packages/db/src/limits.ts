@@ -1,9 +1,14 @@
 // How often an account may publish (plan §6.6): every publish that gets as far as asking Google's
 // Web Risk and writing to Cloudflare counts, whatever comes of it, including one that finds
 // the page published already and only tells the edge again. A publish the checks of the page
-// itself stop (a link with no address) asks nothing outside and does not count. Taking a page
-// down, pointing it back and changing its address are never limited: each is one write of a
-// pointer, and taking a page down must always be possible. docs/adr/0014-publish-pipeline.md
+// itself stop (a link with no address) asks nothing outside and does not count. A render of the
+// live page at its address that nobody pressed Publish for counts as a publish: after a change of
+// address, or for "the version before" when the work it goes back to was published at another
+// address, each a drawing and two uploads. Taking a page down is never limited, and neither are a
+// change of address and a step back that only move a pointer: taking a page down must always be
+// possible, and a change of address with no turn left still goes through, its page left live as it
+// was.
+// docs/adr/0014-publish-pipeline.md
 
 import { and, count, eq, lt, sql } from "drizzle-orm";
 import type { Database } from "./client.ts";

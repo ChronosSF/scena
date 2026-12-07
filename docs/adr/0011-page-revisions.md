@@ -24,7 +24,8 @@ here says a page is live where a visitor could look.
 `page_revisions` (migration `0008_page_revisions.sql`, by `pnpm db:generate`): `id` (random uuid:
 it goes into the public file names, §6.1), `page_id` (cascade with the page), `number` (1, 2, 3…
 per page, unique with the page: the order "the version before" goes by, as a counter does not lie
-where two publishes in one moment or a clock moved back would make `published_at` lie),
+where two publishes in one moment or a clock moved back would make `published_at` lie; *since item
+8b*, the order of the person's publishes is `work`, below),
 `scene_id` and `scene_version` (from the document's own `scene`), `document` (the draft, typed
 `CheckedDraft`), `published_at`, `published_by`. Row-level security on, no policy, unexported.
 `pages.published_revision_id` is nullable, with a foreign key on `(id, published_revision_id)` to
@@ -78,6 +79,15 @@ writes nothing. New refusals: `moved`, `no-address`, `no-earlier`.
   once that is live, it goes one further back. With nothing before: `no-earlier`. **After an
   unpublish there is no version before**: it is relative to what is live; the page comes back
   with Publish. Another revision live than `from`: `moved`.
+- *Since item 8b* ([ADR 0015](0015-link-preview-image.md), "What item 8b adds"): a change of
+  address renders the live work again at the new address, as a revision of its own, and "the
+  version before" walks back by `work` (migration 0012), which of the person's publishes a
+  revision's work is: its own number for a publish, the work's for a revision rendered again or
+  published again as the same work (only its address differing). So the walk is what the person
+  published, in the order they published it, whatever addresses the page has had; it goes to the
+  greatest work below the live one's, at the page's address, rendering it there first when it was
+  published at another (a publish turn, and `limited` with none left). The same request twice
+  still changes nothing, and another tab is still told `moved`.
 
 ## Decision 4: server actions, in the manner of drafts and address
 
@@ -180,7 +190,12 @@ in, asks nothing more: the server has just read for it.
 - **Publishing stamps `updated_at`**, so the question of which version to keep says a page "saved"
   at its last publish. The release reads it as a write; a published page is never released anyway.
 - **A change of address after publishing** changes no comparison: the strip says nothing, and the
-  live page keeps the old handle in its document until a publish. Item 10's.
+  live page keeps the old handle in its document until a publish. Item 10's. *Since item 8b*: the
+  change renders the live work again at the new address, so the live page names it; only when that
+  render cannot be done (no turn left, an upload that fails) does it keep the old one, until a
+  publish of a change (the studio offers no publish of the same work, nor a claim of the address the
+  page has). The retry with nobody pressing anything is the nightly job's, item 11, by the founder's
+  decision of 7 December 2026 ([ADR 0015](0015-link-preview-image.md), "What item 8b adds").
 - **Two messages at once**: when Revert finds another device's save, "Changed elsewhere" and the
   revert's sentence are said together, and the live region says the last; the save then says it
   replaced the other version.
@@ -199,7 +214,9 @@ in, asks nothing more: the server has just read for it.
   of 12 characters the whole sentence fits from 900 px. `tools/publish-checks.ts` checks both.
 - **A fresh visit to the studio by the home page's link** shows what this document heard last until
   the server's answer, which may be older than the route when another device changed it meanwhile.
-- **Revisions are never removed** while the page lives: a row per publish, up to 64 KB each.
+- **Revisions are never removed** while the page lives: a row per publish, up to 64 KB each, and,
+  since item 8b, one per work rendered again at an address it had not been rendered at (going back
+  to an address the page held points at the revision there): at most works times addresses.
 
 ## Open questions
 

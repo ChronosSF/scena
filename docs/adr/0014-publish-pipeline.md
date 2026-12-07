@@ -109,6 +109,8 @@ again mends an edge that was not told.
 | The same publish sent twice (a second press, a retried request) | the button ignores a press while Publishing…; a second request finds the draft live and changes nothing | the page | — |
 | Two tabs at once | each tab's publish takes its turn on the row; one writes the revision, the other finds it live; both say the page is live | the page | — (one object may be uploaded for nothing, under an id no row has) |
 | A publish that changes nothing, while another device has saved since | "…saved from another tab or device since you looked…": `moved`; the answer carries no draft revision, so the tab takes none, and its next save says it replaced the other version | what was there | publishes the draft the tab then has |
+| *Item 8b*: a change of address of a published page whose render cannot be done (no turn left, the image cannot be drawn, R2 fails, a scene this server does not have, publishing not set up) | the change of address, as ever: no other words; the reason in the server's log | the page as it was, at the new address too, and the address it left sending it on for the hold | a publish of a change renders at the page's address. The server's claim of the same address and its publish of the same work mend it too, but the studio offers neither today (its picker does not take the page's own address, and its button says Published for the same work); the retry with nobody pressing anything is the nightly job's, item 11, by the founder's decision of 7 December 2026 |
+| *Item 8b*: another claim, a publish or a step back between the render at the new address and its transaction | the claim as ever; the other operation's own answer | what the other made live | the render's transaction writes nothing (`moved`); its objects are under an id no row has |
 
 An object no row names (a failed publish, a race) is never served: nothing points at it. They are
 not removed (Not built).
@@ -352,7 +354,12 @@ minute, KV's own); an account rotating phishing links gets one a minute at most,
 one account cannot spend the project's Web Risk quota, or its free allowance, for everyone (at
 most 80 lookups in ten minutes, against 6,000 a minute for the project). Unpublish, the version
 before and a change of address are not limited: each is one pointer, and taking a page down must
-always be possible.
+always be possible. *Since item 8b* ([ADR 0015](0015-link-preview-image.md), "What item 8b adds"):
+a change of address of a published page, and the version before when the work it goes back to was
+published at another address, render the page at its address, a drawing and two uploads, and take
+a turn for it as a publish does. A change of address with no turn left still goes through, its
+page left live as it was; the version before with none left is `limited`, and nothing changes.
+Moving the pointer alone is still never limited; unpublish never is.
 
 ## Decision 9: the database
 
@@ -544,9 +551,10 @@ person tries again).
   with the badge; and "the version before" can point back to one, which the address then serves
   without the badge until the next publish.
 - **The badge's link after a change of address** carries the address the page was published at
-  until the next publish (as the live page's document does, ADR 0011, Costs); the address left
-  leads to the new one while it is held. So do the page's link preview tags, whose image follows
-  the page from the address left while it is held, and is not shown after (ADR 0015, Costs).
+  until the next publish (as the live page's document does, ADR 0011, Costs). *Since item 8b* the
+  change renders the live page again at the new address, badge and all, unless that cannot be done
+  (ADR 0015, "What item 8b adds"); the address left leads to the new one while it is held, its
+  page and its revisions' link preview images.
 - **The studio's Preview does not show the badge**: it is the demo render, whose foot line says
   the links are placeholders, as before. Asked on 2 December 2026 whether the web app's Preview
   should show it, the founder answered "Leave it for now": it is looked at again with Pro's

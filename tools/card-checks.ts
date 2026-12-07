@@ -14,7 +14,7 @@
 // Both pictures, and their difference, are kept in tools/out/ for each of three cards: Pia's page,
 // a long name in another palette (sheet K's second card), and a Polish name with a Bulgarian bio.
 
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { esc, renderParts } from "@scena/renderer";
 import { ZWNJ, renderOg } from "@scena/renderer/card";
@@ -40,6 +40,7 @@ type Check = (label: string, ok: boolean, detail?: unknown) => void;
 const LOOK = { mean: 4, off: 0.03, offset: 1, ink: 0.05 } as const;
 
 const out = join(repoRoot, "tools", "out");
+mkdirSync(out, { recursive: true });
 const pia: PageDocument = { ...structuredClone(PIA_PAGE), handle: "pia" };
 const CARDS: { name: string; page: PageDocument }[] = [
   { name: "pia", page: pia },

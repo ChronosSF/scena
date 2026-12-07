@@ -23,6 +23,7 @@ const publication = (over: Partial<Publication> = {}): Publication => ({
   status: "published",
   live: { id: LIVE, number: 3, work: 3, sceneId: "desk", sceneVersion: PIA_PAGE.scene.version, document: clone(PIA_PAGE), publishedAt: AT, publishedBy: USER, htmlSha256: "0".repeat(64) },
   before: { id: BEFORE, number: 2, publishedAt: BEFORE_AT },
+  takenDown: null,
   ...over,
 });
 /** The same, as the browser is told it. */
@@ -38,7 +39,7 @@ function queries(over: Partial<PublishingQueries> = {}) {
     // as publishedPage says it: the page's live revision, read with its owner
     published: async (page) => { asked.push(`published ${page.id} ${page.userId}`); return publishedOf(publication()); },
     publish: async (input) => { asked.push(`publish ${input.pageId} ${input.userId} ${input.revision}`); return done(true); },
-    unpublish: async (input) => { asked.push(`unpublish ${input.pageId} ${input.userId}`); return done(true, { status: "unpublished", live: null, before: null }); },
+    unpublish: async (input) => { asked.push(`unpublish ${input.pageId} ${input.userId}`); return done(true, { status: "unpublished", live: null, before: null, takenDown: null }); },
     before: async (input) => { asked.push(`before ${input.pageId} ${input.userId} ${input.from}`); return done(true); },
     follow: async (input) => { asked.push(`follow ${input.pageId} ${input.userId}`); return done(false); },
     notePublished: async (userId) => { asked.push(`notePublished ${userId}`); return 1; },
@@ -124,8 +125,8 @@ describe("what the server decides (publishing/decide.ts)", () => {
   test("what is published, as the browser is told it", () => {
     expect(publishedOf(publication())).toEqual(LIVE_SEEN);
     expect(publishedOf(publication({ before: null }))).toEqual({ ...LIVE_SEEN, before: null });
-    expect(publishedOf({ status: "unpublished", live: null, before: null })).toEqual({ status: "unpublished" });
-    expect(publishedOf({ status: "draft", live: null, before: null })).toEqual({ status: "draft" });
+    expect(publishedOf({ status: "unpublished", live: null, before: null, takenDown: null })).toEqual({ status: "unpublished" });
+    expect(publishedOf({ status: "draft", live: null, before: null, takenDown: null })).toEqual({ status: "draft" });
     expect(publishedOf(null)).toEqual({ status: "draft" });
   });
 });

@@ -13,7 +13,9 @@ export interface AuditEntry {
    * ("handle.choose"), a change ("handle.change"), and one taken from it ("handle.release").
    * Publishing writes four (revisions.ts): "page.publish", "page.unpublish",
    * "page.publish-before", and "page.follow-address", the live page made live at its new
-   * address after a change of address, which nobody pressed Publish for.
+   * address after a change of address, which nobody pressed Publish for. Taking a page down for
+   * abuse writes two: "page.take-down", by the admin or by nobody (the nightly check), and
+   * "page.allow-publishing", the admin's hold lifted.
    */
   action: string;
   /** What it was done to, as kind and id: "page:<id>". */

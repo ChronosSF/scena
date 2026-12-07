@@ -16,8 +16,9 @@
   ([issue 24](https://github.com/ChronosSF/scena/issues/24)), the link preview image drawn and
   uploaded beside the page ([ADR 0015](0015-link-preview-image.md)). Not part of it: the other
   plan's rule (a palette kept for paid plans: billing), custom domains (`d:`),
-  analytics, the nightly recheck of published links and the other abuse controls (item 11), a real
-  deploy.
+  analytics, the nightly recheck of published links and the other abuse controls (item 11:
+  [ADR 0016](0016-abuse-controls.md), which adds a refusal of its own to the publish, `held`), a
+  real deploy.
 
 ## Context
 
@@ -93,6 +94,7 @@ again mends an edge that was not told.
 | Where it stops | What the owner sees | What a visitor sees | What the next publish does |
 |---|---|---|---|
 | Not signed in, not verified, no page, not set up | the dialog, its sentence | what was there | goes through once the cause has gone |
+| *Item 11a*: the admin took the page down and holds it (`held`, [ADR 0016](0016-abuse-controls.md)), asked first and again in the transaction | Publish is off, and the strip says why; a tab that had not heard: the dialog, with the strip's words | "Nothing here yet" | refused until the admin allows it again |
 | The draft was saved since the tab looked (`moved`) | "…saved from another tab or device since you looked, so nothing was published." | what was there | publishes the draft the tab then has |
 | No address | the address picker first (the button opens it); a server refusal, its sentence | — | — |
 | The page's rules | the dialog, a row for each cause; a row brings the link up | what was there | goes through once they are put right |
@@ -109,7 +111,7 @@ again mends an edge that was not told.
 | The same publish sent twice (a second press, a retried request) | the button ignores a press while Publishing…; a second request finds the draft live and changes nothing | the page | — |
 | Two tabs at once | each tab's publish takes its turn on the row; one writes the revision, the other finds it live; both say the page is live | the page | — (one object may be uploaded for nothing, under an id no row has) |
 | A publish that changes nothing, while another device has saved since | "…saved from another tab or device since you looked…": `moved`; the answer carries no draft revision, so the tab takes none, and its next save says it replaced the other version | what was there | publishes the draft the tab then has |
-| *Item 8b*: a change of address of a published page whose render cannot be done (no turn left, the image cannot be drawn, R2 fails, a scene this server does not have, publishing not set up) | the change of address, as ever: no other words; the reason in the server's log | the page as it was, at the new address too, and the address it left sending it on for the hold | a publish of a change renders at the page's address. The server's claim of the same address and its publish of the same work mend it too, but the studio offers neither today (its picker does not take the page's own address, and its button says Published for the same work); the retry with nobody pressing anything is the nightly job's, item 11, by the founder's decision of 7 December 2026 |
+| *Item 8b*: a change of address of a published page whose render cannot be done (no turn left, the image cannot be drawn, R2 fails, a scene this server does not have, publishing not set up) | the change of address, as ever: no other words; the reason in the server's log | the page as it was, at the new address too, and the address it left sending it on for the hold | a publish of a change renders at the page's address. The server's claim of the same address and its publish of the same work mend it too, but the studio offers neither today (its picker does not take the page's own address, and its button says Published for the same work); the retry with nobody pressing anything is the nightly job's, by the founder's decision of 7 December 2026, built in item 11a ([ADR 0016](0016-abuse-controls.md)) |
 | *Item 8b*: another claim, a publish or a step back between the render at the new address and its transaction | the claim as ever; the other operation's own answer | what the other made live | the render's transaction writes nothing (`moved`); its objects are under an id no row has |
 
 An object no row names (a failed publish, a race) is never served: nothing points at it. They are
@@ -522,8 +524,7 @@ page with the page's address. Plans and billing do not exist (milestone M4): eve
 
 The plan's other rule, a palette kept for paid plans, and the badge's switch for Pro (billing,
 M4); the landing page (issue 48), and anything that shows the arrivals (M6);
-custom domains' pointers; removing objects no row names; a recheck of published links (item 11);
-retrying a KV write that hit the one-write-a-second limit of a key (it is a failure, and the
+custom domains' pointers; removing objects no row names; retrying a KV write that hit the one-write-a-second limit of a key (it is a failure, and the
 person tries again).
 
 ## Costs and risks

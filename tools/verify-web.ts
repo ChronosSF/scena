@@ -11,7 +11,8 @@
 // the studio before signing up, with the activation funnel (tools/try-checks.ts), what follows
 // from their page being published (tools/publish-checks.ts), and publishing it from the editor,
 // to the edge Worker run locally with stand-ins for R2, KV and Web Risk
-// (tools/pipeline-checks.ts).
+// (tools/pipeline-checks.ts); and a page taken down for abuse, by the nightly job and by the
+// admin, with a stand-in for Resend (tools/takedown-checks.ts).
 // Screenshots go to tools/out/.
 //
 // Sign-in needs the local stack (pnpm stack:start), with the app's migrations applied to its
@@ -22,7 +23,7 @@
 // server this starts, which it gives the stand-ins' addresses: with a server that was given they
 // are skipped.
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TYPEFACES, fontFile } from "@scena/scene";
@@ -37,6 +38,7 @@ import { pipelineChecks, startPublishing, type PublishingHere } from "./pipeline
 import { publishChecks } from "./publish-checks.ts";
 import { signInChecks } from "./sign-in-checks.ts";
 import { appEnv, stackStatus, type Stack } from "./stack.ts";
+import { takeDownChecks } from "./takedown-checks.ts";
 import { themeFaceChecks } from "./theme-face-checks.ts";
 import { tryChecks } from "./try-checks.ts";
 import { TWO_FRAMES } from "./typeface-checks.ts";
@@ -72,6 +74,8 @@ const stackMissingOnCi = !stack && !!process.env.CI;
 let server: WebServer | null = null;
 // the edge Worker, its KV and R2 filled by the stand-ins the server publishes to, for a server of this check's own with sign-in
 let here: PublishingHere | null = null;
+// the nightly job's secret, made here for the server this starts, as the deploy sets one
+const jobSecret = randomBytes(24).toString("hex");
 if (!given) {
   // Sign-in on, against the stack, or off: whatever the shell has set is replaced, so the server
   // is never half set up by a variable left over from something else.
@@ -80,7 +84,7 @@ if (!given) {
     : NO_SIGN_IN;
   try {
     if (stack) here = await startPublishing(origin);
-    server = await serveWeb(PORT, { ...signIn, ...here?.env });
+    server = await serveWeb(PORT, { ...signIn, ...here?.env, CRON_SECRET: jobSecret });
   } catch (e) {
     await here?.close();
     console.error((e as Error).message);
@@ -530,6 +534,8 @@ if (!signInSkipped) {
     await publishChecks({ chrome, origin, stack, check, out, outside: here.outside });
     console.log("NOTE  publishing from the editor, to the edge Worker in workerd, with stand-ins for R2, KV and Web Risk");
     await pipelineChecks({ chrome, origin, stack, check, out, here });
+    console.log("NOTE  a page taken down, by the nightly job and by the admin, with a stand-in for Resend");
+    await takeDownChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
   } else console.log("SKIP  the publishing checks: they need the server this check starts, with the stand-ins' addresses");
 } else if (stack) {
   console.log(`SKIP  the sign-in, autosave, address, try-first and publishing checks: ${origin} has no sign-in set up for the local stack (pnpm stack:env)`);

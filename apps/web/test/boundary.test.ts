@@ -51,7 +51,7 @@ function workspaceFile(spec: string): string | null {
 const REFUSED_PACKAGES = [/^@scena\/db$/, /^@supabase\//, /^next\/headers$/, /^server-only$/, /^postgres$/, /^drizzle-orm/, /^aws4fetch$/, /^@resvg\//];
 // The server modules of sign-in and of publishing: they hold the keys, the token and the session.
 const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/auth/supabase.ts", "apps/web/auth/server.ts", "apps/web/auth/session.ts", "apps/web/auth/config.ts",
-  "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts"];
+  "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts", "apps/web/publishing/job.ts"];
 
 const onDisk = (file: string) => readFileSync(file, "utf8");
 
@@ -140,13 +140,16 @@ describe("what the browser gets of the web app", () => {
     expect(all.filter((f) => /SERVICE_ROLE|SUPABASE_SECRET|sb_secret_[A-Za-z0-9]/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
   });
 
-  test("publishing's keys and token are read by its configuration alone, from the environment the server gives it (publishing/env.ts)", () => {
+  test("publishing's keys and token, email's key and the nightly job's secret are read by its configuration alone, from the environment the server gives it (publishing/env.ts)", () => {
     const config = readFileSync(join(WEB, "publishing", "config.ts"), "utf8");
     const named = new Set([...config.matchAll(/"(SCENA_[A-Z0-9_]+)"/g)].map((m) => m[1]));
-    expect([...named].sort()).toEqual(["SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_KV_API_TOKEN", "SCENA_KV_NAMESPACE_ID", "SCENA_R2_ACCESS_KEY_ID", "SCENA_R2_BUCKET",
-      "SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_URL", "SCENA_WEB_RISK_KEY", "SCENA_WEB_RISK_URL"]);
+    expect([...named].sort()).toEqual(["SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_EMAIL_FROM", "SCENA_EMAIL_REPLY_TO", "SCENA_KV_API_TOKEN", "SCENA_KV_NAMESPACE_ID", "SCENA_R2_ACCESS_KEY_ID", "SCENA_R2_BUCKET",
+      "SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_URL", "SCENA_RESEND_API_KEY", "SCENA_RESEND_URL", "SCENA_WEB_RISK_KEY", "SCENA_WEB_RISK_URL"]);
+    expect(config).toMatch(/env\.CRON_SECRET\b/);
     // no other module of the app names one of them
-    expect(all.filter((f) => rel(f) !== "apps/web/publishing/config.ts" && /SCENA_(R2|KV|WEB_RISK|CLOUDFLARE)_/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
-    expect(readFileSync(join(WEB, "publishing", "env.ts"), "utf8")).toMatch(/readPublishConfig\(process\.env\)/);
+    expect(all.filter((f) => rel(f) !== "apps/web/publishing/config.ts" && /SCENA_(R2|KV|WEB_RISK|CLOUDFLARE|RESEND|EMAIL)_|CRON_SECRET/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
+    const env = readFileSync(join(WEB, "publishing", "env.ts"), "utf8");
+    for (const read of [/readPublishConfig\(process\.env\)/, /readEmailConfig\(process\.env\)/]) expect(env).toMatch(read);
+    expect(readFileSync(join(WEB, "publishing", "job.ts"), "utf8")).toMatch(/nightlySecret\(process\.env\)/);
   });
 });

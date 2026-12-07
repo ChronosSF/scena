@@ -1,0 +1,1 @@
+ALTER TABLE "pages" ADD COLUMN "closed_through" integer;

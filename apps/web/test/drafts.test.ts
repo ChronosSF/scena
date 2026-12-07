@@ -1380,6 +1380,26 @@ describe("what is published, in the autosave (AccountAutosave)", () => {
     expect(keeper.getDiffers()).toBe(false);
   });
 
+  test("a take-down is news of what is published, heard from the server's next answer though the status is the same: the check's, then the admin's for a reason, then none once allowed again; nothing differs meanwhile", async () => {
+    const b = fakeBrowser(() => okAnswer(4, false, "pia", { status: "unpublished" }));
+    const { keeper } = started(account(3, clone(PIA_PAGE), "pia", { status: "unpublished" }), desk(), b);
+    const w = watch(keeper);
+    const checked: Published = { status: "unpublished", down: { by: "check", at: PUBLISHED_AT, links: [{ slot: "shop", name: "Shop", url: "https://shop.example/sale" }] } };
+    const held: Published = { status: "unpublished", down: { by: "admin", at: PUBLISHED_AT, reason: "phishing" } };
+    for (const published of [checked, held, { status: "unpublished" } as const]) {
+      const told = w.told();
+      b.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published });
+      await vi.advanceTimersByTimeAsync(LOOK_EVERY_MS);
+      await keeper.looked();
+      expect([keeper.getPublished(), keeper.getDiffers(), w.told() > told], JSON.stringify(published)).toEqual([published, false, true]);
+      // heard again, the same: no word to the listeners
+      const once = w.told();
+      await vi.advanceTimersByTimeAsync(LOOK_EVERY_MS);
+      await keeper.looked();
+      expect(w.told()).toBe(once);
+    }
+  });
+
   test("a tab that has stopped saving to the account says nothing differs: the work open there is not the account's page; one from before a deploy still holds it", async () => {
     // The account's page is published, and this browser keeps a copy aside already: the account's
     // page does not open over the other work here, and saving stops ("held-aside").

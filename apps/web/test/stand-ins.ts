@@ -12,7 +12,7 @@ export const USER = "0b7e7dee-87b4-4a43-9a9a-6f1c0b2d9a11", PAGE = "6f9619ff-8b8
 /** The person's page as @scena/db returns it: no address yet, at draft revision 3, never published; `over` has what differs. */
 export const pageRow = (over: Partial<Page> = {}): Page => ({
   id: PAGE, userId: USER, handle: null, previousHandle: null, handleChangedAt: null, draft: clone(PIA_PAGE), draftRevision: 3,
-  status: "draft", publishedRevisionId: null, createdAt: new Date(0), updatedAt: new Date(0), ...over,
+  status: "draft", publishedRevisionId: null, takenDown: null, createdAt: new Date(0), updatedAt: new Date(0), ...over,
 });
 
 export const signedIn: Asking = { ok: true, account: { id: USER } };

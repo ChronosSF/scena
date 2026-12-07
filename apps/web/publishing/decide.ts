@@ -20,7 +20,9 @@
 //   change of address the live work is rendered again there (followAddressFor), and "the version
 //   before" renders the work it goes back to when that was published at another address. Either
 //   render takes a publish turn, as a publish does; neither asks Web Risk again (the same links,
-//   checked when they were published), runs the page's rules again, or records a step.
+//   checked when they were published, and none published up to a take-down for abuse: that ends
+//   "the version before" for them, packages/db, workBefore), runs the page's rules again, or records
+//   a step.
 //
 // The order of a publish, and what each place it can stop leaves behind: docs/adr/0014-publish-pipeline.md.
 // docs/adr/0011-page-revisions.md
@@ -96,15 +98,16 @@ async function onTheirPage(q: PublishingQueries, verified: boolean, what: string
 }
 
 /**
- * A refusal: the page is not as the person saw it, or there is nothing before the live revision,
- * each with what is published now, for the studio to show (read again after the refusal, since the
- * row read before it may be older than what made it); or the page has no address. Anything else is
+ * A refusal: the page is not as the person saw it, there is nothing before the live revision, or
+ * the admin took it down and holds it, each with what is published now, for the studio to show
+ * (read again after the refusal, since the row read before it may be older than what made it); or
+ * the page has no address. Anything else is
  * one a person cannot act on (the page went away between the read and the write, a request that
  * did not say what was seen): the reason goes to the server's log, and the browser is told it
  * could not be done just now.
  */
 async function refused(q: PublishingQueries, userId: string, what: string, r: Refusal): Promise<PublishingAnswer> {
-  if (r.reason === "moved" || r.reason === "no-earlier") {
+  if (r.reason === "moved" || r.reason === "no-earlier" || r.reason === "held") {
     const now = await q.pageOf(userId);
     return { ok: false, reason: r.reason, published: now ? await q.published(now) : { status: "draft" } };
   }
@@ -166,7 +169,9 @@ async function rendering(q: Pick<PublishingQueries, "turn" | "card">, outside: O
  * already is not checked, rendered or uploaded again: the transaction finds nothing
  * to write, and tells the edge again what the address shows. Once a publish has gone through, the
  * "published" activation step is recorded; a step that cannot be recorded goes to the server's
- * log, and the publish stands.
+ * log, and the publish stands. A page the admin took down is held (`held`) before anything else
+ * about it is asked, the rules, the turn and Web Risk included; the transaction asks again, for a
+ * take-down that commits meanwhile (docs/adr/0016-abuse-controls.md).
  */
 export async function publishFor(q: PublishingQueries, sent: unknown): Promise<PublishingAnswer> {
   const asking = await q.who();
@@ -187,6 +192,7 @@ export async function publishFor(q: PublishingQueries, sent: unknown): Promise<P
     const published = await q.published(page);
     // Asked again, and answered the same, in the transaction: these stop a publish before anything
     // is rendered or asked outside for a draft that would not be written.
+    if (page.takenDown?.by === "admin") return { ok: false, reason: "held", published };
     if (page.draftRevision !== revision) return { ok: false, reason: "moved", published };
     if (page.handle === null) return { ok: false, reason: "no-address" };
     const draft = asPublished(page.draft, page.handle);
@@ -245,9 +251,9 @@ export async function versionBeforeFor(q: PublishingQueries, sent: unknown): Pro
  * nothing is done. It never fails the claim, which has gone through: no turn left, an image that
  * cannot be drawn, an upload that fails, a scene this server does not have, or another operation
  * that got in between, and the page stays live as it was, the reason in the server's log, while the
- * Worker sends the address it left on for the hold; nothing retries it here (item 11's nightly job
- * will, by the founder's decision of 7 December 2026). It answers what is published now, read
- * again when the render was refused; it throws only when that cannot be read.
+ * Worker sends the address it left on for the hold; the nightly job tries it again, through this
+ * (takedown.ts, by the founder's decision of 7 December 2026). It answers what is published now,
+ * read again when the render was refused; it throws only when that cannot be read.
  */
 export async function followAddressFor(q: Pick<PublishingQueries, "pageOf" | "published" | "turn" | "outside" | "card" | "follow">, userId: string, pageId: string): Promise<Published> {
   const outside = q.outside;

@@ -1,7 +1,8 @@
 // Local stand-ins for the three services the publish pipeline asks (apps/web/publishing/outside.ts),
-// answering as each is documented to, on one HTTP server on this machine; nothing here reaches
-// Cloudflare or Google. The pipeline is pointed at them by the addresses its configuration takes
-// (SCENA_R2_URL, SCENA_CLOUDFLARE_API_URL, SCENA_WEB_RISK_URL: `env`), and reaches them by
+// and for the one that sends a taken-down page's owner email, answering as each is documented to,
+// on one HTTP server on this machine; nothing here reaches Cloudflare, Google or Resend. The
+// pipeline is pointed at them by the addresses its configuration takes (SCENA_R2_URL,
+// SCENA_CLOUDFLARE_API_URL, SCENA_WEB_RISK_URL, SCENA_RESEND_URL: `env`), and reaches them by
 // the same code that reaches the real ones.
 //
 // - R2's S3-compatible API, PutObject: the request's AWS Signature Version 4 is worked out again
@@ -15,6 +16,9 @@
 //   and the threat types in the query, each checked; an address in `unsafe` is answered with the
 //   list it is on, when that list was asked about, and anything else with {}, as the API answers
 //   no match.
+// - Resend's API, Send email: a POST to /emails with the key as a bearer token and a JSON body of
+//   `from`, `to` (one address), `reply_to`, `subject` and `text`, each checked, and no HTML; what it
+//   was sent goes into `mail`, and it answers with the email's id.
 //
 // `store` is the local Worker's own KV and R2 (apps/edge/local.ts), so that a page the pipeline
 // publishes is then served by the Worker at its address; or maps of a test's own (memoryStore).
@@ -22,7 +26,7 @@
 // check asks: a status in place of its answer, the answer withheld until `close`, or (for KV)
 // the write done and then a 500, as a request whose answer was lost.
 
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { LocalBindings } from "../apps/edge/local.ts";
@@ -54,16 +58,20 @@ export function memoryStore() {
 
 /** How a service fails, when a check asks it to: a status in place of its answer, no answer until the server closes, or (KV) the write done and then a 500. */
 export type Failing = number | "hang" | "after";
-export interface Seen { service: "r2" | "kv" | "web-risk"; method: string; path: string; query: string; headers: Record<string, string>; body: string }
+export interface Seen { service: "r2" | "kv" | "web-risk" | "email"; method: string; path: string; query: string; headers: Record<string, string>; body: string }
+/** An email the Resend stand-in took. */
+export interface Mail { from: string; to: string; replyTo: string; subject: string; text: string }
 
 export interface StandIns {
   origin: string;
-  /** The pipeline's configuration for these stand-ins (apps/web/publishing/config.ts). */
+  /** The pipeline's configuration, and email's, for these stand-ins (apps/web/publishing/config.ts). */
   env: Record<string, string>;
   /** The addresses Web Risk lists, each with the list it is on (a ThreatType). */
   unsafe: Map<string, string>;
-  fail: { r2?: Failing; kv?: Failing; webRisk?: Failing };
+  fail: { r2?: Failing; kv?: Failing; webRisk?: Failing; email?: Failing };
   seen: Seen[];
+  /** The emails sent, in order. */
+  mail: Mail[];
   close(): Promise<void>;
 }
 
@@ -116,8 +124,8 @@ const json = (res: ServerResponse, status: number, value: unknown) => { res.writ
 
 export async function startOutside(store: Store): Promise<StandIns> {
   const made = (bytes: number) => randomBytes(bytes).toString("hex");
-  const secrets = { account: made(16), bucket: "scena-files", keyId: made(16), secret: made(32), namespace: made(16), token: made(20), webRiskKey: `AIza${made(16)}` };
-  const unsafe = new Map<string, string>(), seen: Seen[] = [], fail: StandIns["fail"] = {};
+  const secrets = { account: made(16), bucket: "scena-files", keyId: made(16), secret: made(32), namespace: made(16), token: made(20), webRiskKey: `AIza${made(16)}`, resendKey: `re_${made(16)}` };
+  const unsafe = new Map<string, string>(), seen: Seen[] = [], fail: StandIns["fail"] = {}, mail: Mail[] = [];
   const hanging = new Set<ServerResponse>();
 
   const server = createServer((req, res) => {
@@ -130,13 +138,33 @@ export async function startOutside(store: Store): Promise<StandIns> {
 
   async function answer(req: IncomingMessage, res: ServerResponse, body: Buffer) {
     const url = new URL(req.url ?? "/", "http://stand-in");
-    const service = url.pathname.startsWith("/r2/") ? "r2" : url.pathname.startsWith("/client/v4/") ? "kv" : url.pathname === "/v1/uris:search" ? "web-risk" : null;
+    const service = url.pathname.startsWith("/r2/") ? "r2" : url.pathname.startsWith("/client/v4/") ? "kv" : url.pathname === "/v1/uris:search" ? "web-risk" : url.pathname === "/emails" ? "email" : null;
     if (!service) return json(res, 404, { error: "no such service here" });
     seen.push({ service, method: req.method ?? "", path: url.pathname, query: url.search, headers: Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, String(v)])), body: body.toString("utf8") });
     const failing = fail[service === "web-risk" ? "webRisk" : service];
     if (failing === "hang") { hanging.add(res); return; }
     if (typeof failing === "number") {
-      return service === "r2" ? xml(res, failing, "InternalError") : service === "kv" ? json(res, failing, { success: false, errors: [{ code: 10000 + failing }] }) : json(res, failing, { error: { code: failing } });
+      return service === "r2" ? xml(res, failing, "InternalError") : service === "kv" ? json(res, failing, { success: false, errors: [{ code: 10000 + failing }] })
+        : service === "email" ? json(res, failing, { statusCode: failing, name: "application_error", message: "the stand-in was asked to fail" }) : json(res, failing, { error: { code: failing } });
+    }
+
+    if (service === "email") {
+      // Resend's Send email: its errors are { statusCode, name, message }; a missing key is 401, a wrong one 403
+      const refused = (status: number, name: string, message: string) => json(res, status, { statusCode: status, name, message });
+      if (req.method !== "POST") return refused(405, "method_not_allowed", "Method not allowed");
+      if (!req.headers.authorization) return refused(401, "missing_api_key", "Missing API key in the authorization header");
+      if (req.headers.authorization !== `Bearer ${secrets.resendKey}`) return refused(403, "validation_error", "API key is invalid");
+      if (!String(req.headers["content-type"]).startsWith("application/json")) return refused(422, "validation_error", "the body must be JSON");
+      let sent: Record<string, unknown>;
+      try { sent = JSON.parse(body.toString("utf8")) as Record<string, unknown>; } catch { return refused(422, "validation_error", "the body is not JSON"); }
+      const text = (k: string) => (typeof sent[k] === "string" ? (sent[k] as string) : null);
+      const to = Array.isArray(sent.to) && sent.to.length === 1 && typeof sent.to[0] === "string" ? sent.to[0] : null;
+      // what the app must send: one address, a subject on one line, plain text and no HTML, and where replies go
+      if (text("from") !== "Scena <scena@stand-in.example>" || !to || !text("reply_to") || !text("subject") || /[\r\n]/.test(text("subject")!) || text("text") === null || "html" in sent) {
+        return refused(422, "validation_error", "from, to (one address), reply_to, subject (one line) and text are required, and html is not sent");
+      }
+      mail.push({ from: text("from")!, to, replyTo: text("reply_to")!, subject: text("subject")!, text: text("text")! });
+      return json(res, 200, { id: randomUUID() });
     }
 
     if (service === "r2") {
@@ -193,8 +221,9 @@ export async function startOutside(store: Store): Promise<StandIns> {
       SCENA_KV_NAMESPACE_ID: secrets.namespace, SCENA_KV_API_TOKEN: secrets.token,
       SCENA_WEB_RISK_KEY: secrets.webRiskKey,
       SCENA_R2_URL: `${origin}/r2`, SCENA_CLOUDFLARE_API_URL: `${origin}/client/v4`, SCENA_WEB_RISK_URL: origin,
+      SCENA_RESEND_API_KEY: secrets.resendKey, SCENA_EMAIL_FROM: "Scena <scena@stand-in.example>", SCENA_EMAIL_REPLY_TO: "replies@stand-in.example", SCENA_RESEND_URL: origin,
     },
-    unsafe, fail, seen,
+    unsafe, fail, seen, mail,
     close: async () => {
       for (const res of hanging) res.destroy();
       server.closeAllConnections();

@@ -3,6 +3,7 @@
 // the signIn server action (auth/actions.ts), which answers with what to show next; no Supabase
 // client and no session are ever in this file. The code step names the address the person
 // typed, so they can see where the email went, and offers a new email or another address.
+import Link from "next/link";
 import { useActionState, useEffect, useRef, useState } from "react";
 import { signIn } from "../../auth/actions.ts";
 import type { ReturnPath } from "../../auth/return-to.ts";
@@ -67,6 +68,10 @@ export function SignInForm({ next, google, notice, noticeKind }: { next: ReturnP
           defaultValue={state.email} aria-invalid={state.field === "email"} aria-describedby={state.field === "email" ? MESSAGE_ID : undefined} />
         {fieldProblem ? <FieldProblem text={fieldProblem} /> : null}
         <button type="submit" className="btn btn-primary" disabled={pending}>{pending ? "Sending…" : "Email me a link and a code"}</button>
+        {/* sheet W: under the button, for whichever way in the person takes, Google's included */}
+        <p className={`${styles.note} ${styles.agree}`} data-ui="agree">
+          By signing in you agree to the <Link href="/terms" prefetch={false}>Terms</Link> and the <Link href="/privacy" prefetch={false}>Privacy</Link> page.
+        </p>
       </form>
       {google ? (
         <>

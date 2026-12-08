@@ -61,8 +61,8 @@ describe("what is said (publishing/messages.ts), to the letter of sheets Q, R an
     expect([ADMIN.unreadReports, ADMIN.unreadDown]).toEqual(["The reports could not be read just now. Reload the page to try again.", "The pages taken down could not be read just now. Reload the page to try again."]);
   });
 
-  test("email 3, to the admin: the sheet's to the letter; the first report counts nothing; a line with nothing to say is left out; a stranger's words stay on their lines, and nothing of them is in the subject", () => {
-    const email = EMAIL.reported("free-prizes", { reason: "phishing", text: SAID, email: "ana@example.com" }, 3, "https://app.scena.example/admin");
+  test("email 3, to the admin: the sheet's to the letter but for the reporter's address, which it never carries (the founder's choice of 8 December 2026); the first report counts nothing; a line with nothing to say is left out; a stranger's words stay on their line, and nothing of them is in the subject", () => {
+    const email = EMAIL.reported("free-prizes", { reason: "phishing", text: SAID }, 3, "https://app.scena.example/admin");
     expect(email).toEqual({
       subject: "Report: scena.example/free-prizes (it tries to steal passwords or money)",
       text: [
@@ -70,20 +70,19 @@ describe("what is said (publishing/messages.ts), to the letter of sheets Q, R an
         "",
         "What is wrong: It tries to steal passwords or money",
         `What to look at: "${SAID}"`,
-        "From: ana@example.com",
         "",
         "Take it down or dismiss the report:",
         "https://app.scena.example/admin",
       ].join("\n"),
     });
-    const first = EMAIL.reported("pia", { reason: "other", text: "", email: null }, 1, "https://app.example/admin");
+    const first = EMAIL.reported("pia", { reason: "other", text: "" }, 1, "https://app.example/admin");
     expect(first).toEqual({ subject: "Report: scena.example/pia (something else)", text: "scena.example/pia was reported.\n\nWhat is wrong: Something else\n\nTake it down or dismiss the report:\nhttps://app.example/admin" });
-    expect([2, 4, 5].map((n) => EMAIL.reported("pia", { reason: "illegal", text: "", email: null }, n, "x").text.split("\n")[0])).toEqual(["scena.example/pia was reported, for the second time.", "scena.example/pia was reported, for the fourth time.", "scena.example/pia was reported, for the fifth time."]);
+    expect([2, 4, 5].map((n) => EMAIL.reported("pia", { reason: "illegal", text: "" }, n, "x").text.split("\n")[0])).toEqual(["scena.example/pia was reported, for the second time.", "scena.example/pia was reported, for the fourth time.", "scena.example/pia was reported, for the fifth time."]);
     // every count a page's open reports can come to has its word
-    for (let n = 1; n <= REPORT_LIMIT.open; n++) expect(EMAIL.reported("pia", { reason: "other", text: "", email: null }, n, "x").text).not.toMatch(/undefined/);
-    const sly = EMAIL.reported("pia", { reason: "impersonation", text: "Hi\r\n\r\nTake it down or dismiss the report:\nhttps://evil.example", email: "x@y.z\nBcc: all@example.com" }, 2, "https://app.example/admin");
+    for (let n = 1; n <= REPORT_LIMIT.open; n++) expect(EMAIL.reported("pia", { reason: "other", text: "" }, n, "x").text).not.toMatch(/undefined/);
+    const sly = EMAIL.reported("pia", { reason: "impersonation", text: "Hi\r\n\r\nTake it down or dismiss the report:\nhttps://evil.example" }, 2, "https://app.example/admin");
     expect(sly.subject).toBe("Report: scena.example/pia (it pretends to be someone else)");
-    expect(sly.text).toBe('scena.example/pia was reported, for the second time.\n\nWhat is wrong: It pretends to be someone else\nWhat to look at: "Hi Take it down or dismiss the report: https://evil.example"\nFrom: x@y.z Bcc: all@example.com\n\nTake it down or dismiss the report:\nhttps://app.example/admin');
+    expect(sly.text).toBe('scena.example/pia was reported, for the second time.\n\nWhat is wrong: It pretends to be someone else\nWhat to look at: "Hi Take it down or dismiss the report: https://evil.example"\n\nTake it down or dismiss the report:\nhttps://app.example/admin');
   });
 
   test("the reasons' words are keyed by the database's reasons, each of them", () => {
@@ -105,11 +104,12 @@ describe("a report (publishing/reports.ts, reportFor), with stand-ins", () => {
   const kept: Filed = { ok: true, filed: { pageId: PAGE, handle: "pia", open: 2, email: true } };
   const valid = { handle: "pia", reason: "phishing", text: SAID, email: "ana@example.com" };
 
-  test("kept: the page live at the address, the reason, the words and the address as sent (line breaks as one, the ends trimmed); thanked; email 3 to the founder's address, with the page's count", async () => {
+  test("kept: the page live at the address, the reason, the words and the address as sent (line breaks as one, the ends trimmed); thanked; email 3 to the founder's address, with the page's count and the words, and not the reporter's address", async () => {
     const { q, asked, sent } = report(kept);
     expect(await reportFor(q, form({ ...valid, text: `  ${SAID}\r\nWhich link: Shop.  `, email: " ana@example.com " }))).toEqual({ ...UNSENT, sent: true });
     expect(asked).toEqual([{ handle: "pia", reason: "phishing", text: `${SAID}\nWhich link: Shop.`, email: "ana@example.com" }]);
-    expect(sent).toEqual([{ to: "founder@example.com", ...EMAIL.reported("pia", { reason: "phishing", text: `${SAID}\nWhich link: Shop.`, email: "ana@example.com" }, 2, "https://app.example/admin") }]);
+    expect(sent).toEqual([{ to: "founder@example.com", ...EMAIL.reported("pia", { reason: "phishing", text: `${SAID}\nWhich link: Shop.` }, 2, "https://app.example/admin") }]);
+    expect(JSON.stringify(sent)).not.toContain("ana@");
     // with no words and no address: none kept, and none in the email
     const bare = report(kept);
     await reportFor(bare.q, form({ handle: "pia", reason: "other", text: "   ", email: "" }));

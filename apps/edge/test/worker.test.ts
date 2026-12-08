@@ -329,6 +329,30 @@ describe("addresses that are not a page", () => {
     expect(e.reads.kv).toEqual([]);
   });
 
+  test("\"Privacy\" (/privacy) leads to the app's Privacy page, kept five minutes, asking KV nothing; /Privacy and /privacy/ lead to /privacy as any handle-shaped word does; nothing below it, nor /terms, nor a custom hostname's /privacy, leads anywhere", async () => {
+    const e = edge();
+    for (const path of ["/privacy", "/privacy?x=1"]) {
+      const r = await e.ask(path);
+      expect([r.status, r.headers.get("location"), r.headers.get("cache-control")], path).toEqual([302, `${APP}/privacy`, "public, max-age=300"]);
+    }
+    for (const path of ["/Privacy", "/privacy/"]) {
+      const r = await e.ask(path);
+      expect([r.status, r.headers.get("location")], path).toEqual([301, "/privacy"]);
+    }
+    expect(e.reads.kv).toEqual([]);
+    for (const path of ["/privacy/more", "/privacy//", "/privacy.html", "/privacy%2F", "/privac%79"]) {
+      const r = await e.ask(path);
+      expect([r.status, r.headers.get("location"), (await r.text()).includes("No page here")], path).toEqual([404, null, true]);
+    }
+    expect(e.reads.kv).toEqual([]);
+    // the Terms page is linked from no published page: its word is a handle's like any other, reserved, and no page has it
+    const terms = await e.ask("/terms");
+    expect([terms.status, terms.headers.get("location")]).toEqual([404, null]);
+    expect(e.reads.kv).toEqual([handleKey("terms")]);
+    expect((await e.ask("/privacy", { host: "links.piamorandi.it" })).status).toBe(404);
+    expect(RESERVED_HANDLES).toEqual(expect.arrayContaining(["privacy", "terms"]));
+  });
+
   test("a custom hostname serves its page at / alone, and nothing else asks KV", async () => {
     const e = edge();
     e.point(hostKey("links.piamorandi.it"), { pageId: PAGE, revisionId: REV1 });

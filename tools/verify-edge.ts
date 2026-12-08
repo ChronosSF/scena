@@ -153,6 +153,13 @@ try {
     toReport!.r.status === 302 && toReport!.r.headers.location === `${APP}/report/pia` && toReport!.r.headers["cache-control"] === "public, max-age=300"
     && noReport.every(({ r }) => r.status === 404 && r.body.equals(nobody.body) && !("location" in r.headers)),
     reportsAsked.map(({ path, r }) => `${path} ${r.status} ${r.headers.location ?? ""}`.trim()));
+  // "Privacy", at the foot of a published page (docs/adr/0017-legal-and-privacy.md)
+  const privacyAsked = await Promise.all(["/privacy", "/privacy/more", "/terms"].map(async (path) => ({ path, r: await ask(path) })));
+  const [toPrivacy, ...noPrivacy] = privacyAsked;
+  check("/privacy leads to the app's Privacy page, kept five minutes; nothing below it leads anywhere, nor does /terms, which no page links to",
+    toPrivacy!.r.status === 302 && toPrivacy!.r.headers.location === `${APP}/privacy` && toPrivacy!.r.headers["cache-control"] === "public, max-age=300"
+    && noPrivacy.every(({ r }) => r.status === 404 && r.body.equals(nobody.body) && !("location" in r.headers)),
+    privacyAsked.map(({ path, r }) => `${path} ${r.status} ${r.headers.location ?? ""}`.trim()));
 
   const fonts = await Promise.all([...FONT_FILES].map(async (name) => ({ name, r: await ask(`/fonts/${name}`) })));
   const tableHash = (name: string) => TYPEFACES.flatMap((face) => face.files.filter((f) => fontFile(face, f) === name)).map((f) => f.sha256)[0];

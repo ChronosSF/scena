@@ -16,7 +16,9 @@
 // then a page reported (item 11b: "Report this page" at its foot, followed through the Worker to the
 // report page, at 375 and 1440 px, light and dark; sent with no reason, and with a reason and an
 // address that is not one, the form coming back as it was sent; then sent, "Thank you" and back to
-// the page; no cookie; email 3 at the stand-in; and without JavaScript), the addresses with no live
+// the page; no cookie; email 3 at the stand-in, without the reporter's address; "Privacy" at the
+// foot, item 12a's, followed through the Worker to the app's Privacy page; and without
+// JavaScript), the addresses with no live
 // page answering "Page not found", and /admin (the report in "Reports", Take down with no reason,
 // each button pressed by someone who is not the admin changing nothing, Take down in one tab and
 // again in another: the page down at the edge, email 2 once, the page under "Taken down"); the
@@ -34,6 +36,7 @@ import { ADMIN, DOWN, EMAIL, HINT, LIVE, REASONS, REPORT, REPORTED, STOPPED } fr
 import { FIELD } from "./address-checks.ts";
 import { accountPeople, HEAR } from "./autosave-checks.ts";
 import { input, settled } from "./checks.ts";
+import { LEGAL_LINKS_NOW, footerAsDrawn, type LegalLinks } from "./legal-checks.ts";
 import { publishingPeople, type Answer, type PipelineRun } from "./pipeline-checks.ts";
 import { moreMenu } from "./publish-checks.ts";
 
@@ -61,13 +64,17 @@ const STRIP_NOW = `(() => { const n = document.querySelector('[data-ui="notice"]
 const OFF_NOW = `(() => { const b = document.querySelector('[data-ui="publish"]'); return b ? { off: b.dataset.off === "true", disabled: b.getAttribute("aria-disabled") === "true", busy: b.getAttribute("aria-busy") === "true" } : null; })()`;
 const HINT_NOW = `(document.querySelector('[data-ui="address-row"] .field-hint') || {}).textContent || ""`;
 
-/** A published page's foot, as a visitor sees it: its words, and each link's words, address and look (the foot's own: the palette's muted colour, underlined, the foot's typeface), whole on the screen. */
-interface Foot { text: string; links: { text: string; href: string; rel: string | null; muted: boolean; underline: boolean; face: boolean; inside: boolean }[] }
+/**
+ * A published page's foot, as a visitor sees it: its words, and each link's words, address and look
+ * (the foot's own: the palette's muted colour, underlined, the foot's typeface), whole on the screen,
+ * and on how many lines it is drawn: a link the line wraps inside of is on two.
+ */
+interface Foot { text: string; links: { text: string; href: string; rel: string | null; muted: boolean; underline: boolean; face: boolean; inside: boolean; lines: number }[] }
 const FOOT_NOW = `(() => { const f = document.querySelector("p.foot"); if (!f) return null; f.scrollIntoView({ block: "center" });
   const probe = document.createElement("span"); probe.style.color = "var(--muted)"; f.append(probe); const muted = getComputedStyle(probe).color; probe.remove();
   return { text: f.textContent, links: [...f.querySelectorAll("a")].map((a) => { const s = getComputedStyle(a), r = a.getBoundingClientRect();
     return { text: a.textContent, href: a.getAttribute("href"), rel: a.getAttribute("rel"), muted: s.color === muted, underline: s.textDecorationLine.includes("underline"), face: s.fontFamily === getComputedStyle(f).fontFamily,
-      inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight }; }) }; })()`;
+      inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, lines: new Set([...a.getClientRects()].map((b) => Math.round(b.top))).size }; }) }; })()`;
 
 /**
  * The report page as a visitor sees it (sheet Q): its words, the four choices and the one chosen,
@@ -188,8 +195,8 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     select id::int, reason::text, text, email, closed_as::text as closed from reports where page_id = ${pageId} order by id`];
   /** The emails the Resend stand-in took since `from`, to the founder's address (email 3) or to `to`. */
   const mailSince = (from: number, to = here.env.SCENA_EMAIL_REPLY_TO!) => here.stand.mail.slice(from).filter((m) => m.to === to);
-  /** Email 3 as the server words it, for the page at `handle`: /admin's address is on the server's own origin. */
-  const email3 = (handle: string, report: { reason: keyof typeof REPORTED; text: string; email: string | null }, open: number) => EMAIL.reported(handle, report, open, `${origin}/admin`);
+  /** Email 3 as the server words it, for the page at `handle`: /admin's address is on the server's own origin, and the reporter's address is never in it. */
+  const email3 = (handle: string, report: { reason: keyof typeof REPORTED; text: string }, open: number) => EMAIL.reported(handle, { reason: report.reason, text: report.text }, open, `${origin}/admin`);
   /** Whether a person's account is the admin's: set and unset by hand, as ADR 0006 says. */
   const flag = (address: string, on: boolean) => sql`update users set is_admin = ${on} where email = ${address}`;
   /** /admin opened, once it shows what `ok` waits for. */
@@ -321,9 +328,10 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
       feet[scheme] = await settled(() => v1.page.eval<Foot | null>(FOOT_NOW), (f, before) => !!f && JSON.stringify(f) === JSON.stringify(before), 5000);
       writeFileSync(join(out, `web-report-link-375-${scheme}.png`), await v1.page.screenshot());
     }
-    check("a published page has \"Report this page\" at its foot, beside the badge, in the foot's own style (the palette's muted colour, underlined, the page's typeface) light and dark, whole on the screen at 375 px: to the report page for its address on the public host, not for search engines to follow",
-      Object.values(feet).every((f) => !!f && f.text === "Made with Scena · Report this page" && f.links.length === 2 && f.links[1]!.text === "Report this page" && f.links[1]!.href === `https://${ADDRESS_PREFIX}report/${kimHandle}`
-        && f.links[1]!.rel === "nofollow" && f.links.every((l) => l.muted && l.underline && l.face && l.inside)), feet);
+    check("a published page has \"Report this page\" and \"Privacy\" at its foot, after the badge, in the foot's own style (the palette's muted colour, underlined, the page's typeface) light and dark, whole on the screen at 375 px, a link wrapped onto a line of its own never broken inside: the first to the report page for its address on the public host, not for search engines to follow; the second to the Privacy page, by way of the public host",
+      Object.values(feet).every((f) => !!f && f.text === "Made with Scena · Report this page · Privacy" && f.links.length === 3 && f.links[1]!.text === "Report this page" && f.links[1]!.href === `https://${ADDRESS_PREFIX}report/${kimHandle}`
+        && f.links[1]!.rel === "nofollow" && f.links[2]!.text === "Privacy" && f.links[2]!.href === `https://${ADDRESS_PREFIX}privacy` && f.links[2]!.rel === null
+        && f.links.every((l) => l.muted && l.underline && l.face && l.inside && l.lines === 1)), feet);
     // followed: the Worker sends it on to the app's report page for that address
     await v1.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
     await input(v1.page).clickOn('.foot a[rel="nofollow"]');
@@ -366,10 +374,11 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     await input(v1.page).clickOn('[data-ui="report-send"]');
     const q3 = await settled(() => reportSeen(v1), (r) => !!r?.thanks, 10_000);
     const kept1 = await reportsOf(k1.id), first = { reason: "phishing" as const, text: said1, email: "ana@example.com" }, sent1 = mailSince(mails1);
-    check("sent: \"Thank you\", its sentence, and \"Back to …\" leading to the page's address; the report kept as it was typed, and nothing else; email 3 at the stand-in, to the founder's address, from Scena, with the words of sheet T",
+    check("sent: \"Thank you\", its sentence, and \"Back to …\" leading to the page's address; the report kept as it was typed, and nothing else; email 3 at the stand-in, to the founder's address, from Scena, with the words of sheet T and the reporter's words, and without the reporter's address",
       q3?.thanks?.title === REPORT.thanks && q3.thanks.text === REPORT.thanksText && q3.thanks.back === REPORT.back(kimHandle) && q3.thanks.href === publicUrl(kimHandle)
       && JSON.stringify(kept1.map((r) => [r.reason, r.text, r.email, r.closed])) === JSON.stringify([["phishing", said1, "ana@example.com", null]])
-      && sent1.length === 1 && sent1[0]!.subject === email3(kimHandle, first, 1).subject && sent1[0]!.text === email3(kimHandle, first, 1).text && sent1[0]!.from === here.env.SCENA_EMAIL_FROM,
+      && sent1.length === 1 && sent1[0]!.subject === email3(kimHandle, first, 1).subject && sent1[0]!.text === email3(kimHandle, first, 1).text && sent1[0]!.from === here.env.SCENA_EMAIL_FROM
+      && sent1[0]!.text.includes(said1) && !JSON.stringify(sent1[0]).includes(first.email),
       { thanks: q3?.thanks, kept: kept1, sent: sent1 });
     writeFileSync(join(out, "web-report-thanks-375.png"), await v1.page.screenshot());
     const v1Cookies = await chrome.cookies(v1.context);
@@ -378,6 +387,12 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     const backFoot = await settled(() => v1.page.eval<Foot | null>(FOOT_NOW).catch(() => null), (f) => !!f, 10_000);
     check("back to the page: its address on the public host, and the page there; the visitor's browser holds no cookie, the app's or any other",
       backAt === publicUrl(kimHandle) && !!backFoot && v1Cookies.length === 0 && (await chrome.cookies(v1.context)).length === 0, { backAt, cookies: v1Cookies.map((c) => c.name) });
+    // "Privacy" at the foot (item 12a), followed: the Worker sends it on to the app's Privacy page
+    await input(v1.page).clickOn(`.foot a[href="https://${ADDRESS_PREFIX}privacy"]`);
+    const toPrivacy = await settled(() => v1.page.call<string>(`() => location.href`).catch(() => ""), (u) => u === `${origin}/privacy`, 15_000);
+    const privacyTitle = await settled(() => titleOf(v1), (t) => t === "Privacy", 10_000);
+    check("\"Privacy\" at the foot of a published page, followed: the Worker sends it on to the app's Privacy page, and the visitor's browser still holds no cookie",
+      toPrivacy === `${origin}/privacy` && privacyTitle === "Privacy" && (await chrome.cookies(v1.context)).length === 0, { toPrivacy, privacyTitle });
     await v1.close();
 
     // at 1440 px, light and dark; then without JavaScript
@@ -392,6 +407,8 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     const asked = await fetch(reportUrl), askedHtml = await asked.text();
     check("at 1440 px, light and dark: the same page, its controls at the page's 40 px, nothing off the screen; the page is out of search indexes, and its answer sets no cookie",
       Object.values(looks).every((r) => r?.title === REPORT.title && r.heights.every((x) => x === 40) && r.inside) && asked.status === 200 && askedHtml.includes('<meta name="robots" content="noindex"/>') && !asked.headers.has("set-cookie"), looks);
+    const reportFooter = await wide.page.eval<LegalLinks | null>(LEGAL_LINKS_NOW);
+    check("the report page has the footer under its card, as every app page has (item 12a): Terms and Privacy, centred, in the third text colour, underlined", footerAsDrawn(reportFooter, false), reportFooter);
     const bare = await person(wide.context);
     await bare.page.send("Emulation.setScriptExecutionDisabled", { value: true });
     await bare.page.goto(reportUrl);
@@ -452,6 +469,8 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     writeFileSync(join(out, "web-admin-reports-375.png"), await adm.page.screenshot());
     await adm.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     check("/admin with its two sections at 1440 px, light and dark, and at 375 px: nothing runs off the side", Object.values(adminLooks).every(Boolean), adminLooks);
+    const adminFooter = await adm.page.eval<LegalLinks | null>(LEGAL_LINKS_NOW);
+    check("/admin, for the admin, has the footer under its card, as every app page has (item 12a): Terms and Privacy, centred, in the third text colour, underlined", footerAsDrawn(adminFooter, false), adminFooter);
 
     // Take down with no reason chosen
     const mails3 = here.stand.mail.length;

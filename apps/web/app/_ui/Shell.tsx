@@ -1,6 +1,7 @@
 // The frame of the app's own pages (the home placeholder, sign-in, the confirm page, /admin, the
-// report page, and the page for an address with nothing at it): the product mark, one card on the workspace, and
-// under it the way back where a page has one, at the theme's page scale
+// report page, the page for an address with nothing at it, and the Privacy and Terms pages): the
+// product mark, one card on the workspace, and under it the way back where a page has one and the
+// footer's links to the Terms and Privacy pages, at the theme's page scale
 // (docs/design/app-pages.md). Rendered on the server.
 import Link from "next/link";
 import { CircleAlert, Info, TriangleAlert } from "lucide-react";
@@ -13,7 +14,7 @@ interface WayBack {
   words: string;
 }
 
-/** `wide`: a card with room for a table of numbers (/admin's), where a form's would be cramped. */
+/** `wide`: a card with room for a table of numbers (/admin's) or a page of text (Privacy, Terms), where a form's would be cramped. */
 export function Shell({ children, back, wide = false }: { children: ReactNode; back?: WayBack | undefined; wide?: boolean }) {
   return (
     <main className={`${styles.page} page-scale`}>
@@ -26,7 +27,15 @@ export function Shell({ children, back, wide = false }: { children: ReactNode; b
         Scena
       </span>
       <div className={wide ? `${styles.card} ${styles.wide}` : styles.card}>{children}</div>
-      {back ? <Link className={styles.back} href={back.href} prefetch={false}>← {back.words}</Link> : null}
+      {/* after the card in the tab order too, as they are seen: the way back, then the footer
+          (sheet W), the same under every page. The pages are app/terms and app/privacy. */}
+      <div className={styles.below}>
+        {back ? <Link className={styles.back} href={back.href} prefetch={false}>← {back.words}</Link> : null}
+        <p className={styles.legal} data-ui="legal-links">
+          <Link href="/terms" prefetch={false}>Terms</Link>
+          <Link href="/privacy" prefetch={false}>Privacy</Link>
+        </p>
+      </div>
     </main>
   );
 }

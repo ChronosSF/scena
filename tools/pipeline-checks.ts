@@ -752,7 +752,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const offObject = sOn.live ? (await objectOf(pageKey(sOn.id, sOn.live)))?.toString() ?? "" : "";
     check("a request that tries to turn the badge off (the draft saved with it off, the publish sent with it off beside its revision) publishes the page with the badge: the revision written carries it, and the object the address serves links to the landing page with the page's address; the draft keeps what was sent",
       offBody.includes('"badge":false') && /"ok":true/.test(offAnswer) && /"changed":true/.test(offAnswer) && sOn.live !== sOff.live && offRevision?.badge === true && sOn.draft.badge === false
-      && offObject.includes(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${handle}">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${handle}" rel="nofollow">Report this page</a></p>`),
+      && offObject.includes(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${handle}">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${handle}" rel="nofollow">Report this page</a> · <a href="https://${ADDRESS_PREFIX}privacy">Privacy</a></p>`),
       { sent: offBody.slice(0, 80), answered: /"ok":true/.test(offAnswer), revision: offRevision, draft: sOn.draft.badge });
 
     // ── the version before and unpublish, at the address; a change of address ─────────────
@@ -785,8 +785,8 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const kimBefore = await atAddress(kimHandle, (a) => a.status === 200);
     const k1Object = (await objectOf(pageKey(k1.id, k1.live!)))!;
     check("the version before: the address shows the revision before, as it was rendered then", kimBefore.status === 200 && kimBefore.body.equals(k1Object), { status: kimBefore.status });
-    check("the version before carries the badge, with the page's address, as every revision published since item 7 does, and \"Report this page\" for it, as every one since item 11b",
-      kimBefore.body.toString().includes(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${kimHandle}">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${kimHandle}" rel="nofollow">Report this page</a></p>`));
+    check("the version before carries the badge, with the page's address, as every revision published since item 7 does, \"Report this page\" for it, as every one since item 11b, and \"Privacy\", as every one since item 12a",
+      kimBefore.body.toString().includes(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${kimHandle}">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${kimHandle}" rel="nofollow">Report this page</a> · <a href="https://${ADDRESS_PREFIX}privacy">Privacy</a></p>`));
     const kimImage = imageOf(kimBefore.body), kimImageAt = kimImage ? await ask(kimImage) : null, k1Image = await objectOf(cardKey(k1.id, k1.live!));
     check("the version before names that revision's own link preview image, which its address serves, as uploaded then: nothing was drawn or uploaded for it",
       kimImage === cardPath(kimHandle, k1.live!) && kimImageAt?.status === 200 && !!k1Image && kimImageAt.body.equals(k1Image), { kimImage, status: kimImageAt?.status });

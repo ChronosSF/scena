@@ -513,15 +513,16 @@ export async function signInChecks({ chrome, origin, stack, google, check, out }
     await fresh.page.eval(`document.activeElement && document.activeElement.blur()`);
     await fresh.page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
     await fresh.page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-    // in the order they are seen: the card, then the way back under it
-    const order = ["email", "Email me a link and a code", ...(google ? ["Continue with Google"] : []), "← Back to the studio"];
+    // in the order they are seen: the card (the agreement's two links under its button, item 12a),
+    // then the way back under it, and the footer's two links under that
+    const order = ["email", "Email me a link and a code", "Terms", "Privacy", ...(google ? ["Continue with Google"] : []), "← Back to the studio", "Terms", "Privacy"];
     const tabs: string[] = [];
     for (let i = 0; i < order.length; i++) {
       tabs.push(await fresh.page.eval<string>(`(() => { const a = document.activeElement; return a === document.body ? "body" : (a.id || a.textContent || a.tagName).trim().slice(0, 60); })()`));
       await fresh.page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
       await fresh.page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
     }
-    check("the sign-in page is reached by the keyboard in the order it is seen: the email field and its button, then the way back under the card", JSON.stringify(tabs) === JSON.stringify(order), tabs);
+    check("the sign-in page is reached by the keyboard in the order it is seen: the email field and its button, the agreement's two links, then the way back under the card and the footer's two links", JSON.stringify(tabs) === JSON.stringify(order), tabs);
     // a phone of someone who has not signed in (the one above has)
     const newPhone = await open(375, 812, true);
     await newPhone.page.goto(`${origin}/sign-in?next=%2Fstudio`);

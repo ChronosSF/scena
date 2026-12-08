@@ -27,6 +27,7 @@
     "parity": "node tools/parity.ts",
     "measure": "node tools/measure.ts",
     "typefaces": "node tools/typefaces.ts",
+    "legal": "node tools/legal.ts",
     "fonts:upload": "node tools/upload-fonts.ts",
     "verify:studio": "node tools/verify-studio.ts",
     "verify:runtime": "node tools/verify-runtime.ts",

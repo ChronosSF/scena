@@ -11,8 +11,9 @@
 // the studio before signing up, with the activation funnel (tools/try-checks.ts), what follows
 // from their page being published (tools/publish-checks.ts), and publishing it from the editor,
 // to the edge Worker run locally with stand-ins for R2, KV and Web Risk
-// (tools/pipeline-checks.ts); and a page taken down for abuse, by the nightly job and by the
-// admin, with a stand-in for Resend (tools/takedown-checks.ts).
+// (tools/pipeline-checks.ts); a page taken down for abuse, by the nightly job and by the admin,
+// with a stand-in for Resend (tools/takedown-checks.ts); and the Privacy and Terms pages with the
+// links to them (tools/legal-checks.ts).
 // Screenshots go to tools/out/.
 //
 // Sign-in needs the local stack (pnpm stack:start), with the app's migrations applied to its
@@ -34,6 +35,7 @@ import { launch, repoRoot, sleep } from "./cdp.ts";
 import { checks, drawingInFrame, facesOf, input, isFace, originOf, settled } from "./checks.ts";
 import { addressChecks } from "./address-checks.ts";
 import { autosaveChecks } from "./autosave-checks.ts";
+import { legalChecks } from "./legal-checks.ts";
 import { pipelineChecks, startPublishing, type PublishingHere } from "./pipeline-checks.ts";
 import { publishChecks } from "./publish-checks.ts";
 import { signInChecks } from "./sign-in-checks.ts";
@@ -506,6 +508,8 @@ check("from the home page to the studio and back, in one document, Inter's rules
 // then let go (tools/theme-face-checks.ts); the sign-in page where this server has sign-in.
 const hasSignIn = (await (await fetch(`${origin}/sign-in`)).text()).includes('data-ui="email-form"');
 await themeFaceChecks({ chrome, origin, signIn: hasSignIn, check });
+// The Privacy and Terms pages, the footer under every app page, and sign-in's agreement (tools/legal-checks.ts)
+await legalChecks({ chrome, origin, signIn: hasSignIn, check, out });
 
 // a phone
 await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });

@@ -73,8 +73,10 @@ jobs:
   chrome:
     name: Parity and headless Chrome
     runs-on: ubuntu-latest
-    # the stack's first start pulls its images, a minute or two on a runner
-    timeout-minutes: 25
+    # the stack's first start pulls its images, a minute or two on a runner; the web app's browser
+    # checks are most of the rest, 20 minutes of it by item 12a and more with each item that adds
+    # some (the job ran out of 25 there with no check failed)
+    timeout-minutes: 40
     steps:
       # The local stack's ports (supabase/config.toml: the database's shadow 54420, the gateway
       # 54421, the database 54422, the mail catcher 54424) lie inside the range Linux takes a

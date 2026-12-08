@@ -167,6 +167,10 @@ export function makeHandler() {
       const handle = path.slice("/report/".length);
       return isHandle(handle) ? redirect(302, `${appOrigin(env)}/report/${handle}`, OWN_CACHE) : notice(env, "no-page");
     }
+    // "Privacy", at the foot of a published page: the app's Privacy page, as "Report this page" is
+    // sent on; the path to the letter, and nothing below it. "privacy" is a reserved handle, so no
+    // page is at this address.
+    if (path === "/privacy") return redirect(302, `${appOrigin(env)}/privacy`, OWN_CACHE);
     // a handle's link preview image: exactly a handle and a revision's id, or nothing of the kind
     const image = cardOf(path);
     if (image) return card(env, cache, ctx, image);

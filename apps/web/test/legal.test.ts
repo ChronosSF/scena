@@ -1,0 +1,259 @@
+// The Privacy and Terms pages (docs/adr/0017-legal-and-privacy.md): their words to the letter of the
+// approved drafts (tools/out/approved-design, legal-privacy.md and legal-terms.md, without the note
+// at the top of each, the words in brackets given), as the one piece that draws them lays them out,
+// so that a later change to either is a deliberate one, made here as well; the operator's three
+// details, said in brackets while they are missing and listed by `pnpm legal`, and said as given
+// once they are; the example hosts the texts still name, which `pnpm legal` lists too, and its one
+// line; and the shell's footer under every app page. The pages in a browser, and the
+// links to them: tools/legal-checks.ts.
+import { isValidElement, type ReactElement, type ReactNode } from "react";
+import { afterEach, describe, expect, test, vi } from "vitest";
+
+afterEach(() => { vi.doUnmock("../legal/operator.ts"); vi.resetModules(); });
+
+type Props = { children?: ReactNode; href?: string };
+const kids = (n: ReactNode): ReactNode[] => (Array.isArray(n) ? n : n === undefined || n === null || n === false ? [] : [n]);
+/** An element's words, as a reader reads them. */
+const textOf = (n: ReactNode): string => (typeof n === "string" || typeof n === "number" ? String(n) : Array.isArray(n) ? n.map(textOf).join("")
+  : isValidElement<Props>(n) ? textOf(n.props.children) : "");
+
+/**
+ * What a page shows, as its draft is written: the title, the date's line, "In short" and its list,
+ * each heading, paragraph and list. Read from the elements the page is made of, the shell's and
+ * fragments' children followed, never from markup.
+ */
+function asDraft(n: ReactNode, summary = false): string[] {
+  if (Array.isArray(n)) return n.flatMap((c) => asDraft(c, summary));
+  if (!isValidElement<Props>(n)) return [];
+  const { type, props } = n as ReactElement<Props>;
+  if (type === "h1") return [`# ${textOf(props.children)}`];
+  if (type === "h2") return [summary ? `**${textOf(props.children)}**` : `## ${textOf(props.children)}`];
+  if (type === "p") return [textOf(props.children)];
+  if (type === "ul") return [kids(props.children).flat().map((li) => `- ${textOf(li)}`).join("\n")];
+  // a box that starts with a heading is "In short"
+  if (type === "div") return asDraft(props.children, isValidElement(kids(props.children)[0]) && (kids(props.children)[0] as ReactElement).type === "h2");
+  return asDraft(props.children, summary);
+}
+
+async function page(name: "PRIVACY" | "TERMS"): Promise<string> {
+  const { LegalPage } = await import("../app/_ui/LegalPage.tsx");
+  const texts = await import("../legal/texts.ts");
+  return asDraft(LegalPage({ text: texts[name] })).join("\n\n");
+}
+
+/** The operator's details as given, for the rest of the test (the module is read again after it). */
+async function given(operator: { name: string; postalAddress: string; privacyEmail: string }) {
+  vi.resetModules();
+  vi.doMock("../legal/operator.ts", () => ({ OPERATOR: operator }));
+}
+
+// legal-privacy.md, as approved with its five corrections on 8 December 2026: without the note at its top, "[date]" given, and the line
+// on where each company keeps the data left out until the accounts exist
+const PRIVACY_DRAFT = `# Privacy
+
+Last updated on 8 December 2026.
+
+**In short**
+
+- A published page sets no cookies and keeps nothing about who visits it.
+- For an account we keep your email address, your page, and the few things signing in needs.
+- You can download everything, or delete your account, at any time from your account page.
+
+## Who is responsible
+
+Scena is run by [name of the person or company, and its postal address]. For anything about your data, write to [the address privacy requests go to].
+
+## Visitors of a published page
+
+A page at scena.example sets no cookies, stores nothing in your browser, and does not record your IP address or anything else that could tell you from another visitor. It loads nothing from other companies. The servers that deliver the page see your IP address while they answer, as every web server does; we do not keep it.
+
+If you report a page, we keep what you type: the reason, your words and, if you give one, your email address. The page's owner never sees them. We remove your email address once the report is settled.
+
+## People with an account
+
+We keep your email address, the page you make, each version you publish, and a record of what you did when (published, unpublished, changed your page's address).
+
+You sign in with a link or a code sent to your address, or with Google, which then tells us your email address and the name on your Google account. Cookies on app.scena.example sign you in and keep you signed in. They are the only cookies we set. Each time you sign in, our sign-in service notes the IP address and the browser you signed in from.
+
+When you publish, and once a day while your page is published, we send the web addresses of your links to Google's Web Risk service, to check that they are safe. Nothing else about you or your page goes with them.
+
+If your page is taken down, we email you to say why.
+
+## What the app counts
+
+To see whether Scena is easy to start with, the app counts how many browsers arrive from a page's "Made with Scena" link, open the app, start a page, sign up and publish. For that it keeps a random number in your browser's storage on app.scena.example. It is not a cookie, it is never sent to a published page, and by itself it says nothing about you. Once you sign up, these steps are linked to your account until you delete it.
+
+## Who else handles the data
+
+These companies work for us, under contract, and may not use your data for anything of their own:
+
+- Supabase: the database and sign-in.
+- Vercel: runs the app.
+- Cloudflare: delivers published pages and stores their files.
+- Resend: sends our emails.
+- Google: checks links (Web Risk), and signs you in if you choose "Continue with Google".
+
+## How long we keep it
+
+- Your account and your page: until you delete your account.
+- After you delete it: your page's address is held for 30 days, so that nobody else can take it at once. The record of what was done stays, without saying who did it.
+- A reporter's email address: until the report is settled.
+
+## Your rights
+
+From your account page you can download everything we keep about you and delete your account. You change your page in the studio. For anything else (correcting your email address, objecting to something we do, asking a question), write to us.
+
+We keep your data because we need it to run your account and your page, and, for the safety checks and the counts above, because we have a legitimate interest in keeping the service safe and working. If you think we handle your data wrongly, you can complain to the data protection authority where you live; in Italy that is the Garante per la protezione dei dati personali.
+
+## Changes to this page
+
+When this page changes, the date at its top changes. If a change matters to you, we email you before it takes effect.`;
+
+// legal-terms.md, as approved on 8 December 2026: without the note at its top, "[date]", "[16]" and "[Italian]" given
+const TERMS_DRAFT = `# Terms
+
+Last updated on 8 December 2026.
+
+**In short**
+
+- Your page and what you put on it are yours.
+- Do not use a page to deceive or harm anyone.
+- A page that breaks these rules is taken down, and we tell you why.
+
+## What Scena is
+
+Scena is a tool for making an illustrated page of links and publishing it at scena.example. It is run by [name of the person or company, and its postal address].
+
+## Your account
+
+You need an email address of your own, and you must be at least 16 years old. You are responsible for what is done through your account. One account makes one page.
+
+## Your page and what is on it
+
+What you put on your page stays yours. You let us store it, show it at your page's address and deliver it to whoever asks for it, for as long as your page exists; that is all we do with it. You must have the right to use everything you put on your page.
+
+The scenes and drawings Scena gives you stay ours. You may use them on your page and in a page you export.
+
+## What is not allowed
+
+- Pages that try to steal passwords or money, or that link to sites that do.
+- Pretending to be someone else.
+- Anything illegal or harmful.
+- Spam.
+- Trying to break the service or to overload it.
+
+## When a page is taken down
+
+Each time you publish, and once a day after that, we check your links against Google's list of unsafe sites. A page with a link on that list is taken down, and we email you which link it was; change the link and you can publish again.
+
+Anyone can report a page. If we find that a page breaks these rules, we take it down and email you the reason; it cannot be published again until we allow it. If you think we were wrong, reply to that email and a person will look at it again.
+
+## Your page's address
+
+Addresses go to whoever asks first. You may not take an address to pass for someone else, and some words are kept back. When you change your address, the old one is held for 30 days. An address that was never published and has not been used for 90 days may go to someone else.
+
+## The free plan
+
+Scena is free today, and a free page carries "Made with Scena" at its foot. If paid plans come, nothing will cost money before you agree to it.
+
+## If something goes wrong
+
+We work to keep pages online and your work safe, but we cannot promise that the service never stops or never loses anything; keep your own copy of what matters (you can export your page and download your data). As far as the law allows, we are not liable for losses that follow from using Scena. Nothing here takes away rights the law gives you as a consumer.
+
+## Ending your account
+
+You can delete your account at any time from your account page. We may close an account that keeps breaking these rules, after telling you.
+
+## The law that applies
+
+Italian law applies to these terms. If you are a consumer, you keep the protection of the law of the country where you live.
+
+## Changes to these terms
+
+When these terms change, the date at their top changes. If a change matters to you, we email you before it takes effect.`;
+
+describe("the two pages' words (legal/texts.ts), as LegalPage.tsx draws them", () => {
+  test("the Privacy page is its draft to the letter, the operator's details in brackets while they are missing", async () => {
+    expect(await page("PRIVACY")).toBe(PRIVACY_DRAFT);
+  });
+
+  test("the Terms are their draft to the letter, the age and the law given, who runs Scena in brackets while it is missing", async () => {
+    expect(await page("TERMS")).toBe(TERMS_DRAFT);
+  });
+
+  test("each says when it was last changed, and both were last changed on 8 December 2026", async () => {
+    const { PRIVACY, TERMS } = await import("../legal/texts.ts");
+    expect([PRIVACY.updated, TERMS.updated]).toEqual(["8 December 2026", "8 December 2026"]);
+  });
+});
+
+describe("the operator's three details (legal/operator.ts)", () => {
+  test("today none is given: the pages say each in brackets, as the drafts do, and `pnpm legal` lists all three", async () => {
+    const { OPERATOR } = await import("../legal/operator.ts");
+    const { detailWords, missingDetails } = await import("../legal/texts.ts");
+    expect(OPERATOR).toEqual({ name: "", postalAddress: "", privacyEmail: "" });
+    expect([detailWords("runBy"), detailWords("writeTo")]).toEqual(["[name of the person or company, and its postal address]", "[the address privacy requests go to]"]);
+    expect(missingDetails()).toEqual(["name of the person or company", "its postal address", "the address privacy requests go to"]);
+  });
+
+  test("the example hosts each text still names are found in every word the page shows of it, a paragraph's parts included, and none in a text that names none", async () => {
+    const { PRIVACY, TERMS, hostsIn } = await import("../legal/texts.ts");
+    expect(hostsIn(PRIVACY)).toEqual(["scena.example", "app.scena.example"]);
+    // the Terms name it in one sentence alone, the one with who runs Scena in it
+    expect(hostsIn(TERMS)).toEqual(["scena.example"]);
+    const real = { ...TERMS, sections: TERMS.sections.map((s) => ({ ...s, body: s.body.map((b) => (Array.isArray(b) ? b.map((p) => (typeof p === "string" ? p.replace("scena.example", "scena.page") : p)) : b)) })) };
+    expect(hostsIn(real)).toEqual([]);
+    expect(hostsIn({ ...real, short: ["See links.scena.example, or a-b.example."], sections: [{ heading: "For example", body: [{ list: ["Visit SCENA.EXAMPLE.org, example.com or exampled.example2."] }] }] })).toEqual(["links.scena.example", "a-b.example"]);
+  });
+
+  test("`pnpm legal`'s one line: the details missing, the example hosts still named, both, or nothing missing only when neither is", async () => {
+    const { PRIVACY, TERMS, hostsIn, launchLine, missingDetails } = await import("../legal/texts.ts");
+    const details = "Missing before launch, in apps/web/legal/operator.ts: name of the person or company, its postal address, the address privacy requests go to.";
+    const hosts = "Missing before launch, in apps/web/legal/texts.ts: the real hosts in place of scena.example and app.scena.example.";
+    // today, as tools/legal.ts asks it
+    expect(launchLine(missingDetails(), [...new Set([PRIVACY, TERMS].flatMap(hostsIn))])).toBe(`${details} ${hosts}`);
+    expect(launchLine(missingDetails(), [])).toBe(details);
+    expect(launchLine([], ["scena.example", "app.scena.example"])).toBe(hosts);
+    expect(launchLine(["its postal address"], ["scena.example"])).toBe("Missing before launch, in apps/web/legal/operator.ts: its postal address. Missing before launch, in apps/web/legal/texts.ts: the real hosts in place of scena.example.");
+    expect(launchLine([], ["a.example", "b.example", "c.example"])).toContain("in place of a.example, b.example and c.example.");
+    expect(launchLine([], [])).toBe("Nothing is missing in apps/web/legal/operator.ts and apps/web/legal/texts.ts: the pages name who runs Scena and where privacy requests go, and no example host.");
+  });
+
+  test("given, the pages say them, the address to write to as a link to write to it, and nothing is missing", async () => {
+    await given({ name: "Pia Morandi Studio S.r.l.", postalAddress: "Via Roma 1, 00100 Roma, Italia", privacyEmail: "privacy@example.com" });
+    const { missingDetails } = await import("../legal/texts.ts");
+    expect(missingDetails()).toEqual([]);
+    const privacy = await page("PRIVACY"), terms = await page("TERMS");
+    expect(privacy).toContain("Scena is run by Pia Morandi Studio S.r.l., Via Roma 1, 00100 Roma, Italia. For anything about your data, write to privacy@example.com.");
+    expect(terms).toContain("It is run by Pia Morandi Studio S.r.l., Via Roma 1, 00100 Roma, Italia.");
+    expect(`${privacy}${terms}`).not.toContain("[");
+    // the address is a link to write to it, and nothing else is
+    const { LegalPage } = await import("../app/_ui/LegalPage.tsx");
+    const { PRIVACY } = await import("../legal/texts.ts");
+    const hrefs: string[] = [];
+    const walk = (n: ReactNode): void => { if (Array.isArray(n)) n.forEach(walk); else if (isValidElement<Props>(n)) { if (n.props.href !== undefined && n.type === "a") hrefs.push(n.props.href); walk(n.props.children); } };
+    walk(LegalPage({ text: PRIVACY }));
+    expect(hrefs).toEqual(["mailto:privacy@example.com"]);
+  });
+
+  test("one given and another not: each missing one in brackets on its own, and listed", async () => {
+    await given({ name: "Pia Morandi", postalAddress: "  ", privacyEmail: "" });
+    const { detailWords, missingDetails } = await import("../legal/texts.ts");
+    expect([detailWords("runBy"), detailWords("writeTo")]).toEqual(["Pia Morandi, [its postal address]", "[the address privacy requests go to]"]);
+    expect(missingDetails()).toEqual(["its postal address", "the address privacy requests go to"]);
+    await given({ name: "", postalAddress: "Via Roma 1, 00100 Roma, Italia", privacyEmail: "privacy@example.com" });
+    const again = await import("../legal/texts.ts");
+    expect([again.detailWords("runBy"), again.detailWords("writeTo")]).toEqual(["[name of the person or company], Via Roma 1, 00100 Roma, Italia", "privacy@example.com"]);
+    expect(again.missingDetails()).toEqual(["name of the person or company"]);
+  });
+});
+
+describe("the shell's footer (app/_ui/Shell.tsx), under every app page", () => {
+  test("Terms and Privacy, to /terms and /privacy, after the way back where a page has one, and alone where it has none", async () => {
+    const { Shell } = await import("../app/_ui/Shell.tsx");
+    const links = (n: ReactNode): [string, string][] => (Array.isArray(n) ? n.flatMap(links) : isValidElement<Props>(n)
+      ? [...(n.props.href !== undefined ? [[n.props.href, textOf(n.props.children)] as [string, string]] : []), ...links(n.props.children)] : []);
+    expect(links(Shell({ children: null, back: { href: "/studio", words: "Back to the studio" } }))).toEqual([["/studio", "← Back to the studio"], ["/terms", "Terms"], ["/privacy", "Privacy"]]);
+    expect(links(Shell({ children: null, wide: true }))).toEqual([["/terms", "Terms"], ["/privacy", "Privacy"]]);
+  });
+});

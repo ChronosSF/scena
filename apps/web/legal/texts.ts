@@ -176,8 +176,6 @@ export function hostsIn(text: LegalText): string[] {
   return [...new Set(words.flatMap((w) => w.match(EXAMPLE_HOST) ?? []))];
 }
 
-const and = (items: readonly string[]) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join(""));
-
 /**
  * `pnpm legal`'s one line (tools/legal.ts): the operator's details still missing, and the example
  * hosts the texts still name; "Nothing is missing…" only when neither is.
@@ -185,7 +183,8 @@ const and = (items: readonly string[]) => (items.length > 1 ? `${items.slice(0, 
 export function launchLine(missing: readonly string[], hosts: readonly string[]): string {
   const said = [
     ...(missing.length ? [`Missing before launch, in apps/web/legal/operator.ts: ${missing.join(", ")}.`] : []),
-    ...(hosts.length ? [`Missing before launch, in apps/web/legal/texts.ts: the real hosts in place of ${and(hosts)}.`] : []),
+    // the list said as the app says its lists (publishing/messages.ts, the links Google lists)
+    ...(hosts.length ? [`Missing before launch, in apps/web/legal/texts.ts: the real hosts in place of ${new Intl.ListFormat("en-GB", { type: "conjunction" }).format(hosts)}.`] : []),
   ];
   return said.length ? said.join(" ") : "Nothing is missing in apps/web/legal/operator.ts and apps/web/legal/texts.ts: the pages name who runs Scena and where privacy requests go, and no example host.";
 }

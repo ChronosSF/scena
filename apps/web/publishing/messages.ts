@@ -160,12 +160,15 @@ export const EMAIL = {
   }),
   /**
    * Email 3: to the admin, once the report of the page at `address` is kept, the page's `open`th
-   * open report; `admin` is /admin's address. What the reporter typed is a stranger's words: each
-   * on its line, and nothing of them in the subject, which names the page and the reason alone.
-   * The first report of a page says no count: one dismissed before it would make "the first time"
-   * untrue. Lines with nothing to say (no words, no address) are left out.
+   * open report; `admin` is /admin's address. What the reporter typed is a stranger's words: on
+   * their line, and nothing of them in the subject, which names the page and the reason alone. The
+   * reporter's email address is never in it: the database lets it go once the report is settled,
+   * and an email would keep it in a mailbox after that (the founder's choice of 8 December 2026,
+   * docs/adr/0017-legal-and-privacy.md); /admin shows it while the report is open. The first
+   * report of a page says no count: one dismissed before it would make "the first time" untrue. A
+   * line with nothing to say (no words) is left out.
    */
-  reported(address: string, report: { reason: ReportReason; text: string; email: string | null }, open: number, admin: string): { subject: string; text: string } {
+  reported(address: string, report: { reason: ReportReason; text: string }, open: number, admin: string): { subject: string; text: string } {
     return {
       subject: `Report: ${at(address)} (${lower(REPORTED[report.reason])})`,
       text: [
@@ -173,7 +176,6 @@ export const EMAIL = {
         [
           `What is wrong: ${REPORTED[report.reason]}`,
           ...(report.text ? [`What to look at: "${oneLine(report.text)}"`] : []),
-          ...(report.email ? [`From: ${oneLine(report.email)}`] : []),
         ].join("\n"),
         `Take it down or dismiss the report:\n${admin}`,
       ].join("\n\n"),

@@ -1,0 +1,191 @@
+// The Privacy and Terms pages' words: one home for each text, drawn by app/_ui/LegalPage.tsx at
+// /privacy and /terms (sheet V). Each is its draft to the letter (tools/out/approved-design,
+// legal-privacy.md and legal-terms.md, approved by the founder on 8 December 2026, the Privacy
+// draft with the five sentences corrected that day), without the note at its top; the words in
+// brackets are given: the date the text last changed (`updated`, beside it), the age (16) and the
+// law (Italian), which a lawyer is to read; who runs Scena and where privacy requests go are the
+// operator's details (operator.ts), said in brackets while they are missing. The Privacy draft's
+// line on where each company keeps the data is left out until the accounts exist. The hosts are
+// the drafts' examples (scena.example, app.scena.example), written as they are and listed by
+// `pnpm legal` until the real ones replace them. The pages as built, the words a missing detail
+// is said with here and `pnpm legal`'s line for the details were approved by the founder on 8
+// December 2026 ("Approve"); its words for the hosts came after (docs/adr/0017-legal-and-privacy.md,
+// Decision 9). A sentence that changes here changes its test (test/legal.test.ts) and its date,
+// and every sentence of the Privacy text is to be true of the code: docs/adr/0017-legal-and-privacy.md
+// has the table.
+
+import { OPERATOR, type Operator } from "./operator.ts";
+
+/** One of the operator's details, where a sentence names it: who runs Scena, or where to write about one's data. */
+export interface Detail { detail: "runBy" | "writeTo" }
+/** A paragraph, or an item of a list: its words, with the operator's details where the draft has them in brackets. */
+export type Words = string | readonly (string | Detail)[];
+/** A section's part: a paragraph, or a list. */
+export type Block = Words | { list: readonly Words[] };
+
+export interface LegalText {
+  /** The page's title, and its name in the browser's tab. */
+  title: string;
+  /** The day the text last changed, as the page says it ("Last updated on …"). */
+  updated: string;
+  /** "In short": the three things that matter most. */
+  short: readonly string[];
+  sections: readonly { heading: string; body: readonly Block[] }[];
+}
+
+const RUN_BY: Detail = { detail: "runBy" }, WRITE_TO: Detail = { detail: "writeTo" };
+
+export const PRIVACY: LegalText = {
+  title: "Privacy",
+  updated: "8 December 2026",
+  short: [
+    "A published page sets no cookies and keeps nothing about who visits it.",
+    "For an account we keep your email address, your page, and the few things signing in needs.",
+    "You can download everything, or delete your account, at any time from your account page.",
+  ],
+  sections: [
+    { heading: "Who is responsible", body: [
+      ["Scena is run by ", RUN_BY, ". For anything about your data, write to ", WRITE_TO, "."],
+    ] },
+    { heading: "Visitors of a published page", body: [
+      "A page at scena.example sets no cookies, stores nothing in your browser, and does not record your IP address or anything else that could tell you from another visitor. It loads nothing from other companies. The servers that deliver the page see your IP address while they answer, as every web server does; we do not keep it.",
+      "If you report a page, we keep what you type: the reason, your words and, if you give one, your email address. The page's owner never sees them. We remove your email address once the report is settled.",
+    ] },
+    { heading: "People with an account", body: [
+      "We keep your email address, the page you make, each version you publish, and a record of what you did when (published, unpublished, changed your page's address).",
+      "You sign in with a link or a code sent to your address, or with Google, which then tells us your email address and the name on your Google account. Cookies on app.scena.example sign you in and keep you signed in. They are the only cookies we set. Each time you sign in, our sign-in service notes the IP address and the browser you signed in from.",
+      "When you publish, and once a day while your page is published, we send the web addresses of your links to Google's Web Risk service, to check that they are safe. Nothing else about you or your page goes with them.",
+      "If your page is taken down, we email you to say why.",
+    ] },
+    { heading: "What the app counts", body: [
+      `To see whether Scena is easy to start with, the app counts how many browsers arrive from a page's "Made with Scena" link, open the app, start a page, sign up and publish. For that it keeps a random number in your browser's storage on app.scena.example. It is not a cookie, it is never sent to a published page, and by itself it says nothing about you. Once you sign up, these steps are linked to your account until you delete it.`,
+    ] },
+    { heading: "Who else handles the data", body: [
+      "These companies work for us, under contract, and may not use your data for anything of their own:",
+      { list: [
+        "Supabase: the database and sign-in.",
+        "Vercel: runs the app.",
+        "Cloudflare: delivers published pages and stores their files.",
+        "Resend: sends our emails.",
+        `Google: checks links (Web Risk), and signs you in if you choose "Continue with Google".`,
+      ] },
+    ] },
+    { heading: "How long we keep it", body: [
+      { list: [
+        "Your account and your page: until you delete your account.",
+        "After you delete it: your page's address is held for 30 days, so that nobody else can take it at once. The record of what was done stays, without saying who did it.",
+        "A reporter's email address: until the report is settled.",
+      ] },
+    ] },
+    { heading: "Your rights", body: [
+      "From your account page you can download everything we keep about you and delete your account. You change your page in the studio. For anything else (correcting your email address, objecting to something we do, asking a question), write to us.",
+      "We keep your data because we need it to run your account and your page, and, for the safety checks and the counts above, because we have a legitimate interest in keeping the service safe and working. If you think we handle your data wrongly, you can complain to the data protection authority where you live; in Italy that is the Garante per la protezione dei dati personali.",
+    ] },
+    { heading: "Changes to this page", body: [
+      "When this page changes, the date at its top changes. If a change matters to you, we email you before it takes effect.",
+    ] },
+  ],
+};
+
+export const TERMS: LegalText = {
+  title: "Terms",
+  updated: "8 December 2026",
+  short: [
+    "Your page and what you put on it are yours.",
+    "Do not use a page to deceive or harm anyone.",
+    "A page that breaks these rules is taken down, and we tell you why.",
+  ],
+  sections: [
+    { heading: "What Scena is", body: [
+      ["Scena is a tool for making an illustrated page of links and publishing it at scena.example. It is run by ", RUN_BY, "."],
+    ] },
+    { heading: "Your account", body: [
+      "You need an email address of your own, and you must be at least 16 years old. You are responsible for what is done through your account. One account makes one page.",
+    ] },
+    { heading: "Your page and what is on it", body: [
+      "What you put on your page stays yours. You let us store it, show it at your page's address and deliver it to whoever asks for it, for as long as your page exists; that is all we do with it. You must have the right to use everything you put on your page.",
+      "The scenes and drawings Scena gives you stay ours. You may use them on your page and in a page you export.",
+    ] },
+    { heading: "What is not allowed", body: [
+      { list: [
+        "Pages that try to steal passwords or money, or that link to sites that do.",
+        "Pretending to be someone else.",
+        "Anything illegal or harmful.",
+        "Spam.",
+        "Trying to break the service or to overload it.",
+      ] },
+    ] },
+    { heading: "When a page is taken down", body: [
+      "Each time you publish, and once a day after that, we check your links against Google's list of unsafe sites. A page with a link on that list is taken down, and we email you which link it was; change the link and you can publish again.",
+      "Anyone can report a page. If we find that a page breaks these rules, we take it down and email you the reason; it cannot be published again until we allow it. If you think we were wrong, reply to that email and a person will look at it again.",
+    ] },
+    { heading: "Your page's address", body: [
+      "Addresses go to whoever asks first. You may not take an address to pass for someone else, and some words are kept back. When you change your address, the old one is held for 30 days. An address that was never published and has not been used for 90 days may go to someone else.",
+    ] },
+    { heading: "The free plan", body: [
+      `Scena is free today, and a free page carries "Made with Scena" at its foot. If paid plans come, nothing will cost money before you agree to it.`,
+    ] },
+    { heading: "If something goes wrong", body: [
+      "We work to keep pages online and your work safe, but we cannot promise that the service never stops or never loses anything; keep your own copy of what matters (you can export your page and download your data). As far as the law allows, we are not liable for losses that follow from using Scena. Nothing here takes away rights the law gives you as a consumer.",
+    ] },
+    { heading: "Ending your account", body: [
+      "You can delete your account at any time from your account page. We may close an account that keeps breaking these rules, after telling you.",
+    ] },
+    { heading: "The law that applies", body: [
+      "Italian law applies to these terms. If you are a consumer, you keep the protection of the law of the country where you live.",
+    ] },
+    { heading: "Changes to these terms", body: [
+      "When these terms change, the date at their top changes. If a change matters to you, we email you before it takes effect.",
+    ] },
+  ],
+};
+
+/** What each of the operator's details is, in the drafts' own words: in brackets on the pages while it is missing, and in `pnpm legal`'s line. */
+const WHAT: Record<keyof Operator, string> = {
+  name: "name of the person or company",
+  postalAddress: "its postal address",
+  privacyEmail: "the address privacy requests go to",
+};
+
+/**
+ * A detail as the pages say it: who runs Scena, the name and the postal address; where to write,
+ * the address. What is missing is said in brackets, as the drafts say it: both of the first two
+ * at once in the draft's own words.
+ */
+export function detailWords(d: Detail["detail"]): string {
+  const given = (k: keyof Operator) => OPERATOR[k].trim();
+  const said = (k: keyof Operator) => given(k) || `[${WHAT[k]}]`;
+  if (d === "writeTo") return said("privacyEmail");
+  return given("name") || given("postalAddress") ? `${said("name")}, ${said("postalAddress")}` : `[${WHAT.name}, and ${WHAT.postalAddress}]`;
+}
+
+/** The operator's details still to be given, by what they are, for `pnpm legal` (tools/legal.ts). */
+export const missingDetails = (): string[] => (Object.keys(WHAT) as (keyof Operator)[]).filter((k) => !OPERATOR[k].trim()).map((k) => WHAT[k]);
+
+/** A host under `.example`, the plan's placeholders' top-level domain: a name of letters, digits and hyphens before each dot. */
+const EXAMPLE_HOST = /(?:[a-z0-9-]+\.)+example\b/g;
+
+/**
+ * The example hosts a text still names (`scena.example`, `app.scena.example`): placeholders, as the
+ * operator's details are, which the real hosts replace before launch, with the text's date. Read
+ * from every word the page shows of it, in order, each once.
+ */
+export function hostsIn(text: LegalText): string[] {
+  const words = [text.title, text.updated, ...text.short, ...text.sections.flatMap((s) => [s.heading, ...s.body.flatMap((b) => (typeof b === "object" && "list" in b ? b.list : [b]))])]
+    .flatMap((w) => (typeof w === "string" ? [w] : w.filter((part): part is string => typeof part === "string")));
+  return [...new Set(words.flatMap((w) => w.match(EXAMPLE_HOST) ?? []))];
+}
+
+const and = (items: readonly string[]) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join(""));
+
+/**
+ * `pnpm legal`'s one line (tools/legal.ts): the operator's details still missing, and the example
+ * hosts the texts still name; "Nothing is missing…" only when neither is.
+ */
+export function launchLine(missing: readonly string[], hosts: readonly string[]): string {
+  const said = [
+    ...(missing.length ? [`Missing before launch, in apps/web/legal/operator.ts: ${missing.join(", ")}.`] : []),
+    ...(hosts.length ? [`Missing before launch, in apps/web/legal/texts.ts: the real hosts in place of ${and(hosts)}.`] : []),
+  ];
+  return said.length ? said.join(" ") : "Nothing is missing in apps/web/legal/operator.ts and apps/web/legal/texts.ts: the pages name who runs Scena and where privacy requests go, and no example host.";
+}

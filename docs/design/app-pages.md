@@ -1,10 +1,10 @@
 # App pages
 
 The web app's own pages (sign-in at both of its steps, the confirm page behind the email's link,
-`/admin`, the report page, the home placeholder, and "Page not found") are drawn with the studio's design system
-([studio-ui.md](studio-ui.md)): its tokens, its type and its controls, at a roomier scale for
-pages a person reads and fills in. The pages to come (the dashboard, billing, the legal pages)
-start from here. [ADR 0009](../adr/0009-one-theme.md) records why there is one theme and no
+`/admin`, the report page, the home placeholder, "Page not found", and the Privacy and Terms
+pages) are drawn with the studio's design system ([studio-ui.md](studio-ui.md)): its tokens, its
+type and its controls, at a roomier scale for pages a person reads and fills in. The pages to come
+(the dashboard, the account page, billing) start from here. [ADR 0009](../adr/0009-one-theme.md) records why there is one theme and no
 second styling system.
 
 Principles:
@@ -55,14 +55,19 @@ both scales.
 
 - the product mark and "Scena", above one card in the middle of the window;
 - the card: `--ui-panel`, radius `--ui-r-xl` (12, the dialogs'), `--ui-shadow-page`, 400 px at
-  most (640 for a page of numbers, `Shell wide`: `/admin`), 32 px inside and 20 px between its
-  parts; on a phone (480 px and under), 20 px inside and 16 between, with 16 px gutters;
+  most (640 for a page of numbers or of text, `Shell wide`: `/admin`, Privacy and Terms), 32 px
+  inside and 20 px between its parts; on a phone (480 px and under), 20 px inside and 16 between,
+  with 16 px gutters;
 - in the card, the title (`--ui-xl`), the lead in `--ui-text-2` close under it, then the page's
   content: a form at 12 px between its parts, full-width buttons, two buttons side by side a
   step smaller (one above the other where they do not fit), "or" between two ways in, and a
   closing note in `--ui-text-3`;
 - under the card, where a page has one, the way back: a link in `--ui-accent-text` with an
-  arrow. It comes after the card in the tab order too, as it is seen.
+  arrow;
+- and under that, on every page, the footer (sheet W, item 12a): "Terms" and "Privacy", to `/terms`
+  and `/privacy`, at 13 / 20 in `--ui-text-3`, underlined (2 px under the text), 12 px apart,
+  centred, 24 px under the card or 12 px under the way back. The way back and the footer come
+  after the card in the tab order too, as they are seen.
 
 ## /admin: Activation
 
@@ -118,9 +123,13 @@ is taken down.").
   warning colour with the triangle, as the report page says its own. Whatever the answer, the
   choice shows the reason that was sent, "Why it is taken down" included.
 - **Email 3**, to the founder when a page is reported (sheet T): plain text, from Scena. The
-  reporter's words and address are each on their own line, and nothing of them is in the subject.
+  reporter's words are on their own line, and nothing of them is in the subject. Their address is
+  not in it: the founder chose on 8 December 2026 to leave it out ("Leave it out of the email"), so
+  that it goes from everywhere once the report is settled, as the Privacy page says
+  ([ADR 0017](../adr/0017-legal-and-privacy.md)); /admin's row shows it while the report is open.
+  The picture is sheet T's email drawn again from its source without the "From:" line.
 
-  <img src="email-report.png" alt="Email 3: a page reported" width="360">
+  <img src="email-report.png" alt="Email 3: a page reported, without the reporter's address" width="360">
 
 ## The report page
 
@@ -146,6 +155,42 @@ cookie; an address with no page live at it is "Page not found".
   what was sent: the choice, the words and the address.
 - Sent: "Thank you", its sentence in `--ui-text-2`, and "Back to scena.example/pia" in the way
   back's style, inside the card, to the page's address.
+
+## The Privacy and Terms pages
+
+Sheet V, approved by the founder on 8 December 2026 ([ADR 0017](../adr/0017-legal-and-privacy.md)):
+`/privacy` and `/terms`, two of the app's pages in the shell's wide card, open to anyone, with no
+sign-in, no cookie and nothing asked of the database. One piece draws either (`LegalPage.tsx`);
+the words are `apps/web/legal/texts.ts`'s, each its approved draft to the letter. The sheet shows the
+top of the Privacy page, with the sentences the founder corrected on 8 December 2026; the page has
+the whole text. The founder approved the two pages as built the same day.
+
+<img src="app-legal-light.png" alt="The Privacy page from its top, as approved" width="560">
+<img src="app-legal-dark.png" alt="The same, dark" width="560">
+
+- The title; "Last updated on 8 December 2026." at 13 / 20 in `--ui-text-3`, 8 px under it (4 on a
+  phone); "In short" at 600 over its three in a box of `--ui-field`, a `--ui-line` hairline, radius
+  8, 12 by 16 px inside, the list 20 px in and 4 px apart, in `--ui-text`.
+- Then the sections: each heading at /admin's 15 / 22 in 600 (the shell's `.heading`, which /admin's
+  sections now use too), 20 px above it; the paragraphs and lists at the page's 15 / 22 in
+  `--ui-text-2`, 12 px apart. No table of contents: each page is a few screens.
+- Who runs Scena and where privacy requests go are given before launch: until then the page says
+  each in brackets, as the drafts do ("[name of the person or company, and its postal address]",
+  "[the address privacy requests go to]"); the address, once given, is a link to write to it, in
+  `--ui-accent-text` and underlined.
+- **Sign-in's agreement** (sheet W): "By signing in you agree to the Terms and the Privacy page.",
+  12 px under the email's button, centred, at 13 / 20 in `--ui-text-3`, its two words links in
+  `--ui-accent-text`, underlined (Decisions we are least sure of, 5). On the email step only: the
+  code step comes after it.
+
+  <img src="app-legal-sign-in-light.png" alt="Sign-in with the agreement under its button and the footer under the card" width="360">
+  <img src="app-legal-sign-in-dark.png" alt="The same, dark" width="360">
+- **A published page's foot** (sheet W): "Privacy" after "Report this page", in the foot's own style,
+  to `scena.example/privacy`, which the Worker sends on to this page; written at publish alone, as
+  the other two are. At 375 px it is one line in each of the six typefaces; on a narrower screen a
+  wide face wraps it between two links, never inside one.
+
+  <img src="legal-link.png" alt="A published page's foot with its three links" width="420">
 
 ## What is said
 
@@ -175,7 +220,8 @@ These pages add three pairs to the studio's table (in [studio-ui.md](studio-ui.m
 Every other pair on them is one the studio already measures: text, text-2 and text-3 on the
 panel, text on the field, danger on the panel (a field's problem, and its border as a control
 boundary), on-ink on ink, the control border on the panel, and the focus ring on the panel and
-the workspace.
+the workspace. The legal pages and their links add none: the footer is text-3 on the workspace
+(4.7, 5.9), "In short" text on the field, sign-in's two links accent-text on the panel.
 
 ## Decisions we are least sure of
 
@@ -192,3 +238,7 @@ the workspace.
    target is the theme's field message, with the check or the warning triangle as well as the
    colour, as everything here says what it means with an icon too. Their names and targets are
    at the page scale's 13 px where the sheet drew 12.
+5. **Sign-in's two links are underlined.** Sheet W draws "Terms" and "Privacy" in the agreement in
+   the accent alone. Beside the line's own text-3 the accent is 1.1 to 1 (light) and 1.3 to 1 (dark),
+   too near to tell a link by its colour, so they are underlined, as the footer's are; a legal
+   page's address to write to too. The founder approved them so on 8 December 2026 ("Approve").

@@ -491,7 +491,9 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
 
     let mails = stand.mail.length;
     expect(await reportFor(reportQ, sent({ handle: pia.handle, ...said }))).toMatchObject({ sent: true, problem: null });
-    expect(stand.mail.slice(mails)).toEqual([{ ...from, to: "replies@stand-in.example", ...EMAIL.reported(pia.handle, said, 1, site) }]);
+    // the words go in email 3, the reporter's address does not: it is kept in the database alone, until the report is settled
+    expect(stand.mail.slice(mails)).toEqual([{ ...from, to: "replies@stand-in.example", ...EMAIL.reported(pia.handle, { reason: said.reason, text: said.text }, 1, site) }]);
+    expect(JSON.stringify(stand.mail.slice(mails))).not.toContain(said.email);
     expect(await reportsOf()).toEqual([{ id: expect.any(Number), closed: null, email: "ana@example.com", reason: "phishing" }]);
 
     // anyone but the admin: nothing

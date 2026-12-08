@@ -388,7 +388,7 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
       expect(await publishFor(a.q, { ...sent(a), badge: false, page: { badge: false } }), what).toMatchObject({ ok: true, changed: true });
       const [rev] = a.revisions;
       const html = mem.files.get(pageKey(a.page.id, rev!.id))!.body.toString();
-      expect(/<p class="foot">.*<\/p>/.exec(html)?.[0], what).toBe(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${a.page.handle}">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${a.page.handle}" rel="nofollow">Report this page</a></p>`);
+      expect(/<p class="foot">.*<\/p>/.exec(html)?.[0], what).toBe(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${a.page.handle}">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${a.page.handle}" rel="nofollow">Report this page</a> · <a href="https://${ADDRESS_PREFIX}privacy">Privacy</a></p>`);
       expect([rev!.document.badge, a.page.draft], what).toEqual([true, kept]);
       // published again: found live as it would be published, so nothing is asked of Google or R2
       const seen = stand.seen.length;
@@ -657,7 +657,7 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     expect(await publishFor(pia.q, { revision: saved.page.draftRevision, badge: false })).toMatchObject({ ok: true, changed: true });
     const live = (await getPageByUser(db, pia.userId))!;
     const html = mem.files.get(pageKey(pia.pageId, live.publishedRevisionId!))!.body.toString();
-    expect(/<p class="foot">.*<\/p>/.exec(html)?.[0]).toBe(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${handle}">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${handle}" rel="nofollow">Report this page</a></p>`);
+    expect(/<p class="foot">.*<\/p>/.exec(html)?.[0]).toBe(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${handle}">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${handle}" rel="nofollow">Report this page</a> · <a href="https://${ADDRESS_PREFIX}privacy">Privacy</a></p>`);
     expect(html).not.toContain("someone-else");
     const publication = await publicationOf(db, live);
     expect([publication.live!.document.badge, live.draft.badge]).toEqual([true, false]);
@@ -750,7 +750,7 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     const html = await liveHtml(pia.userId), image = `https://${ADDRESS_PREFIX}${handle}-m/${now.publishedRevisionId}.png`;
     expect(html).toContain(`<meta property="og:url" content="https://${ADDRESS_PREFIX}${handle}-m">`);
     expect(html).toContain(`<meta property="og:image" content="${image}">`);
-    expect(html).toContain(`<a href="https://${ADDRESS_PREFIX}?from=${handle}-m">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${handle}-m" rel="nofollow">Report this page</a>`);
+    expect(html).toContain(`<a href="https://${ADDRESS_PREFIX}?from=${handle}-m">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${handle}-m" rel="nofollow">Report this page</a> · <a href="https://${ADDRESS_PREFIX}privacy">Privacy</a>`);
     expect(html).not.toContain(`${ADDRESS_PREFIX}${handle}"`);
     expect(html).not.toContain(`report/${handle}"`);
     expect(mem.files.get(cardKey(pia.pageId, now.publishedRevisionId!))!.body.subarray(1, 4).toString()).toBe("PNG");

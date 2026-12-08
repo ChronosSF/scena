@@ -10,7 +10,8 @@
   built, approved the words the design does not draw (Decision 6: "Approve") and chose Vercel's Cron
   to run the job each night ("Vercel's Cron"); and, for item 11b, approved its words the design does
   not draw (Decision 15: "Approve") and chose to keep a report past the day's emails ("Keep it, no
-  email", Decision 11); with Claude as the implementer
+  email", Decision 11); and, on 8 December 2026, with item 12a, chose to leave the reporter's address
+  out of email 3 ("Leave it out of the email", Decision 14); with Claude as the implementer
 - **Scope:** [issue 28](https://github.com/ChronosSF/scena/issues/28), "Abuse controls from day
   one" (plan §6.6), in two pull requests. The first, item 11a (Decisions 1 to 7): a page can be
   taken down and says why; the nightly job that takes down a page whose link has turned unsafe, and
@@ -418,12 +419,19 @@ is, its words beside the others (`publishing/messages.ts`, `EMAIL.reported`).
   founder's to set, and a second for one person would only be another to keep in step. With no
   email set up, nothing is sent and the server's log says it, with the subject (the page's address
   and the reason's words; nothing of the reporter's).
-- **A stranger's words**: what they typed and their address are each on their own line (`oneLine`),
-  and the subject names only the page's address and the reason's own words in lower case.
+- **A stranger's words**: what they typed is on its own line (`oneLine`), and the subject names
+  only the page's address and the reason's own words in lower case.
+- *Since item 12a*: **the reporter's address is not in it.** Sheet T drew a "From:" line with it;
+  the Privacy page says "We remove your email address once the report is settled", which the
+  database holds (`reports_closed_rule`), and an email would keep the address in the founder's
+  mailbox, and in Resend's record of what it sent, after that. Asked, **the founder chose on 8
+  December 2026 to leave it out of the email** ("Leave it out of the email";
+  [ADR 0017](0017-legal-and-privacy.md)): `EMAIL.reported` takes no address, and /admin's row still
+  shows "From …" while the report is open. The reporter's words stay in the email.
 - **The count** is the page's open reports, this one included, as /admin's row counts them: "for
   the third time" since the last were closed. The first says no count ("…was reported."), since
   "for the first time" would be untrue of a page whose earlier reports were dismissed. A line with
-  nothing to say (no words, no address) is left out.
+  nothing to say (no words) is left out.
 - **A report is kept whether or not its email goes**: a send that fails is logged ("report: the
   admin was not emailed: Resend answered 500"), without the reporter's address or words; past the
   day's twenty (Decision 11) none is sent, and the log says so, naming nothing.
@@ -609,7 +617,8 @@ no address left out; the reports going with their page; row-level security on th
 `packages/renderer/test/render.test.ts` (the link at publish alone, with and without the badge, none
 for a handle that is not one, none in any other render, the budget); `apps/edge/test/worker.test.ts`
 (`/report/{handle}` sent on, anything else under it no page, no KV read); `apps/web/test/report.test.ts`
-(the words of sheets Q, R and email 3 to the letter, and the undrawn ones; a report's rules with
+(the words of sheets Q, R and email 3 to the letter, email 3 without the reporter's address since
+item 12a (Decision 14), and the undrawn ones; a report's rules with
 stand-ins: what is kept, each problem said with its field and what was sent kept, gone, past the
 page's limit thanked and not kept, past the day's emails kept and nobody emailed, email 3 failing or
 not set up, the database failing, nothing of the reporter's in a log; /admin's buttons: anyone else

@@ -4,7 +4,7 @@
    the theme's. */
 .section { display: grid; gap: var(--ui-5); padding-top: var(--ui-5); border-top: 1px solid var(--ui-line); }
 .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-3); }
-.heading { font-size: var(--ui-lg); line-height: var(--ui-lg-lh); font-weight: 600; }
+/* a section's heading is the shell's (.heading), which the legal pages' sections use too */
 /* how many pages a section lists, and the one line it says when it lists none */
 .tally { color: var(--ui-text-3); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
 

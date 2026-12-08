@@ -56,7 +56,7 @@ async function read<T>(what: string, query: () => Promise<T>): Promise<T | null>
 
 /** A section's heading, with how many pages it lists when it lists any. */
 function Head({ id, title, count }: { id: string; title: string; count: number }) {
-  return <div className={own.head}><h2 className={own.heading} id={id}>{title}</h2>{count ? <span className={own.tally} data-ui="tally">{ADMIN.pages(count)}</span> : null}</div>;
+  return <div className={own.head}><h2 className={styles.heading} id={id}>{title}</h2>{count ? <span className={own.tally} data-ui="tally">{ADMIN.pages(count)}</span> : null}</div>;
 }
 
 /** A page's address: a link that opens the page in a new tab while it is live, and its words alone otherwise. */
@@ -120,7 +120,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
       </section>
       <section className={own.section} aria-labelledby="activation-h" data-ui="activation">
         <div className={own.head}>
-          <h2 className={own.heading} id="activation-h">{WORDS.title}</h2>
+          <h2 className={styles.heading} id="activation-h">{WORDS.title}</h2>
           <nav className="seg" aria-label={WORDS.rangeLabel}>
             {RANGES.map((d) => (
               <Link key={d} href={`/admin?days=${d}`} prefetch={false} aria-current={d === days ? "true" : undefined} data-ui={`range-${d}`}>{WORDS.range(d)}</Link>

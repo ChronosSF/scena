@@ -7,10 +7,10 @@
 // - **A report** (reportFor), from the report page's form (app/report/[handle]), which anyone may
 //   send: what it sends is checked again here as if there had been no form, and only a page live at
 //   its address is reported. Nothing of the visitor is kept but what they typed. A report kept is
-//   emailed to the founder (email 3), best effort: a send that fails is logged, without the
-//   reporter's address or words, and the report stands. Past the page's limit of open reports
-//   (packages/db, REPORT_LIMIT) nothing is kept; past the day's emails a report is kept and not
-//   emailed; either way the visitor is thanked all the same.
+//   emailed to the founder (email 3), with their words and never their address, best effort: a
+//   send that fails is logged, without the reporter's address or words, and the report stands.
+//   Past the page's limit of open reports (packages/db, REPORT_LIMIT) nothing is kept; past the
+//   day's emails a report is kept and not emailed; either way the visitor is thanked all the same.
 // - **/admin's three buttons** (adminFor): who pressed is asked first, and anyone but the admin is
 //   answered as /admin answers them. "Take down" is takeDownFor (which emails the page's owner, and
 //   whose transaction closes the page's reports), "Dismiss" closes the reports the admin saw, "Allow
@@ -76,7 +76,7 @@ export async function reportFor(q: ReportQueries, form: FormData): Promise<Repor
     console.warn("report: kept, and not emailed: the day's emails of reports were sent already");
     return SENT;
   }
-  const email = EMAIL.reported(done.filed.handle, report, done.filed.open, q.admin);
+  const email = EMAIL.reported(done.filed.handle, { reason: report.reason, text: report.text }, done.filed.open, q.admin);
   if (q.founder === null) console.warn(`email: not set up on this server, so nothing was sent to the admin: "${email.subject}"`);
   else await q.mail.send({ to: q.founder, ...email }).catch((e: unknown) => console.error(`report: the admin was not emailed: ${whatFailed(e)}`));
   return SENT;

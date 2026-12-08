@@ -60,8 +60,8 @@ export interface RenderOptions {
    * A publish only: the address of the page's link preview image (renderOg), which the publish
    * function made and uploaded beside the page. The page then names it, and itself, to link
    * previews (cardTags), has a description when it has none of its own (PUBLISHED_DESCRIPTION),
-   * and has "Report this page" in its foot, beside the badge; every other render (the studio's
-   * Preview, the demo, an export) is as it was without it.
+   * and has "Report this page" and "Privacy" in its foot, after the badge; every other render (the
+   * studio's Preview, the demo, an export) is as it was without it.
    */
   card?: string;
 }
@@ -595,6 +595,9 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
       // A publish's page only (card): the report page for its address, on the public host, which
       // sends it on to the app; only for a handle the handle rule passed, written as the badge's is.
       ...(opts.card !== undefined && isHandle(page?.handle) ? [`<a href="https://${ADDRESS_PREFIX}report/${encodeURIComponent(page.handle)}" rel="nofollow">Report this page</a>`] : []),
+      // A publish's page only (card): the app's Privacy page, by way of the public host, which sends
+      // it on, as it does the report page; the same for every page, so it names nothing of the page's.
+      ...(opts.card !== undefined ? [`<a href="https://${ADDRESS_PREFIX}privacy">Privacy</a>`] : []),
     ];
     if (own.length) foot = `<p class="foot">${own.join(" · ")}</p>`;
   }

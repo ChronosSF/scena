@@ -10,6 +10,7 @@ import { useSyncExternalStore } from "react";
 import { migrate, validatePage, validateScene, type PageDocument, type SceneDocument } from "@scena/scene";
 import { hostHooks, type StudioWork } from "./host.ts";
 import { FIXED_SCENE, blankPage, blankScene, getLayer, hasWork, isBuiltIn, reconcile, type Stash } from "./model.ts";
+import { ASIDE_KEY, ASIDE_WHY_KEY, SAVED_KEY } from "./saved.ts";
 import { toast } from "./ui.ts";
 import { canonicalJson } from "./util.ts";
 
@@ -75,14 +76,8 @@ export interface ChangeOptions {
   noHistory?: boolean;
 }
 
-const KEY = "scene-studio/v1";
-/** Where saved work goes when this build cannot open it. Autosave never writes here. */
-const ASIDE_KEY = "scene-studio/v1/set-aside";
-/**
- * Why the copy set aside was put there, when the host did it (replaceForHost), in the host's
- * words. Absent for work this build could not open, whose reasons are worked out again.
- */
-const ASIDE_WHY_KEY = "scene-studio/v1/set-aside/why";
+// where the work is kept in this browser: saved.ts, which a host reads without loading this
+const KEY = SAVED_KEY;
 const BURST_MS = 700;
 
 type SavedStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;

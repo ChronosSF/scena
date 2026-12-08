@@ -49,9 +49,10 @@ function workspaceFile(spec: string): string | null {
 
 // What no module in the browser may import.
 const REFUSED_PACKAGES = [/^@scena\/db$/, /^@supabase\//, /^next\/headers$/, /^server-only$/, /^postgres$/, /^drizzle-orm/, /^aws4fetch$/, /^@resvg\//];
-// The server modules of sign-in and of publishing: they hold the keys, the token and the session.
+// The server modules of sign-in, of publishing and of the account: they hold the keys, the token
+// and the session.
 const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/auth/supabase.ts", "apps/web/auth/server.ts", "apps/web/auth/session.ts", "apps/web/auth/config.ts",
-  "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts", "apps/web/publishing/job.ts"];
+  "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts", "apps/web/publishing/job.ts", "apps/web/account/queries.ts"];
 
 const onDisk = (file: string) => readFileSync(file, "utf8");
 
@@ -82,7 +83,7 @@ function browserGraph(entries: string[], read = onDisk, exists: (file: string) =
   return { modules: [...seen].map(rel), problems };
 }
 
-const all = [...sources(join(WEB, "app")), ...sources(join(WEB, "auth")), ...sources(join(WEB, "drafts")), ...sources(join(WEB, "address")), ...sources(join(WEB, "activation")), ...sources(join(WEB, "publishing"))];
+const all = [...sources(join(WEB, "app")), ...sources(join(WEB, "auth")), ...sources(join(WEB, "drafts")), ...sources(join(WEB, "address")), ...sources(join(WEB, "activation")), ...sources(join(WEB, "publishing")), ...sources(join(WEB, "account"))];
 const clientEntries = all.filter((f) => directive(readFileSync(f, "utf8")) === "use client");
 
 describe("what the browser gets of the web app", () => {
@@ -128,17 +129,21 @@ describe("what the browser gets of the web app", () => {
     expect(directive(readFileSync(join(WEB, "address", "actions.ts"), "utf8"))).toBe("use server");
     expect(directive(readFileSync(join(WEB, "activation", "actions.ts"), "utf8"))).toBe("use server");
     expect(directive(readFileSync(join(WEB, "publishing", "actions.ts"), "utf8"))).toBe("use server");
+    expect(directive(readFileSync(join(WEB, "account", "actions.ts"), "utf8"))).toBe("use server");
     // Next.js fails a build in which a client module imports one of these
-    for (const f of ["auth/server.ts", "auth/db.ts", "publishing/env.ts"]) expect(readFileSync(join(WEB, f), "utf8"), f).toMatch(/^import "server-only";$/m);
+    for (const f of ["auth/server.ts", "auth/db.ts", "publishing/env.ts", "account/queries.ts"]) expect(readFileSync(join(WEB, f), "utf8"), f).toMatch(/^import "server-only";$/m);
   });
 
-  test("the publishable key is the only Supabase key the app reads, and only on the server", () => {
+  test("the publishable key is the Supabase key every request's client is made with; the secret key is read by the configuration alone, only on the server, for removing a deleted account's sign-in", () => {
     const named = all.flatMap((f) => [...readFileSync(f, "utf8").matchAll(/process\.env\.([A-Z_]+)/g)].map((m) => `${rel(f)}: ${m[1]}`));
     expect(named.filter((n) => !/: NODE_ENV$/.test(n))).toEqual(["apps/web/auth/db.ts: DATABASE_URL"]);
     // config.ts is given process.env (env.ts) and reads these names from it
     const config = readFileSync(join(WEB, "auth", "config.ts"), "utf8");
-    expect([...config.matchAll(/env\.([A-Z_]+)/g)].map((m) => m[1]).sort()).toEqual(["DATABASE_URL", "SCENA_GOOGLE_SIGN_IN", "SCENA_SITE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_URL"]);
-    expect(all.filter((f) => /SERVICE_ROLE|SUPABASE_SECRET|sb_secret_[A-Za-z0-9]/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
+    expect([...config.matchAll(/env\.([A-Z_]+)/g)].map((m) => m[1]).sort()).toEqual(["DATABASE_URL", "SCENA_GOOGLE_SIGN_IN", "SCENA_SITE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY", "SUPABASE_URL"]);
+    expect(all.filter((f) => /SERVICE_ROLE|SUPABASE_SECRET|sb_secret_[A-Za-z0-9]/.test(readFileSync(f, "utf8"))).map(rel)).toEqual(["apps/web/auth/config.ts"]);
+    // it reaches one call, through the server's own modules: env.ts reads it, account/queries.ts hands it to supabase.ts
+    expect(readFileSync(join(WEB, "auth", "env.ts"), "utf8")).toMatch(/readSecretKey\(process\.env\)/);
+    expect(all.filter((f) => /\bsecretKey\(\)/.test(readFileSync(f, "utf8"))).map(rel).sort()).toEqual(["apps/web/account/queries.ts", "apps/web/auth/env.ts"]);
   });
 
   test("publishing's keys and token, email's key and the nightly job's secret are read by its configuration alone, from the environment the server gives it (publishing/env.ts)", () => {

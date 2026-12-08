@@ -8,6 +8,13 @@
 // the work is (this browser) and what happens next. docs/adr/0007-server-autosave.md
 
 /**
+ * Where this browser keeps the record beside the studio's saved work (autosave.ts, InStep): here,
+ * as the address picker's key is in address/messages.ts, so that what reads it without the
+ * autosave's code can (the page after an account's deletion, account/here.ts).
+ */
+export const RECORD_KEY = "scena-web/v1/account-draft";
+
+/**
  * The studio's SaveWords (packages/studio/src/host.ts), written out here so that this list has
  * no import of the studio, and the checks in tools/ can read it. autosave.ts hands these to the
  * studio, so a difference between the two fails the type check there.
@@ -119,7 +126,8 @@ export const KEEP = {
   later: "Decide later",
 } as const;
 
-const timeOf = (d: Date): string => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+/** A moment's time of day, "14:02", in the time zone it is written in, or in `timeZone`; the one way the app writes one (email 4 says when an account was deleted with it, in UTC). */
+export const timeOf = (d: Date, timeZone?: string): string => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", ...(timeZone ? { timeZone } : {}) }).format(d);
 
 /**
  * A day, in the person's own time zone (the browser's) and in the words the app writes in: "24

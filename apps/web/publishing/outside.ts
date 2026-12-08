@@ -1,12 +1,14 @@
 // What publishing asks of the world outside, on the wire, from a Node function: Cloudflare R2
-// through its S3-compatible API (PutObject, signed with AWS Signature Version 4 by aws4fetch),
-// Cloudflare KV through Cloudflare's REST API (Write key-value pair; Delete key-value pair, to
-// mend an edge told something its operation then undid), and Google Web Risk's Lookup API
-// (uris.search); and, to tell a page's owner it was taken down, Resend's API (Send email).
+// through its S3-compatible API (PutObject, signed with AWS Signature Version 4 by aws4fetch; and
+// DeleteObject, for the files of a revision that was not written and a deleted account's, and
+// ListObjectsV2, for the files under a deleted account's page), Cloudflare KV through Cloudflare's REST API (Write
+// key-value pair; Delete key-value pair, to mend an edge told something its operation then undid,
+// and for a deleted account's page), and Google Web Risk's Lookup API (uris.search); and, to tell a
+// page's owner it was taken down, or an account's owner it was deleted, Resend's API (Send email).
 // Nothing else is sent anywhere. What the requests are, and the pages of the services'
-// documentation they follow, are in docs/adr/0014-publish-pipeline.md and
-// docs/adr/0016-abuse-controls.md; the checks send them to local stand-ins that answer as the
-// services are documented to (tools/outside.ts).
+// documentation they follow, are in docs/adr/0014-publish-pipeline.md,
+// docs/adr/0016-abuse-controls.md and docs/adr/0017-legal-and-privacy.md; the checks send them to
+// local stand-ins that answer as the services are documented to (tools/outside.ts).
 //
 // An error says which service failed and how (its status, or that it did not answer), and never
 // the address asked, which for Web Risk carries the person's link, nor anything sent. No key or
@@ -46,6 +48,10 @@ export interface Outside {
    * already. Throws when R2 does neither.
    */
   put(key: string, body: string | Uint8Array<ArrayBuffer>, contentType: string, metadata?: Record<string, string>): Promise<"written" | "there">;
+  /** Deletes the object under `key` from R2, if there is one: a revision's that was not written (decide.ts), a deleted account's (account/delete.ts). Throws when R2 does not say it did. */
+  remove(key: string): Promise<void>;
+  /** The keys of the first objects under `prefix` in R2, as many as one answer holds (a thousand), in the order of their keys; none when there are none. Throws when R2 does not answer with a listing. */
+  list(prefix: string): Promise<string[]>;
   /** Writes a pointer into KV under `key`. Throws when KV does not take it. */
   point(key: string, pointer: Pointer): Promise<void>;
   /** Deletes the pointer under `key` from KV, if there is one. Throws when KV does not do it. */
@@ -108,10 +114,12 @@ export function outsideOf(config: PublishConfig): Outside {
     const answer = (await res.json().catch(() => null)) as { success?: unknown } | null;
     if (!res.ok || answer?.success !== true) throw new Error(`KV answered ${res.status}`);
   };
+  /** An object's address in the bucket, path-style, each part of the key encoded. */
+  const object = (key: string) => `${config.r2.url}/${key.split("/").map(encodeURIComponent).join("/")}`;
   return {
     async put(key, body, contentType, metadata = {}) {
       const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
-      const res = await asked("R2", async () => r2.fetch(`${config.r2.url}/${key.split("/").map(encodeURIComponent).join("/")}`, {
+      const res = await asked("R2", async () => r2.fetch(object(key), {
         method: "PUT",
         body: bytes,
         headers: {
@@ -129,6 +137,33 @@ export function outsideOf(config: PublishConfig): Outside {
       if (res.status === 200) return "written";
       if (res.status === 412) return "there";
       throw new Error(`R2 answered ${res.status}`);
+    },
+
+    async remove(key) {
+      // DeleteObject: 204 whether or not the key had an object, so a deletion asked for again goes
+      // through; its empty payload signed, as PutObject's is
+      const res = await asked("R2", async () => r2.fetch(object(key), {
+        method: "DELETE",
+        headers: { "X-Amz-Content-Sha256": await sha256Hex(new Uint8Array(0)) },
+        signal: AbortSignal.timeout(WAIT_MS.r2),
+      }));
+      await res.body?.cancel();
+      if (res.status !== 204 && res.status !== 200) throw new Error(`R2 answered ${res.status}`);
+    },
+
+    async list(prefix) {
+      // ListObjectsV2, path-style on the bucket, its empty payload signed as DeleteObject's is; the
+      // first thousand keys, which is all one answer holds: the caller removes them and asks again
+      const query = new URLSearchParams({ "list-type": "2", prefix });
+      const res = await asked("R2", async () => r2.fetch(`${config.r2.url}?${query}`, {
+        headers: { "X-Amz-Content-Sha256": await sha256Hex(new Uint8Array(0)) },
+        signal: AbortSignal.timeout(WAIT_MS.r2),
+      }));
+      const xml = await res.text().catch(() => "");
+      if (res.status !== 200 || !xml.includes("<ListBucketResult")) throw new Error(`R2 answered ${res.status}${res.status === 200 ? " with something that is not a listing" : ""}`);
+      // Keys from another server, taken as keys only when they are under the prefix asked for. Ours
+      // are ids and dots alone, which XML writes as they are.
+      return [...xml.matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => m[1]!).filter((key) => key.startsWith(prefix));
     },
 
     point: (key, pointer) => kv(key, {

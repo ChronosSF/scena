@@ -15,14 +15,14 @@
 // A page gets an address, and moves to another, through changeHandle alone, which applies the
 // rules for who has a claim on a handle (handles.ts). docs/adr/0008-handles.md
 
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, eq, gt, or, sql } from "drizzle-orm";
 import { HANDLE_RULE, isHandle, migrate, type PageDocument } from "@scena/scene";
 import { writeAudit } from "./audit.ts";
 import type { Database } from "./client.ts";
 import { checkDraft, withHandle } from "./draft.ts";
 import { claimOn, handleProblem, reservedRefusal, takenRefusal, type HandleAvailability } from "./handles.ts";
 import { brokenReference, brokenUnique, isUuid, refuse, type Refusal, type Result } from "./result.ts";
-import { handlesReserved, pages, users } from "./schema.ts";
+import { handlesHeld, handlesReserved, pages, users } from "./schema.ts";
 
 export type PageStatus = (typeof pages.$inferSelect)["status"];
 
@@ -102,6 +102,17 @@ const toPage = ({ linksCheckedAt: _, closedThrough: __, ...row }: typeof pages.$
 /** Whether the database's own reserved list has the handle, in any case (citext). */
 async function reservedInDatabase(db: Pick<Database, "select">, handle: string): Promise<boolean> {
   const rows = await db.select({ handle: handlesReserved.handle }).from(handlesReserved).where(eq(handlesReserved.handle, handle)).limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * Whether the handle is held after a deleted account's page had it (handles_held), now, by the
+ * database's clock: it is nobody's to take until then, as an address a page left is anyone else's
+ * (account.ts, deleteAccount). Read in a statement of its own after the claimants, whose rows a
+ * deletion holds while it writes the hold: a claim that waited for it sees the hold.
+ */
+async function heldAfterDeletion(db: Pick<Database, "select">, handle: string): Promise<boolean> {
+  const rows = await db.select({ handle: handlesHeld.handle }).from(handlesHeld).where(and(eq(handlesHeld.handle, handle), gt(handlesHeld.heldUntil, sql`now()`))).limit(1);
   return rows.length > 0;
 }
 
@@ -213,6 +224,7 @@ export async function handleAvailability(db: Database, input: { userId: string; 
   // page holds included, since going back to it would take a reserved word anew.
   if (answer.ok && answer.state === "yours") return answer;
   if (await reservedInDatabase(db, input.handle)) return reservedRefusal(input.handle);
+  if (answer.ok && (await heldAfterDeletion(db, input.handle))) return takenRefusal(input.handle);
   return answer;
 }
 
@@ -262,6 +274,7 @@ export async function changeHandle(db: Database, input: { pageId: string; userId
       if (await reservedInDatabase(tx, input.handle)) return reservedRefusal(input.handle);
       const { answer, release } = claimOn(found, input.handle, (page) => page.id === current.id);
       if (!answer.ok) return answer;
+      if (await heldAfterDeletion(tx, input.handle)) return takenRefusal(input.handle);
       if (release) {
         // back to no address, as before it had one; its draft keeps the handle as text, which is no address
         await tx.update(pages).set({ handle: null, previousHandle: null, handleChangedAt: null }).where(eq(pages.id, release.id));

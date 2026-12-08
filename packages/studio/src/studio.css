@@ -544,17 +544,26 @@ dialog.picker[open] { display: flex; flex-direction: column; }
 /* With the host's Publish in the bar (StudioProps.publish) Export is an ordinary button beside it,
    and in Preview, whose centre has two more controls, Export's word gives way to its icon up to
    1280 px: measured with a signed-in person's bar, the groups ran together by 8 px at 900 px and by
-   30 px at 1180 px, where the account's and the indicator's words come back. */
+   30 px at 1180 px, where the account's and the indicator's words come back. With the way to the
+   account page in it too (its icon below 1400 px), they ran together by 5 px at 1180 px in
+   Preview, so there the account's words give way up to 1280 px as well. */
 @media (min-width: 900px) and (max-width: 1279.98px) {
   .app[data-view="preview"] .bar[data-publish] [data-ui="export"] { width: var(--ui-h-control); padding: 0; justify-content: center; }
   .app[data-view="preview"] .bar[data-publish] [data-ui="export"] > span { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .app[data-view="preview"] .bar .account-words { display: none; }
+  .app[data-view="preview"] .bar :is(a, button):has(> .account-words) { width: var(--ui-h-control); padding: 0; }
 }
 /* The host app's part of the bar (StudioProps.account). What there is room for depends on what
    this bar holds, so the widths are here, with the bar's own, and not in the host's stylesheet:
    .account-wide is for a line of text that fits on a wide window alone, and .account-words for
-   the words of a link or a button, which give way to its icon. A control added to the bar
-   changes these two numbers with it. */
-@media (max-width: 1399.98px) { .bar .account-wide { display: none; } }
+   the words of a link or a button, which give way to its icon. A link or a button whose words are
+   .account-wide (the address that is the way to the account page) shows its icon only where they
+   give way. A control added to the bar changes these two numbers with it. */
+@media (min-width: 1400px) { .bar :is(a, button):has(> .account-wide) > .lucide { display: none; } }
+@media (max-width: 1399.98px) {
+  .bar .account-wide { display: none; }
+  .bar :is(a, button):has(> .account-wide) { width: var(--ui-h-control); padding: 0; }
+}
 @media (max-width: 1179.98px) {
   .bar .account-words { display: none; }
   .bar :is(a, button):has(> .account-words) { width: var(--ui-h-control); padding: 0; }

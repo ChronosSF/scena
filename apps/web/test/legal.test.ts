@@ -47,8 +47,9 @@ async function given(operator: { name: string; postalAddress: string; privacyEma
   vi.doMock("../legal/operator.ts", () => ({ OPERATOR: operator }));
 }
 
-// legal-privacy.md, as approved with its five corrections on 8 December 2026: without the note at its top, "[date]" given, and the line
-// on where each company keeps the data left out until the accounts exist
+// legal-privacy.md, as approved with its five corrections on 8 December 2026, and its two sentences on the download changed the same
+// day (item 12b, "Add two, say the third"): without the note at its top, "[date]" given, and the line on where each company keeps
+// the data left out until the accounts exist
 const PRIVACY_DRAFT = `# Privacy
 
 Last updated on 8 December 2026.
@@ -57,7 +58,7 @@ Last updated on 8 December 2026.
 
 - A published page sets no cookies and keeps nothing about who visits it.
 - For an account we keep your email address, your page, and the few things signing in needs.
-- You can download everything, or delete your account, at any time from your account page.
+- You can download your data, or delete your account, at any time from your account page.
 
 ## Who is responsible
 
@@ -101,7 +102,7 @@ These companies work for us, under contract, and may not use your data for anyth
 
 ## Your rights
 
-From your account page you can download everything we keep about you and delete your account. You change your page in the studio. For anything else (correcting your email address, objecting to something we do, asking a question), write to us.
+From your account page you can download what we keep about you and delete your account. The file does not hold what the sign-in service notes when you sign in; write to us for that. You change your page in the studio. For anything else (correcting your email address, objecting to something we do, asking a question), write to us.
 
 We keep your data because we need it to run your account and your page, and, for the safety checks and the counts above, because we have a legitimate interest in keeping the service safe and working. If you think we handle your data wrongly, you can complain to the data protection authority where you live; in Italy that is the Garante per la protezione dei dati personali.
 

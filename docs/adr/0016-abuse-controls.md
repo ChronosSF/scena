@@ -167,6 +167,13 @@ queries, the world outside and a mailer as the pipeline's are.
   that keeps failing must not hold up the checks. Once the day's pages are asked about, a run has no
   page due and its time is the addresses'; `waiting` above 0 run after run means the schedule is too
   sparse for both.
+- *Item 12b:* **the deletions, third**, with the time left: each account marked deleted whose
+  sign-in or row a request could not remove is removed now, and the rows of deleted accounts'
+  addresses whose hold is over go ([ADR 0017](0017-legal-and-privacy.md), Decision 12). Its
+  numbers join the answer and the log line as `deletions: { finished, waiting, holdsEnded }`. It
+  needs neither publishing nor the links, so it runs whatever came of them: on a server with no
+  publishing (the route still answers 503, after it) and after a links' part that stopped (logged;
+  500, after it); a deletions' part that stops is logged too, the links' numbers said, and 500.
 - **Its time.** `maxDuration` 300 s, which Vercel allows on every plan with fluid compute (read on
   7 December 2026: "Configuring Maximum Duration for Vercel Functions"); the job starts a page's
   work only during its first 270 s (`NIGHTLY`), so that the longest one page can take (its lookups,

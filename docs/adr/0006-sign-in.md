@@ -95,7 +95,11 @@ repository does for Next.js.
 - **The publishable key only.** `auth/config.ts` refuses a secret key (`sb_secret_…`) or a
   service-role key wherever it is put, and refuses half a configuration. Nothing in the app
   needed the secret key: profiles are written through the app's own database connection
-  (ADR 0005), and every Supabase Auth call is the person's own.
+  (ADR 0005), and every Supabase Auth call is the person's own. Since account deletion (issue 27,
+  [ADR 0017](0017-legal-and-privacy.md), Decision 13) one call is not: removing a deleted
+  account's sign-in, which only the admin API does, with the secret key in a variable of its own
+  (`SUPABASE_SECRET_KEY`), read on the server for that call alone; the publishable key stays the one
+  every request's client is made with.
 - **What a browser may load is checked** (`apps/web/test/boundary.test.ts`): the walk starts at
   every client component and follows its imports, into the workspace packages too, and fails on
   `@scena/db`, `@supabase/*`, `next/headers`, `server-only`, the session's modules or a read of
@@ -261,7 +265,10 @@ alone, a person to sign in and a way out to sign out, with the address in the bu
 and, at every width, for screen readers. The two widths depend on what the bar holds, so they
 are in the studio's stylesheet with the bar's own, not in the web app: the slot marks its
 address `account-wide` and its words `account-words`, and `studio.css` says where each is
-shown. A control added to the bar changes the numbers in the file that adds it. The studio's
+shown. A control added to the bar changes the numbers in the file that adds it. (Since item 12b
+the address is the link to the account page, its person icon in its place below 1400 px; Sign
+out's words give way in Preview up to 1280 px, and on a phone Sign out gives way to the person
+icon: [ADR 0017](0017-legal-and-privacy.md), Decision 10.) The studio's
 bar also gained one rule for a slot of any
 width: its right-hand side is never narrower than what is in it, so the centre moves left
 instead of being run over. Without a slot the right-hand side fits in its half, and the
@@ -515,8 +522,11 @@ app does was taken back out in turn:
 - The limit per visitor (above), and a CAPTCHA if abuse shows up.
 - Session lifetime: a hosted project can end sessions after a time or after inactivity (the
   dashboard's "Sessions"); none is set here.
-- An account marked deleted while signed in: its pages read no profile and show it signed out,
-  but its Supabase session lives on until account deletion (issue 27) removes the auth user.
+- ~~An account marked deleted while signed in: its pages read no profile and show it signed out,
+  but its Supabase session lives on until account deletion (issue 27) removes the auth user.~~
+  Account deletion removes the auth user, and every session with it, right after it marks the
+  account; one it could not remove the nightly job removes ([ADR 0017](0017-legal-and-privacy.md),
+  Decision 12).
 - Moving to the CLI's 3.x line once it has been public for a month.
 
 ## For a Supabase account
@@ -551,7 +561,9 @@ the CLI gives it.
    in the app's environment.
 9. **Keys**: the app's environment gets `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (the
    publishable key, never the secret one), `SCENA_SITE_URL` and `DATABASE_URL`. The secret key
-   is not given to the app at all; the app refuses one.
+   is refused there; since account deletion it has a variable of its own, `SUPABASE_SECRET_KEY`,
+   for removing a deleted account's sign-in alone ([ADR 0017](0017-legal-and-privacy.md), What the
+   deploy has to set up, 10).
 10. **Sessions** (optional): time-box or inactivity limits, if wanted (Open questions).
 
 ## Consequences

@@ -27,6 +27,7 @@ import { DOWN, EMAIL, HINT, REASONS, STOPPED, said } from "../publishing/message
 import { mailerOf, outsideOf, type Mailer, type Outside } from "../publishing/outside.ts";
 import { adminFor, reportFor, type AdminQueries, type ReportQueries } from "../publishing/reports.ts";
 import { NIGHTLY, nightly, takeDownFor, type TakeDownQueries } from "../publishing/takedown.ts";
+import type { FinishingQueries } from "../account/delete.ts";
 import { USER, clone, pageRow } from "./stand-ins.ts";
 
 let mem: ReturnType<typeof memoryStore>, stand: StandIns, outside: Outside, mail: Mailer;
@@ -169,13 +170,15 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     expect(proxy).toMatch(/request\.nextUrl\.pathname === JOB_PATH && !mayRun\(request\)\s*\? NextResponse\.rewrite\(new URL\(`\$\{JOB_PATH\}\/nothing-here`, request\.url\)/);
   });
 
-  test("the route answers as an address with nothing at it does, unless it is a GET with the secret this server has, as Vercel's Cron sends it; then it runs the job and answers its numbers alone, which go to the log too, the secret in neither; its limit is the job's", async () => {
+  test("the route answers as an address with nothing at it does, unless it is a GET with the secret this server has, as Vercel's Cron sends it; then it runs the job, and finishes the deletions that stopped, and answers its numbers alone, which go to the log too, the secret in neither; its limit is the job's", async () => {
     const SECRET = "the-job's-secret-" + randomUUID();
-    let built = 0, ran = 0;
+    let built = 0, ran = 0, finished = 0;
     const fake = { outside, now: () => 0, toCheck: async () => { ran++; return []; }, astray: async () => [] } as unknown as TakeDownQueries;
+    const finishing: FinishingQueries = { beingDeleted: async () => { finished++; return []; }, removeSignIn: null, forgetAccount: async () => false, endHolds: async () => 1 };
     vi.doMock("server-only", () => ({}));
     vi.doMock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_HTTP_ERROR_FALLBACK;404"); } }));
     vi.doMock("../publishing/queries.ts", () => ({ takeDownQueries: () => { built++; return fake; } }));
+    vi.doMock("../account/queries.ts", () => ({ finishingQueries: () => finishing }));
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       vi.resetModules();
@@ -187,18 +190,57 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       expect([await asks(), await asks("Bearer wrong"), await asks(SECRET)]).toEqual(Array(3).fill("NEXT_HTTP_ERROR_FALLBACK;404"));
       // a POST with the secret, and every other method: nothing here
       for (const method of ["POST", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS"] as const) expect(() => route[method](), method).toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
-      expect([built, ran]).toEqual([0, 0]);
+      expect([built, ran, finished]).toEqual([0, 0, 0]);
       const answer = await asks(`Bearer ${SECRET}`) as Response;
       const body = await answer.json();
-      expect([answer.status, body, built, ran]).toEqual([200, { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0 }, 1, 1]);
-      expect(String(log.mock.calls[0]?.[0])).toMatch(/^nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0, in \d+\.\d s$/);
+      expect([answer.status, body, built, ran, finished]).toEqual([200, { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0, deletions: { finished: 0, waiting: 0, holdsEnded: 1 } }, 1, 1, 1]);
+      expect(String(log.mock.calls[0]?.[0])).toMatch(/^nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 1; in \d+\.\d s$/);
       expect(JSON.stringify([body, log.mock.calls])).not.toContain(SECRET);
       // Next.js reads the limit as written in the route; the job stops starting pages well inside it
       expect(route.maxDuration).toBe(NIGHTLY.seconds);
       expect(NIGHTLY.seconds * 1000 - NIGHTLY.startMs).toBeGreaterThanOrEqual(30_000);
     } finally {
       vi.unstubAllEnvs();
-      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts"]) vi.doUnmock(name);
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts"]) vi.doUnmock(name);
+    }
+  });
+
+  test("the deletions' part runs whatever came of the links': on a server with no publishing (503, after it) and after a links' part that stopped (500, after it); a deletions' part that stops leaves the links' numbers said, and answers 500", async () => {
+    const SECRET = "the-job's-secret-" + randomUUID();
+    let finished = 0, failing = false;
+    let fake = { outside: null } as unknown as TakeDownQueries;
+    const finishing: FinishingQueries = {
+      beingDeleted: async () => { finished++; if (failing) throw new Error("connection refused"); return []; },
+      removeSignIn: null, forgetAccount: async () => false, endHolds: async () => 2,
+    };
+    vi.doMock("server-only", () => ({}));
+    vi.doMock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_HTTP_ERROR_FALLBACK;404"); } }));
+    vi.doMock("../publishing/queries.ts", () => ({ takeDownQueries: () => fake }));
+    vi.doMock("../account/queries.ts", () => ({ finishingQueries: () => finishing }));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {}), error = quiet();
+    try {
+      vi.resetModules();
+      const route = await import("../app/nightly/route.ts");
+      vi.stubEnv("CRON_SECRET", SECRET);
+      const asks = () => route.GET(new Request("http://app.example/nightly", { headers: { authorization: `Bearer ${SECRET}` } }));
+      const said = () => [log.mock.calls.map((c) => String(c[0]).replace(/in \d+\.\d s$/, "in … s")), error.mock.calls.map((c) => String(c[0]))];
+      // no publishing: the deletions all the same, then 503
+      expect([(await asks()).status, finished]).toEqual([503, 1]);
+      expect(said()).toEqual([["nightly: deletions finished 0, still waiting 0, holds ended 2; in … s"], ["nightly: publishing is not set up on this server, so no link was checked and no page followed"]]);
+      log.mockClear(); error.mockClear();
+      // the links' part stops: the deletions all the same, then 500
+      fake = { outside, now: () => 0, toCheck: async () => { throw new Error("connection refused"); }, astray: async () => [] } as unknown as TakeDownQueries;
+      expect([(await asks()).status, finished]).toEqual([500, 2]);
+      expect(said()).toEqual([["nightly: deletions finished 0, still waiting 0, holds ended 2; in … s"], ["nightly: the run stopped: connection refused"]]);
+      log.mockClear(); error.mockClear();
+      // the deletions' part stops: the links' numbers said, then 500
+      fake = { outside, now: () => 0, toCheck: async () => [], astray: async () => [] } as unknown as TakeDownQueries;
+      failing = true;
+      expect([(await asks()).status, finished]).toEqual([500, 3]);
+      expect(said()).toEqual([["nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; in … s"], ["nightly: the deletions could not be finished: connection refused"]]);
+    } finally {
+      vi.unstubAllEnvs();
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts"]) vi.doUnmock(name);
     }
   });
 });

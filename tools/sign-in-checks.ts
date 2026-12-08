@@ -542,7 +542,7 @@ export async function signInChecks({ chrome, origin, stack, google, check, out }
     await bo.page.goto(`${origin}/studio`);
     await studioReady(bo);
     const BAR = `(() => { const boxes = (sel) => [...document.querySelector(sel).children].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 1);
-      const s = boxes(".bar-start"), c = boxes(".bar-center"), e = boxes(".bar-end"), who = document.querySelector('[data-ui="account"] span');
+      const s = boxes(".bar-start"), c = boxes(".bar-center"), e = boxes(".bar-end"), who = document.querySelector('[data-ui="account-link"] span');
       const left = (b) => Math.min(...b.map((r) => r.left)), right = (b) => Math.max(...b.map((r) => r.right));
       return { startToCentre: Math.round(left(c) - right(s)), centreToEnd: Math.round(left(e) - right(c)), over: document.documentElement.scrollWidth - innerWidth, address: !!who && getComputedStyle(who).display !== "none" }; })()`;
     const bars: { view: string; width: number; startToCentre: number; centreToEnd: number; over: number; address: boolean }[] = [];

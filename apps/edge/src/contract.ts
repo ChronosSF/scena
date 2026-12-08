@@ -39,16 +39,22 @@ export function readPointer(value: unknown): Pointer | null {
 }
 
 /**
+ * R2: where every file of a page is, each revision's page and image: what an account's deletion
+ * lists and removes, a file no revision names included (apps/web/account/delete.ts).
+ */
+export const pageFiles = (pageId: string): string => `p/${pageId}/`;
+
+/**
  * R2: a page as it was rendered for publishing (renderPage with `fonts: "/fonts/"`), under its
  * revision, so the object never changes: a new publish is a new key.
  */
-export const pageKey = (pageId: string, revisionId: string): string => `p/${pageId}/${revisionId}.html`;
+export const pageKey = (pageId: string, revisionId: string): string => `${pageFiles(pageId)}${revisionId}.html`;
 
 /**
  * R2: a page's link preview image (renderOg, drawn at publish), beside the page under the same
  * revision, so it changes with every publish and never for a revision.
  */
-export const cardKey = (pageId: string, revisionId: string): string => `p/${pageId}/${revisionId}.png`;
+export const cardKey = (pageId: string, revisionId: string): string => `${pageFiles(pageId)}${revisionId}.png`;
 
 /**
  * Where the public host serves a page's link preview image: under the page's own address, by its

@@ -50,7 +50,7 @@ import type { Published, PublishingAnswer } from "../publishing/answer.ts";
 import { REVERTED_ASIDE, type Reverted } from "../publishing/messages.ts";
 import type { AccountPage, DraftToSave, RevisionAnswer, SaveAnswer } from "./answer.ts";
 import { canonical } from "./canonical.ts";
-import { NOTICES, WORDS, refusedNotice, refusedWords } from "./messages.ts";
+import { NOTICES, RECORD_KEY, WORDS, refusedNotice, refusedWords } from "./messages.ts";
 
 /** How long after the last change the page goes to the account. */
 export const SAVE_AFTER_MS = 2000;
@@ -58,8 +58,7 @@ export const SAVE_AFTER_MS = 2000;
 export const RETRY_MS = [2000, 4000, 8000, 16_000, 30_000, 60_000] as const;
 /** The least time between two questions to the server when the tab is looked at again. */
 export const LOOK_EVERY_MS = 15_000;
-/** Where this browser keeps the record beside the studio's saved work. */
-export const RECORD_KEY = "scena-web/v1/account-draft";
+export { RECORD_KEY };
 /** The channel the tabs of this browser tell each other of their saves on. */
 export const CHANNEL = "scena-web/account-draft";
 

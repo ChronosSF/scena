@@ -1,8 +1,9 @@
 // The database schema: the four tables of the plan's data model that milestone M1 needs
 // (docs/development-plan.md §5), the activation steps Gate 1 is measured by (§9.2), a page's
 // published revisions (docs/adr/0011-page-revisions.md), an account's recent publishes for the
-// rate limit (docs/adr/0014-publish-pipeline.md), and the reports of published pages
-// (docs/adr/0016-abuse-controls.md), in plain Postgres. drizzle-kit writes
+// rate limit (docs/adr/0014-publish-pipeline.md), the reports of published pages
+// (docs/adr/0016-abuse-controls.md), and the addresses a deleted account's page held
+// (docs/adr/0017-legal-and-privacy.md), in plain Postgres. drizzle-kit writes
 // migrations/ from this file (`pnpm db:generate`), and `pnpm db:check` fails when the two
 // disagree. Why each column is the way it is: docs/adr/0005-database-package.md.
 //
@@ -234,6 +235,19 @@ export const handlesReserved = pgTable("handles_reserved", {
   handle: citext("handle").primaryKey(),
 }).enableRLS();
 
+/**
+ * The addresses a deleted account's page had, held after it as an address a page leaves is held
+ * (HANDLE_HOLD_DAYS from the deletion; the address it had left, until that one's own hold ends), so
+ * that nobody else takes one at once. The page's row is gone with the account, so the hold has a row
+ * of its own: the address and until when, and nothing of whose it was. Until then a claim of it
+ * answers as taken (pages.ts); after it, it is free, and the nightly job removes the row
+ * (account.ts, endHolds). docs/adr/0017-legal-and-privacy.md
+ */
+export const handlesHeld = pgTable("handles_held", {
+  handle: citext("handle").primaryKey(),
+  heldUntil: at("held_until").notNull(),
+}).enableRLS();
+
 /** What was done, by whom, to what: publishes, domain changes, plan changes (plan §5). */
 export const auditLog = pgTable("audit_log", {
   // A counter: entries are never shown outside, and it keeps them in the order they were written.
@@ -242,6 +256,8 @@ export const auditLog = pgTable("audit_log", {
   userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
   action: text("action").notNull(),
   target: text("target").notNull(),
+  // Once the account or its page is deleted, nothing here names the page's addresses or its links
+  // (account.ts, deleteAccount): the record stays, without saying whose page it was.
   meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default({}),
   createdAt: at("created_at").notNull().defaultNow(),
 }, (t) => [

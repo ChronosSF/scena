@@ -9,7 +9,7 @@ import { repoRoot, sleep } from "./cdp.ts";
 const web = join(repoRoot, "apps", "web");
 
 /** The environment of a server with no sign-in: whatever the shell has set is replaced, so that nothing is half set up. */
-export const NO_SIGN_IN: Record<string, string> = { SUPABASE_URL: "", SUPABASE_PUBLISHABLE_KEY: "", SCENA_SITE_URL: "", SCENA_GOOGLE_SIGN_IN: "" };
+export const NO_SIGN_IN: Record<string, string> = { SUPABASE_URL: "", SUPABASE_PUBLISHABLE_KEY: "", SUPABASE_SECRET_KEY: "", SCENA_SITE_URL: "", SCENA_GOOGLE_SIGN_IN: "" };
 
 export interface WebServer {
   origin: string;

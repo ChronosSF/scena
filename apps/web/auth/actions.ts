@@ -10,7 +10,7 @@
 import { redirect } from "next/navigation";
 import { CODE, NOTICES, SEND, codeProblem, linkNotice, sendProblem, type Notice } from "./messages.ts";
 import { returnPath, type ReturnPath } from "./return-to.ts";
-import { actionClient, settleSignIn } from "./server.ts";
+import { actionClient, endSession, settleSignIn } from "./server.ts";
 import { field, isEmail, type SignInState } from "./sign-in-state.ts";
 import { mailClient } from "./supabase.ts";
 import { TOKEN_HASH } from "./token-hash.ts";
@@ -76,8 +76,7 @@ export async function confirmLink(form: FormData): Promise<void> {
 /** Signs out of this browser: the session ends at Supabase Auth and its cookie is removed. */
 export async function signOut(form: FormData): Promise<void> {
   const from = returnPath(field(form, "next"));
-  const ready = await actionClient();
-  if (ready) await ready.supabase.auth.signOut({ scope: "local" });
+  await endSession();
   // the studio works signed out, so a person who signs out there stays there
   redirect(from === "/studio" ? "/studio" : signInPage("signed-out", "/studio"));
 }

@@ -188,6 +188,13 @@ async function ofWork(db: Reader, pageId: string, work: number, handle: string |
   return row ? { revision: toRevision(row.revision), here: row.here } : null;
 }
 
+/**
+ * Ends "the version before" for every revision the page has now (`closed_through`, read by
+ * workBefore): the newest revision's number, or what it was with none. A take-down writes it, and so
+ * does an account's deletion, whose files go next (unpublishPage, `closing`).
+ */
+const closedNow = (pageId: string) => sql`coalesce((select max(${pageRevisions.number}) from ${pageRevisions} where ${pageRevisions.pageId} = ${pageId}), ${pages.closedThrough})`;
+
 /** What "the version before" goes to from a page whose live revision's work is `work`, or null. */
 async function versionBefore(db: Reader, page: { id: string; handle: string | null }, work: number) {
   const before = await workBefore(db, page.id, work);
@@ -337,12 +344,18 @@ export async function publishPage(db: Database, input: { pageId: string; userId:
  * page's (a page that was published is never released, handles.ts). The draft is not touched. A
  * page that is not published changes nothing, and one never published stays 'draft'. `tell` is
  * told that the address shows no revision, whether this took it away or not (TellEdge).
+ *
+ * `closing`, for an account's deletion (apps/web/account/delete.ts), which removes the page's files
+ * next: "the version before" ends for every revision the page has, live or not (closedNow), so that a
+ * deletion that stops halfway leaves nothing a step back could point the address at with its file
+ * gone. Its next publish is a version with none before it.
  */
-export async function unpublishPage(db: Database, input: { pageId: string; userId: string }, tell?: TellEdge): Promise<Published> {
+export async function unpublishPage(db: Database, input: { pageId: string; userId: string; closing?: true }, tell?: TellEdge): Promise<Published> {
   if (!isUuid(input.pageId) || !isUuid(input.userId)) return notFound();
   return db.transaction(async (tx): Promise<Published> => {
     const page = await lockPage(tx, input);
     if (!page) return notFound();
+    if (input.closing) await tx.update(pages).set({ closedThrough: closedNow(page.id) }).where(eq(pages.id, page.id));
     if (page.publishedRevisionId === null) {
       await tell?.(page);
       return answerOf(tx, page, input.userId, false);
@@ -462,7 +475,7 @@ export async function takePageDown(db: Database, input: { pageId: string } & Tak
     // when, by the database's clock, as every other moment it keeps; and the newest revision until then
     const [row] = await tx.update(pages).set({
       publishedRevisionId: null, status: live === null ? page.status : "unpublished", takenDown: sql`${JSON.stringify(why)}::jsonb || jsonb_build_object('at', now())`,
-      closedThrough: sql`coalesce((select max(${pageRevisions.number}) from ${pageRevisions} where ${pageRevisions.pageId} = ${page.id}), ${pages.closedThrough})`,
+      closedThrough: closedNow(page.id),
     }).where(eq(pages.id, page.id)).returning({ status: pages.status, takenDown: pages.takenDown });
     // the admin's take-down settles the page's reports; the check's leaves them to the admin
     if (input.by === "admin") await closeReports(tx, page.id, "taken-down");

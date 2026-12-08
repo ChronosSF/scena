@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { authConfig } from "../../auth/env.ts";
 import { NOTICES, noticeFor } from "../../auth/messages.ts";
-import { firstOf, returnPath } from "../../auth/return-to.ts";
+import { firstOf, returnPath, type ReturnPath } from "../../auth/return-to.ts";
 import { currentAccount } from "../../auth/server.ts";
 import { Shell } from "../_ui/Shell.tsx";
 import styles from "../_ui/shell.module.css";
@@ -18,6 +18,9 @@ export const metadata: Metadata = {
 };
 
 type Search = Promise<Record<string, string | string[] | undefined>>;
+
+/** The way on, for someone signed in already, to where they were going. */
+const GO_TO: Record<ReturnPath, string> = { "/studio": "Go to the studio", "/admin": "Go to admin", "/account": "Go to your account" };
 
 export default async function SignInPage({ searchParams }: { searchParams: Search }) {
   const search = await searchParams;
@@ -42,7 +45,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Searc
         <h1 className={styles.title}>You are signed in</h1>
         <p className={styles.lead}>Signed in as <span className={styles.who}>{account.email}</span>.</p>
         <div className={styles.row}>
-          <Link className="btn btn-primary" href={next} prefetch={false}>{next === "/admin" ? "Go to admin" : "Go to the studio"}</Link>
+          <Link className="btn btn-primary" href={next} prefetch={false}>{GO_TO[next]}</Link>
           <SignOutButton from={next} />
         </div>
       </Shell>

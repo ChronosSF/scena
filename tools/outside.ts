@@ -9,7 +9,10 @@
 //   here, from the request as it arrived and the secret, by code of this file's own (not the
 //   pipeline's library), and its payload hash from the body; If-None-Match: * is answered 412 when
 //   the key has an object, as R2 answers it. The object goes into `store.files` with its custom
-//   metadata (x-amz-meta-*) and its Content-Type and Cache-Control.
+//   metadata (x-amz-meta-*) and its Content-Type and Cache-Control. And DeleteObject, signed the
+//   same way, which takes the key's object out of `store.files` and answers 204, there or not; and
+//   ListObjectsV2 on the bucket (list-type=2), its query signed too, which answers the keys under
+//   `prefix` in their order, a thousand at most, and whether there are more (IsTruncated).
 // - Cloudflare's REST API, Write key-value pair and Delete key-value pair: the bearer token, the
 //   account and the namespace are checked, and the value goes into `store.pointers`, or out of it.
 // - Web Risk's Lookup API, uris.search: a GET with no body, the key in its header, one address
@@ -35,13 +38,19 @@ export interface Store {
   files: {
     put(key: string, value: Uint8Array, options: { customMetadata: Record<string, string>; httpMetadata: { contentType?: string; cacheControl?: string } }): Promise<unknown>;
     head(key: string): Promise<unknown | null>;
+    delete(key: string): Promise<void>;
+    /** The first `limit` keys under `prefix`, in their order, and whether there are more. */
+    list(prefix: string, limit: number): Promise<{ keys: string[]; truncated: boolean }>;
   };
   pointers: { put(key: string, value: string): Promise<void>; delete(key: string): Promise<void> };
 }
 
 /** The local Worker's own KV and R2 (apps/edge/local.ts), as a stand-in writes into them. */
 export const workerStore = (b: LocalBindings): Store => ({
-  files: { put: (key, value, options) => b.FILES.put(key, value, options), head: (key) => b.FILES.head(key) },
+  files: {
+    put: (key, value, options) => b.FILES.put(key, value, options), head: (key) => b.FILES.head(key), delete: (key) => b.FILES.delete(key),
+    list: async (prefix, limit) => { const l = await b.FILES.list({ prefix, limit }); return { keys: l.objects.map((o) => o.key), truncated: l.truncated }; },
+  },
   pointers: { put: (key, value) => b.POINTERS.put(key, value), delete: (key) => b.POINTERS.delete(key) },
 });
 
@@ -50,7 +59,10 @@ export function memoryStore() {
   const files = new Map<string, { body: Buffer; customMetadata: Record<string, string>; httpMetadata: { contentType?: string; cacheControl?: string } }>();
   const pointers = new Map<string, string>();
   const store: Store = {
-    files: { put: async (key, value, options) => { files.set(key, { body: Buffer.from(value), ...options }); }, head: async (key) => files.get(key) ?? null },
+    files: {
+      put: async (key, value, options) => { files.set(key, { body: Buffer.from(value), ...options }); }, head: async (key) => files.get(key) ?? null, delete: async (key) => { files.delete(key); },
+      list: async (prefix, limit) => { const under = [...files.keys()].filter((k) => k.startsWith(prefix)).sort(); return { keys: under.slice(0, limit), truncated: under.length > limit }; },
+    },
     pointers: { put: async (key, value) => { pointers.set(key, value); }, delete: async (key) => { pointers.delete(key); } },
   };
   return { store, files, pointers };
@@ -86,11 +98,11 @@ const rfc3986 = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => 
 /**
  * Whether an S3 request carries a valid Signature Version 4 for this key, worked out as AWS
  * documents it ("Create a signed AWS API request"): the canonical request from the method, the
- * path, the query, the signed headers and the payload's hash; the string to sign with the date
- * and the scope; and the signature, an HMAC chain from the secret through the date, the region,
- * the service and "aws4_request".
+ * path, the query (each name and value encoded, in the order of the names), the signed headers and
+ * the payload's hash; the string to sign with the date and the scope; and the signature, an HMAC
+ * chain from the secret through the date, the region, the service and "aws4_request".
  */
-function signedBy(req: IncomingMessage, path: string, body: Buffer, keyId: string, secret: string): string | null {
+function signedBy(req: IncomingMessage, path: string, query: URLSearchParams, body: Buffer, keyId: string, secret: string): string | null {
   const auth = /^AWS4-HMAC-SHA256 Credential=([^/]+)\/(\d{8})\/([^/]+)\/([^/]+)\/aws4_request, SignedHeaders=([a-z0-9;-]+), Signature=([0-9a-f]{64})$/.exec(req.headers.authorization ?? "");
   if (!auth) return "no signature of version 4";
   const [, id, date, region, service, signed, signature] = auth as unknown as string[];
@@ -105,7 +117,7 @@ function signedBy(req: IncomingMessage, path: string, body: Buffer, keyId: strin
   const canonical = [
     req.method,
     path.split("/").map((s) => rfc3986(decodeURIComponent(s))).join("/"),
-    "",
+    [...query].map(([k, v]): [string, string] => [rfc3986(k), rfc3986(v)]).sort(([a, x], [b, y]) => (a !== b ? (a < b ? -1 : 1) : x < y ? -1 : x > y ? 1 : 0)).map(([k, v]) => `${k}=${v}`).join("&"),
     ...names.map((n) => `${n}:${String(req.headers[n] ?? "").trim().replace(/\s+/g, " ")}`),
     "",
     signed,
@@ -168,13 +180,29 @@ export async function startOutside(store: Store): Promise<StandIns> {
     }
 
     if (service === "r2") {
-      // path-style: /r2/<bucket>/<key>
+      // path-style: /r2/<bucket>/<key>, or /r2/<bucket> for the bucket's listing
       const [, , bucket, ...key] = url.pathname.split("/");
-      if (req.method !== "PUT") return xml(res, 405, "MethodNotAllowed");
-      const wrong = signedBy(req, url.pathname, body, secrets.keyId, secrets.secret);
+      const listing = req.method === "GET" && key.length === 0;
+      if (req.method !== "PUT" && req.method !== "DELETE" && !listing) return xml(res, 405, "MethodNotAllowed");
+      const wrong = signedBy(req, url.pathname, url.searchParams, body, secrets.keyId, secrets.secret);
       if (wrong) return xml(res, 403, "SignatureDoesNotMatch");
       if (bucket !== secrets.bucket) return xml(res, 404, "NoSuchBucket");
+      if (listing) {
+        // ListObjectsV2: version 2 asked for, a thousand keys at most an answer (MaxKeys), as S3's page says
+        if (url.searchParams.get("list-type") !== "2") return xml(res, 400, "InvalidArgument");
+        const prefix = url.searchParams.get("prefix") ?? "";
+        const { keys, truncated } = await store.files.list(prefix, 1000);
+        const text = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        res.writeHead(200, { "Content-Type": "application/xml" }).end(`<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>${bucket}</Name><Prefix>${text(prefix)}</Prefix><KeyCount>${keys.length}</KeyCount><MaxKeys>1000</MaxKeys><IsTruncated>${truncated}</IsTruncated>${keys.map((k) => `<Contents><Key>${text(k)}</Key></Contents>`).join("")}</ListBucketResult>`);
+        return;
+      }
       const name = key.map(decodeURIComponent).join("/");
+      // DeleteObject: 204 No Content, whether or not the key had an object, as S3 answers it
+      if (req.method === "DELETE") {
+        await store.files.delete(name);
+        res.writeHead(204).end();
+        return;
+      }
       if (req.headers["if-none-match"] === "*" && (await store.files.head(name))) return xml(res, 412, "PreconditionFailed");
       const customMetadata = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith("x-amz-meta-")).map(([k, v]) => [k.slice("x-amz-meta-".length), String(v)]));
       await store.files.put(name, new Uint8Array(body), { customMetadata, httpMetadata: { contentType: req.headers["content-type"], cacheControl: req.headers["cache-control"] } });

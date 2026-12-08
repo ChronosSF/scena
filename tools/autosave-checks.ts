@@ -623,7 +623,7 @@ export async function autosaveChecks({ chrome, origin, stack, check, out }: Auto
     // shown, where the right-hand side is at its least and pushes the centre.
     // The words take turns by sitting in one place, the other's unseen: the indicator stays one
     // line high, and only its own words show.
-    const CENTRE = `(() => { const c = document.querySelector(".bar-center").getBoundingClientRect(), who = document.querySelector('[data-ui="account"] span'), i = document.querySelector(".bar [data-save]");
+    const CENTRE = `(() => { const c = document.querySelector(".bar-center").getBoundingClientRect(), who = document.querySelector('[data-ui="account-link"] span'), i = document.querySelector(".bar [data-save]");
       const shown = [...i.querySelectorAll(".save-words > *")].filter((w) => getComputedStyle(w).visibility !== "hidden").map((w) => w.textContent), words = i.querySelector(".save-words");
       return { left: Math.round(c.left * 10) / 10, address: !!who && getComputedStyle(who).display !== "none", high: Math.round(i.getBoundingClientRect().height), shown: shown.join("|"),
         state: i.dataset.saving || "", display: words ? getComputedStyle(words).display : "none" }; })()`;

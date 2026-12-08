@@ -3,7 +3,7 @@
 // counts as verified. The flows themselves run against the local stack in tools/verify-web.ts.
 import { serializeCookieHeader as serialize } from "@supabase/ssr";
 import { describe, expect, test } from "vitest";
-import { checkPublishableKey, readAuthConfig, type Env } from "../auth/config.ts";
+import { checkPublishableKey, readAuthConfig, readSecretKey, type Env } from "../auth/config.ts";
 import { COOKIE_BASE, isSessionCookie, sessionCookie } from "../auth/cookie.ts";
 import { CODE, NOTICES, SEND, codeProblem, linkNotice, noticeFor, sendProblem } from "../auth/messages.ts";
 import { DEFAULT_RETURN, RETURN_PATHS, firstOf, returnPath } from "../auth/return-to.ts";
@@ -11,7 +11,7 @@ import { emailVerified } from "../auth/verified.ts";
 
 describe("the return address", () => {
   test("is one of the known paths, taken as it is", () => {
-    expect(RETURN_PATHS).toEqual(["/studio", "/admin"]);
+    expect(RETURN_PATHS).toEqual(["/studio", "/admin", "/account"]);
     for (const path of RETURN_PATHS) expect(returnPath(path)).toBe(path);
     expect(DEFAULT_RETURN).toBe("/studio");
   });
@@ -19,7 +19,7 @@ describe("the return address", () => {
   test.each([
     "https://evil.example/studio", "//evil.example", "//evil.example/studio", "/\\evil.example", "\\\\evil.example", "http:/evil.example",
     "javascript:alert(1)", "/studio/", "/studio?x=1", "/studio#x", "/Studio", " /studio", "/studio ", "/studio/../admin", "/%2Fevil.example",
-    "%2Fstudio", "/admin/", "", "/", "studio",
+    "%2Fstudio", "/admin/", "", "/", "studio", "/account/", "/account/deleted", "/account?delete", "/Account",
   ])("anything else, such as %j, is the studio", (value) => {
     expect(returnPath(value)).toBe("/studio");
   });
@@ -89,6 +89,18 @@ describe("the configuration", () => {
     expect(() => checkPublishableKey("hello")).toThrow(/not a Supabase publishable key/);
     expect(() => checkPublishableKey(PUBLISHABLE)).not.toThrow();
     expect(() => checkPublishableKey(fakeJwt({ iss: "supabase", role: "anon" }))).not.toThrow();
+  });
+
+  test("the secret key has a variable of its own, read for removing a deleted account's sign-in: none set is none, and anything but a secret key is refused", () => {
+    expect([readSecretKey({}), readSecretKey({ SUPABASE_SECRET_KEY: " " })]).toEqual([null, null]);
+    expect(readSecretKey({ SUPABASE_SECRET_KEY: " sb_secret_not-a-real-key " })).toBe("sb_secret_not-a-real-key");
+    const serviceRole = fakeJwt({ iss: "supabase", role: "service_role" });
+    expect(readSecretKey({ SUPABASE_SECRET_KEY: serviceRole })).toBe(serviceRole);
+    for (const wrong of [PUBLISHABLE, fakeJwt({ iss: "supabase", role: "anon" }), fakeJwt({ iss: "supabase", role: "authenticated" }), "hello"]) {
+      expect(() => readSecretKey({ SUPABASE_SECRET_KEY: wrong }), wrong).toThrow(/not a Supabase secret key/);
+    }
+    // and the sign-in's own configuration takes no notice of it
+    expect(readAuthConfig(env({ SUPABASE_SECRET_KEY: "sb_secret_not-a-real-key" }))?.publishableKey).toBe(PUBLISHABLE);
   });
 
   test("addresses are https, or http on this machine alone, and the app's is an origin", () => {

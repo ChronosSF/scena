@@ -1,11 +1,13 @@
 // The frame of the app's own pages (the home placeholder, sign-in, the confirm page, /admin, the
-// report page, the page for an address with nothing at it, and the Privacy and Terms pages): the
+// report page, the page for an address with nothing at it, the Privacy and Terms pages, the account
+// page and the page after a deletion): the
 // product mark, one card on the workspace, and under it the way back where a page has one and the
 // footer's links to the Terms and Privacy pages, at the theme's page scale
 // (docs/design/app-pages.md). Rendered on the server.
 import Link from "next/link";
-import { CircleAlert, Info, TriangleAlert } from "lucide-react";
+import { CircleAlert, ExternalLink, Info, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { at, publicUrl } from "../../address/messages.ts";
 import styles from "./shell.module.css";
 
 /** Where the link under the card leads, and what it says after its arrow. */
@@ -38,6 +40,16 @@ export function Shell({ children, back, wide = false }: { children: ReactNode; b
       </div>
     </main>
   );
+}
+
+/**
+ * A page's address (/admin's rows, the account page): a link that opens the page in a new tab while
+ * it is live, with the icon that says so, and its words alone otherwise. `ui` names it for the checks.
+ */
+export function PageAddress({ handle, live, ui }: { handle: string; live: boolean; ui: string }) {
+  return live
+    ? <a className={styles.addr} href={publicUrl(handle)} target="_blank" rel="noopener noreferrer" data-ui={ui}>{at(handle)}<ExternalLink aria-hidden="true" strokeWidth={1.75} /></a>
+    : <span className={styles.addr} data-ui={ui}>{at(handle)}</span>;
 }
 
 /**

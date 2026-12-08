@@ -57,8 +57,9 @@ function claimsOf(token: string): Record<string, unknown> | null {
 
 /**
  * Refuses any key but the publishable one. The secret key, and the service-role key of older
- * projects, pass row-level security and can act as any person; the app has no use for either,
- * and one set here by mistake would give every request that power.
+ * projects, pass row-level security and can act as any person; every request's client is made with
+ * this one, so one set here by mistake would give every request that power. The secret key has a
+ * variable of its own, read for one thing alone (readSecretKey).
  */
 export function checkPublishableKey(key: string): void {
   const refused = "SUPABASE_PUBLISHABLE_KEY holds a secret key. The web app takes the publishable key only (sb_publishable_…, or the anon key of an older project); remove the secret one from its environment.";
@@ -68,6 +69,21 @@ export function checkPublishableKey(key: string): void {
   if (claims?.role === "anon") return;
   if (claims) throw new Error(refused);
   throw new Error("SUPABASE_PUBLISHABLE_KEY is not a Supabase publishable key (sb_publishable_…) or anon key");
+}
+
+/**
+ * The project's secret key (sb_secret_…, or the service_role key of an older project), for the one
+ * thing the app asks of Supabase Auth's admin API: removing the sign-in of an account that is deleted
+ * (account/delete.ts), its user with its identities and its sessions, which no publishable key may
+ * do. Null when it is not set: the account page then says a deletion is not set up on this server.
+ * Throws on a value that is not a secret key, a publishable one included. Server code reads it
+ * (auth/env.ts, secretKey), and nothing a browser loads (test/boundary.test.ts).
+ */
+export function readSecretKey(env: Env): string | null {
+  const key = env.SUPABASE_SECRET_KEY?.trim();
+  if (!key) return null;
+  if (key.startsWith("sb_secret_") || claimsOf(key)?.role === "service_role") return key;
+  throw new Error("SUPABASE_SECRET_KEY is not a Supabase secret key (sb_secret_…, or the service_role key of an older project)");
 }
 
 /** The sign-in configuration in `env`, or null when sign-in is not set up. Throws on a configuration that is wrong. */

@@ -122,8 +122,8 @@ async function refused(q: PublishingQueries, userId: string, what: string, r: Re
  * (docs/adr/0015-link-preview-image.md); draws that image; and uploads the two under a new
  * revision's id, the page's script's hash as its object's metadata (the contract), at once, and
  * waits for both: the revision, made ready for the database to write whole. Either failing fails
- * the publish before the transaction, so no revision is written and nothing points at either; one
- * that went up is under an id no row has.
+ * the publish before the transaction, so no revision is written and nothing points at either; the
+ * one that went up is removed again (takeBack).
  */
 export async function upload(outside: Outside, pageId: string, page: PageDocument, card: PublishingQueries["card"]): Promise<Made> {
   const scene = sceneOf(page);
@@ -137,8 +137,43 @@ export async function upload(outside: Outside, pageId: string, page: PageDocumen
     outside.put(pageKey(pageId, id), html, "text/html; charset=utf-8", { [SCRIPT_SHA256]: RUNTIME_SHA256 }),
   ]);
   const failed = sent.find((s) => s.status === "rejected");
-  if (failed) throw failed.reason;
+  if (failed) {
+    await takeBack(outside, pageId, id);
+    throw failed.reason;
+  }
   return { id, htmlSha256: await sha256Hex(html) };
+}
+
+/**
+ * Removes the two files upload put up for revision `id`, which the database did not write, so that
+ * no file is left under the page that no row names (docs/adr/0014-publish-pipeline.md), both at once
+ * and each waited for. Best effort: a removal that fails is logged, and the page's files are
+ * listed and removed when its account is deleted (account/delete.ts).
+ */
+async function takeBack(outside: Outside, pageId: string, id: string): Promise<void> {
+  const removed = await Promise.allSettled([outside.remove(cardKey(pageId, id)), outside.remove(pageKey(pageId, id))]);
+  const failed = removed.find((r) => r.status === "rejected");
+  if (failed) console.error(`publishing: the files of a revision that was not written could not be removed: ${whatFailed(failed.reason)}`);
+}
+
+/**
+ * The transaction that is to write `made` (`write`), and its files removed when it did not
+ * (takeBack): it refused, it found the work live or at the address already (the revision live
+ * after it is another), or it threw and the page, read again, does not show it. Read again, since a
+ * commit whose answer was lost may have written it, and then it is live and its files stay; a page
+ * that cannot be read leaves them, for the account's deletion.
+ */
+async function written(q: Pick<PublishingQueries, "pageOf">, outside: Outside, page: { pageId: string; userId: string }, made: Made, write: () => Promise<Done>): Promise<Done> {
+  let done: Done;
+  try {
+    done = await write();
+  } catch (e) {
+    const now = await q.pageOf(page.userId).catch(() => undefined);
+    if (now !== undefined && now?.publishedRevisionId !== made.id) await takeBack(outside, page.pageId, made.id);
+    throw e;
+  }
+  if (!done.ok || done.publication.live?.id !== made.id) await takeBack(outside, page.pageId, made.id);
+  return done;
 }
 
 /**
@@ -147,15 +182,17 @@ export async function upload(outside: Outside, pageId: string, page: PageDocumen
  * an address it was not rendered for), takes a publish turn (LIMITED with none left, nothing
  * changed), renders that revision as the account publishes it at that address (rules.ts,
  * asPublished, the one place a plan is asked), uploads it as a publish's is, and asks again with it
- * made, for the database to write as the same work (packages/db, Rendered). The work is not checked
- * again, nor its links asked about: it was, when it was published.
+ * made, for the database to write as the same work (packages/db, Rendered); what it uploaded is
+ * removed when the database does not write it (written). The work is not checked again, nor its
+ * links asked about: it was, when it was published.
  */
-async function rendering(q: Pick<PublishingQueries, "turn" | "card">, outside: Outside, page: { pageId: string; userId: string }, ask: (made: Rendered | null) => Promise<Done>): Promise<Done | typeof LIMITED> {
+async function rendering(q: Pick<PublishingQueries, "turn" | "card" | "pageOf">, outside: Outside, page: { pageId: string; userId: string }, ask: (made: Rendered | null) => Promise<Done>): Promise<Done | typeof LIMITED> {
   const done = await ask(null);
   if (!done.ok || !done.render) return done;
   if (!(await q.turn(page.userId))) return LIMITED;
   const { revision, handle } = done.render, document = asPublished(revision.document, handle);
-  return ask({ ...(await upload(outside, page.pageId, document, q.card)), of: revision.id, handle, badge: document.badge === true });
+  const made: Rendered = { ...(await upload(outside, page.pageId, document, q.card)), of: revision.id, handle, badge: document.badge === true };
+  return written(q, outside, page, made, () => ask(made));
 }
 
 /**
@@ -163,7 +200,8 @@ async function rendering(q: Pick<PublishingQueries, "turn" | "card">, outside: O
  * what was sent), in the pipeline's order: the checks that need nothing outside (the draft as they
  * saw it, an address, the page's own rules), the rate limit, Web Risk on the addresses its
  * links open, the page rendered and uploaded under a new revision's id, then the database's
- * transaction, which writes the revision whole and tells the edge before it commits. What is
+ * transaction, which writes the revision whole and tells the edge before it commits; what was
+ * uploaded is removed again when the transaction does not write it (written). What is
  * checked, rendered, written and compared with the live page is the draft as the account publishes
  * it (rules.ts, asPublished: with the badge, whatever the draft says). A draft that is live
  * already is not checked, rendered or uploaded again: the transaction finds nothing
@@ -213,7 +251,8 @@ export async function publishFor(q: PublishingQueries, sent: unknown): Promise<P
       if (unsafe.length) return { ok: false, reason: "stopped", stops: unsafe };
       made = await upload(outside, page.id, draft, q.card);
     }
-    const done = await told(q.pageOf, userId, outside, (tell) => q.publish({ pageId: page.id, userId, revision, made, badge: draft.badge }, tell));
+    const write = () => told(q.pageOf, userId, outside, (tell) => q.publish({ pageId: page.id, userId, revision, made, badge: draft.badge }, tell));
+    const done = made ? await written(q, outside, { pageId: page.id, userId }, made, write) : await write();
     if (!done.ok) return await refused(q, userId, "published", done);
     if (done.changed) await q.notePublished(userId).catch((e: unknown) => console.error(`publishing: the published step was not recorded: ${whatFailed(e)}`));
     return { ok: true, changed: done.changed, published: publishedOf(done.publication) };

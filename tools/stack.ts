@@ -11,8 +11,9 @@
 //                       leaving the file's other lines as they were)
 //
 // The keys it prints are the CLI's local ones, made for this machine's stack. None is written
-// into a file of the repository. The secret key is never printed by this script and never given
-// to the app.
+// into a file of the repository. The secret key is given to the app for the one thing it uses it
+// for, removing a deleted account's sign-in (SUPABASE_SECRET_KEY, apps/web/auth/config.ts), and
+// is printed by `stack:env` with the other variables, never by `stack:start`.
 
 import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -34,6 +35,8 @@ export interface Stack {
   /** Supabase's API, through the gateway (SUPABASE_URL). */
   apiUrl: string;
   publishableKey: string;
+  /** The secret key, for Supabase Auth's admin API (SUPABASE_SECRET_KEY): the app removes a deleted account's sign-in with it. */
+  secretKey: string;
   /** The stack's Postgres (DATABASE_URL), where the app's tables live beside Supabase Auth's. */
   dbUrl: string;
   /** The mail catcher's page and API. */
@@ -67,15 +70,17 @@ export function stackStatus(): { stack: Stack } | { why: string } {
     const said = `${r.stderr}\n${r.stdout}`.split("\n").map((l) => l.trim()).filter((l) => l && !/new version|recommend/i.test(l)).slice(-2).join(" ");
     return { why: `the local stack is not running (pnpm stack:start)${said ? `: ${said.slice(0, 200)}` : ""}` };
   }
-  const key = s.PUBLISHABLE_KEY || s.ANON_KEY;
+  const key = s.PUBLISHABLE_KEY || s.ANON_KEY, secret = s.SECRET_KEY || s.SERVICE_ROLE_KEY;
   if (!key) return { why: "the stack reported no publishable key" };
-  return { stack: { apiUrl: s.API_URL, publishableKey: key, dbUrl: s.DB_URL, mailUrl: s.MAILPIT_URL || s.INBUCKET_URL || "" } };
+  if (!secret) return { why: "the stack reported no secret key" };
+  return { stack: { apiUrl: s.API_URL, publishableKey: key, secretKey: secret, dbUrl: s.DB_URL, mailUrl: s.MAILPIT_URL || s.INBUCKET_URL || "" } };
 }
 
 /** The web app's variables for this stack, and the port it runs on in `pnpm dev:web`. */
 export const appEnv = (stack: Stack, site = "http://localhost:3100"): Record<string, string> => ({
   SUPABASE_URL: stack.apiUrl,
   SUPABASE_PUBLISHABLE_KEY: stack.publishableKey,
+  SUPABASE_SECRET_KEY: stack.secretKey,
   DATABASE_URL: stack.dbUrl,
   SCENA_SITE_URL: site,
 });

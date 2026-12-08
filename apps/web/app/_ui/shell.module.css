@@ -1,5 +1,6 @@
 /* The app's own pages (the home placeholder, sign-in, the confirm page, /admin, the report page,
-   "Page not found", Privacy and Terms): the product mark and one card on the workspace, at the page
+   "Page not found", Privacy and Terms, the account page and the page after a deletion): the
+   product mark and one card on the workspace, at the page
    scale, and under it the way back and the footer. The tokens, the base and the controls are the
    theme's (@scena/studio/theme.css, loaded by the root layout; docs/design/app-pages.md): this file
    lays the page out, with tokens alone. */
@@ -36,8 +37,27 @@
 .agree a, .prose a { color: var(--ui-accent-text); text-decoration: underline; text-underline-offset: 2px; }
 /* the agreement under sign-in's button (sheet W), centred under it */
 .agree { text-align: center; }
-/* a section's heading: /admin's sections, and a legal page's */
+/* a section's heading: /admin's sections, the account page's, and a legal page's */
 .heading { font-size: var(--ui-lg); line-height: var(--ui-lg-lh); font-weight: 600; }
+/* a page in sections (/admin, the account page), each under a hairline */
+.section { display: grid; gap: var(--ui-5); padding-top: var(--ui-5); border-top: 1px solid var(--ui-line); }
+/* two things on one line, apart, the second under the first where there is no room: a page's
+   address and when (/admin's rows, the account page), who is signed in and Sign out */
+.apart { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--ui-2); }
+.title + .apart { margin-top: calc(-1 * var(--ui-2)); }
+/* a page's address: a link that opens it in a new tab while it is live, with the icon that says
+   so, or its words alone. A long one wraps anywhere. */
+.addr { display: inline-flex; align-items: center; gap: var(--ui-1); min-width: 0; overflow-wrap: anywhere; font-weight: 500; color: var(--ui-text); text-decoration: underline; text-underline-offset: 2px; }
+.addr svg { width: 14px; height: 14px; color: var(--ui-text-3); }
+/* a section's buttons, side by side at their own width (the account page) */
+.acts { display: flex; flex-wrap: wrap; gap: var(--ui-2); }
+/* controls at the tool's own height and type, as the sheets draw a quiet one, where the pointer is
+   fine; a phone or a touch screen keeps the page's, tall enough to tap (/admin's rows, the account
+   page's Sign out) */
+.tool { font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+@media (min-width: 481px) and (pointer: fine) {
+  .tool { --ui-h-control: var(--ui-h-tool); }
+}
 .form { display: grid; gap: var(--ui-3); }
 .code { letter-spacing: 0.3em; font-variant-numeric: tabular-nums; font-size: 20px; }
 /* two buttons side by side, a step smaller, one above the other where they do not fit; a button
@@ -68,7 +88,9 @@
    it takes no room in the card. */
 .live:not(:has(:global(.message))) { position: absolute; }
 
-/* a phone: the card keeps 16 px gutters and gives its content more of the width */
+/* a phone: the card keeps 16 px gutters and gives its content more of the width, and a section's
+   buttons are each its width */
 @media (max-width: 480px) {
   .card { gap: var(--ui-4); padding: var(--ui-5); }
+  .acts > :global(.btn) { flex: 1 1 100%; }
 }

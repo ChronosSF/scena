@@ -45,6 +45,9 @@ export const HANDLE_RELEASE_DAYS = 90;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** When a hold that begins at `from` ends: an address left (heldHandle), or a deleted account's (account.ts). */
+export const holdEnds = (from: Date): Date => new Date(from.getTime() + HANDLE_HOLD_DAYS * DAY_MS);
+
 /**
  * The previous handle a page still holds at the moment `at`, and until when; null when it holds
  * none. Only the latest previous handle is held, because it is the only one kept. Milestone M2's
@@ -52,7 +55,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 export function heldHandle(page: { previousHandle: string | null; handleChangedAt: Date | null }, at: Date): { handle: string; until: Date } | null {
   if (page.previousHandle === null || page.handleChangedAt === null) return null;
-  const until = new Date(page.handleChangedAt.getTime() + HANDLE_HOLD_DAYS * DAY_MS);
+  const until = holdEnds(page.handleChangedAt);
   return at < until ? { handle: page.previousHandle, until } : null;
 }
 

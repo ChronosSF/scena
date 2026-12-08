@@ -1,12 +1,14 @@
 /* The account slot in the studio's top bar. Its controls are the theme's ghost buttons
-   (AccountSlot.tsx), among the studio's own; this lays out the address beside them. As the
-   window narrows the address goes first, then the words give way to the icon. At which widths
-   is the studio's to say, since it depends on what its bar holds: AccountSlot.tsx gives the
-   address and the words the studio's two class names for that (studio.css, "account-wide" and
-   "account-words"), and nothing here names a width. A screen reader hears who is signed in, and
-   each control's name, at every width. */
+   (AccountSlot.tsx), among the studio's own; this styles the address the account page's link
+   shows. As the window narrows the address goes first, the person icon in its place, then the
+   words give way to the icon, and on a phone Sign out gives way to the person icon, whose account
+   page has it (the studio's hide-narrow). At which widths is the studio's to say, since it depends on what its
+   bar holds: AccountSlot.tsx gives the address and the words the studio's two class names for that
+   (studio.css, "account-wide" and "account-words"), and nothing here names a width. A screen reader
+   hears who is signed in, and each control's name, at every width. */
 .account { display: inline-flex; align-items: center; gap: var(--ui-1); min-width: 0; }
+/* the address as sheet W draws it: the link's words, underlined; a long one cut short */
 .who {
   max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--ui-text-2);
+  text-decoration: underline; text-underline-offset: 2px;
 }

@@ -240,11 +240,13 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     const mails = here.stand.mail.length;
     const started = Date.now();
     const answer = await job();
-    const took = Date.now() - started, numbers = await answer.json() as Record<string, number>;
+    const took = Date.now() - started, { deletions, ...numbers } = await answer.json() as Record<string, number> & { deletions: Record<string, number> };
     const s2 = await stored(piaAddress), down = await downOf(s2.id);
     const links = [{ slot: "shop", name: s1.draft.links.shop!.title.trim() || "shop", url: shopUrl }];
+    // and, since item 12b, the deletions it finished (account/delete.ts, finishDeletions): numbers too
     check("one run of the nightly job, asked with its secret, answers its numbers and nothing else, and takes the page down in the database: not live, the address and the draft kept, taken down by the check for the shop link",
       untouched === "published" && answer.status === 200 && JSON.stringify(Object.keys(numbers)) === JSON.stringify(["checked", "takenDown", "unchecked", "followed", "waiting"]) && Object.values(numbers).every(Number.isInteger)
+      && JSON.stringify(Object.keys(deletions ?? {})) === JSON.stringify(["finished", "waiting", "holdsEnded"]) && Object.values(deletions).every(Number.isInteger)
       && numbers.takenDown! >= 1 && s2.status === "unpublished" && s2.live === null && s2.handle === handle && down?.by === "check"
       && JSON.stringify(down.links.map(({ slot, name, url }) => ({ slot, name, url }))) === JSON.stringify(links),
       { numbers, status: s2.status, down });

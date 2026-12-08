@@ -10,8 +10,9 @@
 // the services' own by default; a developer's machine and the checks point them at local stand-ins
 // (tools/outside.ts), which only plain http on this machine can be. docs/adr/0014-publish-pipeline.md
 //
-// Email, which tells a page's owner that it was taken down, is set up on its own (readEmailConfig):
-// Resend's key, the address emails come from and the one replies go to. Without it nothing is
+// Email, which tells a page's owner that it was taken down and the founder that a page was
+// reported, is set up on its own (readEmailConfig): Resend's key, the address emails come from and
+// the one replies go to, the founder's, which reports go to as well. Without it nothing is
 // sent, and the server's log says what would have been. The nightly job's secret (nightlySecret)
 // is read here too: without it the job's route answers no one. docs/adr/0016-abuse-controls.md
 

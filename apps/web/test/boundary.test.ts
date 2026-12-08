@@ -90,12 +90,13 @@ describe("what the browser gets of the web app", () => {
     const { modules, problems } = browserGraph(clientEntries);
     // the walk did see the app's client components and the studio behind them
     expect(clientEntries.map(rel).sort()).toEqual(expect.arrayContaining(["apps/web/app/sign-in/SignInForm.tsx", "apps/web/app/studio/AccountSlot.tsx", "apps/web/app/studio/MountedStudio.tsx", "apps/web/app/studio/AddressDialog.tsx",
-      "apps/web/app/studio/KeepDialog.tsx", "apps/web/app/studio/PublishingDialog.tsx"]));
+      "apps/web/app/studio/KeepDialog.tsx", "apps/web/app/studio/PublishingDialog.tsx", "apps/web/app/report/[handle]/ReportForm.tsx", "apps/web/app/admin/CaseActions.tsx"]));
     expect(modules).toEqual(expect.arrayContaining(["packages/studio/src/index.ts", "packages/studio/src/store.ts", "apps/web/auth/sign-in-state.ts", "apps/web/drafts/autosave.ts", "apps/web/drafts/messages.ts",
       "apps/web/address/picker.ts", "apps/web/address/messages.ts", "apps/web/activation/visitor.ts", "apps/web/publishing/messages.ts"]));
     // the server actions that keep the draft, give the page its address, record the activation
-    // steps and publish the page are a reference in the browser: the walk stops there
-    for (const server of ["apps/web/drafts/save.ts", "apps/web/address/choose.ts", "apps/web/activation/note.ts", "apps/web/publishing/decide.ts", "apps/web/publishing/card.ts"]) expect(modules).not.toContain(server);
+    // steps, publish the page, keep a report and press /admin's buttons are a reference in the
+    // browser: the walk stops there
+    for (const server of ["apps/web/drafts/save.ts", "apps/web/address/choose.ts", "apps/web/activation/note.ts", "apps/web/publishing/decide.ts", "apps/web/publishing/card.ts", "apps/web/publishing/reports.ts", "apps/web/publishing/takedown.ts"]) expect(modules).not.toContain(server);
     expect(problems).toEqual([]);
   });
 

@@ -32,6 +32,7 @@ import { writeAudit } from "./audit.ts";
 import type { Database } from "./client.ts";
 import { withHandle, type CheckedDraft } from "./draft.ts";
 import { notFound, takenDownOf, TAKE_DOWN_REASONS, type ListedLink, type Page, type PageStatus, type TakeDownReason, type TakenDown, type TellEdge } from "./pages.ts";
+import { closeReports } from "./reports.ts";
 import { isUuid, refuse, type Refusal, type Result } from "./result.ts";
 import { pageRevisions, pages } from "./schema.ts";
 
@@ -433,6 +434,9 @@ export async function publishVersionBefore(db: Database, input: { pageId: string
  * - **By the admin**: whatever the page is, live or not (its owner may have unpublished it a moment
  *   ago), since what matters is the hold: no publish goes through until allowPublishing. A page held
  *   already changes nothing; one the check took down is held from now on, for the admin's reason.
+ *   Every open report of the page is closed as taken down, in the same transaction, and the
+ *   reporters' addresses go (reports.ts). The check's take-down leaves them open, for the admin: it
+ *   is about one link, and its owner can publish again at once.
  *
  * Asked again for what is so already, it changes nothing and says so (`changed: false`): the caller
  * tells the page's owner only when something changed.
@@ -460,6 +464,8 @@ export async function takePageDown(db: Database, input: { pageId: string } & Tak
       publishedRevisionId: null, status: live === null ? page.status : "unpublished", takenDown: sql`${JSON.stringify(why)}::jsonb || jsonb_build_object('at', now())`,
       closedThrough: sql`coalesce((select max(${pageRevisions.number}) from ${pageRevisions} where ${pageRevisions.pageId} = ${page.id}), ${pages.closedThrough})`,
     }).where(eq(pages.id, page.id)).returning({ status: pages.status, takenDown: pages.takenDown });
+    // the admin's take-down settles the page's reports; the check's leaves them to the admin
+    if (input.by === "admin") await closeReports(tx, page.id, "taken-down");
     await writeAudit(tx, { userId: input.by === "admin" ? input.adminId : null, action: "page.take-down", target: `page:${page.id}`, meta: { ...why, revision: live } });
     const down = { ...page, publishedRevisionId: null, status: row!.status, takenDown: takenDownOf(row!.takenDown) };
     await tell?.(down);
@@ -509,6 +515,17 @@ export async function pagesToCheck(db: Reader): Promise<string[]> {
 export async function noteLinksChecked(db: Database, pageId: string): Promise<void> {
   if (!isUuid(pageId)) return;
   await db.update(pages).set({ linksCheckedAt: sql`now()`, updatedAt: sql`${pages.updatedAt}` }).where(eq(pages.id, pageId));
+}
+
+/**
+ * The pages taken down for abuse, the latest first, each with its address and why (/admin's "Taken
+ * down"). A page with no address (held before it was ever published, its address since released)
+ * has nothing to show there, and is left out; the admin takes down a page reported, which is live.
+ */
+export async function pagesTakenDown(db: Reader): Promise<{ pageId: string; handle: string; takenDown: TakenDown }[]> {
+  const rows = await db.select({ pageId: pages.id, handle: pages.handle, takenDown: pages.takenDown }).from(pages)
+    .where(and(isNotNull(pages.takenDown), isNotNull(pages.handle))).orderBy(sql`(${pages.takenDown}->>'at')::timestamptz desc`, pages.id);
+  return rows.map((r) => ({ pageId: r.pageId, handle: r.handle!, takenDown: takenDownOf(r.takenDown)! }));
 }
 
 /**

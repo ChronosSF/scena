@@ -314,6 +314,21 @@ describe("addresses that are not a page", () => {
     expect(e.reads.kv).toEqual([]);
   });
 
+  test("\"Report this page\" (/report/<handle>) leads to the app's report page for that handle, built from the checked handle; anything else under /report/ is \"No page here\"; neither asks KV, and a custom hostname has none", async () => {
+    const e = edge();
+    for (const path of ["/report/pia", "/report/pia?x=1", "/report/a-handle-as-long-as-one-can-be"]) {
+      const r = await e.ask(path);
+      expect([r.status, r.headers.get("location"), r.headers.get("cache-control")], path).toEqual([302, `${APP}${new URL(path, "https://x.example").pathname}`, "public, max-age=300"]);
+    }
+    for (const path of ["/report/", "/report/Pia", "/report/pia/", "/report/pia/more", "/report//elsewhere.example", "/report/https:%2F%2Felsewhere.example", "/report/pi%61", "/report/-pia", "/report/p", "/report/pia%2Fx"]) {
+      const r = await e.ask(path);
+      expect([r.status, r.headers.get("location"), (await r.text()).includes("No page here")], path).toEqual([404, null, true]);
+    }
+    expect(e.reads.kv).toEqual([]);
+    expect((await e.ask("/report/pia", { host: "links.piamorandi.it" })).status).toBe(404);
+    expect(e.reads.kv).toEqual([]);
+  });
+
   test("a custom hostname serves its page at / alone, and nothing else asks KV", async () => {
     const e = edge();
     e.point(hostKey("links.piamorandi.it"), { pageId: PAGE, revisionId: REV1 });

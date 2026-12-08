@@ -8,10 +8,14 @@
 //
 // And what is said of a page taken down for abuse (sheets S and T, approved by the founder on 7
 // December 2026): the strip and the hint, and the two emails to its owner, which the server sends
-// (takedown.ts). docs/adr/0016-abuse-controls.md
+// (takedown.ts); and of a page reported (sheets Q and R, and email 3): the report page, /admin's
+// "Reports" and "Taken down", and the email to the admin (reports.ts). The words the sheets do not
+// draw are here too, each put together from drawn words and the app's own, and approved by the
+// founder as built on 7 December 2026 ("Approve"). docs/adr/0016-abuse-controls.md
 
-import type { ListedLink, TakeDownReason } from "@scena/db";
+import type { ListedLink, ReportReason, TakeDownReason } from "@scena/db";
 import { at } from "../address/messages.ts";
+import { SEND } from "../auth/messages.ts";
 import { dayAndTime, dayOf } from "../drafts/messages.ts";
 import type { Down, PublishingAnswer } from "./answer.ts";
 import type { Stop } from "./rules.ts";
@@ -34,6 +38,15 @@ export const LIVE = {
   ],
   done: "Done",
   view: "View page",
+} as const;
+
+/** Said for an answer the person cannot act on but by trying again, whichever the operation (said, revertSaid; and /admin's actions). */
+const NO = {
+  "signed-out": "You are not signed in any more, so nothing was changed. Sign in again to publish.",
+  unavailable: "That could not be done just now, so nothing was changed. Try again in a moment.",
+  offline: "There was no connection, so this may not have gone through. Try again once you are back online.",
+  unsaved: "Your latest changes are not in your account yet, so nothing was published. Try again once the studio says Saved.",
+  "not-set-up": "Publishing is not set up on this server, so nothing was changed.",
 } as const;
 
 const COUNT = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
@@ -145,6 +158,114 @@ export const EMAIL = {
       "Scena",
     ].join("\n\n"),
   }),
+  /**
+   * Email 3: to the admin, once the report of the page at `address` is kept, the page's `open`th
+   * open report; `admin` is /admin's address. What the reporter typed is a stranger's words: each
+   * on its line, and nothing of them in the subject, which names the page and the reason alone.
+   * The first report of a page says no count: one dismissed before it would make "the first time"
+   * untrue. Lines with nothing to say (no words, no address) are left out.
+   */
+  reported(address: string, report: { reason: ReportReason; text: string; email: string | null }, open: number, admin: string): { subject: string; text: string } {
+    return {
+      subject: `Report: ${at(address)} (${lower(REPORTED[report.reason])})`,
+      text: [
+        `${at(address)} was reported${open > 1 ? `, for the ${ORDINAL[open - 1]} time` : ""}.`,
+        [
+          `What is wrong: ${REPORTED[report.reason]}`,
+          ...(report.text ? [`What to look at: "${oneLine(report.text)}"`] : []),
+          ...(report.email ? [`From: ${oneLine(report.email)}`] : []),
+        ].join("\n"),
+        `Take it down or dismiss the report:\n${admin}`,
+      ].join("\n\n"),
+    };
+  },
+} as const;
+
+/** How many times a page was reported, as email 3 counts its open reports (packages/db, REPORT_LIMIT.open is the most there can be). */
+const ORDINAL = ["first", "second", "third", "fourth", "fifth"];
+
+/** The four things a visitor can say is wrong with a page (sheet Q), as its choice says them; /admin's row and email 3 say them too. */
+export const REPORTED = {
+  phishing: "It tries to steal passwords or money",
+  impersonation: "It pretends to be someone else",
+  illegal: "It shows something illegal or harmful",
+  other: "Something else",
+} as const satisfies Record<ReportReason, string>;
+
+/** The report page (sheet Q), its form, and what it says once sent. */
+export const REPORT = {
+  title: "Report a page",
+  /** "You are reporting", the address after it, then ".". */
+  lead: "You are reporting",
+  what: "What is wrong with it?",
+  choose: "Choose one",
+  look: "What should we look at? (optional)",
+  lookPlaceholder: "Which link, and what it asks for",
+  /** The counter of the words typed, as the studio's fields count them, with the room the sheet gives it. */
+  count: (n: number, max: number) => `${n} / ${max}`,
+  email: "Your email address (optional)",
+  emailPlaceholder: "you@example.com",
+  emailHint: "Only so that we can ask you about this report. The page's owner never sees it.",
+  send: "Send report",
+  /** The sign-in form's word while its request is on its way. */
+  sending: "Sending…",
+  noReason: "Choose what is wrong with the page.",
+  /** Words past the limit, which only a request the page did not make can send: the validators' own sentence. */
+  tooLong: (n: number, max: number) => `${n} characters, the limit is ${max}.`,
+  /** An address that is not one: sign-in's sentence. */
+  badEmail: SEND.invalid,
+  /** The report could not be kept just now (the database did not answer): the studio's sentence for it, for a report. */
+  failed: "That could not be done just now, so nothing was sent. Try again in a moment.",
+  thanks: "Thank you",
+  thanksText: "We look at every report, usually within a day. A page that breaks the rules is taken down.",
+  back: (address: string) => `Back to ${at(address)}`,
+} as const;
+
+/** How long ago a moment was, as /admin's rows say it: by the minute, then the hour, then "yesterday", then the day. */
+function ago(at: number, now: number): string {
+  const minutes = Math.floor((now - at) / 60_000), hours = Math.floor(minutes / 60);
+  if (minutes < 1) return "under a minute ago";
+  if (hours < 1) return minutes === 1 ? "1 minute ago" : `${minutes} minutes ago`;
+  if (hours < 24) return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  return new Date(at).toDateString() === yesterday.toDateString() ? "yesterday" : `on ${dayOf(at, now)}`;
+}
+
+/** /admin's two sections (sheet R): the pages reported, and the pages taken down. */
+export const ADMIN = {
+  reports: "Reports",
+  takenDown: "Taken down",
+  /** A section's tally. */
+  pages: (n: number) => `${n} ${n === 1 ? "page" : "pages"}`,
+  noReports: "No page is reported.",
+  noneDown: "No page is taken down.",
+  /** How many open reports a page has, and when the latest came. */
+  reported: (n: number, latest: number, now: number) => (n === 1 ? `1 report, ${ago(latest, now)}` : `${n} reports, the latest ${ago(latest, now)}`),
+  /** The latest report: its reason, in bold; the reporter's words, in quotes; who sent it. */
+  reason: (reason: ReportReason) => `${REPORTED[reason]}.`,
+  quoted: (text: string) => `"${text}"`,
+  from: (email: string) => `From ${email}`,
+  /** The take-down's choice before one is chosen, and its name for assistive technology. */
+  chooseWhy: "Why it is taken down",
+  takeDown: "Take down",
+  dismiss: "Dismiss",
+  noReason: "Choose why the page is taken down.",
+  /** When a page was taken down, and by which of the two. */
+  when: (down: Down, now: number) => `${dayAndTime(down.at, now)}, ${down.by === "check" ? "by the nightly check" : "by you"}`,
+  /** Why, in bold; and what follows it. */
+  because: (down: Down) => (down.by === "admin" ? `${REASONS[down.reason]}.` : down.links.length === 1 ? "A link is on Google's list of unsafe sites." : `${number(down.links.length)} links are on Google's list of unsafe sites.`),
+  after(down: Down): string {
+    if (down.by === "admin") return "It cannot be published until you allow it.";
+    const one = down.links.length === 1;
+    return [...down.links.map((l) => `${l.name}: ${readable(l.url)}.`), `Its owner can change the ${one ? "link" : "links"} and publish again.`].join(" ");
+  },
+  allow: "Allow publishing again",
+  /** An action that could not be done just now: the studio's sentence. */
+  failed: NO.unavailable,
+  /** A section that could not be read: the Activation section's sentence, for each. */
+  unreadReports: "The reports could not be read just now. Reload the page to try again.",
+  unreadDown: "The pages taken down could not be read just now. Reload the page to try again.",
 } as const;
 
 /** The hint under the inspector's "Page address" row, in place of "The link you put in your bio.", once the page has an address. */
@@ -186,15 +307,6 @@ export const CONFIRM = {
 
 /** The first sentence of the studio's dialog for set-aside work, for the changes "Revert to last published" set aside. */
 export const REVERTED_ASIDE = "These are the changes you had made since your page was last published, set aside when you went back to the published page.";
-
-/** Said for an answer the person cannot act on but by trying again, whichever the operation. */
-const NO = {
-  "signed-out": "You are not signed in any more, so nothing was changed. Sign in again to publish.",
-  unavailable: "That could not be done just now, so nothing was changed. Try again in a moment.",
-  offline: "There was no connection, so this may not have gone through. Try again once you are back online.",
-  unsaved: "Your latest changes are not in your account yet, so nothing was published. Try again once the studio says Saved.",
-  "not-set-up": "Publishing is not set up on this server, so nothing was changed.",
-} as const;
 
 /** Said when the published page is not the one the person was shown: another tab or device changed it. */
 const ELSEWHERE = "What is published changed in another tab or on another device, so nothing was changed. The studio shows what is published now.";

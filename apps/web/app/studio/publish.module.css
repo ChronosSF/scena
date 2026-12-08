@@ -20,7 +20,7 @@
 /* the faces not shown keep their room */
 .room { visibility: hidden; }
 .ok { color: var(--ui-ok); }
-.publish[aria-disabled="true"], .publish[aria-disabled="true"]:hover { opacity: 0.45; cursor: default; }
+.publish[aria-disabled="true"], .publish[aria-disabled="true"]:hover { opacity: var(--ui-off); cursor: default; }
 
 /* "Your page is live": the address with Copy beside it, then the two steps for a bio under a hairline */
 /* a grid item of the field: it may be narrower than what is in it, and the address gives way, not Copy */

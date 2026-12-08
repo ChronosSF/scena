@@ -4,6 +4,9 @@
 // the question of a tab looked at again, a claim of an address), and so does each answer of the
 // operations here (actions.ts). Nothing here names an account: the server finds the person from
 // the session, and their page from that. docs/adr/0011-page-revisions.md
+//
+// And what the report page's form and /admin's buttons are answered (reports.ts), which their
+// forms show. docs/adr/0016-abuse-controls.md
 
 import type { Publication, TakenDownAt } from "@scena/db";
 import type { PageDocument } from "@scena/scene";
@@ -70,3 +73,29 @@ export type PublishingAnswer =
   /** A publish the page itself stops, each thing that stops it a row of the dialog (publishing/rules.ts). */
   | { ok: false; reason: "stopped"; stops: Stop[] }
   | { ok: false; reason: Exclude<NotDone, "moved" | "no-earlier" | "held"> | NoAnswer };
+
+/**
+ * What the report page's form is answered: sent; or not, with the problem, the field it is about,
+ * and what was sent, which the form shows again (with JavaScript or without).
+ */
+export interface ReportState {
+  sent: boolean;
+  problem: string | null;
+  field: "reason" | "text" | "email" | null;
+  reason: string;
+  text: string;
+  email: string;
+}
+export const UNSENT: ReportState = { sent: false, problem: null, field: null, reason: "", text: "", email: "" };
+
+/**
+ * What one of /admin's buttons is answered: done (`problem` null), or why not, and the field it is
+ * about; and the take-down's reason as it was sent ("" for none), which the row's choice shows again
+ * (null before any press).
+ */
+export interface AdminState {
+  problem: string | null;
+  field: "reason" | null;
+  reason: string | null;
+}
+export const UNPRESSED: AdminState = { problem: null, field: null, reason: null };

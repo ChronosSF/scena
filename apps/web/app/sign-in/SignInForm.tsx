@@ -6,7 +6,7 @@
 import { useActionState, useEffect, useRef, useState } from "react";
 import { signIn } from "../../auth/actions.ts";
 import type { ReturnPath } from "../../auth/return-to.ts";
-import { START } from "../../auth/sign-in-state.ts";
+import { EMAIL_MAX, START } from "../../auth/sign-in-state.ts";
 import { FieldProblem, Message } from "../_ui/Shell.tsx";
 import styles from "../_ui/shell.module.css";
 
@@ -63,7 +63,7 @@ export function SignInForm({ next, google, notice, noticeKind }: { next: ReturnP
         <input type="hidden" name="next" value={next} />
         <input type="hidden" name="intent" value="send" />
         <label className="field-label" htmlFor="email">Email address</label>
-        <input ref={email} id="email" name="email" type="email" className="input" autoComplete="email" required maxLength={254}
+        <input ref={email} id="email" name="email" type="email" className="input" autoComplete="email" required maxLength={EMAIL_MAX}
           defaultValue={state.email} aria-invalid={state.field === "email"} aria-describedby={state.field === "email" ? MESSAGE_ID : undefined} />
         {fieldProblem ? <FieldProblem text={fieldProblem} /> : null}
         <button type="submit" className="btn btn-primary" disabled={pending}>{pending ? "Sending…" : "Email me a link and a code"}</button>

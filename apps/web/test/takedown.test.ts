@@ -5,12 +5,13 @@
 // take-down with @scena/db's own operations on Postgres and the local stand-ins for KV, Web Risk
 // and Resend (tools/outside.ts): issue 28's test, Web Risk failing, only the revision checked, two
 // runs at once, the email only when something changed and the take-down standing when it fails,
-// the address followed, and the hold in the pipeline. The database's rules are in
+// the address followed, and the hold in the pipeline; and a report with /admin's buttons (item
+// 11b; their words and rules with stand-ins are in test/report.test.ts). The database's rules are in
 // packages/db/test/db.test.ts; the browser's in test/drafts.test.ts and tools/takedown-checks.ts.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { allowPublishing, changeHandle, createPage, createUser, followAddress, getPageById, getPageByUser, getUser, noteLinksChecked, pagesAstray, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, PUBLISH_LIMIT, type Database, type ListedLink } from "@scena/db";
+import { allowPublishing, changeHandle, createPage, createUser, dismissReports, fileReport, openReports, REPORT_LIMIT, followAddress, getPageById, getPageByUser, getUser, noteLinksChecked, pagesAstray, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, PUBLISH_LIMIT, type Database, type ListedLink } from "@scena/db";
 import { handleKey } from "@scena/edge/contract";
 import { PIA_PAGE } from "@scena/scenes";
 import { migrate } from "../../../packages/db/src/migrate.ts";
@@ -24,6 +25,7 @@ import { EMAIL_VARIABLES, readEmailConfig, readPublishConfig } from "../publishi
 import { publishFor, versionBeforeFor, type PublishingQueries } from "../publishing/decide.ts";
 import { DOWN, EMAIL, HINT, REASONS, STOPPED, said } from "../publishing/messages.ts";
 import { mailerOf, outsideOf, type Mailer, type Outside } from "../publishing/outside.ts";
+import { adminFor, reportFor, type AdminQueries, type ReportQueries } from "../publishing/reports.ts";
 import { NIGHTLY, nightly, takeDownFor, type TakeDownQueries } from "../publishing/takedown.ts";
 import { USER, clone, pageRow } from "./stand-ins.ts";
 
@@ -472,5 +474,64 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     const republished = await publishFor(pia.q, { revision: page.draftRevision });
     expect(republished).toMatchObject({ ok: true, changed: true, published: { status: "published", before: null } });
     expect(await versionBeforeFor(pia.q, { from: (await pageNow(pia)).publishedRevisionId })).toMatchObject({ ok: false, reason: "no-earlier" });
+  });
+
+  test("a report and /admin's buttons (publishing/reports.ts): a report of a live page kept, and email 3 at the stand-in, to the founder's address; anyone but the admin changes nothing; Take down takes the page down at the edge, emails its owner once and closes its reports, the address gone; pressed again, nothing more; allowed again; reported again and dismissed, the page left as it is", async () => {
+    await alone();
+    const made = await createUser(db, { id: randomUUID(), email: "the-admin@example.com" });
+    if (!made.ok) throw new Error("no admin");
+    const adminId = made.user.id, site = "https://app.example/admin";
+    const pia = await published(`rp-${Date.now().toString(36)}`);
+    const reportQ: ReportQueries = { file: (input) => fileReport(db, input), mail, founder: stand.env.SCENA_EMAIL_REPLY_TO!, admin: site };
+    const adminQ = (who: string | null): AdminQueries => ({ ...queries(), admin: async () => who, dismiss: (input) => dismissReports(db, input), allow: (input) => allowPublishing(db, input) });
+    const sent = (fields: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(fields)) f.set(k, v); return f; };
+    const reportsOf = async () => [...await db.$client<{ id: number; closed: string | null; email: string | null; reason: string }[]>`select id::int, closed_as as closed, email, reason from reports where page_id = ${pia.pageId} order by id`];
+    const said = { reason: "phishing" as const, text: "The Shop link asks for a bank login.", email: "ana@example.com" };
+    const from = { from: "Scena <scena@stand-in.example>", replyTo: "replies@stand-in.example" };
+
+    let mails = stand.mail.length;
+    expect(await reportFor(reportQ, sent({ handle: pia.handle, ...said }))).toMatchObject({ sent: true, problem: null });
+    expect(stand.mail.slice(mails)).toEqual([{ ...from, to: "replies@stand-in.example", ...EMAIL.reported(pia.handle, said, 1, site) }]);
+    expect(await reportsOf()).toEqual([{ id: expect.any(Number), closed: null, email: "ana@example.com", reason: "phishing" }]);
+
+    // anyone but the admin: nothing
+    expect(await adminFor(adminQ(null), sent({ intent: "take-down", page: pia.pageId, reason: "phishing" }))).toBe("not-admin");
+    expect([(await pageNow(pia)).status, (await reportsOf())[0]!.closed]).toEqual(["published", null]);
+
+    // Take down: down at the edge, email 2 once, the report closed and its address gone
+    mails = stand.mail.length;
+    expect(await adminFor(adminQ(adminId), sent({ intent: "take-down", page: pia.pageId, reason: "phishing" }))).toMatchObject({ problem: null, reason: "phishing" });
+    expect(pointer(pia.handle)).toEqual({ pageId: pia.pageId, revisionId: null });
+    expect(stand.mail.slice(mails)).toEqual([{ ...from, to: pia.email, ...EMAIL.held(pia.handle, "phishing") }]);
+    expect((await reportsOf()).map((r) => [r.closed, r.email])).toEqual([["taken-down", null]]);
+    // pressed again, from another tab: nothing more, nobody emailed again
+    expect(await adminFor(adminQ(adminId), sent({ intent: "take-down", page: pia.pageId, reason: "spam" }))).toMatchObject({ problem: null, reason: "spam" });
+    expect([stand.mail.length, (await pageNow(pia)).takenDown]).toEqual([mails + 1, expect.objectContaining({ by: "admin", reason: "phishing" })]);
+    // a held page is no page to report
+    expect(await reportFor(reportQ, sent({ handle: pia.handle, ...said }))).toBe("gone");
+
+    // allowed again, published again by its owner, reported again: the first open report, and dismissed
+    expect(await adminFor(adminQ(adminId), sent({ intent: "allow", page: pia.pageId }))).toMatchObject({ problem: null });
+    expect((await pageNow(pia)).takenDown).toBeNull();
+    expect(await publishFor(pia.q, { revision: (await pageNow(pia)).draftRevision })).toMatchObject({ ok: true, changed: true });
+    mails = stand.mail.length;
+    const other = { reason: "other" as const, text: "", email: "" };
+    expect(await reportFor(reportQ, sent({ handle: pia.handle, ...other }))).toMatchObject({ sent: true });
+    expect(stand.mail.slice(mails).map((m) => m.text.split("\n")[0])).toEqual([`scena.example/${pia.handle} was reported.`]);
+    const latest = (await reportsOf()).at(-1)!.id;
+    expect(await adminFor(adminQ(adminId), sent({ intent: "dismiss", page: pia.pageId, through: String(latest) }))).toMatchObject({ problem: null });
+    expect((await reportsOf()).map((r) => r.closed)).toEqual(["taken-down", "dismissed"]);
+    expect([(await pageNow(pia)).status, pointer(pia.handle).revisionId]).toEqual(["published", (await pageNow(pia)).publishedRevisionId]);
+
+    // past the day's emails (twenty reports kept in the hours before, written around the package):
+    // the report is kept and listed for the admin, the visitor thanked, and nobody emailed
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await db.$client`insert into reports (page_id, reason, text) select ${pia.pageId}, 'other', '' from generate_series(1, ${REPORT_LIMIT.emails})`;
+    await db.$client`update reports set closed_at = now(), closed_as = 'dismissed' where page_id = ${pia.pageId} and closed_at is null`;
+    mails = stand.mail.length;
+    expect(await reportFor(reportQ, sent({ handle: pia.handle, ...said }))).toMatchObject({ sent: true, problem: null });
+    expect([stand.mail.length, (await reportsOf()).at(-1)]).toEqual([mails, { id: expect.any(Number), closed: null, email: "ana@example.com", reason: "phishing" }]);
+    expect((await openReports(db)).find((r) => r.pageId === pia.pageId)).toMatchObject({ open: 1, latest: { reason: "phishing", email: "ana@example.com" } });
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["report: kept, and not emailed: the day's emails of reports were sent already"]);
   });
 });

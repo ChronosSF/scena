@@ -2,9 +2,9 @@
 // against the local stack, the stand-ins for R2, KV, Web Risk and Resend (tools/outside.ts) and the
 // edge Worker in workerd (apps/edge/local.ts), whose KV and R2 the stand-ins write into. The nightly
 // job is asked for as Vercel's Cron asks, a GET with the secret verify-web.ts gave the server; the
-// admin's take-down and allowing again, which have no button yet (item 11b), are their operations
-// as /admin's buttons will call them, on the stack's database. Checks wait for state, never for
-// time: the address is watched for the isolate's minute, as the pipeline's checks watch it.
+// admin's take-down, dismissal and allowing again are /admin's buttons, pressed by a person whose
+// profile has the flag, set by hand as ADR 0006 says. Checks wait for state, never for time: the
+// address is watched for the isolate's minute, as the pipeline's checks watch it.
 //
 // What is checked, in order: the job's address answering as an address with nothing at it, for
 // anyone but its scheduler, and doing nothing then; issue 28's test, end to end (a page published
@@ -13,27 +13,29 @@
 // studio saying so, in the tab open, in another tab at its next answer, after a reload and after
 // Back and Forward, at 1440 and at 375 px, where the strip's words wrap and nothing runs off; the
 // owner changing the link and publishing again, the strip gone, and no version before it offered);
-// then a page the admin takes
-// down (email 2, the strip, Publish off and pressing it doing nothing, a tab that had not heard
-// refused by the server, after a reload and after Back and Forward), allowed again and published;
-// and no error logged.
+// then a page reported (item 11b: "Report this page" at its foot, followed through the Worker to the
+// report page, at 375 and 1440 px, light and dark; sent with no reason, and with a reason and an
+// address that is not one, the form coming back as it was sent; then sent, "Thank you" and back to
+// the page; no cookie; email 3 at the stand-in; and without JavaScript), the addresses with no live
+// page answering "Page not found", and /admin (the report in "Reports", Take down with no reason,
+// each button pressed by someone who is not the admin changing nothing, Take down in one tab and
+// again in another: the page down at the edge, email 2 once, the page under "Taken down"); the
+// page's owner told (the strip, Publish off and pressing it doing nothing, a tab that had not heard
+// refused by the server, after a reload and after Back and Forward); another page reported for
+// phishing, its reason chosen already, the choice as it was sent after each answer, and dismissed
+// without JavaScript; "Allow publishing again", and the page published; and no error logged.
 
-import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { allowPublishing, createUser, followAddress, getPageById, getPageByUser, getUser, noteLinksChecked, pagesAstray, pagesToCheck, publicationOf, takePageDown, takePublishTurn } from "@scena/db";
-import { publishedOf, type Down } from "../apps/web/publishing/answer.ts";
-import { drawCard } from "../apps/web/publishing/card.ts";
-import { readEmailConfig } from "../apps/web/publishing/config.ts";
-import { DOWN, EMAIL, HINT, LIVE, STOPPED } from "../apps/web/publishing/messages.ts";
-import { mailerOf } from "../apps/web/publishing/outside.ts";
-import { takeDownFor, type TakeDownQueries } from "../apps/web/publishing/takedown.ts";
+import { REPORT_LIMIT } from "@scena/db";
+import { ADDRESS_PREFIX, publicUrl } from "@scena/scene";
+import type { Down } from "../apps/web/publishing/answer.ts";
+import { ADMIN, DOWN, EMAIL, HINT, LIVE, REASONS, REPORT, REPORTED, STOPPED } from "../apps/web/publishing/messages.ts";
 import { FIELD } from "./address-checks.ts";
 import { accountPeople, HEAR } from "./autosave-checks.ts";
-import { settled } from "./checks.ts";
+import { input, settled } from "./checks.ts";
 import { publishingPeople, type Answer, type PipelineRun } from "./pipeline-checks.ts";
 import { moreMenu } from "./publish-checks.ts";
-import { FONTS_DIR } from "./typefaces.ts";
 
 export interface TakeDownRun extends PipelineRun {
   /** The job's secret, as the server was given it. */
@@ -59,15 +61,71 @@ const STRIP_NOW = `(() => { const n = document.querySelector('[data-ui="notice"]
 const OFF_NOW = `(() => { const b = document.querySelector('[data-ui="publish"]'); return b ? { off: b.dataset.off === "true", disabled: b.getAttribute("aria-disabled") === "true", busy: b.getAttribute("aria-busy") === "true" } : null; })()`;
 const HINT_NOW = `(document.querySelector('[data-ui="address-row"] .field-hint') || {}).textContent || ""`;
 
+/** A published page's foot, as a visitor sees it: its words, and each link's words, address and look (the foot's own: the palette's muted colour, underlined, the foot's typeface), whole on the screen. */
+interface Foot { text: string; links: { text: string; href: string; rel: string | null; muted: boolean; underline: boolean; face: boolean; inside: boolean }[] }
+const FOOT_NOW = `(() => { const f = document.querySelector("p.foot"); if (!f) return null; f.scrollIntoView({ block: "center" });
+  const probe = document.createElement("span"); probe.style.color = "var(--muted)"; f.append(probe); const muted = getComputedStyle(probe).color; probe.remove();
+  return { text: f.textContent, links: [...f.querySelectorAll("a")].map((a) => { const s = getComputedStyle(a), r = a.getBoundingClientRect();
+    return { text: a.textContent, href: a.getAttribute("href"), rel: a.getAttribute("rel"), muted: s.color === muted, underline: s.textDecorationLine.includes("underline"), face: s.fontFamily === getComputedStyle(f).fontFamily,
+      inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight }; }) }; })()`;
+
+/**
+ * The report page as a visitor sees it (sheet Q): its words, the four choices and the one chosen,
+ * whether "Choose one" reads as a placeholder, the counter, the problem under a field (its words,
+ * whether in the warning colour with the triangle, the field it is under) and what the live region
+ * says, the fields said to be wrong, where the focus is, what the fields hold, the controls' heights,
+ * whether anything runs off the screen; or, once sent, "Thank you" and the way back.
+ */
+interface ReportSeen {
+  title: string; lead: string; labels: string[]; options: string[]; chosen: string; placeholder: boolean; textPlaceholder: string; emailPlaceholder: string; hint: string; count: string; send: string;
+  problem: { text: string; warn: boolean; triangle: boolean; error: boolean; circle: boolean; under: string } | null; said: string; invalid: string[]; focus: string; text: string; email: string; heights: number[]; rows: number; inside: boolean;
+  thanks: { title: string; text: string; back: string; href: string } | null;
+}
+const REPORT_NOW = `(() => { const q = (s) => document.querySelector(s), t = (s) => (q(s) || {}).textContent || "", main = q("main"); if (!main) return null;
+  // one probe for each colour: Chrome answered a probe whose colour was changed with the colour it had first
+  const colour = (value) => { const probe = document.createElement("span"); probe.style.color = value; main.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c; };
+  const text3 = colour("var(--ui-text-3)"), warn = colour("var(--ui-warn)"), danger = colour("var(--ui-danger)");
+  const msg = q(".field-msg"), thanks = q('[data-ui="report-thanks"]'), reason = q("#reason");
+  return { title: t("h1"), lead: t("h1 + p"), labels: [...document.querySelectorAll("label.field-label")].map((l) => (l.querySelector("span") || l).textContent),
+    options: [...document.querySelectorAll("#reason option")].map((o) => o.textContent), chosen: reason ? reason.value : "", placeholder: !!reason && getComputedStyle(reason).color === text3,
+    textPlaceholder: (q("#text") || {}).placeholder || "", emailPlaceholder: (q("#email") || {}).placeholder || "", hint: t("#report-email-hint"), count: t('[data-ui="report-count"]'), send: t('[data-ui="report-send"]'),
+    problem: msg ? { text: msg.textContent, warn: getComputedStyle(msg).color === warn, triangle: !!msg.querySelector("svg.lucide-triangle-alert"), error: getComputedStyle(msg).color === danger,
+      circle: !!msg.querySelector("svg.lucide-circle-alert"), under: (msg.closest(".field").querySelector("select, textarea, input") || {}).id || "" } : null,
+    said: t("#report-message"), invalid: [...document.querySelectorAll('[aria-invalid="true"]')].map((e) => e.id), focus: (document.activeElement || {}).id || "",
+    text: (q("#text") || {}).value ?? "", email: (q("#email") || {}).value ?? "",
+    heights: ["#reason", "#email", '[data-ui="report-send"]'].map((s) => (q(s) ? Math.round(q(s).getBoundingClientRect().height) : 0)), rows: (q("#text") || {}).rows || 0,
+    inside: document.documentElement.scrollWidth <= innerWidth && [...main.querySelectorAll("*")].every((e) => { const b = e.getBoundingClientRect(); return b.width === 0 || (b.left >= -0.5 && b.right <= innerWidth + 0.5); }),
+    thanks: thanks ? { title: thanks.textContent, text: (thanks.nextElementSibling || {}).textContent || "", back: t('[data-ui="report-back"]'), href: q('[data-ui="report-back"]').getAttribute("href") } : null }; })()`;
+
+/** A row of /admin's "Reports" or "Taken down" (sheet R), as the admin sees it. */
+interface Row {
+  page: string; address: string; href: string | null; target: string | null; rel: string | null; icon: boolean; when: string; said: string; bold: string;
+  reason: string | null; label: string | null; options: string[]; buttons: string[]; dimmed: boolean; problem: string | null; warn: boolean; invalid: boolean; heard: string;
+}
+interface AdminSeen { reports: { tally: string; none: string; rows: Row[] }; down: { tally: string; none: string; rows: Row[] }; inside: boolean }
+const ADMIN_NOW = `(() => { const sec = (ui) => document.querySelector('[data-ui="' + ui + '"]'); if (!sec("reports")) return null;
+  const probe = document.createElement("span"); probe.style.color = "var(--ui-warn)"; document.body.append(probe); const warn = getComputedStyle(probe).color; probe.remove();
+  const row = (li) => { const a = li.querySelector('[data-ui="case-address"]'), sel = li.querySelector("select"), down = li.querySelector('[data-ui="take-down"]'), msg = li.querySelector(".field-msg");
+    return { page: li.dataset.page, address: a.textContent, href: a.getAttribute("href"), target: a.getAttribute("target"), rel: a.getAttribute("rel"), icon: !!a.querySelector("svg"),
+      when: li.querySelector('[data-ui="case-when"]').textContent, said: li.querySelector('[data-ui="case-said"]').textContent, bold: (li.querySelector('[data-ui="case-said"] b') || {}).textContent || "",
+      reason: sel ? sel.value : null, label: sel ? sel.getAttribute("aria-label") : null, options: sel ? [...sel.options].map((o) => o.textContent) : [],
+      buttons: [...li.querySelectorAll("button")].map((b) => b.textContent), dimmed: !!down && getComputedStyle(down).opacity === "0.45",
+      problem: msg ? msg.textContent : null, warn: !!msg && getComputedStyle(msg).color === warn, invalid: !!sel && sel.getAttribute("aria-invalid") === "true",
+      heard: (li.querySelector('[data-ui="message"]') || {}).textContent || "" }; };
+  const part = (ui) => ({ tally: (sec(ui).querySelector('[data-ui="tally"]') || {}).textContent || "", none: (sec(ui).querySelector('[data-ui="none"]') || {}).textContent || "", rows: [...sec(ui).querySelectorAll("li")].map(row) });
+  return { reports: part("reports"), down: part("taken-down"), inside: document.documentElement.scrollWidth <= innerWidth
+    && [...document.querySelectorAll("main *")].every((e) => { const b = e.getBoundingClientRect(); return b.width === 0 || (b.left >= -0.5 && b.right <= innerWidth + 0.5); }) }; })()`;
+const TITLE_NOW = `(document.querySelector("h1") || {}).textContent || ""`;
+
 export async function takeDownChecks({ chrome, origin, stack, check, out, here, secret }: TakeDownRun): Promise<void> {
   const h = accountPeople({ chrome, origin, stack });
-  const { db, sql, person, counted, toStudio, chooseDesk, newAddress, stored, signIn, viaHome, backAndForward, sameDocument, pressBeside, heard, errors, done } = h;
+  const { sql, person, counted, toStudio, chooseDesk, newAddress, stored, signIn, viaHome, backAndForward, sameDocument, pressBeside, heard, errors, done } = h;
   type Person = Awaited<ReturnType<typeof person>>;
   const run = Date.now().toString(36);
   // what the pipeline's checks listed is theirs: only these checks' own links are listed from here
   here.stand.unsafe.clear();
 
-  const { button, shown, publishNow, closeShown, typeUrl, fillLinks, atAddress } = publishingPeople(h, here);
+  const { button, shown, publishNow, closeShown, typeUrl, fillLinks, atAddress, visit } = publishingPeople(h, here, chrome);
   const strip = (p: Person) => p.page.eval<Strip | null>(STRIP_NOW);
   const off = (p: Person) => p.page.eval<{ off: boolean; disabled: boolean; busy: boolean } | null>(OFF_NOW);
   const hint = (p: Person) => p.page.eval<string>(HINT_NOW);
@@ -117,17 +175,34 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     return { p, address, live: live?.title === LIVE.title };
   }
   const publishFromStudio = async (p: Person) => (await publishNow(p)).shown;
-  /** The take-downs' queries on the stack's database, with the edge and Resend's stand-ins: what /admin's button will call. */
-  const takeDownQueries = (): TakeDownQueries => {
-    const email = readEmailConfig(here.env);
-    if (!email?.ok) throw new Error("the stand-ins' email is not set up");
-    return {
-      pageOf: (u) => getPageByUser(db, u), published: async (p) => publishedOf(await publicationOf(db, p)), follow: (input, tell) => followAddress(db, input, tell),
-      turn: (u) => takePublishTurn(db, u), outside: here.outside, card: (scene, page) => drawCard(scene, page, FONTS_DIR),
-      pageById: (id) => getPageById(db, id), takeDown: (input, tell) => takePageDown(db, input, tell), toCheck: () => pagesToCheck(db), checked: (id) => noteLinksChecked(db, id),
-      astray: () => pagesAstray(db), emailOf: async (u) => (await getUser(db, u))?.email ?? null, mail: mailerOf(email.config), now: () => Date.now(),
-    };
-  };
+
+  // ── a report, and /admin ────────────────────────────────────────────────────────────────
+  type Seen = { page: Person["page"] };
+  const reportSeen = (p: Seen) => p.page.eval<ReportSeen | null>(REPORT_NOW);
+  const adminSeen = (p: Seen) => p.page.eval<AdminSeen | null>(ADMIN_NOW);
+  const titleOf = (p: Seen) => p.page.eval<string>(TITLE_NOW).catch(() => "");
+  /** Chooses `value` in the select `selector`, as a choice in its list does. */
+  const choose = (p: Seen, selector: string, value: string) => p.page.call(`(selector, value) => { const s = document.querySelector(selector); s.value = value; s.dispatchEvent(new Event("change", { bubbles: true })); }`, selector, value);
+  /** The reports of a page as the database has them, oldest first. */
+  const reportsOf = async (pageId: string) => [...await sql<{ id: number; reason: string; text: string; email: string | null; closed: string | null }[]>`
+    select id::int, reason::text, text, email, closed_as::text as closed from reports where page_id = ${pageId} order by id`];
+  /** The emails the Resend stand-in took since `from`, to the founder's address (email 3) or to `to`. */
+  const mailSince = (from: number, to = here.env.SCENA_EMAIL_REPLY_TO!) => here.stand.mail.slice(from).filter((m) => m.to === to);
+  /** Email 3 as the server words it, for the page at `handle`: /admin's address is on the server's own origin. */
+  const email3 = (handle: string, report: { reason: keyof typeof REPORTED; text: string; email: string | null }, open: number) => EMAIL.reported(handle, report, open, `${origin}/admin`);
+  /** Whether a person's account is the admin's: set and unset by hand, as ADR 0006 says. */
+  const flag = (address: string, on: boolean) => sql`update users set is_admin = ${on} where email = ${address}`;
+  /** /admin opened, once it shows what `ok` waits for. */
+  const toAdmin = async (p: Person, ok: (a: AdminSeen | null) => boolean = (a) => !!a) => { await p.page.goto(`${origin}/admin`); return settled(() => adminSeen(p), ok, 10_000); };
+  /** A row of /admin, in either section, by its page. */
+  const rowIn = (a: AdminSeen | null, section: "reports" | "down", pageId: string) => a?.[section].rows.find((r) => r.page === pageId) ?? null;
+  const inRow = (pageId: string, ui: string) => `li[data-page="${pageId}"] [data-ui="${ui}"]`;
+  /**
+   * Presses a row's button once it stands still on the screen (stillCenter, checks.ts): a press
+   * right after the window was set back from a phone's width landed beside it once, as the page
+   * was laid out again, and the button said nothing.
+   */
+  const press = async (p: Person, pageId: string, ui: string) => { await p.keys.stillCenter(inRow(pageId, ui), 5000); await p.keys.clickOn(inRow(pageId, ui)); };
 
   try {
     // ── the job's address, for anyone but its scheduler ───────────────────────────────────
@@ -218,7 +293,7 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     check("published again after the take-down, the More menu has no \"Publish the version before…\": nothing published up to the take-down can be gone back to",
       piaMenu.items.some((i) => i.startsWith("menu-unpublish")) && !piaMenu.items.some((i) => i.startsWith("menu-publish-before")), piaMenu.items);
 
-    // ── a page the admin takes down: held until allowed ───────────────────────────────────
+    // ── a page reported (item 11b) ────────────────────────────────────────────────────────
     // Kim publishes in one tab and goes on in another, where she changes a word: that tab's Publish
     // is a publish of a change (its button says Publish), which it presses before it has heard.
     const kimHandle = `tk-${run}`;
@@ -229,17 +304,198 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     await pressBeside(kim);
     await h.savedAs(kim, kimAddress, "Changed before the take-down");
     await viaHome(kim);
-    const admin = await createUser(db, { id: randomUUID(), email: newAddress("td-admin") });
-    if (!admin.ok) throw new Error(admin.problems.join("; "));
     const k1 = await stored(kimAddress);
-    const kimMails = here.stand.mail.length;
-    const taken = await takeDownFor(takeDownQueries(), { adminId: admin.user.id, pageId: k1.id, reason: "phishing" });
-    const kimDown = await downOf(k1.id);
-    const email2 = EMAIL.held(kimHandle, "phishing"), sent2 = here.stand.mail.slice(kimMails);
-    check("the admin's take-down, for a reason: the page down and held in the database, its owner's email 2 at the stand-in with the words of sheet T, once",
-      taken.ok && taken.changed && kimDown?.by === "admin" && (kimDown as { reason?: string }).reason === "phishing" && (await stored(kimAddress)).live === null
-      && sent2.length === 1 && sent2[0]!.to === kimAddress && sent2[0]!.subject === email2.subject && sent2[0]!.text === email2.text, { taken: taken.ok && taken.changed, down: kimDown, sent: sent2.length });
+    await atAddress(kimHandle, (a) => a.status === 200);
+
+    // The reports the day's emails count, put past its window: the checks report more often than
+    // visitors do (each run of them, on the stack's one database), and the limit is checked on its
+    // own (packages/db/test/db.test.ts), as the publish limit's attempts are (pipeline-checks.ts).
+    await sql`update reports set reported_at = now() - make_interval(hours => ${REPORT_LIMIT.hours + 1}::int) where reported_at > now() - make_interval(hours => ${REPORT_LIMIT.hours}::int)`;
+
+    // the link at the foot of the page at its address, as a visitor's phone shows it, light and dark
+    const reportUrl = `${origin}/report/${kimHandle}`;
+    const v1 = await visit(publicUrl(kimHandle));
+    const feet: Record<string, Foot | null> = {};
+    for (const scheme of ["light", "dark"] as const) {
+      await v1.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+      feet[scheme] = await settled(() => v1.page.eval<Foot | null>(FOOT_NOW), (f, before) => !!f && JSON.stringify(f) === JSON.stringify(before), 5000);
+      writeFileSync(join(out, `web-report-link-375-${scheme}.png`), await v1.page.screenshot());
+    }
+    check("a published page has \"Report this page\" at its foot, beside the badge, in the foot's own style (the palette's muted colour, underlined, the page's typeface) light and dark, whole on the screen at 375 px: to the report page for its address on the public host, not for search engines to follow",
+      Object.values(feet).every((f) => !!f && f.text === "Made with Scena · Report this page" && f.links.length === 2 && f.links[1]!.text === "Report this page" && f.links[1]!.href === `https://${ADDRESS_PREFIX}report/${kimHandle}`
+        && f.links[1]!.rel === "nofollow" && f.links.every((l) => l.muted && l.underline && l.face && l.inside)), feet);
+    // followed: the Worker sends it on to the app's report page for that address
+    await v1.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await input(v1.page).clickOn('.foot a[rel="nofollow"]');
+    const landed = await settled(() => v1.page.call<string>(`() => location.href`).catch(() => ""), (u) => u === reportUrl, 15_000);
+    const q1 = await settled(() => reportSeen(v1), (r) => !!r?.send, 10_000);
+    check("followed, the Worker sends it on to the app's report page for that address (sheet Q): \"Report a page\", the address, the four choices with none chosen and \"Choose one\" read as a placeholder, what to look at with its counter, the email address with its hint, \"Send report\"; the controls at a phone's 44 px, nothing off the screen",
+      landed === reportUrl && q1?.title === REPORT.title && q1.lead === `${REPORT.lead} ${ADDRESS_PREFIX}${kimHandle}.` && JSON.stringify(q1.labels) === JSON.stringify([REPORT.what, REPORT.look, REPORT.email])
+      && JSON.stringify(q1.options) === JSON.stringify([REPORT.choose, ...Object.values(REPORTED)]) && q1.chosen === "" && q1.placeholder && q1.textPlaceholder === REPORT.lookPlaceholder
+      && q1.emailPlaceholder === REPORT.emailPlaceholder && q1.hint === REPORT.emailHint && q1.count === REPORT.count(0, 1000) && q1.send === REPORT.send && q1.problem === null
+      && q1.heights.every((x) => x === 44) && q1.rows === 3 && q1.inside, { landed, q1 });
+    for (const scheme of ["dark", "light"] as const) {
+      await v1.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+      await settled(() => reportSeen(v1), (r, before) => JSON.stringify(r) === JSON.stringify(before), 3000);
+      writeFileSync(join(out, `web-report-375-${scheme}.png`), await v1.page.screenshot());
+    }
+
+    // sent with no reason chosen, then sent
+    const said1 = "The Shop link asks for a bank login.";
+    await input(v1.page).typeInto("#text", said1);
+    const counting = await settled(() => reportSeen(v1), (r) => r?.count === REPORT.count(said1.length, 1000), 5000);
+    const mails1 = here.stand.mail.length;
+    await input(v1.page).clickOn('[data-ui="report-send"]');
+    const q2 = await settled(() => reportSeen(v1), (r) => !!r?.problem, 10_000);
+    check("sent with no reason chosen: \"Choose what is wrong with the page.\" under the choice, in the warning colour with the triangle, as the sheet draws it; said to assistive technology as the sign-in form says its own (the live region, the choice said to be wrong), the focus on it; what was typed kept; nothing kept and nobody emailed; the counter counted as it was typed",
+      counting?.count === REPORT.count(said1.length, 1000) && q2?.problem?.text === REPORT.noReason && q2.problem.warn && q2.problem.triangle && q2.problem.under === "reason" && q2.said === REPORT.noReason
+      && JSON.stringify(q2.invalid) === JSON.stringify(["reason"]) && q2.focus === "reason" && q2.text === said1 && (await reportsOf(k1.id)).length === 0 && here.stand.mail.length === mails1, { counting: counting?.count, q2 });
+    writeFileSync(join(out, "web-report-no-reason-375.png"), await v1.page.screenshot());
+    // a reason chosen, and an answer about something else: an address that is not one, sent past the
+    // form's own check (a browser that does not check, or a request the page did not make)
+    await choose(v1, "#reason", "phishing");
+    await v1.page.call(`() => { document.querySelector('[data-ui="report-form"]').noValidate = true; }`);
+    await input(v1.page).typeInto("#email", "not-an-address");
+    await input(v1.page).clickOn('[data-ui="report-send"]');
+    const q2b = await settled(() => reportSeen(v1), (r) => r?.problem?.under === "email", 10_000);
+    check("a reason chosen, and an address that is not one: \"Enter an email address…\" under the address, as sign-in says it (the danger colour, the alert circle), the address said to be wrong; and the form as it was sent: the reason still chosen, the words and the address kept; nothing kept",
+      q2b?.problem?.text === REPORT.badEmail && q2b.problem.error && q2b.problem.circle && !q2b.problem.triangle && q2b.chosen === "phishing" && q2b.text === said1 && q2b.email === "not-an-address"
+      && JSON.stringify(q2b.invalid) === JSON.stringify(["email"]) && q2b.focus === "email" && (await reportsOf(k1.id)).length === 0, q2b);
+    writeFileSync(join(out, "web-report-bad-address-375.png"), await v1.page.screenshot());
+    await input(v1.page).typeInto("#email", "ana@example.com");
+    await input(v1.page).clickOn('[data-ui="report-send"]');
+    const q3 = await settled(() => reportSeen(v1), (r) => !!r?.thanks, 10_000);
+    const kept1 = await reportsOf(k1.id), first = { reason: "phishing" as const, text: said1, email: "ana@example.com" }, sent1 = mailSince(mails1);
+    check("sent: \"Thank you\", its sentence, and \"Back to …\" leading to the page's address; the report kept as it was typed, and nothing else; email 3 at the stand-in, to the founder's address, from Scena, with the words of sheet T",
+      q3?.thanks?.title === REPORT.thanks && q3.thanks.text === REPORT.thanksText && q3.thanks.back === REPORT.back(kimHandle) && q3.thanks.href === publicUrl(kimHandle)
+      && JSON.stringify(kept1.map((r) => [r.reason, r.text, r.email, r.closed])) === JSON.stringify([["phishing", said1, "ana@example.com", null]])
+      && sent1.length === 1 && sent1[0]!.subject === email3(kimHandle, first, 1).subject && sent1[0]!.text === email3(kimHandle, first, 1).text && sent1[0]!.from === here.env.SCENA_EMAIL_FROM,
+      { thanks: q3?.thanks, kept: kept1, sent: sent1 });
+    writeFileSync(join(out, "web-report-thanks-375.png"), await v1.page.screenshot());
+    const v1Cookies = await chrome.cookies(v1.context);
+    await input(v1.page).clickOn('[data-ui="report-back"]');
+    const backAt = await settled(() => v1.page.call<string>(`() => location.href`).catch(() => ""), (u) => u === publicUrl(kimHandle), 15_000);
+    const backFoot = await settled(() => v1.page.eval<Foot | null>(FOOT_NOW).catch(() => null), (f) => !!f, 10_000);
+    check("back to the page: its address on the public host, and the page there; the visitor's browser holds no cookie, the app's or any other",
+      backAt === publicUrl(kimHandle) && !!backFoot && v1Cookies.length === 0 && (await chrome.cookies(v1.context)).length === 0, { backAt, cookies: v1Cookies.map((c) => c.name) });
+    await v1.close();
+
+    // at 1440 px, light and dark; then without JavaScript
+    const wide = await person();
+    await wide.page.goto(reportUrl);
+    const looks: Record<string, ReportSeen | null> = {};
+    for (const scheme of ["light", "dark"] as const) {
+      await wide.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: scheme }] });
+      looks[scheme] = await settled(() => reportSeen(wide), (r, before) => !!r?.send && JSON.stringify(r) === JSON.stringify(before), 5000);
+      writeFileSync(join(out, `web-report-1440-${scheme}.png`), await wide.page.screenshot());
+    }
+    const asked = await fetch(reportUrl), askedHtml = await asked.text();
+    check("at 1440 px, light and dark: the same page, its controls at the page's 40 px, nothing off the screen; the page is out of search indexes, and its answer sets no cookie",
+      Object.values(looks).every((r) => r?.title === REPORT.title && r.heights.every((x) => x === 40) && r.inside) && asked.status === 200 && askedHtml.includes('<meta name="robots" content="noindex"/>') && !asked.headers.has("set-cookie"), looks);
+    const bare = await person(wide.context);
+    await bare.page.send("Emulation.setScriptExecutionDisabled", { value: true });
+    await bare.page.goto(reportUrl);
+    await settled(() => reportSeen(bare), (r) => !!r?.send, 10_000);
+    await input(bare.page).clickOn('[data-ui="report-send"]');
+    const bare1 = await settled(() => reportSeen(bare), (r) => !!r?.problem, 10_000);
+    const said2 = "Not the real shop.";
+    await choose(bare, "#reason", "impersonation");
+    await input(bare.page).typeInto("#text", said2);
+    await bare.page.call(`() => { document.querySelector('[data-ui="report-form"]').noValidate = true; }`);
+    await input(bare.page).typeInto("#email", "not-an-address");
+    await input(bare.page).clickOn('[data-ui="report-send"]');
+    const bareAgain = await settled(() => reportSeen(bare), (r) => r?.problem?.under === "email", 10_000);
+    await input(bare.page).typeInto("#email", "");
+    const mails2 = here.stand.mail.length;
+    await input(bare.page).clickOn('[data-ui="report-send"]');
+    const bare2 = await settled(() => reportSeen(bare), (r) => !!r?.thanks, 10_000);
+    const kept2 = await reportsOf(k1.id), second = { reason: "impersonation" as const, text: said2, email: null }, sent2 = mailSince(mails2);
+    check("without JavaScript, as the sign-in form works: sent with no reason, the page comes back with the problem under the choice; with a reason and an address that is not one, it comes back as it was sent (the reason chosen, the words, the address); sent, \"Thank you\"; the report kept, and email 3 counts it the second",
+      bare1?.problem?.text === REPORT.noReason && bare1.problem.under === "reason" && bareAgain?.problem?.text === REPORT.badEmail && bareAgain.chosen === "impersonation" && bareAgain.text === said2 && bareAgain.email === "not-an-address"
+      && bare2?.thanks?.title === REPORT.thanks && kept2.length === 2 && kept2[1]!.reason === "impersonation" && kept2[1]!.text === said2 && kept2[1]!.email === null
+      && sent2.length === 1 && sent2[0]!.text === email3(kimHandle, second, 2).text && (await chrome.cookies(wide.context)).length === 0, { bare1: bare1?.problem, bareAgain, thanks: bare2?.thanks, kept: kept2, sent: sent2.length });
+    await bare.page.send("Emulation.setScriptExecutionDisabled", { value: false });
+
+    // an address with no live page: the app's "Page not found"
+    const notLive = await Promise.all([`/report/no-such-${run}`, `/report/${kimHandle.toUpperCase()}`, "/report/x", `/report/${kimHandle}/more`, "/report/"].map(async (path) => {
+      const r = await fetch(origin + path), html = await r.text();
+      return { path, status: r.status, title: html.includes("<title>Page not found · Scena</title>"), noindex: html.includes('<meta name="robots" content="noindex"/>'), cookie: r.headers.has("set-cookie") };
+    }));
+    await wide.page.goto(`${origin}/report/no-such-${run}`);
+    const notLiveSeen = await settled(() => titleOf(wide), (t) => t === "Page not found", 10_000);
+    check("an address with no page live at it (none there, a handle that is not one, a path below one) is the app's \"Page not found\", 404, kept out of search indexes, setting no cookie",
+      notLive.every((n) => n.status === 404 && n.title && n.noindex && !n.cookie) && notLiveSeen === "Page not found", { notLive, notLiveSeen });
+
+    // ── /admin's "Reports", and its buttons ───────────────────────────────────────────────
+    const adm = await counted(), admAddress = newAddress("td-admin");
+    await toStudio(adm);
+    await signIn(adm, admAddress);
+    await flag(admAddress, true);
+    const a1 = await toAdmin(adm, (a) => !!rowIn(a, "reports", k1.id));
+    const kimRow = rowIn(a1, "reports", k1.id);
+    const sections = await adm.page.eval<string[]>(`[...document.querySelectorAll("main section")].map((s) => s.dataset.ui)`);
+    check("/admin (sheet R): \"Reports\" and \"Taken down\" above Activation; in \"Reports\" Kim's page first, the most recently reported: its address a link to the live page in a new tab, \"2 reports, the latest … ago\", the latest report's reason in bold and its words in quotes (it gave no address); the take-down's choice at \"Why it is taken down\" (the latest is no report of phishing), the four reasons, \"Take down\" dimmed, and \"Dismiss\"; the tally",
+      JSON.stringify(sections) === JSON.stringify(["reports", "taken-down", "activation"]) && a1?.reports.rows[0]?.page === k1.id && kimRow?.address === `${ADDRESS_PREFIX}${kimHandle}` && kimRow.href === publicUrl(kimHandle)
+      && kimRow.target === "_blank" && kimRow.rel === "noopener noreferrer" && kimRow.icon && /^2 reports, the latest (under a minute|\d+ minutes?) ago$/.test(kimRow.when)
+      && kimRow.said === `${REPORTED.impersonation}. "${said2}"` && kimRow.bold === `${REPORTED.impersonation}.` && kimRow.reason === "" && kimRow.label === ADMIN.chooseWhy
+      && JSON.stringify(kimRow.options) === JSON.stringify([ADMIN.chooseWhy, ...Object.values(REASONS)]) && JSON.stringify(kimRow.buttons) === JSON.stringify([ADMIN.takeDown, ADMIN.dismiss]) && kimRow.dimmed
+      && a1.reports.tally === ADMIN.pages(a1.reports.rows.length) && a1.reports.none === "", { sections, row: kimRow, tally: a1?.reports.tally });
+    const adminLooks: Record<string, boolean> = {};
+    for (const scheme of ["light", "dark"] as const) {
+      await adm.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: scheme }] });
+      adminLooks[`1440-${scheme}`] = !!(await settled(() => adminSeen(adm), (a, before) => !!a && JSON.stringify(a) === JSON.stringify(before), 3000))?.inside;
+      writeFileSync(join(out, `web-admin-reports-1440-${scheme}.png`), await adm.page.screenshot());
+    }
+    await adm.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: "light" }] });
+    await adm.page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+    adminLooks["375"] = !!(await settled(() => adminSeen(adm), (a, before) => !!a && JSON.stringify(a) === JSON.stringify(before), 3000))?.inside;
+    writeFileSync(join(out, "web-admin-reports-375.png"), await adm.page.screenshot());
+    await adm.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    check("/admin with its two sections at 1440 px, light and dark, and at 375 px: nothing runs off the side", Object.values(adminLooks).every(Boolean), adminLooks);
+
+    // Take down with no reason chosen
+    const mails3 = here.stand.mail.length;
+    await press(adm, k1.id, "take-down");
+    const a2 = await settled(() => adminSeen(adm), (a) => !!rowIn(a, "reports", k1.id)?.problem, 10_000);
+    const r2 = rowIn(a2, "reports", k1.id);
+    check("\"Take down\" pressed with no reason chosen: \"Choose why the page is taken down.\" under the choice, in the warning colour, said, the choice said to be wrong; nothing taken down, nobody emailed",
+      r2?.problem === ADMIN.noReason && r2.warn && r2.invalid && r2.heard === ADMIN.noReason && (await stored(kimAddress)).status === "published" && here.stand.mail.length === mails3, r2);
+    // pressed by someone who is not the admin: the flag taken off between the page and the press
+    await choose(adm, `li[data-page="${k1.id}"] select`, "phishing");
+    await flag(admAddress, false);
+    await press(adm, k1.id, "take-down");
+    const notAdmin1 = await settled(() => titleOf(adm), (t) => t === "Page not found", 10_000);
+    const unchanged1 = { status: (await stored(kimAddress)).status, open: (await reportsOf(k1.id)).filter((r) => r.closed === null).length, mails: here.stand.mail.length };
+    await flag(admAddress, true);
+
+    // Take down, with a reason, in one tab; pressed again in another that still shows the report
+    await toAdmin(adm, (a) => !!rowIn(a, "reports", k1.id));
+    const adm2 = await person(adm.context);
+    await toAdmin(adm2, (a) => !!rowIn(a, "reports", k1.id));
+    await adm.page.send("Page.bringToFront");
+    await choose(adm, `li[data-page="${k1.id}"] select`, "phishing");
+    const mails4 = here.stand.mail.length;
+    await press(adm, k1.id, "take-down");
+    const a4 = await settled(() => adminSeen(adm), (a) => !rowIn(a, "reports", k1.id) && !!rowIn(a, "down", k1.id), 15_000);
+    const kimDown = await downOf(k1.id), downRow = rowIn(a4, "down", k1.id), toKim = mailSince(mails4, kimAddress), closed = await reportsOf(k1.id);
+    const email2 = EMAIL.held(kimHandle, "phishing");
+    check("\"Take down\" with a reason, one press: the page down and held in the database; its owner's email 2 at the stand-in with the words of sheet T, once; its reports closed as taken down, the reporter's address gone and the words kept; the page off \"Reports\" and under \"Taken down\": its address (no link: it is not live), \"…, by you\", the reason and \"It cannot be published until you allow it.\", and \"Allow publishing again\"",
+      kimDown?.by === "admin" && (kimDown as { reason?: string }).reason === "phishing" && (await stored(kimAddress)).live === null && toKim.length === 1 && toKim[0]!.subject === email2.subject && toKim[0]!.text === email2.text
+      && JSON.stringify(closed.map((r) => [r.closed, r.email, r.text])) === JSON.stringify([["taken-down", null, said1], ["taken-down", null, said2]])
+      && downRow?.address === `${ADDRESS_PREFIX}${kimHandle}` && downRow.href === null && downRow.when === ADMIN.when(kimDown!, Date.now()) && downRow.said === `${REASONS.phishing}. ${ADMIN.after(kimDown!)}`
+      && downRow.bold === `${REASONS.phishing}.` && JSON.stringify(downRow.buttons) === JSON.stringify([ADMIN.allow]), { down: kimDown, row: downRow, sent: toKim.length, closed });
+    writeFileSync(join(out, "web-admin-taken-down-1440.png"), await adm.page.screenshot());
+    await adm2.page.send("Page.bringToFront");
+    await choose(adm2, `li[data-page="${k1.id}"] select`, "spam");
+    await press(adm2, k1.id, "take-down");
+    const a5 = await settled(() => adminSeen(adm2), (a) => !rowIn(a, "reports", k1.id) && !!rowIn(a, "down", k1.id), 15_000);
+    check("pressed again from another tab that still showed the report: nothing more (held for the first reason, nobody emailed again); that tab now shows the page under \"Taken down\"",
+      !!rowIn(a5, "down", k1.id) && mailSince(mails4, kimAddress).length === 1 && ((await downOf(k1.id)) as { reason?: string } | null)?.reason === "phishing", { row: rowIn(a5, "down", k1.id) });
     const kimGone = atAddress(kimHandle, nothingHere);
+    const reportGone = await fetch(reportUrl);
+    await wide.page.goto(reportUrl);
+    const goneSeen = await settled(() => titleOf(wide), (t) => t === "Page not found", 10_000);
+    check("the page taken down is no page to report: its report page is the app's \"Page not found\", 404", reportGone.status === 404 && goneSeen === "Page not found", { status: reportGone.status, goneSeen });
     const heldDown = { by: "admin" as const, at: kimDown!.at, reason: "phishing" as const };
     const heldWords = `${DOWN.lead(heldDown, Date.now())} ${DOWN.text(heldDown)}`;
     // the tab had not heard: its Publish goes to the server, which refuses it
@@ -272,18 +528,83 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     const kimAt = await kimGone;
     check("the held page's address shows \"Nothing here yet\" within the isolate's minute", nothingHere(kimAt), { status: kimAt.status });
 
-    // allowed again: the hold goes, and the owner publishes
-    const allowed = await allowPublishing(db, { pageId: k1.id, adminId: admin.user.id });
+    // ── another page reported, and dismissed; the buttons pressed by someone who is not the admin ─
+    // Pia's page, live again: reported, for phishing, with an address given
+    const v2 = await person();
+    await v2.page.goto(`${origin}/report/${handle}`);
+    await settled(() => reportSeen(v2), (r) => !!r?.send, 10_000);
+    await choose(v2, "#reason", "phishing");
+    await input(v2.page).typeInto("#email", "bo@example.com");
+    await input(v2.page).clickOn('[data-ui="report-send"]');
+    await settled(() => reportSeen(v2), (r) => !!r?.thanks, 10_000);
+    const piaId = s3.id, piaChoice = `li[data-page="${piaId}"] select`;
+    const p1 = rowIn(await toAdmin(adm, (a) => !!rowIn(a, "reports", piaId) && !!rowIn(a, "down", k1.id)), "reports", piaId);
+    check("a report of phishing has \"Phishing or a scam\" chosen already (sheet R), and \"Take down\" is not dimmed",
+      p1?.bold === `${REPORTED.phishing}.` && p1.reason === "phishing" && !p1.dimmed && p1.when.startsWith("1 report, "), p1);
+    // set back to "Why it is taken down" and pressed: the answer says so, and the choice stays as it was sent
+    await choose(adm, piaChoice, "");
+    await press(adm, piaId, "take-down");
+    const p2 = rowIn(await settled(() => adminSeen(adm), (a) => !!rowIn(a, "reports", piaId)?.problem, 10_000), "reports", piaId);
+    check("a report of phishing set back to \"Why it is taken down\" and pressed: \"Choose why the page is taken down.\", and the choice as it was sent, at \"Why it is taken down\", not phishing again; \"Take down\" dimmed; nothing taken down",
+      p2?.problem === ADMIN.noReason && p2.reason === "" && p2.dimmed && (await stored(piaAddress)).status === "published", p2);
+    // another reason chosen, and an answer that it could not be done (Dismiss sent as no row sends it,
+    // with no latest report: a request the page did not make): the choice stays as it was sent
+    await choose(adm, piaChoice, "spam");
+    await adm.page.call(`(choice) => { document.querySelector(choice).form.elements.namedItem("through").value = "0"; }`, piaChoice);
+    await press(adm, piaId, "dismiss");
+    const p3 = rowIn(await settled(() => adminSeen(adm), (a) => rowIn(a, "reports", piaId)?.heard === ADMIN.failed, 10_000), "reports", piaId);
+    check("a reason chosen, and an answer that it could not be done just now: the studio's sentence in the row's message, and the choice as it was sent, at \"Spam\"; nothing dismissed",
+      p3?.heard === ADMIN.failed && p3.problem === null && p3.reason === "spam" && !p3.dimmed && (await reportsOf(piaId)).at(-1)!.closed === null, p3);
+    await toAdmin(adm, (a) => !!rowIn(a, "reports", piaId) && !!rowIn(a, "down", k1.id));
+    await flag(admAddress, false);
+    await press(adm, piaId, "dismiss");
+    const notAdmin2 = await settled(() => titleOf(adm), (t) => t === "Page not found", 10_000);
+    const piaOpen = (await reportsOf(piaId)).at(-1)!;
+    await flag(admAddress, true);
+    await toAdmin(adm, (a) => !!rowIn(a, "down", k1.id));
+    await flag(admAddress, false);
+    await press(adm, k1.id, "allow");
+    const notAdmin3 = await settled(() => titleOf(adm), (t) => t === "Page not found", 10_000);
+    const stillHeld = await downOf(k1.id);
+    await flag(admAddress, true);
+    check("each of /admin's three buttons pressed by someone who is not the admin (the flag taken off between the page and the press): the app's \"Page not found\", as /admin answers them, and nothing changed: Take down took nothing down and emailed nobody, Dismiss closed nothing, Allow publishing again lifted no hold",
+      notAdmin1 === "Page not found" && unchanged1.status === "published" && unchanged1.open === 2 && unchanged1.mails === mails3
+      && notAdmin2 === "Page not found" && piaOpen.closed === null && piaOpen.email === "bo@example.com" && notAdmin3 === "Page not found" && stillHeld?.by === "admin",
+      { notAdmin1, unchanged1, notAdmin2, piaOpen, notAdmin3, stillHeld: stillHeld?.by });
+    // Dismiss, without JavaScript
+    const bareAdmin = await person(adm.context);
+    await bareAdmin.page.send("Emulation.setScriptExecutionDisabled", { value: true });
+    await toAdmin(bareAdmin, (a) => !!rowIn(a, "reports", piaId));
+    await press(bareAdmin, piaId, "dismiss");
+    const a7 = await settled(() => adminSeen(bareAdmin), (a) => !!a && !rowIn(a, "reports", piaId), 10_000);
+    const piaReport = (await reportsOf(piaId)).at(-1)!, piaAt = await here.ask(`/${handle}`);
+    check("\"Dismiss\", without JavaScript: the page's report closed as dismissed, the reporter's address gone and the reason kept; the page off \"Reports\" and still live, nothing else changed",
+      !!a7 && !rowIn(a7, "reports", piaId) && piaReport.closed === "dismissed" && piaReport.email === null && piaReport.reason === "phishing" && (await stored(piaAddress)).status === "published" && piaAt.status === 200,
+      { report: piaReport, at: piaAt.status });
+
+    // allowed again, by its button: the hold goes, and the owner publishes
+    await adm.page.send("Page.bringToFront");
+    await toAdmin(adm, (a) => !!rowIn(a, "down", k1.id));
+    await press(adm, k1.id, "allow");
+    const a8 = await settled(() => adminSeen(adm), (a) => !!a && !rowIn(a, "down", k1.id), 10_000);
     const free = await lookUntil(kim, async () => ({ strip: await strip(kim), off: await off(kim), hint: await hint(kim) }), (s) => s.strip === null && s.off?.off === false);
     const republished = await publishFromStudio(kim);
     await closeShown(kim);
     const kimBack = await atAddress(kimHandle, (a) => a.status === 200);
-    check("allowed again: the strip goes, the hint says \"Not published.\", Publish is on; published, the page is live at its address",
-      allowed.ok && allowed.changed && free.strip === null && free.off?.disabled === false && free.hint === HINT.unpublished && republished?.kind === "live-dialog" && (await stored(kimAddress)).status === "published" && kimBack.status === 200,
-      { free, dialog: republished?.kind, at: kimBack.status });
+    check("\"Allow publishing again\": the page off \"Taken down\"; the strip goes, the hint says \"Not published.\", Publish is on; published, the page is live at its address",
+      !!a8 && !rowIn(a8, "down", k1.id) && (await downOf(k1.id)) === null && free.strip === null && free.off?.disabled === false && free.hint === HINT.unpublished && republished?.kind === "live-dialog"
+      && (await stored(kimAddress)).status === "published" && kimBack.status === 200, { free, dialog: republished?.kind, at: kimBack.status });
+    // each section lists what the database has, and says so in one line when it has nothing
+    const [open] = await sql<{ n: number }[]>`select count(distinct page_id)::int as n from reports where closed_at is null`;
+    const [held] = await sql<{ n: number }[]>`select count(*)::int as n from pages where taken_down is not null and handle is not null`;
+    check("/admin's sections list every page with open reports and every page taken down that the database has, and a section with none says so in one line",
+      a8!.reports.rows.length === open!.n && a8!.down.rows.length === held!.n && (a8!.reports.none === (open!.n === 0 ? ADMIN.noReports : "")) && (a8!.down.none === (held!.n === 0 ? ADMIN.noneDown : "")),
+      { reports: a8!.reports.rows.length, open: open!.n, down: a8!.down.rows.length, held: held!.n, none: [a8!.reports.none, a8!.down.none] });
 
-    const logged = errors();
-    check("no page of these checks logged an error", logged.length === 0, logged.join(" | ").slice(0, 600));
+    // the five 404s these checks ask for themselves: two report pages with no live page, and three
+    // buttons pressed by someone who is not the admin; anything else is an error
+    const logged = errors(), asked404 = logged.filter((l) => l === "error: Failed to load resource: the server responded with a status of 404 (Not Found)");
+    check("no page of these checks logged an error, but the five \"Page not found\" they asked for", asked404.length === 5 && logged.length === asked404.length, logged.join(" | ").slice(0, 600));
   } finally {
     await done();
   }

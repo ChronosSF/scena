@@ -160,6 +160,13 @@ export function makeHandler() {
       const from = url.searchParams.get("from");
       return redirect(302, `${appOrigin(env)}/${from !== null && isHandle(from) ? `?from=${from}` : ""}`, OWN_CACHE);
     }
+    // "Report this page", at the foot of a published page: the app's report page for that address,
+    // built from the checked handle; anything else under /report/ leads nowhere. Nothing is asked
+    // of KV: whether a page is live there is the app's to say.
+    if (path.startsWith("/report/")) {
+      const handle = path.slice("/report/".length);
+      return isHandle(handle) ? redirect(302, `${appOrigin(env)}/report/${handle}`, OWN_CACHE) : notice(env, "no-page");
+    }
     // a handle's link preview image: exactly a handle and a revision's id, or nothing of the kind
     const image = cardOf(path);
     if (image) return card(env, cache, ctx, image);

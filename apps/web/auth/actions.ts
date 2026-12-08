@@ -11,20 +11,12 @@ import { redirect } from "next/navigation";
 import { CODE, NOTICES, SEND, codeProblem, linkNotice, sendProblem, type Notice } from "./messages.ts";
 import { returnPath, type ReturnPath } from "./return-to.ts";
 import { actionClient, settleSignIn } from "./server.ts";
-import type { SignInState } from "./sign-in-state.ts";
+import { field, isEmail, type SignInState } from "./sign-in-state.ts";
 import { mailClient } from "./supabase.ts";
 import { TOKEN_HASH } from "./token-hash.ts";
 
-// One "@" with text around it, and no space: linear on any input. Supabase Auth checks the rest.
-const EMAIL = /^[^\s@]+@[^\s@]+$/;
-const EMAIL_MAX = 254;
 // A code is digits; people paste it with spaces or a dash in the middle.
 const CODE_SHAPE = /^\d{6,10}$/;
-
-const field = (form: FormData, name: string): string => {
-  const v = form.get(name);
-  return typeof v === "string" ? v : "";
-};
 
 /** The sign-in page again, saying why, and keeping where the person was going. */
 const signInPage = (notice: Notice, next: ReturnPath): string => `/sign-in?${new URLSearchParams({ notice, next })}`;
@@ -41,7 +33,7 @@ export async function signIn(previous: SignInState, form: FormData): Promise<Sig
   if (!ready) return { ...previous, problem: NOTICES.unavailable, field: null };
 
   if (field(form, "intent") === "verify") {
-    if (!EMAIL.test(email) || email.length > EMAIL_MAX) return { step: "email", email, problem: SEND.invalid, field: "email", sent };
+    if (!isEmail(email)) return { step: "email", email, problem: SEND.invalid, field: "email", sent };
     const code = field(form, "code").replace(/[\s-]/g, "");
     if (!CODE_SHAPE.test(code)) return { step: "code", email, problem: CODE.shape, field: "code", sent };
     const { data, error } = await ready.supabase.auth.verifyOtp({ email, token: code, type: "email" });
@@ -52,7 +44,7 @@ export async function signIn(previous: SignInState, form: FormData): Promise<Sig
     redirect(next);
   }
 
-  if (!EMAIL.test(email) || email.length > EMAIL_MAX) return { step: "email", email, problem: SEND.invalid, field: "email", sent };
+  if (!isEmail(email)) return { step: "email", email, problem: SEND.invalid, field: "email", sent };
   const { error } = await mailClient(ready.config).auth.signInWithOtp({
     email,
     options: { emailRedirectTo: confirmAddress(ready.config.siteOrigin, next), shouldCreateUser: true },

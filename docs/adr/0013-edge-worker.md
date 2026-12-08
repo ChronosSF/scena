@@ -66,6 +66,7 @@ mend one it wrote for an operation that was then undone.
 | `/pia?x=1`, `/pia?utm_source=ig` | the page: a query is not part of the address | `h:pia` |
 | `/pia/more`, `/favicon.ico`, `/robots.txt`, any path that is not one handle | "No page here" (404) | none |
 | the public host's `/` | 302 to the app's origin, with `?from=` when it is a handle (the badge's link), five minutes | none |
+| the public host's `/report/{handle}` (item 11b: "Report this page", [ADR 0016](0016-abuse-controls.md)), the handle to the letter | 302 to the app's `/report/{handle}`, built from the checked handle, five minutes; anything else under `/report/` (no handle, one in capitals, a path below it) is "No page here". Whether a page is live there is the app's to say | none |
 | any path but `/` on a custom hostname | "No page here" | none |
 | a method other than `GET` and `HEAD`, the beacons' `POST /_/v` and `/_/c` included | 405 with `Allow: GET, HEAD` | none |
 
@@ -73,7 +74,10 @@ A `HEAD` is the `GET` without its body. The robots file is not served: its 404 m
 crawler may read every page, which is what a published page wants; "Nothing here yet" is kept
 out of indexes by its status (Decision 7). The landing page is in the app, so the public host's
 own `/` leads there; a 302 rather than a 301, since where the landing page lives is configuration
-(`APP_ORIGIN`) and may move. No handle can collide with `/_/` (the handle rule refuses a leading
+(`APP_ORIGIN`) and may move. "Report this page" leads to `/report/{handle}` on the public host for
+the same reason: a page is rendered once and kept for good, so it names the public host and nothing
+of the app's, and the Worker sends it on to wherever the app is (`report` is a reserved handle, so
+no page is at that address). No handle can collide with `/_/` (the handle rule refuses a leading
 `_`) or `/fonts/` (`fonts`, and `_`, are reserved in `@scena/db`); the tests read both rules
 where they are. The one read a word like `fonts` costs is of a key no page can have, and it is
 remembered like any other (Decision 3).
@@ -257,7 +261,7 @@ request fails instead); HSTS, which the zone's settings give.
 
 ## Checks
 
-- `pnpm test`: `apps/edge/test/worker.test.ts`, 26 tests of the handler against stand-ins for KV,
+- `pnpm test`: `apps/edge/test/worker.test.ts`, 32 tests of the handler against stand-ins for KV,
   R2 and the cache that count what is read and refuse what Cloudflare's cache refuses (a request
   other than `GET`, a partial answer, a cookie): each header, a page whose script is not today's,
   hashes that are not one, a `HEAD`, the cache keyed by the object and keeping a year, stored
@@ -267,13 +271,14 @@ request fails instead); HSTS, which the zone's settings give.
   (the link preview image's files never among them), the link preview image's route (item 8: the
   live revision's and one before, gone with the page within the minute, sent on with it from an
   address it left until the hold ends, never another page's, paths not to the letter asking
-  nothing), and the two pages. `packages/renderer/test/render.test.ts`: `renderNotice` (escaping, the
+  nothing), `/report/{handle}` sent on to the app's report page and nothing else under `/report/`
+  (item 11b), and the two pages. `packages/renderer/test/render.test.ts`: `renderNotice` (escaping, the
   button's address, the typeface, the drawing as decoration, the face's size).
 - `pnpm verify:edge` (`tools/verify-edge.ts`), in CI's headless job: the control; then the Worker
   in workerd, filled as the pipeline will fill it, asked as curl asks: a published handle, a
   `HEAD`, a page whose script is not today's, an unknown handle, a page not published, a pointer to
-  nothing, a custom hostname, the old address during and after its hold, the paths of Decision 2,
-  the sixteen fonts and the names that are not one, a page's link preview image and the addresses
+  nothing, a custom hostname, the old address during and after its hold, the paths of Decision 2
+  (`/report/{handle}` among them, item 11b), the sixteen fonts and the names that are not one, a page's link preview image and the addresses
   that have none, the image at an address the page left sent on to the page's, a page served from the cache with its file
   gone from R2, the bound (a remembered address read again after a thousand others), a republish
   and a new page each switching a minute after the pointer was read and not before; in Chrome, a

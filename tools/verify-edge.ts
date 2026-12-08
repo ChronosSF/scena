@@ -146,6 +146,14 @@ try {
     && posts.every((r) => r.status === 405 && r.headers.allow === "GET, HEAD"),
     Object.fromEntries([...Object.entries(paths).map(([p, r]) => [p, `${r.status} ${r.headers.location ?? ""}`.trim()]), ["POST", posts.map((r) => r.status)]]));
 
+  // "Report this page", at the foot of a published page (docs/adr/0016-abuse-controls.md)
+  const reportsAsked = await Promise.all(["/report/pia", "/report/Pia", "/report/pia/more", "/report/"].map(async (path) => ({ path, r: await ask(path) })));
+  const [toReport, ...noReport] = reportsAsked;
+  check("/report/<handle> leads to the app's report page for that handle, kept five minutes; /report/ with anything that is not a handle is no page",
+    toReport!.r.status === 302 && toReport!.r.headers.location === `${APP}/report/pia` && toReport!.r.headers["cache-control"] === "public, max-age=300"
+    && noReport.every(({ r }) => r.status === 404 && r.body.equals(nobody.body) && !("location" in r.headers)),
+    reportsAsked.map(({ path, r }) => `${path} ${r.status} ${r.headers.location ?? ""}`.trim()));
+
   const fonts = await Promise.all([...FONT_FILES].map(async (name) => ({ name, r: await ask(`/fonts/${name}`) })));
   const tableHash = (name: string) => TYPEFACES.flatMap((face) => face.files.filter((f) => fontFile(face, f) === name)).map((f) => f.sha256)[0];
   const others = readdirSync(FONTS_DIR).filter((n) => n.endsWith(".woff2") && !FONT_FILES.has(n));

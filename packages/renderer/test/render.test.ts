@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { BACKGROUND_SAMPLES, DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { ADDRESS_PREFIX, DEFAULT_TYPEFACE, PAGE_IDS, faceFont, fontFile, typeface, validateScene, type PageDocument, type Part, type SceneDocument } from "@scena/scene";
-import { renderNotice, renderPage, renderParts, RUNTIME_JS, RUNTIME_SHA256, type Notice } from "../src/index.ts";
+import { renderNotice, renderPage, renderParts, RUNTIME_JS, RUNTIME_SHA256, type Notice, type RenderOptions } from "../src/index.ts";
 import { buildRuntime } from "../scripts/build-runtime.ts";
 import { stored } from "./stored.ts";
 
@@ -120,6 +120,22 @@ describe("desk + Pia", () => {
     expect(foot({ ...clone(pia), badge: true, handle: `a"b<c&d e/f?g#h` })).toBe(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=a%22b%3Cc%26d%20e%2Ff%3Fg%23h">Made with Scena</a></p>`);
     expect(foot({ ...clone(pia), badge: false })).toBeNull();
     expect(foot({ ...clone(pia), badge: true }, true)).toBe('<p class="foot">Demo page. The links are placeholders.</p>');
+  });
+
+  test("\"Report this page\": at publish alone (the card's address given), beside the badge or alone, to the report page for the page's address on the public host; none for a handle the rule does not pass, and none in any other render", () => {
+    const card = "https://scena.example/pia/00000000-0000-4000-8000-000000000000.png";
+    const foot = (page: PageDocument, opts: RenderOptions) => /<p class="foot">.*<\/p>/.exec(renderPage(desk, page, opts).html)?.[0] ?? null;
+    const report = `<a href="https://${ADDRESS_PREFIX}report/pia" rel="nofollow">Report this page</a>`;
+    expect(foot({ ...clone(pia), badge: true, handle: "pia" }, { fonts: "/fonts/", card })).toBe(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=pia">Made with Scena</a> · ${report}</p>`);
+    expect(foot({ ...clone(pia), badge: false, handle: "pia" }, { fonts: "/fonts/", card })).toBe(`<p class="foot">${report}</p>`);
+    // the address is written from a handle the handle rule passes, or not at all
+    for (const handle of [`a"b<c&d e/f?g#h`, "Pia", "../admin", "", "x"]) expect(foot({ ...clone(pia), badge: false, handle }, { card }), handle).toBeNull();
+    // the studio's Preview, the demo, an export, the scene picker's cards: none
+    for (const opts of [{}, { demo: true }, { fonts: "/fonts/" }, { demo: true, editorPreview: true, fonts: "https://app.example/fonts/" }, { selected: "shop" }] as RenderOptions[]) {
+      expect(renderPage(desk, { ...clone(pia), badge: true, handle: "pia" }, opts).html, JSON.stringify(opts)).not.toContain("Report this page");
+    }
+    // a published page with it stays within the page's budget
+    expect(gzipSync(Buffer.from(renderPage(desk, { ...clone(pia), badge: true, handle: "pia" }, { fonts: "/fonts/", card }).html), { level: 9 }).length).toBeLessThanOrEqual(60 * 1024);
   });
 
   test("the public host is written once, in ADDRESS_PREFIX (@scena/scene): the renderer's source names it nowhere of its own", () => {

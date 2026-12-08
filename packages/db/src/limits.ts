@@ -9,6 +9,10 @@
 // possible, and a change of address with no turn left still goes through, its page left live as it
 // was.
 // docs/adr/0014-publish-pipeline.md
+//
+// And how many reports of a published page are kept open, and how many reports a day are emailed
+// (reports.ts), against a flood of them: the report page asks no one to sign in, and keeps nothing
+// of a visitor to count them by. docs/adr/0016-abuse-controls.md
 
 import { and, count, eq, lt, sql } from "drizzle-orm";
 import type { Database } from "./client.ts";
@@ -25,6 +29,26 @@ import { publishAttempts } from "./schema.ts";
  * spend everyone's.
  */
 export const PUBLISH_LIMIT = { publishes: 10, minutes: 10 } as const;
+
+/**
+ * At most `open` open reports of one page are kept, and at most `emails` reports in any `hours`,
+ * for the whole app, are emailed to the founder (email 3). Past the page's, a report is not kept;
+ * past the day's, it is kept and listed on /admin, and nobody is emailed (the founder's choice, 7
+ * December 2026: "Keep it, no email"). Either way the visitor is thanked, so that a flood learns
+ * nothing of it.
+ *
+ * - **Five open a page.** /admin shows a page's latest report and how many are open: five already
+ *   say that many people see something wrong, and the admin acts on the page, not on each report.
+ *   So the open reports are five a live page at most, and a flood across many pages shows as many
+ *   rows on /admin.
+ * - **Twenty emails a day.** Email 3 goes through the email service that also tells a page's owner
+ *   it was taken down. On Resend's free plan, 100 emails a day and 3,000 a month (read on 7
+ *   December 2026), twenty a day leave four fifths of each for the owners' emails, which reports
+ *   must never crowd out; on its paid plans, which have no daily limit, they are a sliver of the
+ *   month's. A report is emailed when fewer than twenty were kept in the hours before it, the ones
+ *   not emailed counted too, so no column says which were.
+ */
+export const REPORT_LIMIT = { open: 5, emails: 20, hours: 24 } as const;
 
 // The first of the two numbers that name an account's publish lock (the second is its id's hash),
 // apart from the handles' (pages.ts, HANDLE_LOCKS) and from everything else in the database.

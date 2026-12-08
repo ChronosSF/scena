@@ -110,9 +110,12 @@ Weights: 400 for text, 500 for controls and labels that need weight, 600 for tit
 - Radii: 4 (badges, thumbnails, knobs), 6 (controls, rows), 8 (cards, menus, popovers, the page).
   Dialogs use 12 (`--ui-r-xl`), as does the card of the app's own pages; the phone frame uses its
   own device radius.
-- Controls are 28 px high (`--ui-h-control`), and 40 px at the app pages' scale (`--ui-h-page`);
-  the bar is 48 px, and a host's strip under it 40 px (`--ui-h-note`); the Layers panel is 256 px
-  and the Inspector 296 px.
+- Controls are `--ui-h-control` high: the tool's 28 px (`--ui-h-tool`), and 40 px at the app pages'
+  scale (`--ui-h-page`), which sets it; a row that wants the tool's controls at the page scale sets
+  it back to `--ui-h-tool` (/admin's reported pages). The bar is 48 px, and a host's strip under it
+  40 px (`--ui-h-note`); the Layers panel is 256 px and the Inspector 296 px.
+- A control that is off (a disabled button, Publish while the admin holds the page, a menu item
+  that cannot be chosen, "Take down" before a reason is chosen) is drawn at `--ui-off`, 45%.
 - Shadows only on floating surfaces: `--ui-shadow-pop` for menus, popovers, the toast, the zoom
   control and the selection toolbar, and `--ui-shadow-page` for the page and the device frame.
 

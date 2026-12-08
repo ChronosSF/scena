@@ -1,7 +1,8 @@
 // The database schema: the four tables of the plan's data model that milestone M1 needs
 // (docs/development-plan.md §5), the activation steps Gate 1 is measured by (§9.2), a page's
-// published revisions (docs/adr/0011-page-revisions.md), and an account's recent publishes for the
-// rate limit (docs/adr/0014-publish-pipeline.md), in plain Postgres. drizzle-kit writes
+// published revisions (docs/adr/0011-page-revisions.md), an account's recent publishes for the
+// rate limit (docs/adr/0014-publish-pipeline.md), and the reports of published pages
+// (docs/adr/0016-abuse-controls.md), in plain Postgres. drizzle-kit writes
 // migrations/ from this file (`pnpm db:generate`), and `pnpm db:check` fails when the two
 // disagree. Why each column is the way it is: docs/adr/0005-database-package.md.
 //
@@ -188,6 +189,41 @@ export const publishAttempts = pgTable("publish_attempts", {
   at: at("attempted_at").notNull().defaultNow(),
 }, (t) => [
   index("publish_attempts_user_id_at").on(t.userId, t.at),
+]).enableRLS();
+
+export const reportReason = pgEnum("report_reason", ["phishing", "impersonation", "illegal", "other"]);
+export const reportClosing = pgEnum("report_closing", ["taken-down", "dismissed"]);
+
+/**
+ * What visitors said is wrong with a published page, one row a report, from the web app's report
+ * page (reports.ts, fileReport): the page, which of four things, their own words, and the email
+ * address they gave, if any; when; and, once the admin has acted, when and how it was closed (the
+ * page taken down, or the reports dismissed). Nothing else of a reporter is kept: no address of
+ * their computer, no browser. Their email address only while the report is open: closing a report
+ * takes it out of the row (the check below), and the reason and the words stay. A report goes
+ * with its page. docs/adr/0016-abuse-controls.md
+ */
+export const reports = pgTable("reports", {
+  // A counter: reports are never shown outside, and they are taken one at a time (reports.ts), so
+  // a higher one came later, which is how a dismissal closes only what the admin saw.
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+  reason: reportReason("reason").notNull(),
+  // what the visitor typed, "" for nothing; REPORT_TEXT_MAX (reports.ts), which the check below holds too
+  text: text("text").notNull(),
+  email: text("email"),
+  reportedAt: at("reported_at").notNull().defaultNow(),
+  closedAt: at("closed_at"),
+  closedAs: reportClosing("closed_as"),
+}, (t) => [
+  // a page's open reports, which /admin lists and the limit counts
+  index("reports_open").on(t.pageId).where(sql`${t.closedAt} is null`),
+  // the reports of the last day, which the other limit counts
+  index("reports_reported_at").on(t.reportedAt),
+  check("reports_text_rule", sql`char_length(${t.text}) <= 1000`),
+  check("reports_email_rule", sql`${t.email} is null or char_length(${t.email}) between 3 and 254`),
+  // closed with when and how together, and with no email address left
+  check("reports_closed_rule", sql`(${t.closedAt} is null) = (${t.closedAs} is null) and (${t.closedAt} is null or ${t.email} is null)`),
 ]).enableRLS();
 
 /**

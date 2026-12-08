@@ -1,7 +1,7 @@
 # App pages
 
 The web app's own pages (sign-in at both of its steps, the confirm page behind the email's link,
-`/admin`, the home placeholder, and "Page not found") are drawn with the studio's design system
+`/admin`, the report page, the home placeholder, and "Page not found") are drawn with the studio's design system
 ([studio-ui.md](studio-ui.md)): its tokens, its type and its controls, at a roomier scale for
 pages a person reads and fills in. The pages to come (the dashboard, billing, the legal pages)
 start from here. [ADR 0009](../adr/0009-one-theme.md) records why there is one theme and no
@@ -36,15 +36,18 @@ scope sets the control height and the base type, and steps labels and field mess
 
 | | The studio (the tool) | The page scale |
 |---|---|---|
-| Controls | `--ui-h-control`, 28 px | `--ui-h-page`, 40 px; 44 px on a phone or a touch screen |
+| Controls | `--ui-h-control`: `--ui-h-tool`, 28 px | `--ui-h-page`, 40 px; 44 px on a phone or a touch screen |
 | Text | `--ui-md`, 13 / 20 | `--ui-lg`, 15 / 22 |
 | Titles | `--ui-lg` at 600 (dialogs) | `--ui-xl`, 24 / 30 at 600 |
 | Field labels | `--ui-sm` at 500 in `--ui-text-2` | `--ui-md` at 500 in `--ui-text` |
-| Field messages | `--ui-sm`, 14 px icon | `--ui-md`, 16 px icon |
-| A field's inner padding | 8 px | 12 px |
+| Field hints and messages | `--ui-sm`, 14 px icon | `--ui-md`, 16 px icon |
+| A field's inner padding (a field, a choice, a text area) | 8 px | 12 px; a text area's lines at 15 / 22 |
+| A field's counter | while the field has the focus, or near its limit | always |
 
 On a phone or a touch screen a field's type is 16 px, under which iOS zooms into the field; a
-field with a larger size of its own (the code, at 20 px) keeps it.
+field with a larger size of its own (the code, at 20 px) keeps it. A choice with nothing chosen yet
+(its first option, with no value, says what to choose) reads as a placeholder, in `--ui-text-3`, at
+both scales.
 
 ## The shell
 
@@ -86,6 +89,64 @@ For whoever has the admin flag, the four steps from a visit to a publish, for Ga
 - On a phone a row's name and numbers share a line and its bar goes under them, and the facts
   stand one above the other. The numbers could not be read: the news block says so.
 
+## /admin: Reports and Taken down
+
+Sheet R, approved by the founder on 7 December 2026 ([ADR 0016](../adr/0016-abuse-controls.md)):
+two sections above Activation, each a hairline, its heading and, when it lists any, a tally in
+`--ui-text-3` ("2 pages"); with none, one line in the same style ("No page is reported.", "No page
+is taken down.").
+
+<img src="app-admin-reports-light.png" alt="/admin with a page reported and a page taken down, as approved" width="560">
+<img src="app-admin-reports-dark.png" alt="The same, dark" width="560">
+
+- **A row**: a box with a `--ui-line` border, radius 8, 12 px inside and 8 between its parts, at
+  13 / 20. On its first line the page's address at 500, underlined (a link that opens the page in a
+  new tab, with the external-link icon in `--ui-text-3`, while it is live; its words alone when not),
+  and when, at 12 / 16 in `--ui-text-3`; under it what was said in `--ui-text-2`, its first sentence
+  at 500 in `--ui-text`. A stranger's words and a long address wrap anywhere.
+- **Reports**: each page with open reports, the most recently reported first: "3 reports, the latest
+  2 hours ago", the latest report's reason in bold, its words in quotes, "From" and its address. Then
+  the theme's choice of the four take-down reasons, "Why it is taken down" until one is chosen ("Phishing
+  or a scam" already for a report of phishing), "Take down" (the danger button, dimmed as a button
+  that is off is until a reason is chosen) and "Dismiss" (ghost). The row's controls are the tool's
+  28 px and 13 px where the pointer is fine; a phone or a touch screen keeps the page's 44 px.
+- **Taken down**: each page taken down, the latest first: "7 December, 03:10, by the nightly check"
+  or "…, by you"; why ("A link is on Google's list of unsafe sites." with the link's name and
+  address, or the reason) and what follows; for the admin's own, "Allow publishing again" (outline).
+- **The buttons**: one press, no confirmation; forms that post, with JavaScript or without. "Take
+  down" with no reason chosen says "Choose why the page is taken down." under the choice, in the
+  warning colour with the triangle, as the report page says its own. Whatever the answer, the
+  choice shows the reason that was sent, "Why it is taken down" included.
+- **Email 3**, to the founder when a page is reported (sheet T): plain text, from Scena. The
+  reporter's words and address are each on their own line, and nothing of them is in the subject.
+
+  <img src="email-report.png" alt="Email 3: a page reported" width="360">
+
+## The report page
+
+Sheet Q ([ADR 0016](../adr/0016-abuse-controls.md)): `/report/<handle>`, where "Report this page"
+at the foot of a published page leads (sheet P: beside the badge, in the foot's own style, written
+at publish alone). One of the app's pages in the shell, open to anyone, with no sign-in and no
+cookie; an address with no page live at it is "Page not found".
+
+<img src="report-link-light.png" alt="Report this page at the foot of a published page, light, dark, and with no badge" width="560">
+<img src="app-report-light.png" alt="The report page: as it opens, sent with no reason chosen, after sending, and on a phone" width="560">
+<img src="app-report-dark.png" alt="The same, dark" width="560">
+
+- "Report a page", "You are reporting scena.example/pia."; then the form, its fields 12 px apart
+  and 12 px above the full-width primary button "Send report": the theme's choice ("What is wrong
+  with it?", four, "Choose one" read as a placeholder), its text area ("What should we look at?
+  (optional)", three lines, "Which link, and what it asks for", its counter "0 / 1000" beside the
+  label) and its field ("Your email address (optional)", with its hint under it).
+- Sent with no reason chosen: "Choose what is wrong with the page." under the choice, in
+  `--ui-warn` with the warning triangle, as the sheet draws it; said to assistive technology as the
+  sign-in page says its own (the live region, the choice marked invalid and pointing at it). An
+  address that is not one, or words past the limit, are problems with a field, said as sign-in says
+  them (`field-msg error`, the field's border in `--ui-danger`). Whatever the answer, the form shows
+  what was sent: the choice, the words and the address.
+- Sent: "Thank you", its sentence in `--ui-text-2`, and "Back to scena.example/pia" in the way
+  back's style, inside the card, to the page's address.
+
 ## What is said
 
 - **News and problems** go in one block: `--ui-field` behind, a `--ui-line` border, radius 6,
@@ -97,7 +158,9 @@ For whoever has the admin flag, the four steps from a visit to a publish, for Ga
 - **A problem with one field** is shown under that field in the studio's field-message style
   (`field-msg error`, the alert icon), and the field's border turns `--ui-danger`
   (`aria-invalid`). The live region still says the sentence, unseen, once; the field's
-  `aria-describedby` points to it.
+  `aria-describedby` points to it. Something left to choose (the report page's reason, /admin's
+  take-down reason) is a warning, as sheets Q and R draw it: `field-msg warn`, the warning
+  triangle, said the same way.
 
 ## Contrast
 

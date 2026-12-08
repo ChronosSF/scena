@@ -1,9 +1,9 @@
-// The frame of the app's own pages (the home placeholder, sign-in, the confirm page, /admin, and
-// the page for an address with nothing at it): the product mark, one card on the workspace, and
+// The frame of the app's own pages (the home placeholder, sign-in, the confirm page, /admin, the
+// report page, and the page for an address with nothing at it): the product mark, one card on the workspace, and
 // under it the way back where a page has one, at the theme's page scale
 // (docs/design/app-pages.md). Rendered on the server.
 import Link from "next/link";
-import { CircleAlert, Info } from "lucide-react";
+import { CircleAlert, Info, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import styles from "./shell.module.css";
 
@@ -48,7 +48,12 @@ export function Message({ id, text, kind = "problem", atField = false }: { id?: 
   );
 }
 
-/** A problem with one field, under it, in the studio's field-message style. Message says it. */
-export function FieldProblem({ text }: { text: string }) {
-  return <p className="field-msg error" aria-hidden="true"><CircleAlert aria-hidden="true" strokeWidth={1.75} />{text}</p>;
+/**
+ * A problem with one field, under it, in the studio's field-message style. Message says it. A
+ * warning (`warn`): something left to choose, as the report page and /admin draw it (sheets Q and
+ * R), in the warning colour with the studio's warning triangle.
+ */
+export function FieldProblem({ text, warn = false }: { text: string; warn?: boolean }) {
+  const Icon = warn ? TriangleAlert : CircleAlert;
+  return <p className={`field-msg ${warn ? "warn" : "error"}`} aria-hidden="true"><Icon aria-hidden="true" strokeWidth={1.75} />{text}</p>;
 }

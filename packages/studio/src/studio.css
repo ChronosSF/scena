@@ -398,7 +398,7 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 .menu-item:has(.menu-thumb) { min-height: 36px; padding-left: var(--ui-1); }
 .menu-item .lucide { width: 16px; height: 16px; color: var(--ui-text-2); }
 .menu-item[data-highlighted] { background: var(--ui-hover); }
-.menu-item[data-disabled] { opacity: 0.45; cursor: default; }
+.menu-item[data-disabled] { opacity: var(--ui-off); cursor: default; }
 .menu-item.danger, .menu-item.danger .lucide { color: var(--ui-danger); }
 .menu-text { display: flex; align-items: center; gap: var(--ui-2); min-width: 0; }
 .menu-item .menu-meta { margin-left: auto; color: var(--ui-text-3); font-size: var(--ui-sm); }

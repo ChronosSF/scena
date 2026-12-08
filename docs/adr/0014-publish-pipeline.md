@@ -63,7 +63,8 @@ route:
 7. **Render, draw and upload**: a new revision id made here (`randomUUID`);
    `renderPage(scene, asPublished(draft, handle), { fonts: "/fonts/", card })` (ADR 0012; the
    badge, Decision 12; `card` is the link preview image's address, which puts its tags in the
-   page, ADR 0015); the image drawn (`drawCard`, `publishing/card.ts`, through
+   page, ADR 0015, and, a publish's render being the only one given it, "Report this page" in its
+   foot, [ADR 0016](0016-abuse-controls.md), Decision 8); the image drawn (`drawCard`, `publishing/card.ts`, through
    `PublishingQueries.card`); then the two put into R2 at once and both waited for, the HTML under
    `pageKey(page, revision)` with the script's hash as its custom metadata (`SCRIPT_SHA256`,
    `RUNTIME_SHA256` as it is at that moment), the PNG under `cardKey(page, revision)` as

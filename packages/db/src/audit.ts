@@ -15,7 +15,8 @@ export interface AuditEntry {
    * "page.publish-before", and "page.follow-address", the live page made live at its new
    * address after a change of address, which nobody pressed Publish for. Taking a page down for
    * abuse writes two: "page.take-down", by the admin or by nobody (the nightly check), and
-   * "page.allow-publishing", the admin's hold lifted.
+   * "page.allow-publishing", the admin's hold lifted; and the admin dismissing a page's reports,
+   * "page.dismiss-reports".
    */
   action: string;
   /** What it was done to, as kind and id: "page:<id>". */

@@ -6,26 +6,28 @@ import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate as applyMigrations } from "drizzle-orm/postgres-js/migrator";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, allowPublishing, changeHandle, createPage, createUser, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteLinksChecked, notePublished, noteSeen, noteStep, pagesAstray, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type TellEdge, type User } from "../src/index.ts";
+import { activationFunnel, allowPublishing, changeHandle, createPage, createUser, dismissReports, fileReport, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteLinksChecked, notePublished, noteSeen, noteStep, openReports, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
 import { brokenUnique, serverError } from "../src/result.ts";
 import { LINKS_CHECKED_EVERY_HOURS } from "../src/revisions.ts";
-import { activationSteps, auditLog, handlesReserved, pageRevisions, pages, publishAttempts, users } from "../src/schema.ts";
+import { activationSteps, auditLog, handlesReserved, pageRevisions, pages, publishAttempts, reports, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const draftAt = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
-const TABLES = ["activation_steps", "audit_log", "handles_reserved", "page_revisions", "pages", "publish_attempts", "users"];
+const TABLES = ["activation_steps", "audit_log", "handles_reserved", "page_revisions", "pages", "publish_attempts", "reports", "users"];
 /** A revision made ready, as the publish pipeline makes one before it publishes: an id, and its file's hash. */
 const made = (): Made => ({ id: randomUUID(), htmlSha256: createHash("sha256").update(randomUUID()).digest("hex") });
+/** An answer that went through, or the test fails with what it was. */
+const ok = <T extends { ok: boolean }>(r: T) => { if (!r.ok) throw new Error(JSON.stringify(r)); return r as Extract<T, { ok: true }>; };
 
 // Vitest's summary counts them as skipped; this says which, and why, where a person reads it.
 // Straight to stderr: the default reporter leaves out what a file of skipped tests logs.
@@ -132,7 +134,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const type = (table: string, column: string) => columns.find((c) => c.table_name === table && c.column_name === column)?.udt_name;
       for (const [table, column] of [["users", "email"], ["pages", "handle"], ["pages", "previous_handle"], ["handles_reserved", "handle"]]) expect(type(table!, column!), `${table}.${column}`).toBe("citext");
       const times = columns.filter((c) => c.column_name.endsWith("_at"));
-      expect(times).toHaveLength(11);
+      expect(times).toHaveLength(13);
       for (const c of times) expect(c.data_type, `${c.table_name}.${c.column_name}`).toBe("timestamp with time zone");
       expect(type("pages", "draft")).toBe("jsonb");
     });
@@ -1163,7 +1165,6 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       if (!saved.ok) throw new Error(saved.problems.join("; "));
       who.page = saved.page;
     }
-    const ok = <T extends { ok: boolean }>(r: T) => { if (!r.ok) throw new Error(JSON.stringify(r)); return r as Extract<T, { ok: true }>; };
     const revisionsOf = (who: Someone) => db.select().from(pageRevisions).where(eq(pageRevisions.pageId, who.page.id)).orderBy(pageRevisions.number);
     const entries = (who: Someone) => db.select({ action: auditLog.action, meta: auditLog.meta }).from(auditLog).where(eq(auditLog.target, `page:${who.page.id}`)).orderBy(auditLog.id);
     const everything = async (who: Someone) => ({ page: await getPageByUser(db, who.user.id), revisions: await revisionsOf(who), entries: await entries(who) });
@@ -1380,7 +1381,6 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       revisions: await db.select().from(pageRevisions).where(eq(pageRevisions.pageId, who.page.id)),
       entries: await db.select().from(auditLog).where(eq(auditLog.target, `page:${who.page.id}`)),
     });
-    const ok = <T extends { ok: boolean }>(r: T) => { if (!r.ok) throw new Error(JSON.stringify(r)); return r as Extract<T, { ok: true }>; };
 
     test("a revision is written whole, with the id and the file's hash the pipeline made before the transaction", async () => {
       const pia = await pageFor("pipe-made");
@@ -1501,7 +1501,6 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
   describe("taking a page down (docs/adr/0016-abuse-controls.md)", () => {
     type Someone = { user: User; page: Page };
     const LINKS = [{ slot: "shop", name: "Shop", url: "https://shop.example/sale" }];
-    const ok = <T extends { ok: boolean }>(r: T) => { if (!r.ok) throw new Error(JSON.stringify(r)); return r as Extract<T, { ok: true }>; };
     const publish = async (who: Someone, tell?: TellEdge) => {
       const now = (await getPageByUser(db, who.user.id))!;
       return ok(await publishPage(db, { pageId: who.page.id, userId: who.user.id, revision: now.draftRevision, made: made(), badge: true }, tell)).publication.live!;
@@ -1790,6 +1789,211 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     });
   });
 
+  describe("reports of published pages (docs/adr/0016-abuse-controls.md)", () => {
+    const LINKS = [{ slot: "shop", name: "Shop", url: "https://shop.example/sale" }];
+    const SAID = "The Shop link asks for a bank login to claim a prize.";
+    /** A person's page at `handle`, published. */
+    async function live(handle: string) {
+      const who = await pageFor(handle);
+      const p = ok(await publishPage(db, { pageId: who.page.id, userId: who.user.id, revision: who.page.draftRevision, made: made(), badge: true }));
+      return { ...who, live: p.publication.live! };
+    }
+    const report = (handle: string, over: Partial<{ reason: ReportReason; text: string; email: string | null }> = {}) =>
+      fileReport(db, { handle, reason: "phishing", text: SAID, email: "ana@example.com", ...over });
+    const kept = (pageId: string) => db.select().from(reports).where(eq(reports.pageId, pageId)).orderBy(reports.id);
+    const entries = (pageId: string) => db.select({ action: auditLog.action, userId: auditLog.userId, meta: auditLog.meta }).from(auditLog).where(eq(auditLog.target, `page:${pageId}`)).orderBy(auditLog.id);
+    // each test counts its own: what the tests before it kept is put past the app's window
+    beforeEach(async () => { await db.execute(sql`update reports set reported_at = reported_at - make_interval(hours => ${REPORT_LIMIT.hours + 1}::int)`); });
+
+    test("a report of a page live at its address is kept: the page, the reason, the words and the address given, and when, and nothing else; the answer says the page, how many of its reports are open, and that it is to be emailed", async () => {
+      const pia = await live("reported-pia");
+      const before = Date.now();
+      expect(await report("reported-pia")).toEqual({ ok: true, filed: { pageId: pia.page.id, handle: "reported-pia", open: 1, email: true } });
+      expect(ok(await report("reported-pia", { reason: "other", text: "", email: null })).filed).toEqual({ pageId: pia.page.id, handle: "reported-pia", open: 2, email: true });
+      const [one, two] = await kept(pia.page.id);
+      expect(one).toEqual({ id: expect.any(Number), pageId: pia.page.id, reason: "phishing", text: SAID, email: "ana@example.com", reportedAt: expect.any(Date), closedAt: null, closedAs: null });
+      expect(one!.reportedAt.getTime()).toBeGreaterThanOrEqual(before - 5000);
+      expect([two!.reason, two!.text, two!.email, two!.id > one!.id]).toEqual(["other", "", null, true]);
+      // the table's columns: nothing of the visitor's computer or browser
+      const columns = await rows<{ name: string }>(sql`select column_name as name from information_schema.columns where table_schema = 'public' and table_name = 'reports' order by ordinal_position`);
+      expect(columns.map((c) => c.name)).toEqual(["id", "page_id", "reason", "text", "email", "reported_at", "closed_at", "closed_as"]);
+      const reasons = await rows<{ v: string }>(sql`select enumlabel as v from pg_enum where enumtypid = 'public.report_reason'::regtype order by enumsortorder`);
+      expect(reasons.map((r) => r.v)).toEqual(["phishing", "impersonation", "illegal", "other"]);
+      // a visitor is nobody's account: no audit entry
+      expect(await entries(pia.page.id)).not.toContainEqual(expect.objectContaining({ action: expect.stringMatching(/report/) }));
+    });
+
+    test("only a page live at its address: none there, a handle that is not one, a page never published, one unpublished, one taken down, an address a page has left: not found, and nothing kept", async () => {
+      const count = async () => (await rows<{ n: number }>(sql`select count(*)::int as n from reports`))[0]!.n;
+      await pageFor("report-draft");
+      const unpublished = await live("report-unpublished");
+      ok(await unpublishPage(db, { pageId: unpublished.page.id, userId: unpublished.user.id }));
+      const down = await live("report-down");
+      ok(await takePageDown(db, { pageId: down.page.id, by: "check", revision: down.live.id, links: LINKS }));
+      const held = await live("report-held");
+      ok(await takePageDown(db, { pageId: held.page.id, by: "admin", adminId: (await person()).id, reason: "spam" }));
+      const moved = await live("report-left");
+      ok(await changeHandle(db, { pageId: moved.page.id, userId: moved.user.id, handle: "report-moved" }));
+      const n = await count();
+      for (const handle of ["no-such-page", "report-draft", "report-unpublished", "report-down", "report-held", "report-left", "Report-Moved", "../report-moved", "", "a"]) {
+        expect(await report(handle), handle).toEqual({ ok: false, reason: "not-found", problems: ["There is no such page on this account."] });
+      }
+      expect(await count()).toBe(n);
+      // the page at the address it moved to can be
+      expect(ok(await report("report-moved")).filed).toMatchObject({ pageId: moved.page.id, handle: "report-moved", open: 1 });
+    });
+
+    test("refused before the database is asked: a reason that is not one of the four, words past the limit, an address too long; the database holds the words' limit and the address's itself", async () => {
+      const pia = await live("report-refused");
+      expect(await report("report-refused", { reason: "spam" as ReportReason })).toMatchObject({ ok: false, reason: "invalid" });
+      expect(await report("report-refused", { text: "x".repeat(REPORT_TEXT_MAX + 1) })).toMatchObject({ ok: false, reason: "invalid" });
+      expect(await report("report-refused", { email: `${"a".repeat(250)}@b.cd` })).toMatchObject({ ok: false, reason: "invalid" });
+      expect(await kept(pia.page.id)).toEqual([]);
+      expect(ok(await report("report-refused", { text: "x".repeat(REPORT_TEXT_MAX) })).filed).not.toBeNull();
+      // written around the package
+      expect(await refusal(db.insert(reports).values({ pageId: pia.page.id, reason: "other", text: "x".repeat(REPORT_TEXT_MAX + 1) }))).toMatch(/reports_text_rule/);
+      expect(await refusal(db.insert(reports).values({ pageId: pia.page.id, reason: "other", text: "", email: "x".repeat(255) }))).toMatch(/reports_email_rule/);
+    });
+
+    test(`at most ${REPORT_LIMIT.open} open reports of a page: past it nothing is kept, and the answer says only that; another page still can be; dismissed, the page can gather them again`, async () => {
+      const pia = await live("report-flood");
+      for (let i = 1; i <= REPORT_LIMIT.open; i++) expect(ok(await report("report-flood")).filed?.open).toBe(i);
+      expect(await report("report-flood")).toEqual({ ok: true, filed: null });
+      expect(await kept(pia.page.id)).toHaveLength(REPORT_LIMIT.open);
+      await live("report-flood-other");
+      expect(ok(await report("report-flood-other")).filed?.open).toBe(1);
+      ok(await dismissReports(db, { pageId: pia.page.id, adminId: (await person()).id, through: Number.MAX_SAFE_INTEGER }));
+      expect(ok(await report("report-flood")).filed?.open).toBe(1);
+    });
+
+    test(`the first ${REPORT_LIMIT.emails} reports in any ${REPORT_LIMIT.hours} hours are to be emailed, closed ones counted too; past them a report is kept, open and listed, and not to be emailed; one older than that does not count`, async () => {
+      const handles = ["report-day-a", "report-day-b", "report-day-c", "report-day-d", "report-day-e", "report-day-f"];
+      const all = await Promise.all(handles.map((h) => live(h)));
+      for (let i = 0; i < REPORT_LIMIT.emails; i++) expect(ok(await report(handles[i % 5]!)).filed?.email, `report ${i + 1}`).toBe(true);
+      // one page's dismissed: still counted for the day, and the page can gather reports again
+      ok(await dismissReports(db, { pageId: all[0]!.page.id, adminId: (await person()).id, through: Number.MAX_SAFE_INTEGER }));
+      const past = ok(await report(handles[0]!, { reason: "other", text: "past the day's emails" })).filed;
+      expect(past).toEqual({ pageId: all[0]!.page.id, handle: handles[0], open: 1, email: false });
+      expect((await kept(all[0]!.page.id)).at(-1)).toMatchObject({ reason: "other", text: "past the day's emails", closedAt: null });
+      expect((await openReports(db)).find((r) => r.pageId === all[0]!.page.id)?.latest.text).toBe("past the day's emails");
+      expect(ok(await report(handles[5]!)).filed).toMatchObject({ open: 1, email: false });
+      // the oldest of the day's, and the two past its emails, put past the window: one email's place
+      await db.execute(sql`update reports set reported_at = now() - make_interval(hours => ${REPORT_LIMIT.hours}::int, secs => 1) where id = (select min(id) from reports where reported_at > now() - make_interval(hours => ${REPORT_LIMIT.hours}::int))`);
+      await db.execute(sql`update reports set reported_at = now() - make_interval(hours => ${REPORT_LIMIT.hours}::int, secs => 1) where id in (select id from reports where reported_at > now() - make_interval(hours => ${REPORT_LIMIT.hours}::int) order by id desc limit 2)`);
+      expect(ok(await report(handles[1]!)).filed?.email).toBe(true);
+      expect(ok(await report(handles[2]!)).filed?.email).toBe(false);
+    });
+
+    test("reports sent at once take turns: of three sent together for a page with one place left, one is kept", async () => {
+      const pia = await live("report-race");
+      for (let i = 1; i < REPORT_LIMIT.open; i++) ok(await report("report-race"));
+      const answers = await Promise.all([report("report-race"), report("report-race"), report("report-race")]);
+      expect(answers.map((a) => ok(a).filed === null).sort()).toEqual([false, true, true]);
+      expect(await kept(pia.page.id)).toHaveLength(REPORT_LIMIT.open);
+    });
+
+    test("a page taken down while a report of it is on its way: the report waits for the take-down, finds no page live, and keeps nothing", async () => {
+      const pia = await live("report-racing");
+      const down = await holding([pia.page.id], (tx) => tx.update(pages).set({ publishedRevisionId: null, status: "unpublished", takenDown: sql`jsonb_build_object('by', 'admin', 'reason', 'phishing', 'at', now())` }).where(eq(pages.id, pia.page.id)));
+      const filing = report("report-racing");
+      await waiting(1);
+      await down.release();
+      expect(await filing).toMatchObject({ ok: false, reason: "not-found" });
+      expect(await kept(pia.page.id)).toEqual([]);
+    });
+
+    test("the admin's take-down closes every open report of the page as taken down, in its transaction: when and how, the addresses gone, the reasons and words kept; another page's stay open; the nightly check's leaves them open for the admin; asked again, nothing changes", async () => {
+      const admin = await person();
+      const other = await live("report-taken-other");
+      ok(await report("report-taken-other", { email: "cy@example.com" }));
+      const pia = await live("report-taken");
+      ok(await report("report-taken"));
+      ok(await report("report-taken", { reason: "impersonation", text: "Not her.", email: null }));
+      ok(await takePageDown(db, { pageId: pia.page.id, by: "check", revision: pia.live.id, links: LINKS }));
+      expect((await kept(pia.page.id)).map((r) => [r.closedAt, r.closedAs, r.email])).toEqual([[null, null, "ana@example.com"], [null, null, null]]);
+      expect((await openReports(db)).find((r) => r.pageId === pia.page.id)).toMatchObject({ open: 2, live: false });
+      ok(await takePageDown(db, { pageId: pia.page.id, by: "admin", adminId: admin.id, reason: "phishing" }));
+      const closed = await kept(pia.page.id);
+      expect(closed.map((r) => [r.closedAs, r.closedAt instanceof Date, r.email, r.reason, r.text])).toEqual([["taken-down", true, null, "phishing", SAID], ["taken-down", true, null, "impersonation", "Not her."]]);
+      expect((await openReports(db)).some((r) => r.pageId === pia.page.id)).toBe(false);
+      // pressed again, from another tab: nothing changes
+      expect(ok(await takePageDown(db, { pageId: pia.page.id, by: "admin", adminId: admin.id, reason: "spam" })).changed).toBe(false);
+      expect(await kept(pia.page.id)).toEqual(closed);
+      // a live page reported and taken down by the admin straight away
+      const kim = await live("report-taken-live");
+      ok(await report("report-taken-live", { email: "bo@example.com" }));
+      ok(await takePageDown(db, { pageId: kim.page.id, by: "admin", adminId: admin.id, reason: "illegal" }));
+      expect((await kept(kim.page.id)).map((r) => [r.closedAs, r.email])).toEqual([["taken-down", null]]);
+      // the page's own reports alone
+      expect((await kept(other.page.id)).map((r) => [r.closedAt, r.closedAs, r.email])).toEqual([[null, null, "cy@example.com"]]);
+    });
+
+    test("dismissing: the open reports the admin saw are closed as dismissed and their addresses go, and nothing else changes; one entry of the admin's; a report that came after they looked stays open, and so do another page's; asked again, nothing and no entry", async () => {
+      const admin = await person();
+      const other = await live("report-dismissed-other");
+      ok(await report("report-dismissed-other", { email: "cy@example.com" }));
+      const pia = await live("report-dismissed");
+      ok(await report("report-dismissed", { reason: "other", text: "I do not like the colours.", email: null }));
+      ok(await report("report-dismissed"));
+      const seen = (await openReports(db)).find((r) => r.pageId === pia.page.id)!;
+      expect(seen).toEqual({ pageId: pia.page.id, handle: "report-dismissed", live: true, open: 2, latest: { id: expect.any(Number), reason: "phishing", text: SAID, email: "ana@example.com", at: expect.any(Date) } });
+      ok(await report("report-dismissed", { reason: "illegal", text: "Later.", email: "later@example.com" }));
+      expect(await dismissReports(db, { pageId: pia.page.id, adminId: admin.id, through: seen.latest.id })).toEqual({ ok: true, changed: true });
+      expect((await kept(pia.page.id)).map((r) => [r.closedAs, r.closedAt instanceof Date, r.email])).toEqual([["dismissed", true, null], ["dismissed", true, null], [null, false, "later@example.com"]]);
+      expect((await kept(other.page.id)).map((r) => [r.closedAs, r.email])).toEqual([[null, "cy@example.com"]]);
+      expect((await entries(pia.page.id)).at(-1)).toEqual({ action: "page.dismiss-reports", userId: admin.id, meta: { reports: 2 } });
+      expect((await getPageByUser(db, pia.user.id))!.publishedRevisionId).toBe(pia.live.id);
+      const once = { reports: await kept(pia.page.id), entries: await entries(pia.page.id) };
+      expect(await dismissReports(db, { pageId: pia.page.id, adminId: admin.id, through: seen.latest.id })).toEqual({ ok: true, changed: false });
+      expect({ reports: await kept(pia.page.id), entries: await entries(pia.page.id) }).toEqual(once);
+      for (const bad of [{ adminId: "not-an-id", through: seen.latest.id }, { adminId: admin.id, through: 0 }, { adminId: admin.id, through: 1.5 }]) {
+        expect(await dismissReports(db, { pageId: pia.page.id, ...bad })).toMatchObject({ ok: false, reason: "invalid" });
+      }
+      expect(await dismissReports(db, { pageId: "not-a-page", adminId: admin.id, through: 1 })).toMatchObject({ ok: false, reason: "not-found" });
+    });
+
+    test("the database's rule: a closed report says when and how together, and keeps no address", async () => {
+      const pia = await live("report-rule");
+      ok(await report("report-rule"));
+      const [r] = await kept(pia.page.id);
+      expect(await refusal(db.update(reports).set({ closedAt: sql`now()`, closedAs: "dismissed" }).where(eq(reports.id, r!.id)))).toMatch(/reports_closed_rule/);
+      expect(await refusal(db.update(reports).set({ closedAt: sql`now()`, email: null }).where(eq(reports.id, r!.id)))).toMatch(/reports_closed_rule/);
+      expect(await refusal(db.update(reports).set({ closedAs: "dismissed", email: null }).where(eq(reports.id, r!.id)))).toMatch(/reports_closed_rule/);
+    });
+
+    test("what /admin reads: the pages with open reports, the most recently reported first, each with how many and the latest; the pages taken down, the latest first, with why", async () => {
+      const admin = await person();
+      const a = await live("report-list-a"), b = await live("report-list-b");
+      ok(await report("report-list-a", { text: "first" }));
+      ok(await report("report-list-b", { text: "second" }));
+      ok(await report("report-list-a", { reason: "other", text: "third", email: null }));
+      const listed = (await openReports(db)).filter((r) => r.pageId === a.page.id || r.pageId === b.page.id);
+      expect(listed.map((r) => [r.handle, r.open, r.latest.text, r.latest.email])).toEqual([["report-list-a", 2, "third", null], ["report-list-b", 1, "second", "ana@example.com"]]);
+      ok(await takePageDown(db, { pageId: b.page.id, by: "admin", adminId: admin.id, reason: "spam" }));
+      ok(await takePageDown(db, { pageId: a.page.id, by: "check", revision: a.live.id, links: LINKS }));
+      const down = (await pagesTakenDown(db)).filter((p) => p.pageId === a.page.id || p.pageId === b.page.id);
+      expect(down).toEqual([
+        { pageId: a.page.id, handle: "report-list-a", takenDown: { by: "check", at: expect.any(Date), links: LINKS } },
+        { pageId: b.page.id, handle: "report-list-b", takenDown: { by: "admin", at: expect.any(Date), reason: "spam" } },
+      ]);
+      // allowed again, a page is off the list
+      ok(await allowPublishing(db, { pageId: b.page.id, adminId: admin.id }));
+      expect((await pagesTakenDown(db)).some((p) => p.pageId === b.page.id)).toBe(false);
+      // a page held with no address (never published, as the admin's take-down of a page not live
+      // holds it) has nothing to show there, and is left out
+      const nameless = await draftPage();
+      ok(await takePageDown(db, { pageId: nameless.page.id, by: "admin", adminId: admin.id, reason: "spam" }));
+      expect([(await getPageByUser(db, nameless.user.id))!.takenDown?.by, (await pagesTakenDown(db)).some((p) => p.pageId === nameless.page.id)]).toEqual(["admin", false]);
+    });
+
+    test("a page's reports go with it", async () => {
+      const pia = await live("report-gone");
+      ok(await report("report-gone"));
+      await db.delete(users).where(eq(users.id, pia.user.id));
+      expect(await kept(pia.page.id)).toEqual([]);
+    });
+  });
+
   describe("audit log", () => {
     test("an entry is written, and outlives the account it names", async () => {
       const { user, page } = await pageFor("audited");
@@ -1843,6 +2047,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       await writeAudit(db, { userId: user.id, action: "page.create", target: `page:${page.id}` });
       expect((await publishPage(db, { pageId: page.id, userId: user.id, revision: page.draftRevision, made: made(), badge: false })).ok).toBe(true);
       expect(await takePublishTurn(db, user.id)).toBe(true);
+      await db.insert(reports).values({ pageId: page.id, reason: "other", text: "", email: "someone@example.com" });
       for (const table of TABLES) {
         const [{ n }] = await rows<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`) as [{ n: number }];
         expect(n, `rows in ${table}, as the owner`).toBeGreaterThan(0);
@@ -1879,7 +2084,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         activationSteps: await tx.select().from(activationSteps),
         pageRevisions: await tx.select().from(pageRevisions),
         publishAttempts: await tx.select().from(publishAttempts),
-      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [] });
+        reports: await tx.select().from(reports),
+      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [], reports: [] });
 
       // changes: nothing to change
       expect(await asOutsider(async (tx) => [
@@ -1895,7 +2101,9 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         await tx.update(pageRevisions).set({ sceneId: "forged" }).returning({ id: pageRevisions.id }),
         await tx.delete(pageRevisions).returning({ id: pageRevisions.id }),
         await tx.delete(publishAttempts).returning({ id: publishAttempts.id }),
-      ])).toEqual([[], [], [], [], [], [], [], [], [], [], [], []]);
+        await tx.update(reports).set({ email: "taken@example.com" }).returning({ id: reports.id }),
+        await tx.delete(reports).returning({ id: reports.id }),
+      ])).toEqual([[], [], [], [], [], [], [], [], [], [], [], [], [], []]);
 
       // inserts: refused by the row-level security check, not by a missing privilege
       const refusedBySecurity = /new row violates row-level security policy/;
@@ -1906,6 +2114,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await refusal(asOutsider((tx) => tx.insert(activationSteps).values({ visitor: randomUUID(), step: "opened" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(pageRevisions).values({ pageId: page.id, number: 99, sceneId: "desk", sceneVersion: "1.0.0", document: checked(), publishedBy: user.id, htmlSha256: made().htmlSha256 })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(publishAttempts).values({ userId: user.id })))).toMatch(refusedBySecurity);
+      expect(await refusal(asOutsider((tx) => tx.insert(reports).values({ pageId: page.id, reason: "other", text: "" })))).toMatch(refusedBySecurity);
 
       // and the owner still sees everything it had
       expect((await getPageByUser(db, user.id))!.handle).toBe("private-page");

@@ -211,9 +211,10 @@ const imageOf = (html: Buffer) => { const m = /<meta property="og:image" content
  * What the checks of a person's publishing share (this file's and tools/takedown-checks.ts), for
  * the people of `h` and the edge of `here`: the Publish button and the dialog a publish ends in as a
  * person sees them, a press of Publish and the dialog closed again, a link's address typed or every
- * link given one, and the page the Worker serves at an address once it shows what is awaited.
+ * link given one, the page the Worker serves at an address once it shows what is awaited, and a page
+ * of the public host opened in Chrome as a visitor opens it.
  */
-export function publishingPeople(h: ReturnType<typeof accountPeople>, here: PublishingHere) {
+export function publishingPeople(h: ReturnType<typeof accountPeople>, here: PublishingHere, chrome: Browser) {
   type Person = Awaited<ReturnType<typeof h.person>>;
   const button = (p: Person) => p.page.eval<Button | null>(BUTTON_NOW);
   const shown = (p: Person) => p.page.eval<Shown | null>(SHOWN_NOW);
@@ -238,7 +239,28 @@ export function publishingPeople(h: ReturnType<typeof accountPeople>, here: Publ
   const fillLinks = (p: Person) => p.page.call(`() => { document.activeElement?.blur(); sceneStudio.store.change(({ page }) => { for (const [id, l] of Object.entries(page.links)) l.url = "https://example.com/" + id; }); }`);
   /** The page the Worker serves at `handle`, once `done` holds of it (a pointer is kept a minute, so this waits at most that, and half a minute more). */
   const atAddress = (handle: string, done: (a: Answer) => boolean) => settled(() => here.ask(`/${handle}`), done, WATCHED);
-  return { button, shown, publishNow, closeShown, typeUrl, fillLinks, atAddress };
+  /** A page of the public host opened in Chrome, in a browser of its own, at 375 px: every request to that host answered by the Worker, as it answers curl. */
+  async function visit(url: string) {
+    const context = await chrome.newContext();
+    const page: Page = await chrome.newPage(context);
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+    await page.send("Network.enable");
+    const off = page.on("Fetch.requestPaused", (p: { requestId: string; request: { url: string; method: string } }) => {
+      const u = new URL(p.request.url);
+      // not waited for: the page may have gone by the time the Worker answers; a request left
+      // unanswered shows as a page that does not load, which the check waiting for it sees
+      void here.ask(u.pathname + u.search, { method: p.request.method }).then((a) => page.send("Fetch.fulfillRequest", {
+        requestId: p.requestId, responseCode: a.status, body: a.body.toString("base64"),
+        responseHeaders: Object.entries(a.headers).filter(([k]) => !/^(content-length|transfer-encoding|connection|keep-alive)$/.test(k)).map(([name, value]) => ({ name, value })),
+      })).catch(() => {});
+    });
+    await page.send("Fetch.enable", { patterns: [{ urlPattern: `https://${PUBLIC_HOST}/*`, requestStage: "Request" }] });
+    await page.send("Page.navigate", { url });
+    await settled(() => page.call<boolean>(`(href) => location.href === href && document.readyState === "complete" && !!document.documentElement.dataset.boil`, url).catch(() => false), (ready) => ready, 15_000);
+    await page.call(`() => document.fonts.ready`);
+    return { context, page, close: async () => { off(); await chrome.closeContext(context); } };
+  }
+  return { button, shown, publishNow, closeShown, typeUrl, fillLinks, atAddress, visit };
 }
 
 export async function pipelineChecks({ chrome, origin, stack, check, out, here }: PipelineRun): Promise<void> {
@@ -266,7 +288,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
   const forgetAttempts = (email: string) => sql`delete from publish_attempts where user_id = (select id from users where email = ${email})`;
 
   // ── the studio ──────────────────────────────────────────────────────────────────────────
-  const { button, shown, publishNow, closeShown, typeUrl, fillLinks, atAddress } = publishingPeople(h, here);
+  const { button, shown, publishNow, closeShown, typeUrl, fillLinks, atAddress, visit } = publishingPeople(h, here, chrome);
   const bar = (p: Person) => p.page.eval<{ parts: string[]; exportShown: boolean; exportPrimary: boolean; primaries: number; over: number }>(BAR_NOW);
   const faceIs = (p: Person, face: string, ms = 10_000) => settled(() => button(p), (b) => b?.face === face, ms);
   /** Types `title` into the newsletter link, leaves the field, and waits until the account has it. */
@@ -288,28 +310,6 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await p.keys.stillCenter(item, 5000);
     await p.keys.clickOn(item);
   };
-
-  /** A page of the public host opened in Chrome, in a browser of its own: every request to that host answered by the Worker, as it answers curl. */
-  async function visit(url: string) {
-    const context = await chrome.newContext();
-    const page: Page = await chrome.newPage(context);
-    await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
-    await page.send("Network.enable");
-    const off = page.on("Fetch.requestPaused", (p: { requestId: string; request: { url: string; method: string } }) => {
-      const u = new URL(p.request.url);
-      // not waited for: the page may have gone by the time the Worker answers; a request left
-      // unanswered shows as a page that does not load, which the check waiting for it sees
-      void ask(u.pathname + u.search, { method: p.request.method }).then((a) => page.send("Fetch.fulfillRequest", {
-        requestId: p.requestId, responseCode: a.status, body: a.body.toString("base64"),
-        responseHeaders: Object.entries(a.headers).filter(([k]) => !/^(content-length|transfer-encoding|connection|keep-alive)$/.test(k)).map(([name, value]) => ({ name, value })),
-      })).catch(() => {});
-    });
-    await page.send("Fetch.enable", { patterns: [{ urlPattern: `https://${PUBLIC_HOST}/*`, requestStage: "Request" }] });
-    await page.send("Page.navigate", { url });
-    await settled(() => page.call<boolean>(`(href) => location.href === href && document.readyState === "complete" && !!document.documentElement.dataset.boil`, url).catch(() => false), (ready) => ready, 15_000);
-    await page.call(`() => document.fonts.ready`);
-    return { page, close: async () => { off(); await chrome.closeContext(context); } };
-  }
 
   try {
     // ── the typefaces' files, by the production tool ──────────────────────────────────────
@@ -752,7 +752,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const offObject = sOn.live ? (await objectOf(pageKey(sOn.id, sOn.live)))?.toString() ?? "" : "";
     check("a request that tries to turn the badge off (the draft saved with it off, the publish sent with it off beside its revision) publishes the page with the badge: the revision written carries it, and the object the address serves links to the landing page with the page's address; the draft keeps what was sent",
       offBody.includes('"badge":false') && /"ok":true/.test(offAnswer) && /"changed":true/.test(offAnswer) && sOn.live !== sOff.live && offRevision?.badge === true && sOn.draft.badge === false
-      && offObject.includes(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${handle}">Made with Scena</a></p>`),
+      && offObject.includes(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${handle}">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${handle}" rel="nofollow">Report this page</a></p>`),
       { sent: offBody.slice(0, 80), answered: /"ok":true/.test(offAnswer), revision: offRevision, draft: sOn.draft.badge });
 
     // ── the version before and unpublish, at the address; a change of address ─────────────
@@ -785,8 +785,8 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const kimBefore = await atAddress(kimHandle, (a) => a.status === 200);
     const k1Object = (await objectOf(pageKey(k1.id, k1.live!)))!;
     check("the version before: the address shows the revision before, as it was rendered then", kimBefore.status === 200 && kimBefore.body.equals(k1Object), { status: kimBefore.status });
-    check("the version before carries the badge, with the page's address, as every revision published since item 7 does",
-      kimBefore.body.toString().includes(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${kimHandle}">Made with Scena</a></p>`));
+    check("the version before carries the badge, with the page's address, as every revision published since item 7 does, and \"Report this page\" for it, as every one since item 11b",
+      kimBefore.body.toString().includes(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${kimHandle}">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${kimHandle}" rel="nofollow">Report this page</a></p>`));
     const kimImage = imageOf(kimBefore.body), kimImageAt = kimImage ? await ask(kimImage) : null, k1Image = await objectOf(cardKey(k1.id, k1.live!));
     check("the version before names that revision's own link preview image, which its address serves, as uploaded then: nothing was drawn or uploaded for it",
       kimImage === cardPath(kimHandle, k1.live!) && kimImageAt?.status === 200 && !!k1Image && kimImageAt.body.equals(k1Image), { kimImage, status: kimImageAt?.status });

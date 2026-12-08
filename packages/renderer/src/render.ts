@@ -6,7 +6,7 @@
 // built-in scenes and uploads alike.
 
 import {
-  ADDRESS_PREFIX, FRAMES, MAT_SHAPE, STATUS_TEXT, STATUS_WORD, fontFile, fragmentProblem, hasSubset, isSafeRasterUrl, isUploadedBackground, publicUrl, safeHref, safeId,
+  ADDRESS_PREFIX, FRAMES, MAT_SHAPE, STATUS_TEXT, STATUS_WORD, fontFile, fragmentProblem, hasSubset, isHandle, isSafeRasterUrl, isUploadedBackground, publicUrl, safeHref, safeId,
   type Asset, type BBox, type CommissionStatus, type FramePlay, type Layer, type LinkContent, type Palette, type PageDocument, type Part,
   type ProceduralAsset, type SceneDocument, type Slot, type When,
 } from "@scena/scene";
@@ -59,8 +59,9 @@ export interface RenderOptions {
   /**
    * A publish only: the address of the page's link preview image (renderOg), which the publish
    * function made and uploaded beside the page. The page then names it, and itself, to link
-   * previews (cardTags), and has a description when it has none of its own (PUBLISHED_DESCRIPTION);
-   * every other render is as it was without it.
+   * previews (cardTags), has a description when it has none of its own (PUBLISHED_DESCRIPTION),
+   * and has "Report this page" in its foot, beside the badge; every other render (the studio's
+   * Preview, the demo, an export) is as it was without it.
    */
   card?: string;
 }
@@ -585,10 +586,18 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
 
   let foot = "";
   if (opts.demo) foot = `<p class="foot">Demo page. The links are placeholders.</p>`;
-  // The badge leads to the landing page, at the public host's own "/" (ADDRESS_PREFIX, the one
-  // place the host is written), with the page's address: encodeURIComponent leaves nothing in it
-  // that means anything in a query or in a quoted attribute.
-  else if (page?.badge) foot = `<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${encodeURIComponent(page.handle || "")}">Made with Scena</a></p>`;
+  else {
+    const own = [
+      // The badge leads to the landing page, at the public host's own "/" (ADDRESS_PREFIX, the one
+      // place the host is written), with the page's address: encodeURIComponent leaves nothing in
+      // it that means anything in a query or in a quoted attribute.
+      ...(page?.badge ? [`<a href="https://${ADDRESS_PREFIX}?from=${encodeURIComponent(page.handle || "")}">Made with Scena</a>`] : []),
+      // A publish's page only (card): the report page for its address, on the public host, which
+      // sends it on to the app; only for a handle the handle rule passed, written as the badge's is.
+      ...(opts.card !== undefined && isHandle(page?.handle) ? [`<a href="https://${ADDRESS_PREFIX}report/${encodeURIComponent(page.handle)}" rel="nofollow">Report this page</a>`] : []),
+    ];
+    if (own.length) foot = `<p class="foot">${own.join(" · ")}</p>`;
+  }
 
   const runtimeData: RuntimeData = {
     links,

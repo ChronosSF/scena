@@ -1,9 +1,34 @@
-/* /admin's Activation section (page.tsx; docs/design/app-pages.md): the steps as rows of a name, a
-   neutral bar, a count and its share of the step before, then Gate 1's two facts. Layout, with
-   the theme's tokens alone; the range choice is the theme's segmented control. */
+/* /admin's sections (page.tsx; docs/design/app-pages.md): "Reports" and "Taken down", a row for each
+   page; and Activation, the steps as rows of a name, a neutral bar, a count and its share of the
+   step before, then Gate 1's two facts. Layout, with the theme's tokens alone; the controls are
+   the theme's. */
 .section { display: grid; gap: var(--ui-5); padding-top: var(--ui-5); border-top: 1px solid var(--ui-line); }
 .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-3); }
 .heading { font-size: var(--ui-lg); line-height: var(--ui-lg-lh); font-weight: 600; }
+/* how many pages a section lists, and the one line it says when it lists none */
+.tally { color: var(--ui-text-3); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+
+/* a reported page, or one taken down (sheet R): a box with a hairline; its address and when on one
+   line, what was said, and its buttons. A stranger's words and a long address wrap anywhere. */
+.cases { display: grid; gap: var(--ui-3); margin: 0; padding: 0; list-style: none; font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+.case { display: grid; gap: var(--ui-2); padding: var(--ui-3); border: 1px solid var(--ui-line); border-radius: var(--ui-r-lg); }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--ui-2); }
+.addr { display: inline-flex; align-items: center; gap: var(--ui-1); min-width: 0; overflow-wrap: anywhere; font-weight: 500; color: var(--ui-text); text-decoration: underline; text-underline-offset: 2px; }
+.addr svg { width: 14px; height: 14px; color: var(--ui-text-3); }
+.when { color: var(--ui-text-3); font-size: var(--ui-sm); line-height: var(--ui-sm-lh); }
+.said { color: var(--ui-text-2); overflow-wrap: anywhere; }
+.said b { font-weight: 500; color: var(--ui-text); }
+.act { display: grid; gap: var(--ui-2); }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-2); }
+.acts :global(.select-wrap) { flex: 1 1 200px; }
+/* "Take down" before a reason is chosen: dimmed, as a button that is off is; pressed, it says why */
+.act:has(option[value=""]:checked) .down { opacity: var(--ui-off); }
+/* the row's controls at the tool's own height and padding, as the sheet draws them, where the
+   pointer is fine; a phone or a touch screen keeps the page's controls, tall enough to tap */
+@media (min-width: 481px) and (pointer: fine) {
+  .acts { --ui-h-control: var(--ui-h-tool); }
+  .acts :global(.select) { padding: 0 28px 0 var(--ui-2); }
+}
 
 .funnel { display: grid; gap: var(--ui-3); margin: 0; padding: 0; list-style: none; font-size: var(--ui-md); line-height: var(--ui-md-lh); }
 .step { display: grid; grid-template-columns: 150px minmax(0, 1fr) 56px 130px; align-items: center; gap: var(--ui-3); }

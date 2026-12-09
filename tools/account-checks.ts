@@ -50,7 +50,7 @@ import { publishingPeople, type PipelineRun } from "./pipeline-checks.ts";
 interface AccountSeen {
   lines: string[]; card: number; title: string; sections: { line: boolean; head: string }[];
   address: { href: string | null; target: string | null; rel: string | null; underline: boolean; icon: boolean; weight: string } | null; state: { size: string; muted: boolean } | null;
-  text: boolean; buttons: { words: string; height: number; full: boolean }[]; signOut: { height: number; size: string }; danger: boolean; back: [string, string] | null; inside: boolean;
+  text: boolean; buttons: { words: string; height: number; full: boolean }[]; signOut: { height: number; size: string; fine: boolean }; danger: boolean; back: [string, string] | null; inside: boolean;
 }
 const ACCOUNT_NOW = `(() => { const main = document.querySelector("main"), card = main && main.querySelector(":scope > div"); if (!card || !card.querySelector('[data-ui="account-title"]')) return null;
   const colour = (v) => { const p = document.createElement("span"); p.style.color = v; main.append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
@@ -64,7 +64,7 @@ const ACCOUNT_NOW = `(() => { const main = document.querySelector("main"), card 
     state: state && state.tagName === "SPAN" ? { size: s(state).fontSize + "/" + s(state).lineHeight, muted: s(state).color === colour("var(--ui-text-3)") } : null,
     text: [...card.querySelectorAll("section > p")].every((p) => s(p).color === colour("var(--ui-text-2)") && s(p).fontSize === "15px"),
     buttons: [...card.querySelectorAll("section .btn")].map((b) => ({ words: b.textContent, height: Math.round(b.getBoundingClientRect().height), full: Math.abs(b.getBoundingClientRect().width - inner) <= 1 })),
-    signOut: { height: Math.round(out.getBoundingClientRect().height), size: s(out).fontSize }, danger: [...card.querySelectorAll(".btn-danger")].every((b) => s(b).color === colour("var(--ui-danger)")),
+    signOut: { height: Math.round(out.getBoundingClientRect().height), size: s(out).fontSize, fine: matchMedia("(pointer: fine)").matches }, danger: [...card.querySelectorAll(".btn-danger")].every((b) => s(b).color === colour("var(--ui-danger)")),
     back: back ? [back.textContent, back.getAttribute("href")] : null,
     inside: document.documentElement.scrollWidth <= innerWidth && [...main.querySelectorAll("*")].every((e) => { const b = e.getBoundingClientRect(); return b.width === 0 || (b.left >= -0.5 && b.right <= innerWidth + 0.5); }) }; })()`;
 
@@ -180,7 +180,8 @@ export async function accountChecks({ chrome, origin, stack, check, out, here }:
       && !!s.address && s.address.href === publicUrl(handle) && s.address.target === "_blank" && s.address.rel === "noopener noreferrer" && s.address.underline && s.address.icon && s.address.weight === "500"
       && !!s.state && s.state.size === "13px/20px" && s.state.muted && s.text
       && JSON.stringify(s.buttons.map((b) => b.words)) === JSON.stringify([ACCOUNT.studio, ACCOUNT.download, ACCOUNT.removeOpen]) && s.buttons.every((b) => b.height === (phone ? 44 : 40) && b.full === phone)
-      && s.signOut.height === (phone ? 44 : 28) && s.signOut.size === "13px" && s.danger && JSON.stringify(s.back) === JSON.stringify(["← Back to the studio", "/studio"]) && footerAsDrawn(footer, true) && s.inside, { s, footer });
+      // the tool's 28 px is for a fine pointer (the shell's .tool); a browser that reports none, as the runner's headless Chrome does, keeps the page's 40
+      && s.signOut.height === (phone ? 44 : s.signOut.fine ? 28 : 40) && s.signOut.size === "13px" && s.danger && JSON.stringify(s.back) === JSON.stringify(["← Back to the studio", "/studio"]) && footerAsDrawn(footer, true) && s.inside, { s, footer });
     await shot(pia, `account-${width}-${scheme}.png`);
   }
   await at(pia, 1440, "light");

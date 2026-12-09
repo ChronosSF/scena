@@ -109,6 +109,8 @@ export function TopBar({ onExport, onImport, onReset, onSetAside, account, savin
   const narrow = useNarrow();
   return (
     <header className="bar" data-publish={publish ? "" : undefined}>
+      {/* the studio's own heading, for a screen reader: the canvas has the page's name, and Preview none at all */}
+      <h1 className="sr-only">Scena Studio</h1>
       <div className="bar-start">
         <div className="brand"><BrandMark /><span className="hide-narrow">Studio</span></div>
         <span className="crumb-sep hide-narrow" aria-hidden="true">/</span>

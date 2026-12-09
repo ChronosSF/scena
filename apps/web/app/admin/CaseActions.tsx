@@ -6,7 +6,7 @@
 // problem (no reason chosen, or it could not be done just now) is said under the buttons, and to
 // assistive technology, as the sign-in form says its own, and the take-down's choice shows the reason
 // that was sent.
-import { useActionState, useId } from "react";
+import { useActionState, useEffect, useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import type { TakeDownReason } from "@scena/db";
 import { actAsAdmin } from "../../publishing/actions.ts";
@@ -23,20 +23,25 @@ export function ReportedActions({ pageId, through, chosen }: { pageId: string; t
   // After an answer React puts the form back as it was first drawn, and a choice's default is taken
   // when it is first drawn alone: keyed by what it shows, it is drawn again with the reason sent.
   const reason = state.reason ?? chosen;
+  // what is chosen now, for "Take down": off, and dimmed, until there is a reason (admin.module.css)
+  const [picked, setPicked] = useState(reason);
+  useEffect(() => setPicked(reason), [reason]);
   return (
     <form action={action} className={own.act} data-ui="report-acts">
       <input type="hidden" name="page" value={pageId} />
       <input type="hidden" name="through" value={through} />
       <div className={`${own.acts} ${styles.tool}`}>
         <span className="select-wrap">
-          <select key={reason} name="reason" className="select" defaultValue={reason} aria-label={ADMIN.chooseWhy}
+          <select key={reason} name="reason" className="select" defaultValue={reason} aria-label={ADMIN.chooseWhy} onChange={(e) => setPicked(e.target.value as typeof reason)}
             aria-invalid={state.field === "reason" || undefined} aria-describedby={state.problem ? said : undefined}>
             <option value="">{ADMIN.chooseWhy}</option>
             {Object.entries(REASONS).map(([key, words]) => <option key={key} value={key}>{words}</option>)}
           </select>
           <ChevronDown aria-hidden="true" strokeWidth={1.75} />
         </span>
-        <button type="submit" name="intent" value="take-down" className={`btn btn-danger ${own.down}`} disabled={pending} data-ui="take-down">{ADMIN.takeDown}</button>
+        {/* Dimmed as a button that is off, and said to be off, until a reason is chosen (its dimmed words
+            are under the contrast a control that is on must have); pressed all the same, it says why. */}
+        <button type="submit" name="intent" value="take-down" className={`btn btn-danger ${own.down}`} disabled={pending} aria-disabled={!picked || undefined} data-ui="take-down">{ADMIN.takeDown}</button>
         <button type="submit" name="intent" value="dismiss" className="btn btn-ghost" disabled={pending} data-ui="dismiss">{ADMIN.dismiss}</button>
       </div>
       <Message id={said} text={state.problem} atField={state.field !== null} />

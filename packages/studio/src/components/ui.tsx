@@ -17,7 +17,10 @@ export function Tip({ label, shortcut, children, side = "bottom" }: { label: Rea
       {/* On focus a tooltip is for the keyboard. Focus handed back by a script, to a button the pointer has left, opens none. */}
       <RTooltip.Trigger asChild onFocus={(e) => { if (!e.currentTarget.matches(":focus-visible")) e.preventDefault(); }}>{children}</RTooltip.Trigger>
       <RTooltip.Portal>
-        <RTooltip.Content className="tooltip" side={side} sideOffset={6} collisionPadding={8}>
+        {/* What the tooltip says is its trigger's name already, and its description (Radix's own copy of
+            the words, which the trigger points to): the box on screen is for the eye alone, and is not
+            more content outside the page's landmarks. */}
+        <RTooltip.Content className="tooltip" side={side} sideOffset={6} collisionPadding={8} aria-hidden="true">
           {label}{shortcut ? <kbd>{shortcut}</kbd> : null}
         </RTooltip.Content>
       </RTooltip.Portal>
@@ -177,14 +180,18 @@ export function NumberField(props: { label: string; prefix: ReactNode; value: nu
 }
 
 // Menus and popovers: thin wrappers so every surface looks and animates the same.
-export const Menu = RMenu.Root;
+// A menu is not modal: a modal one hides everything else from assistive technology with
+// aria-hidden while the controls under it can still take the focus, and the page loses its
+// heading while it is open. Its own keys are as before: the arrows move in it, Tab stays in it,
+// Escape closes it and gives the focus back to its button. Its list is drawn where its button is,
+// not at the end of the page, so it is in the same landmark as its button; or, for a button whose
+// own place would clip the list or put it under something else (LayersPanel.tsx, the empty canvas's
+// Samples), in `within`, that button's landmark.
+export const Menu = (props: ComponentProps<typeof RMenu.Root>) => <RMenu.Root modal={false} {...props} />;
 export const MenuTrigger = RMenu.Trigger;
-export function MenuContent({ children, align = "start" }: { children: ReactNode; align?: "start" | "end" | "center" }) {
-  return (
-    <RMenu.Portal>
-      <RMenu.Content className="menu" align={align} sideOffset={6} collisionPadding={8}>{children}</RMenu.Content>
-    </RMenu.Portal>
-  );
+export function MenuContent({ children, align = "start", within }: { children: ReactNode; align?: "start" | "end" | "center"; within?: HTMLElement | null }) {
+  const content = <RMenu.Content className="menu" align={align} sideOffset={6} collisionPadding={8}>{children}</RMenu.Content>;
+  return within ? <RMenu.Portal container={within}>{content}</RMenu.Portal> : content;
 }
 // A dialog opened from a menu is modal before the menu has handed the focus back to its
 // button, and the item that had the focus is gone when the dialog closes: the browser has

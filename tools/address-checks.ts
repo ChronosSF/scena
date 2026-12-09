@@ -430,11 +430,17 @@ export async function addressChecks({ chrome, origin, stack, check, out }: Addre
     await ada.keys.typeInto(FIELD, `ada-${run}`);
     await pickerAt(ada, "free");
     const adaBefore = { failed: await ada.page.eval<number>(`window.__savesFailed`), noPageYet: (await pageOf(adaAddress)) === null };
+    const sentBefore = (await actionsSent(ada)).length;
     await ada.page.eval(`window.__letSavesGo()`);
     await ada.keys.clickOn('[data-ui="address-take"]');
     const adaTook = await settled(async () => ({ row: await row(ada), stored: await addressOf(adaAddress) }), (s) => s.row?.value === at(`ada-${run}`) && s.stored?.handle === `ada-${run}`, 30_000);
+    // for a failure: what the picker said last, and what the tab sent from the moment the saves could
+    // go, when and which (a save carries its "base"; a claim, no base, its address), so that it says
+    // whether the claim was refused (the line), never sent, or sent and still waiting
+    const adaSaid = { line: await ada.page.eval<string>(`(() => { const l = document.querySelector('[data-ui="address-line"]'); return l ? (l.dataset.line || "") + ": " + l.textContent : "no picker open"; })()`),
+      sent: (await actionsSent(ada)).slice(sentBefore).map((a) => `${Math.round(a.at)} ms ${a.body?.includes('"base"') ? "save" : a.body?.includes('"address"') ? "claim" : "another action"}`) };
     check("just signed in, with no page in the account yet since no save has got through: the address chosen is the page's, one revision after the save that makes the page",
-      adaBefore.failed > 0 && adaBefore.noPageYet && adaTook.row?.value === at(`ada-${run}`) && adaTook.stored?.handle === `ada-${run}` && adaTook.stored.revision === 2, { ...adaBefore, ...adaTook });
+      adaBefore.failed > 0 && adaBefore.noPageYet && adaTook.row?.value === at(`ada-${run}`) && adaTook.stored?.handle === `ada-${run}` && adaTook.stored.revision === 2, { ...adaBefore, ...adaTook, ...adaSaid });
 
     // ── a phone, with its keyboard ────────────────────────────────────────────────────────
     await lee.page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });

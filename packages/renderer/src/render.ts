@@ -528,7 +528,6 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
     links[slot.id] = rl;
 
     const selected = opts.selected === slot.id;
-    const a11y = fillTemplate(slot.a11yLabel, { title: link.title, list, label: slot.label, cta: link.cta });
     const cls = ["obj"];
     if (raster) cls.push("raster");
     if (!effects.includes("ring")) cls.push("noring");
@@ -536,6 +535,11 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
     const geom = hotspotGeometry(scene, layer, status);
     const parts = partsList(ctx, layer, status, selected);
     const tag = autoTagMarkup(ctx, layer, status);
+    // A drawing that shows its status (the renderer's sign, or the scene's own parts for that
+    // status) says it in its name too, in the word the sign shows, so that what a person sees on
+    // it is in what is heard and what speech input answers to (WCAG 2.5.3).
+    const sign = status && (tag || partsOf(layer).some((p) => p.when === `status:${status}`)) ? STATUS_WORD[status] : "";
+    const a11y = fillTemplate(slot.a11yLabel, { title: link.title, list, label: slot.label, cta: link.cta }) + (sign ? `, ${sign}` : "");
     const split = boils ? splitFiltered(parts, tag, filterAttr) : null;
     if (boils && (!split || split.filtered)) filters.push(filterDef(fid));
     if (split) filterAttr = "";

@@ -283,8 +283,15 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
     await disconnect(db);
   };
 
+  /** The code of the next email to `address`, for signing in by the keyboard alone (tools/a11y-web-checks.ts), the stack's limit on emails kept as signIn keeps it. */
+  const nextCode = async (address: string) => {
+    const wait = (sentAt.get(address) ?? 0) + 5400 - Date.now();
+    if (wait > 0) await sleep(wait);
+    const seen = (await mailsTo(address)).length;
+    return { code: () => codeFor(address, seen).finally(() => sentAt.set(address, Date.now())) };
+  };
   return { db, sql, newAddress, person, counted, studioReady, toStudio, where, indicator, indicatorAt, announced, actionsSent, savesSent, titleIn, savedHere, pageOf, stored, revisionsOf, saveElsewhere, savedAs,
-    signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument, notice, place, topBar, dialogs, heard, toast, aside, focused, pressBeside, errors, done };
+    signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument, notice, place, topBar, dialogs, heard, toast, aside, focused, pressBeside, nextCode, errors, done };
 }
 
 export async function autosaveChecks({ chrome, origin, stack, check, out }: AutosaveRun): Promise<void> {

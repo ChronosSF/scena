@@ -1,7 +1,8 @@
 // End-to-end check of the studio in headless Chrome, through real browser input:
 // mouse clicks and drags (Input.dispatchMouseEvent), the file chooser (DOM.setFileInputFiles),
-// the keyboard, and a tap inside the sandboxed preview frame.
-//   node tools/verify-studio.ts                 the static build, opened from file:// (run pnpm build first)
+// the keyboard, and a tap inside the sandboxed preview frame. Last, its accessibility: axe in each
+// state, the keyboard alone, reduced motion (a11yChecks, docs/research/a11y-m2.md).
+//   node tools/verify-studio.ts                the static build, opened from file:// (run pnpm build first)
 //   node tools/verify-studio.ts http://localhost:5173/   the dev server
 // Screenshots go to tools/out/.
 
@@ -12,6 +13,7 @@ import { dirname, join } from "node:path";
 import { BUILT_IN_SCENES } from "@scena/scenes";
 import { smallDesk } from "@scena/scenes/testing";
 import { FIRST_FACES_HREF, MORE_FACES_HREF } from "@scena/studio/fonts";
+import { LOOKS, UNPRESSABLE, axOf, axe, axeLooks, keys, look, unclear, type AxeFinding } from "./a11y.ts";
 import { fixture, launch, sleep } from "./cdp.ts";
 import { checks, drawingInFrame, input, settled } from "./checks.ts";
 
@@ -1111,6 +1113,222 @@ await clickOn('dialog[open] [data-ui="aside-discard"]');
 const gone = await page.eval<any>(`({ kept: localStorage.getItem("scene-studio/v1/set-aside"), dialog: !!document.querySelector("dialog[open]"), offered: sceneStudio.store.getSnapshot().setAside })`);
 check("discarding removes the copy and the menu entry", gone.kept === null && gone.dialog === false && gone.offered === false, gone);
 
+await a11yChecks();
+
 await chrome.close();
 console.log(failed() ? `\n${failed()} check(s) failed` : "\nall checks passed");
 process.exit(failed() ? 1 : 0);
+
+/**
+ * The studio's accessibility (docs/research/a11y-m2.md), on a fresh canvas and then on the
+ * ready-made desk: axe in each state, its menus and dialogs open, at 1440 and 375 px, light and
+ * dark, and in the Preview's frame and a scene card's where the page is; every item of each menu
+ * on top and whole; the keyboard alone (every control reached, named, and showing the focus; a
+ * drawing uploaded, chosen, moved, turned and sized; the menus and dialogs keeping the focus and
+ * giving it back; Edit and Preview; the phone's tabs); its live regions as Chrome gives them; and
+ * nothing animating with reduced motion asked for.
+ */
+async function a11yChecks() {
+  const k = keys(page);
+  const { tabTo } = k;
+  const found: Record<string, AxeFinding[]> = {};
+  const axeAll = (state: string, frame?: () => number) => axeLooks(page, `studio ${state}`, found, frame);
+  /** The items of each menu that cannot be pressed, by menu and look. */
+  const menus: Record<string, string[]> = {};
+  /**
+   * The menu `button` opens, at each of LOOKS: opened (on a phone, from the layers' tab when the
+   * button is in it), every item of its list on top and whole where it is drawn (UNPRESSABLE), axe
+   * finding nothing, then closed with Escape. The pointer is moved off the button once the list is
+   * open, so that no tooltip comes over the list.
+   */
+  const menuEverywhere = async (name: string, button: string) => {
+    for (const l of LOOKS) {
+      await look(page, l);
+      const at = `${name} ${l.width} ${l.dark ? "dark" : "light"}`;
+      await settled(() => page.eval<string>(`innerWidth + " " + document.querySelector(".app").getBoundingClientRect().width`), (now, before) => now === before, 3000);
+      if (await page.call<boolean>(`(sel) => !!document.querySelector(sel)?.closest("[hidden]")`, button)) await clickOn("#tab-layers");
+      await clickOn(button);
+      const open = await settled(() => page.eval<boolean>(`!!document.querySelector('[role="menu"] [role="menuitem"]')`), (o) => o, 3000);
+      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+      // the list is put in its place after it is drawn: read once it has stopped moving
+      await settled(() => page.eval<string>(`JSON.stringify(document.querySelector('[role="menu"]')?.getBoundingClientRect())`), (now, before) => now === before, 3000);
+      // a menu that did not open has no item to fail: said as a failure of its own
+      const cut = open ? await page.call<string[]>(UNPRESSABLE) : ["the menu did not open"];
+      if (cut.length) menus[at] = cut;
+      const v = await axe(page, `studio ${at}`);
+      if (v.length) found[at] = v;
+      await k.press("Escape");
+      await settled(() => page.eval<boolean>(`!document.querySelector('[role="menu"]')`), (shut) => shut, 3000);
+    }
+    await look(page, LOOKS[0]);
+  };
+  const inDialog = () => page.eval<boolean>(`!!document.activeElement.closest("dialog[open]")`);
+  const lastFrame = () => page.frameCount() - 1;
+
+  // a fresh canvas, reduced motion asked for (the theme's rule), at 1440, light
+  await look(page, LOOKS[0]);
+  await page.eval(`localStorage.clear()`);
+  await page.goto(target, 1200);
+  await axeAll("empty");
+  const emptyWalk = await k.walk();
+  check("the keyboard on an empty canvas: Tab reaches every control, each named and showing the focus, and goes on out of the page",
+    emptyWalk.length > 10 && unclear(emptyWalk).length === 0, { stops: emptyWalk.length, unclear: unclear(emptyWalk) });
+  // the empty canvas's "Add a sample" (its button is in a card the workspace clips), the panel's Samples, the bar's More
+  await menuEverywhere("empty canvas's samples", '[data-ui="empty"] button[aria-haspopup="menu"]');
+  await menuEverywhere("panel's samples", '[data-ui="samples"]');
+  await menuEverywhere("bar's more", '[data-ui="more"]');
+
+  // uploading by keyboard: Upload, Enter, and the file chooser opens; the drawing is chosen, moved, turned and sized by its keys
+  await page.send("Page.setInterceptFileChooserDialog", { enabled: true });
+  const chooser = new Promise<number>((done) => { const off = page.on("Page.fileChooserOpened", (p) => { off(); done(p.backendNodeId); }); });
+  await tabTo("upload");
+  await k.press("Enter");
+  const backendNodeId = await Promise.race([chooser, sleep(5000).then(() => 0)]);
+  if (backendNodeId) await page.send("DOM.setFileInputFiles", { backendNodeId, files: [fixture("plant-procreate.png")] });
+  await page.send("Page.setInterceptFileChooserDialog", { enabled: false });
+  const uploaded = await settled(() => page.eval<string[]>(`sceneStudio.store.getSnapshot().scene.layers.filter((l) => l.type !== "background").map((l) => l.id)`), (ids) => ids.length > 0, 5000);
+  const named = await page.call<string>(`(id) => sceneStudio.store.getSnapshot().scene.layers.find((l) => l.id === id).name`, uploaded[0]);
+  const drawing = await tabTo((f) => f.role === "button" && f.name === `Drawing: ${named}`);
+  const t0 = await page.call<any>(`(id) => sceneStudio.store.getSnapshot().scene.layers.find((l) => l.id === id).transform`, uploaded[0]);
+  // Enter says how the keys work, in the studio's live region, as Chrome gives it to a screen reader: polite
+  await k.press("Enter");
+  const told = await settled(() => page.eval<string>(`document.getElementById("announce").textContent`), (t) => t.includes("Arrows move"), 3000);
+  const region = await axOf(page, "#announce");
+  for (const key of ["ArrowRight", "+", "]"] as const) await k.press(key);
+  const t1 = await page.call<any>(`(id) => sceneStudio.store.getSnapshot().scene.layers.find((l) => l.id === id).transform`, uploaded[0]);
+  const chosen = await page.eval<string | null>(`sceneStudio.store.getSnapshot().sel`);
+  await k.press("Escape");
+  const letGo = await page.eval<string | null>(`sceneStudio.store.getSnapshot().sel`);
+  await k.press("Tab");
+  const afterEscape = await k.focused();
+  check("the keyboard: Upload with Enter opens the file chooser, and the drawing comes; Tab reaches it on the canvas, named and showing the focus, which chooses it; Enter says its keys in the studio's live region (polite, as Chrome gives it); the arrows move it, + sizes it and ] turns it; Escape lets it go, and Tab goes on from it",
+    !!backendNodeId && uploaded.length === 1 && drawing.role === "button" && drawing.name === `Drawing: ${named}` && drawing.shown && chosen === uploaded[0]
+    && told.includes("Arrows move") && region?.props.live === "polite" && region.props.atomic !== "true"
+    && t1.x > t0.x && (t1.scale ?? 1) > (t0.scale ?? 1) && (t1.rotate ?? 0) > (t0.rotate ?? 0) && letGo === null && afterEscape.tag !== "body",
+    { chooser: !!backendNodeId, uploaded, drawing, told, region: region?.props, t0, t1, chosen, letGo, afterEscape: afterEscape.ui || afterEscape.name });
+  await page.eval(`document.activeElement.blur()`);
+  await page.call(`(id) => sceneStudio.store.select(id)`, uploaded[0]);
+  await axeAll("drawing chosen");
+  await page.goto(target, 1200); // the walk starts from the top, the drawing still chosen
+  await page.call(`(id) => sceneStudio.store.select(id)`, uploaded[0]);
+  const drawingWalk = await k.walk();
+  check("the keyboard with a drawing chosen: Tab reaches every control of the bar, the layers, the canvas and the drawing's settings, each named and showing the focus",
+    drawingWalk.length > 25 && unclear(drawingWalk).length === 0 && drawingWalk.some((f) => f.ui === "layer-name"), { stops: drawingWalk.length, unclear: unclear(drawingWalk) });
+  await menuEverywhere("a drawing's more", `[data-layer-row="${uploaded[0]}"] button[aria-haspopup="menu"]`);
+
+  // a background added (the drawn desk top, from Samples) and chosen: its form, headed by its name, and its own More
+  await clickOn('[data-ui="samples"]');
+  await clickOn('[data-sample-bg="desk-top"]');
+  const background = await settled(() => page.eval<string | null>(`sceneStudio.store.getSnapshot().sel`), (sel) => sel === "desk-top", 3000);
+  // read at 1440 as chosen, once Chrome's tree has the form: it is a moment behind the page (read
+  // after the looks, as the inspector was shown again on the wider screen, it once had no role)
+  const heading = await settled(() => axOf(page, "#inspector .insp-title"), (h) => h?.role === "heading", 3000);
+  await axeAll("background chosen");
+  await menuEverywhere("a background's more", '[data-bg-row="desk-top"] button[aria-haspopup="menu"]');
+  check("a background added from Samples is chosen, and its form is headed by its name, a level-2 heading, as Chrome gives it",
+    background === "desk-top" && heading?.role === "heading" && heading.props.level === "2" && !!heading.name, { background, heading });
+
+  // the More menu by keyboard: the focus in it, kept there by Tab, given back by Escape
+  await page.goto(target, 1200);
+  await tabTo("more");
+  await k.press("Enter");
+  // the menu gives its first item the focus as it opens, and an arrow moves it: each waited for
+  const inMenu = await settled(() => k.focused(), (f) => f.role === "menuitem", 3000);
+  await k.press("ArrowDown");
+  const next = await settled(() => k.focused(), (f) => f.ui !== inMenu.ui, 3000);
+  await k.press("Tab");
+  const kept = await k.focused();
+  await axeAll("more menu");
+  const stillOpen = await page.eval<boolean>(`!!document.querySelector('[role="menu"]')`);
+  await k.press("Escape");
+  // the menu gives the focus back as it goes, a moment after the key
+  const back = await settled(() => k.focused(), (f) => f.ui === "more", 3000);
+  check("the keyboard: the More menu opens with Enter, its first item named and showing the focus; the arrows move in it and Tab keeps the focus in it; Escape closes it and gives the focus back to More",
+    inMenu.role === "menuitem" && !!inMenu.name && inMenu.shown && next.role === "menuitem" && next.name !== inMenu.name && kept.role === "menuitem" && stillOpen
+    && back.ui === "more" && !(await page.eval<boolean>(`!!document.querySelector('[role="menu"]')`)), { inMenu, next, kept, stillOpen, back: back.ui });
+
+  // a dialog by keyboard (Export): the focus in it, kept there, given back by Escape
+  await tabTo("export", true);
+  await k.press("Enter");
+  const firstIn = await k.focused();
+  const tabbedIn: boolean[] = [];
+  for (let i = 0; i < 8; i++) { await k.press("Tab"); tabbedIn.push((await inDialog()) || (await k.focused()).tag === "body"); }
+  await axeAll("export dialog");
+  await k.press("Escape");
+  const fromDialog = await k.focused();
+  check("the keyboard: the Export dialog opens with Enter, the focus in it; Tab keeps it in the dialog (or the browser's own controls, between its last and its first); Escape closes it and gives the focus back to Export",
+    (await page.eval<boolean>(`!document.querySelector("dialog[open]")`)) && firstIn.shown && tabbedIn.every(Boolean) && fromDialog.ui === "export", { firstIn, tabbedIn, back: fromDialog.ui });
+
+  // the scene picker, its cards' pages included, and the ready-made desk chosen in it by keyboard
+  await tabTo("more");
+  await k.press("Enter");
+  for (let i = 0; i < 6 && (await k.focused()).ui !== "menu-scenes"; i++) await k.press("ArrowDown");
+  await k.press("Enter");
+  await settled(() => page.eval<boolean>(`!!document.querySelector("dialog.picker[open] iframe")`), (open) => open, 5000);
+  await axeAll("scene picker", () => 0);
+  // each stop: in the dialog (a card's frame is), or nowhere in the page (the browser's own controls); anything else is named
+  const inPicker: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    await k.press("Tab");
+    inPicker.push((await inDialog()) ? "in" : await page.eval<string>(`document.activeElement === document.body || document.activeElement === document.documentElement ? "browser" : document.activeElement.outerHTML.slice(0, 80)`));
+  }
+  await tabTo("scene-use");
+  await k.press("Enter");
+  if (await page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="replace-ok"]')`)) { await tabTo("replace-ok"); await k.press("Enter"); }
+  const onDesk = await settled(() => page.eval<string>(`sceneStudio.store.getSnapshot().scene.license`), (l) => l === "builtin", 5000);
+  check("the keyboard: the scene picker keeps the focus in it, its cards' pages included, and a scene is chosen in it with Enter",
+    inPicker.every((s) => s === "in" || s === "browser") && onDesk === "builtin", { inPicker, onDesk });
+
+  // the ready-made desk: its links, a link's form, Preview (the page in its frame)
+  await axeAll("links");
+  await page.goto(target, 1200);
+  const linksWalk = await k.walk();
+  const row = await tabTo((f) => f.role === "button" && f.name.startsWith("Envelope"));
+  await k.press("Enter");
+  const linkForm = await page.eval<string>(`document.getElementById("inspector").getAttribute("aria-label")`);
+  await axeAll("link settings");
+  check("the keyboard on the ready-made desk: Tab reaches every control, its links and the canvas's drawings among them, each named and showing the focus; a link's row opens its form with Enter",
+    linksWalk.length > 15 && unclear(linksWalk).length === 0 && row.role === "button" && linkForm === "Link settings", { stops: linksWalk.length, unclear: unclear(linksWalk), row, linkForm });
+  await tabTo("view-preview", true);
+  await k.press("Enter");
+  const inPreview = await page.eval<string>(`sceneStudio.store.getSnapshot().view`);
+  await settled(() => Promise.resolve(page.frameCount()), (n) => n > 0, 5000);
+  await axeAll("preview", lastFrame);
+  const previewWalk = await k.walk();
+  check("the keyboard: Preview with Enter; Tab goes through the bar, into the page in its frame (each drawing, the plain list, the foot) and on to the form beside it, each named and showing the focus",
+    inPreview === "preview" && previewWalk.some((f) => f.role === "button" && f.name.startsWith("Envelope:")) && unclear(previewWalk).length === 0, { stops: previewWalk.length, unclear: unclear(previewWalk) });
+  await tabTo("view-edit", true);
+  await k.press("Enter");
+
+  // a phone: the panels are tabs, which the arrows move between
+  await look(page, LOOKS[2]);
+  await settled(() => page.eval<boolean>(`!!document.getElementById("tab-layers")`), (there) => there, 3000);
+  const firstTab = await tabTo((f) => f.role === "tab");
+  await k.press("ArrowRight");
+  const tab = await k.focused();
+  const tabbed = await page.eval<{ inspector: boolean; layers: boolean }>(`({ inspector: !document.getElementById("inspector").hidden, layers: !document.getElementById("panel-layers").hidden })`);
+  check("the keyboard on a phone: the panels' tabs are reached, named and showing the focus, and the arrows move from one to the other, the panel following",
+    firstTab.role === "tab" && !!firstTab.name && firstTab.shown && tab.role === "tab" && tab.ui !== firstTab.ui && tab.shown
+    && (tab.ui === "tab-inspect" ? tabbed.inspector && !tabbed.layers : tabbed.layers && !tabbed.inspector), { firstTab, tab, tabbed });
+  await look(page, LOOKS[0]);
+
+  check("every menu's every item can be pressed, on top and whole where its list is drawn (the empty canvas's \"Add a sample\", the panel's Samples, the bar's More, a drawing's More, a background's More), at 1440 and 375 px, light and dark",
+    Object.keys(menus).length === 0, menus);
+  check("axe finds nothing in the studio (empty, a drawing chosen, a background chosen, each menu open, the Export dialog, the scene picker and a card's page, the desk's links and a link's form, Preview and the page in it), at 1440 and 375 px, light and dark",
+    Object.keys(found).length === 0, found);
+
+  // reduced motion: what opens, opens at once; with motion, the same dialog animates, which shows the check can see it
+  const durations = async () => page.eval<number[]>(`document.getAnimations().map((a) => a.effect.getComputedTiming().duration)`);
+  const opening: Record<string, number[]> = {};
+  for (const reduce of [false, true]) {
+    await look(page, LOOKS[0], reduce);
+    await tabTo("export", true);
+    await k.press("Enter");
+    opening[reduce ? "reduced" : "motion"] = await durations();
+    await k.press("Escape");
+  }
+  const toastTransition = await page.eval<string>(`getComputedStyle(document.getElementById("toast")).transitionDuration`);
+  await look(page, LOOKS[0]);
+  check("reduced motion in the studio: a dialog opens with nothing animating longer than a millisecond, and the toast's slide lasts as long; with motion the same dialog animates",
+    opening.reduced!.every((d) => d <= 1) && opening.motion!.some((d) => d > 100) && toastTransition.split(",").every((d) => parseFloat(d) <= 0.001), { opening, toastTransition });
+}

@@ -21,6 +21,11 @@ const SAMPLE_THUMBS = SAMPLES.map((s) => ({ s, svg: drawingThumb({ ...DESK_SCENE
 const BACKGROUND_THUMBS = BACKGROUND_SAMPLES.map((b) => ({ b, svg: drawingThumb({ ...DESK_SCENE, assets: b.assets }, PIA_PAGE, b.layer, `menu-${b.key}`) }));
 
 export function SamplesMenu({ trigger }: { trigger: "button" | "empty" }) {
+  // The empty canvas's card is moved by a transform in the workspace, which clips it: its list is
+  // drawn in the workspace itself (a fixed box there is neither clipped nor under the zoom bar), the
+  // same landmark. The workspace is there once this, which is in it, is on the page.
+  const [workspace, setWorkspace] = useState<HTMLElement | null>(null);
+  useEffect(() => { if (trigger === "empty") setWorkspace(document.getElementById("workspace")); }, [trigger]);
   return (
     <Menu>
       <MenuTrigger asChild>
@@ -28,7 +33,7 @@ export function SamplesMenu({ trigger }: { trigger: "button" | "empty" }) {
           ? <button type="button" className="btn" data-ui="samples"><Shapes aria-hidden="true" strokeWidth={1.75} />Samples</button>
           : <button type="button" className="btn"><Shapes aria-hidden="true" strokeWidth={1.75} />Add a sample</button>}
       </MenuTrigger>
-      <MenuContent align="start">
+      <MenuContent align="start" within={workspace}>
         <MenuLabel>Sample drawings from Pia's desk</MenuLabel>
         {SAMPLE_THUMBS.map(({ s, svg }) => (
           <MenuItem key={s.key} onSelect={() => actions.addSample(s.key)} data-sample={s.key}>
@@ -199,7 +204,7 @@ function BackgroundGroup() {
   );
 }
 
-export function LayersPanel(props: { hidden?: boolean; tabbed?: boolean }) {
+export function LayersPanel(props: { hidden?: boolean }) {
   const { scene, focus } = useStudio();
   const items = drawings(scene).slice().reverse(); // front to back
   const list = useRef<HTMLOListElement>(null);
@@ -265,8 +270,7 @@ export function LayersPanel(props: { hidden?: boolean; tabbed?: boolean }) {
   })();
 
   return (
-    <aside className="panel panel-left" id="panel-layers" aria-label="Layers" hidden={props.hidden}
-      {...(props.tabbed ? { role: "tabpanel", "aria-labelledby": "tab-layers" } : {})}>
+    <aside className="panel panel-left" id="panel-layers" aria-label="Layers" hidden={props.hidden}>
       <div className="panel-head">
         <h2 className="panel-title">Layers</h2>
       </div>

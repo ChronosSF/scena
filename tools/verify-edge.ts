@@ -9,7 +9,8 @@
 // but its bindings, which a control Worker shows would be seen. Then a custom hostname, the
 // address a page left, a page not published, a republish within the minute and not before the
 // pointer changes, a page served twice from one read of R2, a HEAD, the fonts, a page's link
-// preview image beside it, and the isolate's memory of pointers staying bounded.
+// preview image beside it, and the isolate's memory of pointers staying bounded. axe runs on a
+// published page as the Worker serves it and on the two pages (docs/research/a11y-m2.md).
 //   pnpm verify:edge
 import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
@@ -22,6 +23,7 @@ import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, cardKey, cardPat
 import { POINTERS_KEPT } from "../apps/edge/src/worker.ts";
 import { startAsker, startEdge, type LocalWorker } from "../apps/edge/local.ts";
 import { drawCard } from "../apps/web/publishing/card.ts";
+import { LOOKS, axe, look, type AxeFinding } from "./a11y.ts";
 import { launch, repoRoot, type Browser, type Page } from "./cdp.ts";
 import { checks, facesOf, isFace, originOf, settled } from "./checks.ts";
 import { SHIFTS, TWO_FRAMES, facesHere } from "./typeface-checks.ts";
@@ -79,7 +81,8 @@ try {
   const point = (key: string, pointer: Pointer) => edge.bindings.POINTERS.put(key, JSON.stringify(pointer));
   const published = (p: ReturnType<typeof page>): Pointer => ({ pageId: p.id, revisionId: p.rev });
 
-  const PIA = page(renderPage(DESK_SCENE, PIA_PAGE, { fonts: "/fonts/" }).html, RUNTIME_SHA256);
+  // as publishing renders it (apps/web/publishing/decide.ts): its link preview image named, the badge on, so its foot has its three links
+  const PIA = page(renderPage(DESK_SCENE, { ...PIA_PAGE, badge: true }, { fonts: "/fonts/", card: `${PUBLIC}${cardPath("pia", "0")}` }).html, RUNTIME_SHA256);
   // A page rendered last month: its runtime is not today's (other bytes, the same behaviour), and
   // its own policy and its object's metadata name that runtime's hash, as they did when it was made.
   const OLD_JS = `${RUNTIME_JS}/* the runtime of an older renderer */`, OLD_SHA = sha256(OLD_JS, "base64");
@@ -332,11 +335,29 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string) {
     blocked.boil === undefined && blocked.errors.some((l) => /Content Security Policy/i.test(l)), blocked);
   await control.close();
 
-  // the two pages, light and dark, at a phone's width and a laptop's: the pictures are kept to compare with the approved design
+  // axe on a published page as the Worker serves it (docs/research/a11y-m2.md), at a laptop's width and a phone's, light and dark, its panel closed and then opened
+  const served = await open(`${PUBLIC}/pia`);
+  const foundServed: Record<string, AxeFinding[]> = {};
+  for (const panel of ["closed", "open"]) {
+    if (panel === "open") await tap(served.page, "commissions");
+    for (const l of LOOKS) {
+      await look(served.page, l);
+      const where = `edge pia ${l.width} ${l.dark ? "dark" : "light"} ${panel}`;
+      const v = await axe(served.page, where);
+      if (v.length) foundServed[where] = v;
+    }
+  }
+  check("axe finds nothing on a published page as the Worker serves it (the desk, its foot's three links), at 1440 and 375 px, light and dark, its panel closed and open", Object.keys(foundServed).length === 0, foundServed);
+  await served.close();
+
+  // the two pages, light and dark, at a phone's width and two laptops': the pictures are kept to compare with the approved design, and axe runs on each
   const LIGHT = { paper: "rgb(241, 243, 240)", line: "rgb(43, 63, 134)" }, DARK = { paper: "rgb(25, 28, 46)", line: "rgb(180, 195, 245)" };
   for (const [name, path, heading] of [["no-page", "/nobody", "No page here"], ["not-published", "/not-yet", "Nothing here yet"]] as const) {
-    for (const width of [375, 1280]) for (const dark of [false, true]) {
+    const found: Record<string, AxeFinding[]> = {};
+    for (const width of [375, 1280, 1440]) for (const dark of [false, true]) {
       const o = await open(`${PUBLIC}${path}`, { width, dark });
+      const v = await axe(o.page, `edge ${name} ${width} ${dark ? "dark" : "light"}`);
+      if (v.length) found[`${width} ${dark ? "dark" : "light"}`] = v;
       const look = await o.page.call<{ h1: string; text: string; href: string; foot: string; bg: string; ink: string; button: string; size: string; drawing: number; overflow: boolean }>(`() => {
         const s = (el) => getComputedStyle(el);
         const h1 = document.querySelector("h1"), btn = document.querySelector("a.btn");
@@ -355,6 +376,7 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string) {
         && r.elsewhere.length === 0 && r.errors.length === 0 && r.cookies.length === 0, r);
       await o.close();
     }
+    check(`axe finds nothing on "${heading}", at 375, 1280 and 1440 px, light and dark`, Object.keys(found).length === 0, found);
   }
 
   // the 404's layout shift, its typeface held back until it has painted and then let go

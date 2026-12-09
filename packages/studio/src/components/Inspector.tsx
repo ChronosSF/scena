@@ -16,7 +16,7 @@ import { isBackground } from "../board.ts";
 
 const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
-export function Inspector(props: { hidden?: boolean; tabbed?: boolean; address?: StudioAddress | undefined }) {
+export function Inspector(props: { hidden?: boolean; address?: StudioAddress | undefined }) {
   const { scene, sel, focus, view } = useStudio();
   const narrow = useNarrow();
   const reduced = useReducedMotion();
@@ -62,8 +62,7 @@ export function Inspector(props: { hidden?: boolean; tabbed?: boolean; address?:
   };
 
   return (
-    <aside className="panel panel-right" id="inspector" ref={panel} tabIndex={-1} aria-label={label} hidden={props.hidden}
-      {...(props.tabbed ? { role: "tabpanel", "aria-labelledby": "tab-inspect" } : {})}>
+    <aside className="panel panel-right" id="inspector" ref={panel} tabIndex={-1} aria-label={label} hidden={props.hidden}>
       {view === "preview" && layer ? (
         <div className="insp-back">
           <Button variant="ghost" icon={ArrowLeft} onClick={toPage} data-ui="to-page">Page settings</Button>
@@ -236,6 +235,8 @@ function LayerInspector({ layer }: { layer: Layer }) {
       <div className="insp-head">
         <span className="layer-thumb">{thumb ? <span className="stage thumb-scope" data-theme={theme} dangerouslySetInnerHTML={{ __html: thumb }} /> : <Shapes aria-hidden="true" strokeWidth={1.75} />}</span>
         <div className="insp-name">
+          {/* the panel's heading, for a screen reader: the name is a field here, and the sections under it are a level below */}
+          <h2 className="sr-only">{layer.name || layer.id}</h2>
           <input className="input" aria-label="Drawing name" value={name} maxLength={40} data-ui="layer-name"
             onChange={(e) => {
               const v = e.target.value;

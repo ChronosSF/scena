@@ -3,17 +3,20 @@
 // gate, lite mode, slow-frame fallback, Save-Data, reduced motion, offscreen, hidden tab
 // and the 45 s idle pause. Then demo-frames.html for frame-flip animation (ADR 0002): frames
 // flip, hold frame 1 for reduced motion and Save-Data, and pause with the boil. Then a page rendered
-// for publishing, served with its typefaces from one origin (tools/typeface-checks.ts); and the
-// link preview image against sheet K as Chrome draws the sheet's card (tools/card-checks.ts). Run `pnpm build` first.
+// for publishing, served with its typefaces from one origin (tools/typeface-checks.ts), and its
+// accessibility (axe in every palette and state, the keyboard alone, Chrome's accessibility tree,
+// reduced motion: docs/research/a11y-m2.md); and the link preview image against sheet K as Chrome
+// draws the sheet's card (tools/card-checks.ts). Run `pnpm build` first.
 //   pnpm verify:runtime
 import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { renderPage } from "@scena/renderer";
-import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
+import { DESK_SCENE, PIA_PAGE, framesDemo } from "@scena/scenes";
+import { LOOKS, axe, axOf, keys, look, tree, type AxeFinding } from "./a11y.ts";
 import { launch, sleep, type Page } from "./cdp.ts";
 import { checks, drawingInFrame, settled } from "./checks.ts";
-import { typefaceChecks } from "./typeface-checks.ts";
+import { serve, typefaceChecks } from "./typeface-checks.ts";
 import { cardChecks } from "./card-checks.ts";
 
 const distPath = (f: string) => join(dirname(fileURLToPath(import.meta.url)), "..", "apps/studio/dist", f);
@@ -235,6 +238,9 @@ check("only the studio preview's page scrolls itself, to its open panel; a page 
   && placed.preview.scrolled > 0 && placed.preview.open && placed.preview.title === "Envelope" && inView(placed.preview), placed);
 await p.close();
 
+// ---------------------------------------------------------------- accessibility (docs/research/a11y-m2.md)
+await a11yChecks();
+
 // ---------------------------------------------------------------- a published page's typefaces, from its own origin
 await typefaceChecks({ chrome, check });
 
@@ -243,3 +249,129 @@ await cardChecks({ chrome, check });
 
 await chrome.close();
 process.exit(failed() ? 1 : 0);
+
+/**
+ * The published page's accessibility (docs/research/a11y-m2.md): the desk and the frames demo as
+ * publishing renders them (their typefaces at /fonts/, a link preview image, the badge, so the foot
+ * has its three links), served with the typefaces from one origin, in every palette. axe at a
+ * laptop's width and a phone's, light and dark, with motion and with reduced motion, the panel
+ * closed and then opened; the keyboard alone, as a person presses it; the page as Chrome gives it
+ * to a screen reader; and nothing moving where reduced motion is asked for.
+ */
+async function a11yChecks() {
+  const frames = framesDemo();
+  const scenes = { desk: { scene: DESK_SCENE, page: PIA_PAGE }, frames } as const;
+  const asPublished = (kind: keyof typeof scenes, palette: string) => {
+    const { scene, page } = scenes[kind];
+    return renderPage(scene, { ...page, badge: true, theme: { ...page.theme, palette } }, { fonts: "/fonts/", card: "https://scena.example/pia/card.png" }).html;
+  };
+  const pages = new Map(Object.keys(scenes).flatMap((kind) => scenes[kind as keyof typeof scenes].scene.theme.palettes.map((p) => [`${kind}-${p.id}`, asPublished(kind as keyof typeof scenes, p.id)] as const)));
+  const server = await serve(pages);
+  /** A page of `server`, its runtime run. */
+  const open = async (name: string, reduce: boolean) => {
+    const p = await chrome.newPage();
+    await look(p, LOOKS[0], reduce);
+    await p.goto(`${server.origin}/p/${name}`, 0);
+    await settled(() => p.eval<boolean>(`!!document.documentElement.dataset.boil`), (ran) => ran);
+    return p;
+  };
+  /** The envelope's panel, opened as a tap opens it; the runtime's own events, not the keyboard's (that is checked below). */
+  const openPanel = (p: Page) => p.call(`() => document.querySelector('.obj[data-k="commissions"]').dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
+
+  // axe, every state: a check for each scene, with motion and with reduced motion
+  for (const kind of Object.keys(scenes) as (keyof typeof scenes)[]) for (const reduce of [false, true]) {
+    const found: Record<string, AxeFinding[]> = {};
+    for (const palette of scenes[kind].scene.theme.palettes) {
+      const p = await open(`${kind}-${palette.id}`, reduce);
+      for (const panel of ["closed", "open"]) {
+        if (panel === "open") await openPanel(p);
+        for (const l of LOOKS) {
+          await look(p, l, reduce);
+          const where = `page ${kind} ${palette.id} ${l.width} ${l.dark ? "dark" : "light"} ${panel}${reduce ? " reduced" : ""}`;
+          const v = await axe(p, where);
+          if (v.length) found[where] = v;
+        }
+      }
+      await p.close();
+    }
+    check(`axe finds nothing on the published ${kind === "desk" ? "desk" : "frames demo"}, in all ${scenes[kind].scene.theme.palettes.length} palettes, at 1440 and 375 px, light and dark, its panel closed and open, ${reduce ? "with reduced motion" : "with motion"}`,
+      Object.keys(found).length === 0, found);
+  }
+
+  // the keyboard alone: Tab through the page, Enter and Space on each drawing, Escape
+  const p = await open("desk-riso-pink-yellow", false);
+  await look(p, LOOKS[2], false);
+  const k = keys(p);
+  const page = await p.call<{ objects: string[]; slots: string[]; list: { k: string; name: string; href: string }[]; foot: string[] }>(`() => ({
+    objects: [...document.querySelectorAll(".obj")].map((o) => o.getAttribute("aria-label")), slots: [...document.querySelectorAll(".obj")].map((o) => o.dataset.k),
+    list: [...document.querySelectorAll("nav.links a")].map((a) => ({ k: a.dataset.k, name: a.textContent, href: a.getAttribute("href") })),
+    foot: [...document.querySelectorAll(".foot a")].map((a) => a.textContent) })`);
+  const walk = await k.walk();
+  const expected = [...page.objects.map((name) => ["button", name]), ...page.list.map((l) => ["link", l.name]), ...page.foot.map((name) => ["link", name])];
+  check("the keyboard: Tab goes through the page in the order it reads, every drawing by its name as a button, then each link of the plain list and of the foot, each showing where the focus is; after the last the focus leaves the page, nothing holds it",
+    JSON.stringify(walk.map((f) => [f.role, f.name])) === JSON.stringify(expected) && walk.every((f) => f.shown) && page.objects.length === 5 && page.list.length === 5 && page.foot.length === 3,
+    { walk: walk.map((f) => `${f.role} "${f.name}"${f.shown ? "" : " (focus not shown)"}`), expected: expected.length });
+  // back to the first drawing; each opens with Enter, and the next with Space, and its panel is the live region's words
+  await k.press("Tab");
+  const PANEL = `() => { const t = document.querySelector(".tag"); return { pressed: [...document.querySelectorAll('.obj[aria-pressed="true"]')].map((o) => o.dataset.k).join(),
+    focus: document.activeElement.dataset.k || "", said: t.textContent.replace(/\\s+/g, " ").trim(), title: document.getElementById("tt").textContent, cta: document.getElementById("tbtn").textContent,
+    href: document.getElementById("tbtn").getAttribute("href"), open: !document.getElementById("tb").hidden }; }`;
+  const opened: { key: string; pressed: string; focus: string; said: string; title: string; cta: string; href: string | null; open: boolean }[] = [];
+  for (let i = 0; i < page.objects.length; i++) {
+    if (i > 0) await k.press("Tab");
+    const key = i % 2 ? " " : "Enter";
+    await k.press(key);
+    opened.push({ key: key === " " ? "Space" : key, ...(await p.call<Omit<(typeof opened)[number], "key">>(PANEL)) });
+  }
+  const region = await axOf(p, ".tag");
+  const links = new Map(page.list.map((l) => [l.k, l.href]));
+  check("the keyboard: each drawing opens its panel with Enter and with Space, the focus staying on it; the panel is a polite live region and says the link's title and button; the plain list leads where each drawing's panel does",
+    JSON.stringify(opened.map((o) => o.pressed)) === JSON.stringify(page.slots) && opened.every((o) => o.open && o.focus === o.pressed && o.title !== "" && o.said.includes(o.title) && o.said.includes(o.cta) && links.get(o.pressed) === o.href)
+    && region?.props.live === "polite" && opened.some((o) => o.key === "Space") && opened.some((o) => o.key === "Enter"),
+    { opened, region });
+  // Escape: nothing opens over the page, so it closes nothing; the focus and the panel stay as they were
+  const beforeEscape = await p.call<(typeof opened)[number]>(PANEL);
+  await k.press("Escape");
+  const afterEscape = await p.call<(typeof opened)[number]>(PANEL);
+  check("the keyboard: Escape on the page changes nothing (nothing opens over it: the panel is part of the page), and the focus stays where it was",
+    JSON.stringify(afterEscape) === JSON.stringify(beforeEscape) && (await k.focused()).role === "button", { beforeEscape, afterEscape });
+
+  // the page as Chrome gives it to a screen reader: its language and title, the drawings, the live region, the headings, the list and its links
+  const ax = await tree(p);
+  const dom = await p.call<{ lang: string; title: string; h1: string; scene: string; listHeading: string }>(`() => ({ lang: document.documentElement.lang, title: document.title,
+    h1: document.querySelector("h1").textContent, scene: document.querySelector(".desk svg").getAttribute("aria-label"), listHeading: document.querySelector(".links-h").textContent })`);
+  // (the tree is not given in the page's order: what is in it is compared, sorted)
+  const role = (r: string) => ax.filter((n) => n.role === r);
+  const same = (a: unknown[], b: unknown[]) => JSON.stringify(a.map((x) => JSON.stringify(x)).sort()) === JSON.stringify(b.map((x) => JSON.stringify(x)).sort());
+  const nav = role("navigation");
+  check("Chrome's accessibility tree of the page: English, by its title; one heading 1, the name; the drawing a named group of five buttons, each by its label with its pressed state (the open one pressed); the panel a polite live region with its heading 2; the plain list a navigation named by its heading, with a link for each drawing; the foot's three links",
+    dom.lang === "en" && role("RootWebArea")[0]?.name === dom.title
+    && same(role("heading").map((h) => [h.props.level, h.name]), [["1", dom.h1], ["2", opened.at(-1)!.title], ["2", dom.listHeading]])
+    && role("group").some((g) => g.name === dom.scene)
+    && same(role("button").map((b) => [b.name, b.props.pressed]), page.objects.map((name, i) => [name, String(i === page.objects.length - 1)]))
+    && region?.props.live === "polite" && region.props.atomic !== "true"
+    && nav.length === 1 && nav[0]!.name === dom.listHeading
+    && same(role("link").map((l) => l.name), [opened.at(-1)!.cta, ...page.list.map((l) => l.name), ...page.foot]),
+    { lang: dom.lang, title: [role("RootWebArea")[0]?.name, dom.title], headings: role("heading").map((h) => `${h.props.level} ${h.name}`), buttons: role("button").map((b) => `${b.name} ${b.props.pressed}`),
+      region: region?.props, nav: nav.map((n) => n.name), links: role("link").map((l) => l.name) });
+  await p.close();
+
+  // reduced motion: nothing moves or fades on the page, a drawing chosen and the pointer over another, its frames held;
+  // with motion, the same page draws its ring and lifts its drawing, which shows the check can see it
+  const moving: Record<string, { running: number; boil?: string; fr?: string }> = {};
+  for (const reduce of [false, true]) {
+    const m = await open("frames-riso-pink-yellow", reduce);
+    await look(m, LOOKS[2], reduce);
+    // the mug, whose frames flip, tapped; then the pointer over the cat
+    const centre = (sel: string) => m.call<[number, number]>(`(sel) => { const o = document.querySelector(sel); o.scrollIntoView({ block: "center" }); const r = o.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }`, sel);
+    const mug = await centre(".obj:has(.frs)");
+    await m.click(mug[0], mug[1]);
+    const cat = await centre('.obj[data-k="newsletter"]');
+    await m.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: cat[0], y: cat[1] });
+    moving[reduce ? "reduced" : "motion"] = await m.call(`() => ({ running: document.getAnimations().filter((a) => a.playState === "running").length, boil: document.documentElement.dataset.boil, fr: document.documentElement.dataset.fr })`);
+    await m.close();
+  }
+  check("reduced motion on the page: with the mug tapped and the pointer over the cat, nothing runs (no ring drawn on, no lift, no frame flipped, no boil); with motion the same page has its animations running",
+    moving.reduced!.running === 0 && moving.reduced!.boil !== "on" && moving.motion!.running > 0, moving);
+  await server.close();
+}

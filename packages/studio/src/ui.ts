@@ -25,12 +25,18 @@ let toastTimer = 0;
 const listeners = new Set<() => void>();
 const emit = (patch: Partial<UiState>) => { state = { ...state, ...patch }; for (const l of listeners) l(); };
 
-let liveTimer = 0;
-/** Clear, then set: screen readers announce a repeated message only if the text changes. */
+let liveTimer = 0, waiting: string[] = [];
+/**
+ * Clear, then set: screen readers announce a repeated message only if the text changes. What is
+ * said in the same moment (a save's news and a Revert's sentence) is said together, in order: the
+ * region keeps only its last text, and the first would never be heard. A sentence already waiting
+ * (a key held down that says "Already at the front." at each repeat) is said once.
+ */
 export function announce(msg: string): void {
+  if (!waiting.includes(msg)) waiting.push(msg);
   emit({ live: { msg: "", n: ++n } });
   clearTimeout(liveTimer);
-  liveTimer = window.setTimeout(() => emit({ live: { msg, n } }), 30);
+  liveTimer = window.setTimeout(() => { emit({ live: { msg: waiting.join(" "), n } }); waiting = []; }, 30);
 }
 
 export function toast(msg: string, kind: "" | "error" = ""): void {

@@ -142,6 +142,18 @@ export async function actionClient(): Promise<{ config: AuthConfig; supabase: Su
 }
 
 /**
+ * Ends this browser's session, for a server action (signing out, actions.ts; the deletion of the
+ * account, account/delete.ts): signed out at Supabase Auth, and its cookie removed by the response.
+ * A cookie left behind because Supabase Auth did not answer reads as signed out once the account is
+ * deleted (whoIsAsking: no profile), and proxy.ts removes it at the next request Supabase Auth
+ * answers, since the session is gone with the user.
+ */
+export async function endSession(): Promise<void> {
+  const ready = await actionClient();
+  if (ready) await ready.supabase.auth.signOut({ scope: "local" });
+}
+
+/**
  * Once Supabase Auth has accepted a sign-in: makes the profile if there is none (profile.ts).
  * If the person may not stay signed in, the session just started is ended, here and at
  * Supabase Auth, and the answer is what to tell them; null means they are signed in.

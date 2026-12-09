@@ -174,7 +174,7 @@ image drawn, then the two objects put at once and both waited for, the image und
 `put` (the immutable cache header, never replacing). A publish whose image cannot be drawn uploads
 nothing; one whose image or page R2 refuses writes no revision and points at nothing, and says
 what any failed upload says ("That could not be done just now"); whichever of the two went up is
-under an id no row has. A publish that finds the page live draws and uploads nothing, and "the
+removed again (item 12b; ADR 0014, Decision 2). A publish that finds the page live draws and uploads nothing, and "the
 version before" points at a revision whose image is there already. `og_r2_key` (ADR 0014,
 Decision 9) is not a column: the key follows from the two ids, as the page's does.
 
@@ -296,8 +296,9 @@ address the fonts' route reads too).
 - **3.2 MB more in the repository and in the publish function**, with a 4.4 MB binary; none of it,
   nor the faces' card data, in the studio's or the pages' bundles.
 - **Each publish draws and uploads an image**, about 120 KB, even when only a link changed (the
-  card shows no link): its address must change with the revision. Objects no row names stay (ADR
-  0014's open question).
+  card shows no link): its address must change with the revision. Objects no row names are
+  removed by the request that uploaded them, and by the account's deletion (item 12b; ADR 0014,
+  Decision 2).
 - **An older revision's image stays reachable at its address while the page is published**, as the
   issue asks: a name or bio changed since is still in that image, for whoever has its address (it
   was in the page's tags; the revision is a random UUID). Link previews keep their own copies

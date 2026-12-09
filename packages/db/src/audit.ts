@@ -1,5 +1,7 @@
 // The audit log: one row for each thing worth being able to account for later, such as a
-// publish, a domain change or a plan change (plan §5). Entries are only ever added.
+// publish, a domain change or a plan change (plan §5). Entries are only ever added; the one change
+// made to them is an account's deletion, which leaves them with no account and takes out of their
+// details what names its page's addresses or links (account.ts, deleteAccount).
 
 import type { Database } from "./client.ts";
 import { auditLog } from "./schema.ts";
@@ -21,6 +23,7 @@ export interface AuditEntry {
   action: string;
   /** What it was done to, as kind and id: "page:<id>". */
   target: string;
+  /** The details: what changed, and from and to what. An account's deletion takes the page's addresses and links out of them (account.ts). */
   meta: Record<string, unknown>;
   createdAt: Date;
 }

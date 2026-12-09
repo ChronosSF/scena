@@ -1,4 +1,4 @@
-// The two ways the server talks to Supabase Auth. Server code only: nothing a browser loads
+// The three ways the server talks to Supabase Auth. Server code only: nothing a browser loads
 // imports this file (test/boundary.test.ts), so no Supabase client ever runs in a page.
 //
 // - sessionClient: @supabase/ssr's client over the session cookie, for whatever reads, starts,
@@ -8,6 +8,8 @@
 //   email. The email's link carries a token hash for the confirm page (supabase/templates),
 //   so nothing has to be kept in this browser for it: no cookie is set when an email is asked
 //   for, and the link works on another device.
+// - removeSignIn: the admin API, with the project's secret key, for one thing: deleting the
+//   sign-in of an account that is deleted (account/delete.ts).
 
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -106,4 +108,20 @@ export function mailClient(config: AuthConfig): SupabaseClient {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, flowType: "implicit" },
     global: { fetch: timedFetch },
   });
+}
+
+/**
+ * Deletes the user `id` at Supabase Auth, for good (no soft delete): its identities, its sessions
+ * and their refresh tokens go with it, in Supabase Auth's own database, so every session of the
+ * account ends, in every browser. With the secret key (config.ts, readSecretKey), through a client
+ * that holds no session. A user already gone is done: a deletion asked for again goes through.
+ * Throws when Supabase Auth does not say it did, with its status alone.
+ */
+export async function removeSignIn(config: AuthConfig, secretKey: string, id: string): Promise<void> {
+  const admin = createClient(config.supabaseUrl, secretKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: timedFetch },
+  });
+  const { error } = await admin.auth.admin.deleteUser(id);
+  if (error && error.status !== 404) throw new Error(`Supabase Auth answered ${error.status ?? `no status (${error.name})`}`);
 }

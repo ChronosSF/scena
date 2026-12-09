@@ -86,6 +86,8 @@ export interface Browser {
   /** Every cookie the default profile, or the context, holds. */
   cookies: (context?: string) => Promise<Cookie[]>;
   setCookies: (cookies: (Partial<Cookie> & { name: string; value: string })[], context?: string) => Promise<void>;
+  /** Lets the pages of the context (or the default profile) save what they download into the folder `path`, as a person's browser saves a file, by the name the answer gives it. */
+  downloadTo: (path: string, context?: string) => Promise<void>;
   trace: <T>(fn: () => Promise<T>, categories: string[]) => Promise<{ result: T; events: Json[] }>;
   close: () => Promise<void>;
 }
@@ -322,5 +324,6 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
     closeContext: async (context) => { await send("Target.disposeBrowserContext", { browserContextId: context }); },
     cookies: async (context) => (await send("Storage.getCookies", inContext(context))).cookies,
     setCookies: async (cookies, context) => { await send("Storage.setCookies", { cookies, ...inContext(context) }); },
+    downloadTo: async (path, context) => { await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: path, ...inContext(context) }); },
   };
 }

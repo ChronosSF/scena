@@ -1,7 +1,8 @@
 // The Privacy and Terms pages' words: one home for each text, drawn by app/_ui/LegalPage.tsx at
 // /privacy and /terms (sheet V). Each is its draft to the letter (tools/out/approved-design,
 // legal-privacy.md and legal-terms.md, approved by the founder on 8 December 2026, the Privacy
-// draft with the five sentences corrected that day), without the note at its top; the words in
+// draft with the five sentences corrected that day, and its two on the download after item 12b's
+// export, "Add two, say the third"), without the note at its top; the words in
 // brackets are given: the date the text last changed (`updated`, beside it), the age (16) and the
 // law (Italian), which a lawyer is to read; who runs Scena and where privacy requests go are the
 // operator's details (operator.ts), said in brackets while they are missing. The Privacy draft's
@@ -41,7 +42,7 @@ export const PRIVACY: LegalText = {
   short: [
     "A published page sets no cookies and keeps nothing about who visits it.",
     "For an account we keep your email address, your page, and the few things signing in needs.",
-    "You can download everything, or delete your account, at any time from your account page.",
+    "You can download your data, or delete your account, at any time from your account page.",
   ],
   sections: [
     { heading: "Who is responsible", body: [
@@ -78,7 +79,7 @@ export const PRIVACY: LegalText = {
       ] },
     ] },
     { heading: "Your rights", body: [
-      "From your account page you can download everything we keep about you and delete your account. You change your page in the studio. For anything else (correcting your email address, objecting to something we do, asking a question), write to us.",
+      "From your account page you can download what we keep about you and delete your account. The file does not hold what the sign-in service notes when you sign in; write to us for that. You change your page in the studio. For anything else (correcting your email address, objecting to something we do, asking a question), write to us.",
       "We keep your data because we need it to run your account and your page, and, for the safety checks and the counts above, because we have a legitimate interest in keeping the service safe and working. If you think we handle your data wrongly, you can complain to the data protection authority where you live; in Italy that is the Garante per la protezione dei dati personali.",
     ] },
     { heading: "Changes to this page", body: [

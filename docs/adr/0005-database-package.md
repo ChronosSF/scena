@@ -379,7 +379,7 @@ the issue that needs it.
 - Where a scene of the person's own is stored on the server (the plan's `scenes` and
   `scene_versions`), so that its pages can be checked against it.
 - Whether a handle that has just been left stays held while its redirect lasts (issue 17).
-- What a deleted account's page does. `getUser` and `createUser` both treat an account marked
-  deleted as gone, but the page queries do not look at the mark: its page is still found by its
-  handle and can still be saved. Nothing marks an account deleted yet; the work that does (account deletion,
-  issue 27) has to settle it, in the queries.
+- ~~What a deleted account's page does.~~ Settled by account deletion (issue 27,
+  [ADR 0017](0017-legal-and-privacy.md), Decision 12): the transaction that marks an account deleted
+  removes its page in the same commit, so an account marked deleted has no page to find or save; the
+  mark stands until the account's sign-in is gone at Supabase Auth, and then its row is removed.

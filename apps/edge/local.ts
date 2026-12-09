@@ -24,6 +24,7 @@ export interface LocalBindings {
     head(key: string): Promise<{ customMetadata?: Record<string, string>; httpMetadata?: { contentType?: string; cacheControl?: string } } | null>;
     get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
     delete(key: string): Promise<void>;
+    list(options: { prefix: string; limit: number }): Promise<{ objects: { key: string }[]; truncated: boolean }>;
   };
 }
 

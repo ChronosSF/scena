@@ -1,10 +1,10 @@
 # App pages
 
 The web app's own pages (sign-in at both of its steps, the confirm page behind the email's link,
-`/admin`, the report page, the home placeholder, "Page not found", and the Privacy and Terms
-pages) are drawn with the studio's design system ([studio-ui.md](studio-ui.md)): its tokens, its
-type and its controls, at a roomier scale for pages a person reads and fills in. The pages to come
-(the dashboard, the account page, billing) start from here. [ADR 0009](../adr/0009-one-theme.md) records why there is one theme and no
+`/admin`, the report page, the home placeholder, "Page not found", the Privacy and Terms pages,
+and the account page with the page after a deletion) are drawn with the studio's design system
+([studio-ui.md](studio-ui.md)): its tokens, its type and its controls, at a roomier scale for pages
+a person reads and fills in. The pages to come (the dashboard, billing) start from here. [ADR 0009](../adr/0009-one-theme.md) records why there is one theme and no
 second styling system.
 
 Principles:
@@ -55,7 +55,8 @@ both scales.
 
 - the product mark and "Scena", above one card in the middle of the window;
 - the card: `--ui-panel`, radius `--ui-r-xl` (12, the dialogs'), `--ui-shadow-page`, 400 px at
-  most (640 for a page of numbers or of text, `Shell wide`: `/admin`, Privacy and Terms), 32 px
+  most (640 for a page of numbers, of text or of sections, `Shell wide`: `/admin`, Privacy and
+  Terms, the account page), 32 px
   inside and 20 px between its parts; on a phone (480 px and under), 20 px inside and 16 between,
   with 16 px gutters;
 - in the card, the title (`--ui-xl`), the lead in `--ui-text-2` close under it, then the page's
@@ -162,8 +163,10 @@ Sheet V, approved by the founder on 8 December 2026 ([ADR 0017](../adr/0017-lega
 `/privacy` and `/terms`, two of the app's pages in the shell's wide card, open to anyone, with no
 sign-in, no cookie and nothing asked of the database. One piece draws either (`LegalPage.tsx`);
 the words are `apps/web/legal/texts.ts`'s, each its approved draft to the letter. The sheet shows the
-top of the Privacy page, with the sentences the founder corrected on 8 December 2026; the page has
-the whole text. The founder approved the two pages as built the same day.
+top of the Privacy page, with the sentences the founder corrected on 8 December 2026 (and the In
+short box's third line as item 12b's export changed it the same day, "You can download your data,
+or delete your account, at any time from your account page."); the page has the whole text. The
+founder approved the two pages as built the same day.
 
 <img src="app-legal-light.png" alt="The Privacy page from its top, as approved" width="560">
 <img src="app-legal-dark.png" alt="The same, dark" width="560">
@@ -191,6 +194,58 @@ the whole text. The founder approved the two pages as built the same day.
   wide face wraps it between two links, never inside one.
 
   <img src="legal-link.png" alt="A published page's foot with its three links" width="420">
+
+## The account page
+
+Sheets U, W and X, approved by the founder on 8 December 2026 ([ADR 0017](../adr/0017-legal-and-privacy.md),
+Decisions 10 to 16): `/account`, one of the app's pages in the shell's wide card, for whoever is
+signed in; anyone else is sent to sign in and back. The pieces are /admin's, from the shell: a
+section under a hairline (`.section`) with its heading (`.heading`), a page's address
+(`PageAddress`), two things on a line apart (`.apart`); the buttons and the field are the theme's.
+
+<img src="app-account-light.png" alt="The account page as it opens, the deletion asking once more with a wrong address, the page after it, and on a phone, as approved" width="560">
+<img src="app-account-dark.png" alt="The same, dark" width="560">
+
+- "Your account"; "Signed in as …" in `--ui-text-2`, and "Sign out" on its line, a ghost button at
+  the tool's 28 px and 13 px where the pointer is fine (the page's 44 px on a phone or a touch
+  screen, under the sentence where the line has no room for both).
+- **Your page**: the address at 500, underlined, a link to the page in a new tab with the
+  external-link icon in `--ui-text-3` while it is live, its words alone otherwise; "Published on 7
+  December" (or "Not published.") at 13 / 20 in `--ui-text-3` on the same line, under it on a phone;
+  "Your page has no address yet." in the address's place when it has none. Then "Open the studio"
+  (outline).
+- **Your data**: its sentence in `--ui-text-2` ("One file with what Scena keeps about you: …", as
+  the founder changed it on 8 December 2026), and "Download my data" (outline), which saves one
+  JSON file (sheet X): `scena-pia-2026-12-08.json`, `scena-2026-12-08.json` with no address. It
+  holds the account, the page and its versions, the activity with the take-downs of the page and
+  their lifting, and the steps the app counted as the account's (`steps`).
+- **Delete your account**: its sentence (the address and its hold only for a page that has one), and
+  "Delete my account…" (the danger button), which opens in the section's place the field "To delete
+  it, type this account's email address", "Delete my account for good" (danger) and "Keep my
+  account" (ghost). Anything typed that is not the account's address is said under the field as
+  sign-in says its own (`field-msg error`, the field outlined in `--ui-danger`), what was typed kept.
+- A section's buttons are at their own width, side by side, and each the card's width on a phone
+  (`.acts`), as the phone frame draws them. Under the card, "← Back to the studio" and the footer.
+- **After deleting**: "Your account is deleted" in the shell's card, its sentence, and "The work the
+  studio kept in this browser is removed too." when there was any; "← Scena", to the home page.
+- **The studio's top bar** (sheet W): the address is the link to the account page, underlined, in the
+  bar's ghost button, "Your account" to a screen reader; under 1400 px the person icon takes its
+  place, as "Sign in"'s words give way to it. "Sign out" stays beside it, its words giving way to its
+  icon in Preview up to 1280 px; on a phone the bar has room for one of the two, and Sign out gives
+  way to the person icon, the account page having it: the founder's choice on 8 December 2026
+  ("Account icon").
+
+  <img src="studio-account-link.png" alt="The studio's top bar with the address as the link to the account page" width="420">
+
+- **What the export holds, what a deletion removes, and email 4** (sheet X):
+
+  <img src="account-export-deletion-light.png" alt="The export's file, a deletion's removals and keepings, and email 4" width="560">
+  <img src="account-export-deletion-dark.png" alt="The same, dark" width="560">
+
+  A deleted account's address answers the edge's "No page here", as the issue asks that no pointer
+  be left; email 4 writes its moments in UTC and says so ("…at 10:15 UTC."). The sheet as corrected
+  on 8 December 2026 draws both, and the file's `details` and `steps`; the founder approved the
+  words the sheets do not draw the same day ([ADR 0017](../adr/0017-legal-and-privacy.md), Decision 16).
 
 ## What is said
 
@@ -242,3 +297,6 @@ the workspace. The legal pages and their links add none: the footer is text-3 on
    the accent alone. Beside the line's own text-3 the accent is 1.1 to 1 (light) and 1.3 to 1 (dark),
    too near to tell a link by its colour, so they are underlined, as the footer's are; a legal
    page's address to write to too. The founder approved them so on 8 December 2026 ("Approve").
+6. **"Sign out" on the account page at 375 px.** Sheet U's phone frame draws "Signed in as …" alone;
+   the frame also ends before the deletion's section and the footer, and a phone needs a way out, so
+   "Sign out" stays, at the page's 44 px, under the sentence where they do not fit on one line.

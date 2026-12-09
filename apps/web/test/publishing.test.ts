@@ -44,7 +44,7 @@ function queries(over: Partial<PublishingQueries> = {}) {
     follow: async (input) => { asked.push(`follow ${input.pageId} ${input.userId}`); return done(false); },
     notePublished: async (userId) => { asked.push(`notePublished ${userId}`); return 1; },
     turn: async (userId) => { asked.push(`turn ${userId}`); return true; },
-    outside: { put: async () => "written", point: async () => {}, forget: async () => {}, unsafe: async () => new Map() },
+    outside: { put: async () => "written", remove: async () => {}, list: async () => [], point: async () => {}, forget: async () => {}, unsafe: async () => new Map() },
     card: async () => new Uint8Array(),
     ...over,
   };

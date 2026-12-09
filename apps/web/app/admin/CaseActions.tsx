@@ -13,6 +13,7 @@ import { actAsAdmin } from "../../publishing/actions.ts";
 import { UNPRESSED } from "../../publishing/answer.ts";
 import { ADMIN, REASONS } from "../../publishing/messages.ts";
 import { FieldProblem, Message } from "../_ui/Shell.tsx";
+import styles from "../_ui/shell.module.css";
 import own from "./admin.module.css";
 
 /** A page reported: the take-down's reason (`chosen` already for a report of phishing), "Take down" and "Dismiss", up to the latest report shown (`through`). */
@@ -26,7 +27,7 @@ export function ReportedActions({ pageId, through, chosen }: { pageId: string; t
     <form action={action} className={own.act} data-ui="report-acts">
       <input type="hidden" name="page" value={pageId} />
       <input type="hidden" name="through" value={through} />
-      <div className={own.acts}>
+      <div className={`${own.acts} ${styles.tool}`}>
         <span className="select-wrap">
           <select key={reason} name="reason" className="select" defaultValue={reason} aria-label={ADMIN.chooseWhy}
             aria-invalid={state.field === "reason" || undefined} aria-describedby={state.problem ? said : undefined}>
@@ -50,7 +51,7 @@ export function AllowAction({ pageId }: { pageId: string }) {
   return (
     <form action={action} className={own.act} data-ui="allow-acts">
       <input type="hidden" name="page" value={pageId} />
-      <div className={own.acts}>
+      <div className={`${own.acts} ${styles.tool}`}>
         <button type="submit" name="intent" value="allow" className="btn" disabled={pending} data-ui="allow">{ADMIN.allow}</button>
       </div>
       <Message text={state.problem} />

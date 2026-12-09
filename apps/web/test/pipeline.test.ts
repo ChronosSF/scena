@@ -10,7 +10,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { changeHandle, createPage, createUser, followAddress, getPageByUser, heldHandle, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, PUBLISH_LIMIT, type AtTheEdge, type Database, type Made, type Page, type TellEdge } from "@scena/db";
-import { CARD_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, handleKey, pageKey, readPointer } from "@scena/edge/contract";
+import { CARD_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, handleKey, pageFiles, pageKey, readPointer } from "@scena/edge/contract";
 import { RUNTIME_SHA256, renderPage } from "@scena/renderer";
 import { ADDRESS_PREFIX, HANDLE_HOLD_DAYS, LIMITS } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
@@ -91,6 +91,40 @@ describe("the wire (publishing/outside.ts), against stand-ins that answer as the
     await closed.put("p/x/z.html", "x", "text/html").catch((e: Error) => log.push(e.message));
     expect(log).toEqual(["R2 answered 403", "R2 answered 503", "R2 did not answer (TypeError)"]);
     for (const secret of [stand.env.SCENA_R2_SECRET_ACCESS_KEY, stand.env.SCENA_R2_ACCESS_KEY_ID, stand.origin]) expect(log.join(" ")).not.toContain(secret);
+  });
+
+  test("R2: a signed DeleteObject, done whether or not the key had an object; a signed ListObjectsV2 of a prefix, a thousand keys at most an answer, in their order; a failure, or an answer that is not a listing, throws", async () => {
+    const page = randomUUID(), keys = Array.from({ length: 1002 }, (_, i) => `${pageFiles(page)}${String(i).padStart(4, "0")}.html`);
+    for (const key of [...keys, pageKey(randomUUID(), randomUUID())]) mem.files.set(key, { body: Buffer.from("x"), customMetadata: {}, httpMetadata: {} });
+    const listed = await outside.list(pageFiles(page));
+    const sent = stand.seen.at(-1)!;
+    expect([sent.method, sent.path, Object.fromEntries(new URLSearchParams(sent.query)), sent.headers["x-amz-content-sha256"]]).toEqual(["GET", "/r2/scena-files", { "list-type": "2", prefix: pageFiles(page) }, sha256("")]);
+    expect(listed).toEqual(keys.slice(0, 1000));
+    await outside.remove(keys[0]!);
+    await outside.remove(keys[0]!);
+    expect([stand.seen.at(-1)!.method, stand.seen.at(-1)!.path, mem.files.has(keys[0]!)]).toEqual(["DELETE", `/r2/scena-files/${keys[0]}`, false]);
+    expect(await outside.list(`${pageFiles(page)}1`)).toEqual(keys.slice(1000));
+    expect(await outside.list(pageFiles(randomUUID()))).toEqual([]);
+    const log: string[] = [];
+    await outsideOf(config({ ...stand.env, SCENA_R2_SECRET_ACCESS_KEY: "not-the-secret" })).list(pageFiles(page)).catch((e: Error) => log.push(e.message));
+    stand.fail.r2 = 503;
+    await outside.list(pageFiles(page)).catch((e: Error) => log.push(e.message));
+    await outside.remove(keys[1]!).catch((e: Error) => log.push(e.message));
+    stand.fail.r2 = undefined;
+    // keys from another server are keys only under the prefix asked for; a 200 that is no listing is no answer
+    const { createServer } = await import("node:http");
+    const answers = [`<?xml version="1.0"?><ListBucketResult><Contents><Key>${pageFiles(page)}a.html</Key></Contents><Contents><Key>p/other/b.html</Key></Contents><Contents><Key>../${pageFiles(page)}c</Key></Contents></ListBucketResult>`, "<html>a sign-in page</html>"];
+    const odd = createServer((_req, res) => { res.writeHead(200, { "Content-Type": "application/xml" }).end(answers.shift()); });
+    await new Promise<void>((r) => odd.listen(0, "127.0.0.1", r));
+    try {
+      const there = outsideOf(config({ ...stand.env, SCENA_R2_URL: `http://127.0.0.1:${(odd.address() as { port: number }).port}/r2` }));
+      expect(await there.list(pageFiles(page))).toEqual([`${pageFiles(page)}a.html`]);
+      await there.list(pageFiles(page)).catch((e: Error) => log.push(e.message));
+    } finally {
+      odd.close();
+    }
+    expect(log).toEqual(["R2 answered 403", "R2 answered 503", "R2 answered 503", "R2 answered 200 with something that is not a listing"]);
+    for (const key of keys) mem.files.delete(key);
   });
 
   test("KV: a PUT of the pointer's JSON under its key, with the token; a wrong token, or a failure, throws without saying it", async () => {
@@ -360,14 +394,15 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     expect(await publishFor(a.q, sent(a))).toMatchObject({ ok: true, changed: true });
   });
 
-  test("the image's upload fails while the page's goes, or the other way: not published, nothing written, no pointer, and what went up is under an id no row has; the next publish goes through", async () => {
+  test("the image's upload fails while the page's goes, or the other way: not published, nothing written, no pointer, and what went up removed again; the next publish goes through", async () => {
     const log = quiet();
     for (const failing of [".png", ".html"]) {
       const a = account();
       const half: Outside = { ...outside, put: async (k, ...rest) => { if (k.endsWith(failing)) throw new Error("R2 answered 503"); return outside.put(k, ...rest); } };
+      const seen = stand.seen.length;
       expect(await publishFor({ ...a.q, outside: half }, sent(a)), failing).toEqual({ ok: false, reason: "unavailable" });
-      expect([a.revisions.length, a.pointer(), keysFor(a).length], failing).toEqual([0, null, 1]);
-      expect(keysFor(a)[0]!.endsWith(failing), failing).toBe(false);
+      expect([a.revisions.length, a.pointer(), keysFor(a).length], failing).toEqual([0, null, 0]);
+      expect(stand.seen.slice(seen).filter((s) => s.service === "r2").map((s) => s.method).sort(), failing).toEqual(["DELETE", "DELETE", "PUT"]);
       expect(await publishFor(a.q, sent(a)), failing).toMatchObject({ ok: true, changed: true });
       expect(keysFor(a).filter((k) => k.includes(a.revisions[0]!.id)), failing).toHaveLength(2);
     }
@@ -475,7 +510,8 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     stand.fail.r2 = 500;
     expect(await publishFor(a.q, sent(a))).toEqual({ ok: false, reason: "unavailable" });
     expect([a.revisions.length, a.pointer(), a.asked]).toEqual([0, null, ["turn", "card"]]);
-    expect(String(log.mock.calls[0]?.[0])).toBe("publishing: the page could not be published: R2 answered 500");
+    // what may have gone up is asked to be removed too, which R2 refuses as well: said, and the publish's own failure after it
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["publishing: the files of a revision that was not written could not be removed: R2 answered 500", "publishing: the page could not be published: R2 answered 500"]);
     stand.fail.r2 = undefined;
     expect(await publishFor(a.q, sent(a))).toMatchObject({ ok: true, changed: true });
     expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: a.revisions[0]!.id });
@@ -500,8 +536,8 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     expect(await publishFor({ ...a.q, outside: once }, sent(a))).toEqual({ ok: false, reason: "unavailable" });
     expect([a.page.publishedRevisionId, a.revisions.length, a.pointer()]).toEqual([first, 1, { pageId: a.page.id, revisionId: first }]);
     expect(calls).toBe(2);
-    // the objects uploaded for the publishes that were undone, a page and its image each, are in R2 under ids no row has, and are never served
-    expect(keysFor(a)).toHaveLength(6);
+    // the objects uploaded for the publishes that were undone, a page and its image each, removed again: the first publish's two alone are there
+    expect(keysFor(a).sort()).toEqual([cardKey(a.page.id, first), pageKey(a.page.id, first)].sort());
     expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["publishing: the edge could not be told again what the page shows: KV answered 500", "publishing: the page could not be published: KV answered 500", "publishing: the page could not be published: KV answered 500"]);
     // and the next publish goes through
     expect(await publishFor(a.q, sent(a))).toMatchObject({ ok: true, changed: true });
@@ -513,9 +549,9 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     const a = account({ previousHandle: "pia-left", handleChangedAt: new Date() });
     const lost: PublishingQueries["publish"] = async (input, tell) => { await tell({ ...a.page, publishedRevisionId: input.made!.id, status: "published" }); throw new Error("connection lost"); };
     expect(await publishFor({ ...a.q, publish: lost }, sent(a))).toEqual({ ok: false, reason: "unavailable" });
-    // never published, as the database says: no pointer, for its address nor the one it left
-    expect([a.pointer(), mem.pointers.has(handleKey("pia-left"))]).toEqual([null, false]);
-    expect(stand.seen.slice(-2).map((s) => `${s.service} ${s.method}`)).toEqual(["kv DELETE", "kv DELETE"]);
+    // never published, as the database says: no pointer, for its address nor the one it left; and, the page read again showing none, its files removed
+    expect([a.pointer(), mem.pointers.has(handleKey("pia-left")), keysFor(a)]).toEqual([null, false, []]);
+    expect(stand.seen.slice(-4).map((s) => `${s.service} ${s.method}`)).toEqual(["kv DELETE", "kv DELETE", "r2 DELETE", "r2 DELETE"]);
     expect(String(log.mock.calls[0]?.[0])).toBe("publishing: the page could not be published: connection lost");
     // published once, it fails again: the edge is told the revision live, and nothing is deleted
     await publishFor(a.q, sent(a));
@@ -526,6 +562,41 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     expect(await publishFor({ ...a.q, publish: lost }, sent(a))).toEqual({ ok: false, reason: "unavailable" });
     expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: first });
     expect(stand.seen.slice(seen).filter((s) => s.service === "kv").map((s) => s.method)).toEqual(["PUT", "PUT", "PUT", "PUT"]);
+    // a commit whose answer was lost: the page, read again, shows the revision, and its files stay
+    a.page.draft.links.newsletter!.title = "Letters again";
+    a.page.draftRevision = 5;
+    const committed: PublishingQueries["publish"] = async (input, tell) => { await a.q.publish(input, tell); throw new Error("connection lost"); };
+    expect(await publishFor({ ...a.q, publish: committed }, sent(a))).toEqual({ ok: false, reason: "unavailable" });
+    const kept = a.revisions.at(-1)!.id;
+    expect([a.page.publishedRevisionId, keysFor(a).filter((k) => k.includes(kept)).length]).toEqual([kept, 2]);
+  });
+
+  test("the write throws and the page cannot then be read: what was uploaded stays, since its commit may have gone through", async () => {
+    const log = quiet();
+    const a = account();
+    let down = false;
+    const q: PublishingQueries = {
+      ...a.q,
+      pageOf: async (userId) => { if (down) throw new Error("connection refused"); return a.q.pageOf(userId); },
+      publish: async () => { down = true; throw new Error("connection lost"); },
+    };
+    const seen = stand.seen.length;
+    expect(await publishFor(q, sent(a))).toEqual({ ok: false, reason: "unavailable" });
+    expect([a.revisions.length, keysFor(a).length, stand.seen.slice(seen).filter((s) => s.service === "r2").map((s) => s.method)]).toEqual([0, 2, ["PUT", "PUT"]]);
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["publishing: the edge could not be told again what the page shows: connection refused", "publishing: the page could not be published: connection lost"]);
+  });
+
+  test("the transaction refuses (the draft moved on while the page was drawn), or finds the work live already (two tabs at once): what was uploaded for it is removed again", async () => {
+    const log = quiet();
+    const a = account();
+    const moving = { ...a.q, card: async (...args: Parameters<PublishingQueries["card"]>) => { a.page.draftRevision++; return a.q.card(...args); } };
+    expect(await publishFor(moving, sent(a))).toMatchObject({ ok: false, reason: "moved" });
+    expect([a.revisions.length, keysFor(a)]).toEqual([0, []]);
+    const b = account();
+    const both = await Promise.all([publishFor(b.q, sent(b)), publishFor(b.q, sent(b))]);
+    expect(both.map((r) => r.ok && r.changed).sort()).toEqual([false, true]);
+    expect(keysFor(b).sort()).toEqual([cardKey(b.page.id, b.revisions[0]!.id), pageKey(b.page.id, b.revisions[0]!.id)].sort());
+    expect(log).not.toHaveBeenCalled();
   });
 
   test("a publish naming no draft revision is refused as the database would refuse it, before anything is asked outside or noted", async () => {
@@ -824,9 +895,11 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     await stays(`${handle}-c`, pia.q, () => { stand.fail.r2 = 500; });
     await stays(`${handle}-d`, { ...pia.q, outside: null });
     const lines = log.mock.calls.map((c) => String(c[0]));
-    expect(lines.slice(0, 3)).toEqual([
+    expect(lines.slice(0, 4)).toEqual([
       "publishing: the page was not rendered again at its address (limited)",
       "publishing: the page was not rendered again at its address: the link preview image could not be made: resvg could not parse the SVG",
+      // what may have gone up is asked to be removed, which R2 refuses as well
+      "publishing: the files of a revision that was not written could not be removed: R2 answered 500",
       expect.stringContaining("publishing: the page was not rendered again at its address: "),
     ]);
     for (const secret of [stand.env.SCENA_R2_SECRET_ACCESS_KEY!, stand.env.SCENA_KV_API_TOKEN!]) for (const line of lines) expect(line).not.toContain(secret);
@@ -841,7 +914,7 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     log.mockRestore();
   });
 
-  test("another claim that gets in while the render is drawn: the render's transaction writes nothing, the claim stands, and its answer says what is live now, read again, not what was read before it", async () => {
+  test("another claim that gets in while the render is drawn: the render's transaction writes nothing, and what it uploaded is removed again; the claim stands, and its answer says what is live now, read again, not what was read before it", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const handle = `pg-race-${Date.now().toString(36)}`;
     const pia = await someone(handle);
@@ -860,6 +933,7 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     const now = (await getPageByUser(db, pia.userId))!;
     expect([meanwhile, answer.ok && answer.address, now.handle, now.publishedRevisionId]).toEqual([true, `${handle}-m`, `${handle}-n`, live]);
     expect([...await db.$client`select 1 from page_revisions where page_id = ${pia.pageId}`]).toHaveLength(1);
+    expect([...mem.files.keys()].filter((k) => k.startsWith(pageFiles(pia.pageId))).sort()).toEqual([cardKey(pia.pageId, live!), pageKey(pia.pageId, live!)].sort());
     expect(answer.ok && answer.published).toEqual(publishedOf(await publicationOf(db, now)));
     expect(answer.ok && answer.published.status).toBe("published");
     expect(String(log.mock.calls.at(-1)![0])).toMatch(/^publishing: the page was not rendered again at its address \(moved\): /);

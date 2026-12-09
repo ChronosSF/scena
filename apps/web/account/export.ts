@@ -1,0 +1,86 @@
+// "Download my data" (sheet X, approved by the founder on 8 December 2026, the take-downs and the
+// steps added by the founder's answer that day, "Add two, say the third"): one JSON file with what
+// the database keeps of the signed-in account (packages/db, accountExport), in the shape the sheet
+// draws: when it was made; the account; its page, with the draft as last saved and every version
+// published; what the account did when, with the take-downs of its page; and the steps the app
+// counted as the account's. What the sign-in service notes at each sign-in is not in it, as the
+// Privacy page says. What it leaves out, and why, is held by a test that walks the schema
+// (test/account.test.ts) and said in docs/adr/0017-legal-and-privacy.md. This file is given who is
+// asking and the query rather than a session and a database, so that its rules are tested without
+// them, as delete.ts is.
+//
+// For the signed-in account alone: who is asking comes from the session, and nothing sent names an
+// account. Its route takes a POST (app/account/export/route.ts), which the session cookie goes with
+// only from the app's own pages (SameSite=Lax, auth/cookie.ts).
+
+import { isHandle } from "@scena/scene";
+import type { AccountExport } from "@scena/db";
+import { at } from "../address/messages.ts";
+import { whatFailed, type Asking } from "../drafts/save.ts";
+
+/** A moment as the export writes it: ISO 8601, in UTC, to the second, as sheet X draws it. */
+const moment = (d: Date): string => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+
+/** The file's contents, as sheet X draws them, from what the database keeps (`data`), made at `made`. */
+export function exportOf(data: AccountExport, made: Date) {
+  const { account, page } = data;
+  return {
+    exported: moment(made),
+    account: {
+      email: account.email,
+      created: moment(account.createdAt),
+      lastSeen: account.lastSeenAt ? moment(account.lastSeenAt) : null,
+      // the name Google gave, kept as the Privacy page says, when there is one
+      ...(account.displayName ? { name: account.displayName } : {}),
+    },
+    page: page && {
+      address: page.handle ? at(page.handle) : null,
+      status: page.status,
+      draft: page.draft,
+      published: page.revisions.map((r) => ({ number: r.number, at: moment(r.publishedAt), document: r.document })),
+    },
+    // each entry's details (the addresses of a change, a publish's version, a take-down's reason or links) when it has any
+    activity: data.activity.map((a) => ({ at: moment(a.at), what: a.action, ...(Object.keys(a.meta).length ? { details: a.meta } : {}) })),
+    // the steps the app counts as the account's, without the browser's random number
+    steps: data.steps.map((s) => ({ at: moment(s.at), step: s.step })),
+  };
+}
+
+/**
+ * The file's name: scena-<address>-<day>.json (scena-pia-2026-12-08.json), the day it was made in UTC,
+ * as its "exported" says it; scena-<day>.json for an account whose page has no address. The address
+ * is the account's own, checked to be one (a handle is lowercase letters, digits and hyphens), so
+ * that nothing else can reach a header.
+ */
+export function exportName(handle: string | null, made: Date): string {
+  const day = moment(made).slice(0, 10);
+  return handle !== null && isHandle(handle) ? `scena-${handle}-${day}.json` : `scena-${day}.json`;
+}
+
+/** What the export needs: who is asking, and what the database keeps of them. */
+export interface ExportQueries {
+  /** Who is asking, from the session (auth/server.ts, whoIsAsking). */
+  who(): Promise<Asking>;
+  /** packages/db, accountExport. */
+  read(userId: string): Promise<AccountExport | null>;
+  now(): Date;
+}
+
+/** The file, by its name and its text; or no one signed in; or it could not be made just now (the reason in the server's log). */
+export type ExportAnswer = { name: string; text: string } | "signed-out" | "failed";
+
+/** The signed-in account's export, as a file of JSON a person can read. */
+export async function exportFor(q: ExportQueries): Promise<ExportAnswer> {
+  const asking = await q.who();
+  if (!asking.ok) return asking.reason === "signed-out" ? "signed-out" : "failed";
+  try {
+    const data = await q.read(asking.account.id);
+    // marked deleted since the session was read, in another tab
+    if (!data) return "signed-out";
+    const made = q.now();
+    return { name: exportName(data.page?.handle ?? null, made), text: `${JSON.stringify(exportOf(data, made), null, 2)}\n` };
+  } catch (e) {
+    console.error(`account: the export could not be made: ${whatFailed(e)}`);
+    return "failed";
+  }
+}

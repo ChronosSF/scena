@@ -358,4 +358,7 @@ made a test or a check fail. The pull request lists them.
   second at most.
 - Whether the owner of a released page should be told, at their next sign-in or by email.
 - Whether changes should be limited, against keeping two handles.
-- What a deleted account's page does with its address and its held handle (ADR 0005, issue 27).
+- ~~What a deleted account's page does with its address and its held handle (ADR 0005, issue 27).~~
+  Settled by account deletion ([ADR 0017](0017-legal-and-privacy.md), Decision 12): both are held
+  after it in a table of their own, the address 30 days and the held handle until its own end, and
+  answer "taken" to anyone until then.

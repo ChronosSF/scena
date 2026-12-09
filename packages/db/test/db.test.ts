@@ -18,12 +18,12 @@ import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
 import { brokenUnique, serverError } from "../src/result.ts";
 import { LINKS_CHECKED_EVERY_HOURS } from "../src/revisions.ts";
-import { activationSteps, auditLog, handlesReserved, pageRevisions, pages, publishAttempts, reports, users } from "../src/schema.ts";
+import { activationSteps, auditLog, handlesHeld, handlesReserved, pageRevisions, pages, publishAttempts, reports, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const draftAt = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
-const TABLES = ["activation_steps", "audit_log", "handles_reserved", "page_revisions", "pages", "publish_attempts", "reports", "users"];
+const TABLES = ["activation_steps", "audit_log", "handles_held", "handles_reserved", "page_revisions", "pages", "publish_attempts", "reports", "users"];
 /** A revision made ready, as the publish pipeline makes one before it publishes: an id, and its file's hash. */
 const made = (): Made => ({ id: randomUUID(), htmlSha256: createHash("sha256").update(randomUUID()).digest("hex") });
 /** An answer that went through, or the test fails with what it was. */
@@ -132,7 +132,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const columns = await rows<{ table_name: string; column_name: string; data_type: string; udt_name: string }>(
         sql`select table_name, column_name, data_type, udt_name from information_schema.columns where table_schema = 'public'`);
       const type = (table: string, column: string) => columns.find((c) => c.table_name === table && c.column_name === column)?.udt_name;
-      for (const [table, column] of [["users", "email"], ["pages", "handle"], ["pages", "previous_handle"], ["handles_reserved", "handle"]]) expect(type(table!, column!), `${table}.${column}`).toBe("citext");
+      for (const [table, column] of [["users", "email"], ["pages", "handle"], ["pages", "previous_handle"], ["handles_reserved", "handle"], ["handles_held", "handle"]]) expect(type(table!, column!), `${table}.${column}`).toBe("citext");
       const times = columns.filter((c) => c.column_name.endsWith("_at"));
       expect(times).toHaveLength(13);
       for (const c of times) expect(c.data_type, `${c.table_name}.${c.column_name}`).toBe("timestamp with time zone");
@@ -2048,6 +2048,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect((await publishPage(db, { pageId: page.id, userId: user.id, revision: page.draftRevision, made: made(), badge: false })).ok).toBe(true);
       expect(await takePublishTurn(db, user.id)).toBe(true);
       await db.insert(reports).values({ pageId: page.id, reason: "other", text: "", email: "someone@example.com" });
+      await db.insert(handlesHeld).values({ handle: "private-held", heldUntil: new Date(Date.now() + 60_000) });
       for (const table of TABLES) {
         const [{ n }] = await rows<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`) as [{ n: number }];
         expect(n, `rows in ${table}, as the owner`).toBeGreaterThan(0);
@@ -2085,7 +2086,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         pageRevisions: await tx.select().from(pageRevisions),
         publishAttempts: await tx.select().from(publishAttempts),
         reports: await tx.select().from(reports),
-      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [], reports: [] });
+        handlesHeld: await tx.select().from(handlesHeld),
+      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [], reports: [], handlesHeld: [] });
 
       // changes: nothing to change
       expect(await asOutsider(async (tx) => [
@@ -2103,7 +2105,9 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         await tx.delete(publishAttempts).returning({ id: publishAttempts.id }),
         await tx.update(reports).set({ email: "taken@example.com" }).returning({ id: reports.id }),
         await tx.delete(reports).returning({ id: reports.id }),
-      ])).toEqual([[], [], [], [], [], [], [], [], [], [], [], [], [], []]);
+        await tx.update(handlesHeld).set({ heldUntil: new Date(0) }).returning({ handle: handlesHeld.handle }),
+        await tx.delete(handlesHeld).returning({ handle: handlesHeld.handle }),
+      ])).toEqual([[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []]);
 
       // inserts: refused by the row-level security check, not by a missing privilege
       const refusedBySecurity = /new row violates row-level security policy/;
@@ -2115,6 +2119,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await refusal(asOutsider((tx) => tx.insert(pageRevisions).values({ pageId: page.id, number: 99, sceneId: "desk", sceneVersion: "1.0.0", document: checked(), publishedBy: user.id, htmlSha256: made().htmlSha256 })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(publishAttempts).values({ userId: user.id })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(reports).values({ pageId: page.id, reason: "other", text: "" })))).toMatch(refusedBySecurity);
+      expect(await refusal(asOutsider((tx) => tx.insert(handlesHeld).values({ handle: "intruder", heldUntil: new Date() })))).toMatch(refusedBySecurity);
 
       // and the owner still sees everything it had
       expect((await getPageByUser(db, user.id))!.handle).toBe("private-page");

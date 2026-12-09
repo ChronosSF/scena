@@ -12,8 +12,9 @@
 // from their page being published (tools/publish-checks.ts), and publishing it from the editor,
 // to the edge Worker run locally with stand-ins for R2, KV and Web Risk
 // (tools/pipeline-checks.ts); a page taken down for abuse, by the nightly job and by the admin,
-// with a stand-in for Resend (tools/takedown-checks.ts); and the Privacy and Terms pages with the
-// links to them (tools/legal-checks.ts).
+// with a stand-in for Resend (tools/takedown-checks.ts); the Privacy and Terms pages with the
+// links to them (tools/legal-checks.ts); and the account page, its export and its deletion
+// (tools/account-checks.ts).
 // Screenshots go to tools/out/.
 //
 // Sign-in needs the local stack (pnpm stack:start), with the app's migrations applied to its
@@ -33,6 +34,7 @@ import { isDataBlock, scriptElements } from "@scena/studio/policy";
 import { RUNTIME_SHA256, fontFaces } from "@scena/renderer";
 import { launch, repoRoot, sleep } from "./cdp.ts";
 import { checks, drawingInFrame, facesOf, input, isFace, originOf, settled } from "./checks.ts";
+import { accountChecks } from "./account-checks.ts";
 import { addressChecks } from "./address-checks.ts";
 import { autosaveChecks } from "./autosave-checks.ts";
 import { legalChecks } from "./legal-checks.ts";
@@ -540,6 +542,8 @@ if (!signInSkipped) {
     await pipelineChecks({ chrome, origin, stack, check, out, here });
     console.log("NOTE  a page taken down, by the nightly job and by the admin, with a stand-in for Resend");
     await takeDownChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
+    console.log("NOTE  the account page, its export and its deletion");
+    await accountChecks({ chrome, origin, stack, check, out, here });
   } else console.log("SKIP  the publishing checks: they need the server this check starts, with the stand-ins' addresses");
 } else if (stack) {
   console.log(`SKIP  the sign-in, autosave, address, try-first and publishing checks: ${origin} has no sign-in set up for the local stack (pnpm stack:env)`);

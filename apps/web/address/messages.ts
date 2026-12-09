@@ -23,9 +23,10 @@ export { publicUrl } from "@scena/scene";
 
 /**
  * A day, in the person's own time zone (the browser's) and in the words the app writes in:
- * "27 December 2026". The day a hold ends is the day it ends where the person is.
+ * "27 December 2026". The day a hold ends is the day it ends where the person is. `timeZone`, for
+ * words that say their zone (email 4, in UTC: account/messages.ts).
  */
-export const day = (date: Date): string => new Intl.DateTimeFormat("en-GB", { dateStyle: "long" }).format(date);
+export const day = (date: Date, timeZone?: string): string => new Intl.DateTimeFormat("en-GB", { dateStyle: "long", ...(timeZone ? { timeZone } : {}) }).format(date);
 
 /** What the status line under the field says, by the kind of answer, for the address it is about. */
 export const LINE = {

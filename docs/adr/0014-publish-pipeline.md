@@ -103,20 +103,29 @@ again mends an edge that was not told.
 | Web Risk lists a link | the dialog, a row naming the link and the address, and Google's advisory under the rows | what was there | goes through once the link is changed or removed |
 | Web Risk does not answer, or answers with an error, for any of the addresses | "Your links could not be checked just now…" | what was there | asks again |
 | The link preview image cannot be drawn (ADR 0015) | "That could not be done just now…" | what was there | draws it again; nothing was uploaded or written |
-| R2 fails (or does not answer within its 5 s), for the page, the image or both | "That could not be done just now…" | what was there | a new id, new objects; nothing was written, and the one of the two that went up is under an id no row has, never served |
-| The transaction refuses (the draft moved on in between) | the `moved` sentence | what was there | as above; the object uploaded is under an id no row has, and is never served |
+| R2 fails (or does not answer within its 5 s), for the page, the image or both | "That could not be done just now…" | what was there | a new id, new objects; nothing was written, and the one of the two that went up is removed again (item 12b) |
+| The transaction refuses (the draft moved on in between), or throws (KV inside it, the database) | the `moved` sentence; "That could not be done just now…" | what was there | as above; the objects uploaded are removed again, unless the page, read again after a throw, shows them (a commit whose answer was lost) |
 | KV refuses inside the transaction | "That could not be done just now…" | what was there (the database wrote nothing; the edge is told again what it says) | goes through |
 | KV takes the pointer and its answer is lost (a timeout) | as above | the new page for a moment, then, once the edge is told again what the database says, what was there (for a first publish: no pointer, the one KV took deleted) | goes through |
 | The database fails after the pointer was told (the commit) | as above | what the database says, once the edge is told again (`told`: the page read afresh, its pointers written, a pointer it does not back deleted) | goes through |
 | The function is cut off between the KV write and the commit | the tab gets no answer: "There was no connection, so this may not have gone through…" | the new page, while the database says the old one | **publish**: the tab still says Publish (its work differs from what the database says is live), and the next publish writes a new revision and points at it. **Unpublish, the version before**: the tab may say Published while the address shows "Nothing here yet" or the version before, until the person does any of the three, or changes the address, each of which tells the edge what the database says. A first publish cut off there leaves the page at its address while the database says it was never published; only a publish mends that (the tab still says Publish), since nothing tells the edge of a page never published. The only place the studio and the address can disagree for longer than an operation; each outside call is given a few seconds (`WAIT_MS`) and the route 30 (`maxDuration`), so the limit cannot be what cuts it off. |
 | The same publish sent twice (a second press, a retried request) | the button ignores a press while Publishing…; a second request finds the draft live and changes nothing | the page | — |
-| Two tabs at once | each tab's publish takes its turn on the row; one writes the revision, the other finds it live; both say the page is live | the page | — (one object may be uploaded for nothing, under an id no row has) |
+| Two tabs at once | each tab's publish takes its turn on the row; one writes the revision, the other finds it live; both say the page is live | the page | — (one may have uploaded for nothing, and removes it again) |
 | A publish that changes nothing, while another device has saved since | "…saved from another tab or device since you looked…": `moved`; the answer carries no draft revision, so the tab takes none, and its next save says it replaced the other version | what was there | publishes the draft the tab then has |
 | *Item 8b*: a change of address of a published page whose render cannot be done (no turn left, the image cannot be drawn, R2 fails, a scene this server does not have, publishing not set up) | the change of address, as ever: no other words; the reason in the server's log | the page as it was, at the new address too, and the address it left sending it on for the hold | a publish of a change renders at the page's address. The server's claim of the same address and its publish of the same work mend it too, but the studio offers neither today (its picker does not take the page's own address, and its button says Published for the same work); the retry with nobody pressing anything is the nightly job's, by the founder's decision of 7 December 2026, built in item 11a ([ADR 0016](0016-abuse-controls.md)) |
-| *Item 8b*: another claim, a publish or a step back between the render at the new address and its transaction | the claim as ever; the other operation's own answer | what the other made live | the render's transaction writes nothing (`moved`); its objects are under an id no row has |
+| *Item 8b*: another claim, a publish or a step back between the render at the new address and its transaction | the claim as ever; the other operation's own answer | what the other made live | the render's transaction writes nothing (`moved`); its objects are removed again |
 
-An object no row names (a failed publish, a race) is never served: nothing points at it. They are
-not removed (Not built).
+**An object whose revision was not written is removed by the request that uploaded it** (item 12b,
+round 1 of its review; `publishing/decide.ts`, `written` and `takeBack`): a publish, and the two
+renders that upload (the version before at another address, an address followed), whose
+transaction refuses, throws, or finds the work live or at the address already (the revision live
+after it is another), remove the two objects they put up, both at once, each waited for; and so
+does an upload of which one of the two failed. After a throw the page is read again first: a commit
+whose answer was lost has written it, and then it is live and its objects stay; a page that cannot
+be read leaves them. Best effort: a removal that fails is logged ("publishing: the files of a
+revision that was not written could not be removed"), and the object, never served (nothing points
+at it), stays until its account is deleted, which lists every file under the page and removes it
+([ADR 0017](0017-legal-and-privacy.md), Decision 12).
 
 ## Decision 3: what the edge is told, by whom
 
@@ -183,13 +192,26 @@ and section 47, "Web Risk", of Google Cloud's
   a Worker reads), and `X-Amz-Content-Sha256: <hex>`, so that the payload is signed as well. A
   5xx is tried again twice; 5 s in all. A publish sends two at once: the page, and its link
   preview image as `image/png` with no custom metadata (ADR 0015).
+- **R2, DeleteObject** (item 12b: a revision not written, Decision 2, and an account's deletion,
+  [ADR 0017](0017-legal-and-privacy.md), Decision 12), `DELETE` at the object's address, signed the
+  same way, its empty payload's hash in `X-Amz-Content-Sha256`; 204 whether or not the key had an
+  object. 5 s.
+- **R2, ListObjectsV2** (item 12b: an account's deletion, every file under its page),
+  `GET https://<account>.r2.cloudflarestorage.com/<bucket>?list-type=2&prefix=p%2F<page>%2F`, signed
+  the same way, the query with it, its empty payload's hash in `X-Amz-Content-Sha256`; the answer is
+  XML, the first thousand keys under the prefix (`MaxKeys`) in their order, and whether there are
+  more (`IsTruncated`). Its keys are read from `<Key>` and taken only when they are under the prefix
+  asked for; a 200 that is no `ListBucketResult` throws. The deletion removes what one answer
+  lists and asks again until none is left, so it follows no continuation token. 5 s.
 - **KV, write key-value pair**, `PUT https://api.cloudflare.com/client/v4/accounts/<account>/storage/kv/namespaces/<namespace>/values/<url-encoded key>`,
   `Authorization: Bearer <token>`, the pointer's JSON as an `application/octet-stream` body, no
   expiry; success is `{ "success": true }`. 5 s.
 - **KV, delete key-value pair**, `DELETE` at the same address, `Authorization: Bearer <token>`,
-  no body; success is `{ "success": true }`. 5 s. Only `told` sends it (Decision 3). The page
-  does not say what a key that is not there answers; the stand-in answers success, as the Worker
-  binding's own delete does, and a failure goes to the log as any failure to mend does.
+  no body; success is `{ "success": true }`. 5 s. `told` sends it (Decision 3), and so does an
+  account's deletion, for the page's pointers (ADR 0017, Decision 12), whose failure stops the
+  deletion. The page does not say what a key that is not there answers; the stand-in answers
+  success, as the Worker binding's own delete does, and a failure of `told`'s goes to the log as
+  any failure to mend does.
 - **Web Risk, Lookup API** (`uris.search`), `GET https://webrisk.googleapis.com/v1/uris:search?threatTypes=MALWARE&threatTypes=SOCIAL_ENGINEERING&threatTypes=UNWANTED_SOFTWARE&uri=<the address, encoded>`,
   `x-goog-api-key: <key>`, with no body ("The request body must be empty"). **The key goes in
   the header**, as Google's page on using API keys asks for a REST call; the `key` query
@@ -525,7 +547,7 @@ page with the page's address. Plans and billing do not exist (milestone M4): eve
 
 The plan's other rule, a palette kept for paid plans, and the badge's switch for Pro (billing,
 M4); the landing page (issue 48), and anything that shows the arrivals (M6);
-custom domains' pointers; removing objects no row names; retrying a KV write that hit the one-write-a-second limit of a key (it is a failure, and the
+custom domains' pointers; removing an object no row names whose own removal failed, before its account is deleted; retrying a KV write that hit the one-write-a-second limit of a key (it is a failure, and the
 person tries again).
 
 ## Costs and risks
@@ -566,7 +588,8 @@ person tries again).
 
 ## Open questions
 
-- Whether objects no row names should be removed, and when.
+- ~~Whether objects no row names should be removed, and when.~~ Settled by item 12b (round 1 of its
+  review): by the request that uploaded them, at once, and by the account's deletion (Decision 2).
 
 ## Checks
 

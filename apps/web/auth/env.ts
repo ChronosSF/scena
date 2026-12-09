@@ -2,14 +2,29 @@
 // route handlers and server actions. Nothing a browser loads may import this file, or anything
 // that does (test/boundary.test.ts holds the app to that).
 
-import { readAuthConfig, type AuthConfig } from "./config.ts";
+import { readAuthConfig, readSecretKey, type AuthConfig } from "./config.ts";
 
 let config: AuthConfig | null | undefined;
+let secret: string | null | undefined;
 
 /** Sign-in as the environment sets it up, or null when it is not set up. Throws on a wrong configuration. */
 export function authConfig(): AuthConfig | null {
   if (config === undefined) config = readAuthConfig(process.env);
   return config;
+}
+
+/**
+ * The secret key for Supabase Auth's admin API (config.ts, readSecretKey), or null when it is not
+ * set, or not a secret key: said once in the server's log, by the variable's name, and no key.
+ */
+export function secretKey(): string | null {
+  if (secret === undefined) {
+    try { secret = readSecretKey(process.env); } catch (e) {
+      console.error(`account: deleting an account is not set up on this server: ${(e as Error).message}`);
+      secret = null;
+    }
+  }
+  return secret;
 }
 
 /**

@@ -9,16 +9,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Check, ExternalLink, TriangleAlert } from "lucide-react";
+import { Check, TriangleAlert } from "lucide-react";
 import { activationFunnel, openReports, pagesTakenDown, type Activation, type Reported } from "@scena/db";
 import { RANGES, WORDS, funnelView, rangeOf, type Fact } from "../../activation/funnel.ts";
-import { at, publicUrl } from "../../address/messages.ts";
 import { database } from "../../auth/db.ts";
 import { currentAccount } from "../../auth/server.ts";
 import { whatFailed } from "../../drafts/save.ts";
 import type { Down } from "../../publishing/answer.ts";
 import { ADMIN } from "../../publishing/messages.ts";
-import { Message, Shell } from "../_ui/Shell.tsx";
+import { Message, PageAddress, Shell } from "../_ui/Shell.tsx";
 import styles from "../_ui/shell.module.css";
 import { SignOutButton } from "../sign-in/SignOutButton.tsx";
 import own from "./admin.module.css";
@@ -59,19 +58,12 @@ function Head({ id, title, count }: { id: string; title: string; count: number }
   return <div className={own.head}><h2 className={styles.heading} id={id}>{title}</h2>{count ? <span className={own.tally} data-ui="tally">{ADMIN.pages(count)}</span> : null}</div>;
 }
 
-/** A page's address: a link that opens the page in a new tab while it is live, and its words alone otherwise. */
-function Address({ handle, live }: { handle: string; live: boolean }) {
-  return live
-    ? <a className={own.addr} href={publicUrl(handle)} target="_blank" rel="noopener noreferrer" data-ui="case-address">{at(handle)}<ExternalLink aria-hidden="true" strokeWidth={1.75} /></a>
-    : <span className={own.addr} data-ui="case-address">{at(handle)}</span>;
-}
-
 /** A page reported: its address, how many reports and when the latest came, what the latest said (as text, whoever wrote it), and the buttons. */
 function ReportedCase({ r, now }: { r: Reported; now: number }) {
   const { latest } = r;
   return (
     <li className={own.case} data-ui="reported" data-page={r.pageId}>
-      <div className={own.top}><Address handle={r.handle} live={r.live} /><span className={own.when} data-ui="case-when">{ADMIN.reported(r.open, latest.at.getTime(), now)}</span></div>
+      <div className={styles.apart}><PageAddress handle={r.handle} live={r.live} ui="case-address" /><span className={own.when} data-ui="case-when">{ADMIN.reported(r.open, latest.at.getTime(), now)}</span></div>
       <p className={own.said} data-ui="case-said"><b>{ADMIN.reason(latest.reason)}</b>{latest.text ? ` ${ADMIN.quoted(latest.text)}` : ""}{latest.email ? ` ${ADMIN.from(latest.email)}` : ""}</p>
       <ReportedActions pageId={r.pageId} through={latest.id} chosen={latest.reason === "phishing" ? "phishing" : ""} />
     </li>
@@ -82,7 +74,7 @@ function ReportedCase({ r, now }: { r: Reported; now: number }) {
 function DownCase({ pageId, handle, down, now }: { pageId: string; handle: string; down: Down; now: number }) {
   return (
     <li className={own.case} data-ui="down" data-page={pageId}>
-      <div className={own.top}><Address handle={handle} live={false} /><span className={own.when} data-ui="case-when">{ADMIN.when(down, now)}</span></div>
+      <div className={styles.apart}><PageAddress handle={handle} live={false} ui="case-address" /><span className={own.when} data-ui="case-when">{ADMIN.when(down, now)}</span></div>
       <p className={own.said} data-ui="case-said"><b>{ADMIN.because(down)}</b> {ADMIN.after(down)}</p>
       {down.by === "admin" ? <AllowAction pageId={pageId} /> : null}
     </li>
@@ -103,13 +95,13 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
     <Shell wide>
       <h1 className={styles.title} data-ui="admin">Admin</h1>
       <p className={styles.lead}>Signed in as <span className={styles.who}>{account.email}</span>.</p>
-      <section className={own.section} aria-labelledby="reports-h" data-ui="reports">
+      <section className={styles.section} aria-labelledby="reports-h" data-ui="reports">
         <Head id="reports-h" title={ADMIN.reports} count={reported?.length ?? 0} />
         {!reported ? <Message text={ADMIN.unreadReports} />
           : reported.length ? <ul className={own.cases}>{reported.map((r) => <ReportedCase key={r.pageId} r={r} now={now} />)}</ul>
           : <p className={own.tally} data-ui="none">{ADMIN.noReports}</p>}
       </section>
-      <section className={own.section} aria-labelledby="down-h" data-ui="taken-down">
+      <section className={styles.section} aria-labelledby="down-h" data-ui="taken-down">
         <Head id="down-h" title={ADMIN.takenDown} count={down?.length ?? 0} />
         {!down ? <Message text={ADMIN.unreadDown} />
           : down.length ? (
@@ -118,7 +110,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
             </ul>
           ) : <p className={own.tally} data-ui="none">{ADMIN.noneDown}</p>}
       </section>
-      <section className={own.section} aria-labelledby="activation-h" data-ui="activation">
+      <section className={styles.section} aria-labelledby="activation-h" data-ui="activation">
         <div className={own.head}>
           <h2 className={styles.heading} id="activation-h">{WORDS.title}</h2>
           <nav className="seg" aria-label={WORDS.rangeLabel}>

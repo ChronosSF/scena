@@ -40,9 +40,14 @@ export async function axe(page: Page, where: string, frame?: number): Promise<Ax
     if (frame === undefined) await page.eval(AXE); else await page.frameEval(AXE, frame);
   }
   const r = await run<{ raw: any; violations: AxeFinding[]; incomplete: AxeFinding[]; leftOut: AxeFinding[] }>(`async (leftOut) => {
-    // what is on its way somewhere (a menu opening, a colour easing to a new scheme) is read once it is there; what loops for ever is read as it is
-    await Promise.race([Promise.all(document.getAnimations().filter((a) => a.effect && a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {}))),
-      new Promise((done) => setTimeout(done, 2000))]);
+    // What is on its way somewhere (a menu opening, a colour easing to a new scheme) is read once it
+    // is there; what loops for ever is read as it is. Asked again until nothing is on its way: with
+    // reduced motion every element has a transition of a millisecond (the theme's rule), and as
+    // those running end, others begin in the elements below them, of what those inherit (seen:
+    // scrollbar-color, twice more). After one wait alone axe can read a colour that has not arrived.
+    const onTheWay = () => document.getAnimations().filter((a) => a.effect && a.effect.getComputedTiming().endTime !== Infinity);
+    const arrived = async () => { for (let going = onTheWay(); going.length; going = onTheWay()) await Promise.all(going.map((a) => a.finished.catch(() => {}))); };
+    await Promise.race([arrived(), new Promise((done) => setTimeout(done, 5000))]);
     const raw = await axe.run(document, { iframes: false, resultTypes: ["violations", "incomplete"] });
     // the words drawn in the element: a finding is left out only for the rule named, on an element whose every word is one named
     const words = (target) => { const el = target.length === 1 && document.querySelector(target[0]); return el ? [...el.querySelectorAll("text")].map((t) => t.textContent.trim()) : []; };
@@ -67,10 +72,17 @@ const undecided = new Set<string>();
 /** The widths and schemes every surface is run at: a laptop's and a phone's, light and dark. */
 export const LOOKS = [{ width: 1440, dark: false }, { width: 1440, dark: true }, { width: 375, dark: false }, { width: 375, dark: true }] as const;
 
-/** Puts the page at one of LOOKS, with reduced motion asked for or not. */
+/**
+ * Puts the page at one of LOOKS, with reduced motion asked for or not, and gives it two frames and
+ * a turn to take it: what listens to a media query is told in a frame (the studio, whose panels
+ * become tabs under 900 px and whose Preview makes its frame again), and what it then changes is
+ * drawn in the next. A page that draws no frame (one behind another), or is on its way to another
+ * address, is not waited for.
+ */
 export async function look(page: Page, { width, dark }: (typeof LOOKS)[number], reduce = true): Promise<void> {
   await page.send("Emulation.setDeviceMetricsOverride", width < 768 ? { width, height: 812, deviceScaleFactor: 2, mobile: true } : { width, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }, { name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+  await page.call(`() => Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0)))), new Promise((done) => setTimeout(done, 1000))])`).catch(() => {});
 }
 
 /** The element with the focus as a person meets it: its role and name as Chrome's accessibility tree has them, and whether it shows that it has the focus. */
@@ -206,23 +218,32 @@ export function unclear(stops: Focused[]): string[] {
 /**
  * axe at each of LOOKS, in the page and, when `frame` gives one, in that frame, where its page is
  * (once its runtime has run); what it finds goes into `found`, by state and look. Each look is read
- * once what it changes has settled (the layout, the frames a narrow screen makes again). Back at
- * 1440 px, light, after.
+ * once what it changes has settled (the layout, the frames a narrow screen makes again, each
+ * attached to Chrome a moment after it is made). Back at 1440 px, light, after, and settled there
+ * the same, its frame's runtime run: what comes next (a walk by the keyboard into that frame) meets
+ * the page at rest.
  */
 export async function axeLooks(page: Page, where: string, found: Record<string, AxeFinding[]>, frame?: () => number): Promise<void> {
+  const settledAt = async () => {
+    await settled(() => page.eval<string>(`innerWidth + " " + document.documentElement.scrollWidth + " " + document.querySelectorAll("iframe").length`), (now, before) => now === before, 3000);
+    if (frame) await settled(() => Promise.resolve(page.frameCount()), (now, before) => now > 0 && now === before, 5000);
+  };
+  const ran = (f: number) => page.frameCall(f, `async () => { for (let i = 0; i < 50 && !document.documentElement.dataset.boil; i++) await new Promise((r) => setTimeout(r, 100)); }`);
   for (const l of LOOKS) {
     await look(page, l);
     const at = `${where} ${l.width} ${l.dark ? "dark" : "light"}`;
-    await settled(() => page.eval<string>(`innerWidth + " " + document.documentElement.scrollWidth + " " + document.querySelectorAll("iframe").length`), (now, before) => now === before, 3000);
+    await settledAt();
     const v = await axe(page, at);
     if (v.length) found[at] = v;
     if (!frame) continue;
     const f = frame();
-    await page.frameCall(f, `async () => { for (let i = 0; i < 50 && !document.documentElement.dataset.boil; i++) await new Promise((r) => setTimeout(r, 100)); }`);
+    await ran(f);
     const fv = await axe(page, `${at} frame`, f);
     if (fv.length) found[`${at} frame`] = fv;
   }
   await look(page, LOOKS[0]);
+  await settledAt();
+  if (frame) await ran(frame());
 }
 
 /**

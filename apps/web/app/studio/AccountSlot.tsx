@@ -38,8 +38,9 @@ export function AccountSlot({ signedIn }: { signedIn: SignedIn | null }) {
     <span className={styles.account} data-ui="account">
       {/* who is signed in, for a screen reader at every width */}
       <span className="sr-only">Signed in as {signedIn.email}</span>
-      {/* the address on a wide window, the person icon where it gives way (sheet W): the account page, by its name */}
-      <Link className={BUTTON} href={ACCOUNT_PATH} prefetch={false} data-ui="account-link" title="Your account" aria-label="Your account">
+      {/* the address on a wide window, the person icon where it gives way (sheet W): the account page, by its
+          name, which holds the address it shows, so that speech input finds it by what is seen (WCAG 2.5.3) */}
+      <Link className={BUTTON} href={ACCOUNT_PATH} prefetch={false} data-ui="account-link" title="Your account" aria-label={`Your account, ${signedIn.email}`}>
         <UserRound aria-hidden="true" strokeWidth={1.75} />
         <span className={`${styles.who} ${WIDE}`}>{signedIn.email}</span>
       </Link>

@@ -6,7 +6,7 @@
 //
 // What is checked, in order: a person with a page published at an address, which then moved,
 // leaving the old one held, and a file under the page no row names; the studio's top bar (the
-// address a link to the account page, "Your account" to a screen reader, the person icon in its
+// address a link to the account page, "Your account" and the address to a screen reader, the person icon in its
 // place where the bar is narrow), followed; the
 // account page at 1440 and 375 px, light and dark, its words to the letter of sheet U and its look
 // (/admin's sections, the theme's buttons), nothing off the side; "Download my data", the file saved
@@ -156,10 +156,12 @@ export async function accountChecks({ chrome, origin, stack, check, out, here }:
   await at(pia, 375, "light");
   const phoneBar = await settled(() => slot(pia), (s) => !!s && s.icon, 3000);
   await at(pia, 1440, "light");
-  check("the studio's top bar: the address is the link to the account page, underlined, \"Your account\" to a screen reader, who is signed in heard too, Sign out beside it; where the bar is narrower, the person icon in its place; on a phone the person icon alone, Sign out on its page",
-    !!wideBar && wideBar.href === "/account" && wideBar.label === "Your account" && wideBar.title === "Your account" && wideBar.words === piaAddress && wideBar.underline && !wideBar.icon
+  // the link's name holds the address it shows (WCAG 2.5.3, label in name), at every width
+  const named = `Your account, ${piaAddress}`;
+  check("the studio's top bar: the address is the link to the account page, underlined, \"Your account\" and the address to a screen reader, who is signed in heard too, Sign out beside it; where the bar is narrower, the person icon in its place; on a phone the person icon alone, Sign out on its page",
+    !!wideBar && wideBar.href === "/account" && wideBar.label === named && wideBar.title === "Your account" && wideBar.words === piaAddress && wideBar.underline && !wideBar.icon
     && wideBar.heard === `Signed in as ${piaAddress}` && wideBar.signOut && wideBar.over <= 0 && !!midBar?.signOut && phoneBar?.signOut === false
-    && [midBar, phoneBar].every((b) => !!b && b.words === "" && b.icon && b.square && b.label === "Your account" && b.heard === `Signed in as ${piaAddress}` && b.over <= 0), { wideBar, midBar, phoneBar });
+    && [midBar, phoneBar].every((b) => !!b && b.words === "" && b.icon && b.square && b.label === named && b.heard === `Signed in as ${piaAddress}` && b.over <= 0), { wideBar, midBar, phoneBar });
   await settled(() => slot(pia), (s) => !!s && !s.icon, 3000);
   await pia.page.eval(`window.__sameDocument = true`);
   await pia.keys.clickOn('[data-ui="account-link"]');

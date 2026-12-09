@@ -13,6 +13,7 @@ import { ADDRESS_PREFIX, DEFAULT_TYPEFACE, PAGE_IDS, faceFont, fontFile, typefac
 import { renderNotice, renderPage, renderParts, RUNTIME_JS, RUNTIME_SHA256, type Notice, type RenderOptions } from "../src/index.ts";
 import { buildRuntime } from "../scripts/build-runtime.ts";
 import { stored } from "./stored.ts";
+import { parity } from "../../../tools/parity.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..");
@@ -29,10 +30,8 @@ describe("desk + Pia", () => {
     await expect(stored(html)).toMatchFileSnapshot("./__snapshots__/desk-pia.html");
   });
 
-  test("parity: matches the prototype's demo-desk.html apart from the runtime", () => {
-    const normalise = (s: string) => s.replace(/script-src 'sha256-[^']+'/, "script-src 'sha256-X'").replace(/<script>[\s\S]*?<\/script>/, "<script>X</script>");
-    const prototype = readFileSync(join(repo, "fixtures/reference/demo-desk.prototype.html"), "utf8");
-    expect(normalise(html)).toBe(normalise(prototype));
+  test("parity: matches the prototype's demo-desk.html apart from the runtime and the changes pnpm parity names", () => {
+    expect(parity(html)).toBeNull();
   });
 
   test("five objects, focusable buttons with labels and aria-pressed", () => {
@@ -85,6 +84,42 @@ describe("desk + Pia", () => {
       expect(out).toContain(`>${status}</text>`);
       expect(out).not.toContain(">open</text>");
     }
+  });
+
+  test("a drawing that shows its status says it in its name, in the word its sign shows: the scene's own sign, or the renderer's where the scene has none; a drawing with no sign is named as before", () => {
+    // the desk's envelope draws its own sign for each status
+    for (const status of ["open", "waitlist", "closed"] as const) {
+      const p = clone(pia);
+      p.links.commissions!.status = status;
+      const out = renderPage(desk, p).html;
+      expect(out).toContain(`>${status}</text>`);
+      expect(out).toMatch(new RegExp(`data-k="commissions"[^>]*aria-label="Envelope: Commissions, ${status}"`));
+    }
+    // the same envelope with its status parts taken out: the renderer draws its sign (.autotag), with the same word
+    const plain = clone(desk);
+    const envelope = plain.layers.find((l) => l.id === "envelope")!;
+    envelope.parts = envelope.parts!.filter((p) => !p.when?.startsWith("status:"));
+    for (const status of ["open", "waitlist", "closed"] as const) {
+      const p = clone(pia);
+      p.links.commissions!.status = status;
+      const out = renderPage(plain, p).html;
+      expect(out).toContain('<g class="autotag"');
+      expect(out).toMatch(new RegExp(`data-k="commissions"[^>]*aria-label="Envelope: Commissions, ${status}"`));
+    }
+    // a drawing whose link has no status shows no sign, and its name is the template's alone
+    expect(html).toMatch(/data-k="portfolio"[^>]*aria-label="Sketchbook: Portfolio"/);
+    expect(count(/<g class="autotag"/g)).toBe(0);
+    // a status the drawing draws no sign for: the envelope without its "closed" parts (the others
+    // kept, so the renderer draws none of its own either), its link closed, says no word
+    const unsigned = clone(desk);
+    const env = unsigned.layers.find((l) => l.id === "envelope")!;
+    env.parts = env.parts!.filter((p) => p.when !== "status:closed");
+    const shut = clone(pia);
+    shut.links.commissions!.status = "closed";
+    const out = renderPage(unsigned, shut).html;
+    expect(out).not.toContain(">closed</text>");
+    expect(out).not.toContain('<g class="autotag"');
+    expect(out).toMatch(/data-k="commissions"[^>]*aria-label="Envelope: Commissions"[ >]/);
   });
 
   test("hotspot rings and tap areas", () => {

@@ -13,8 +13,9 @@
 // to the edge Worker run locally with stand-ins for R2, KV and Web Risk
 // (tools/pipeline-checks.ts); a page taken down for abuse, by the nightly job and by the admin,
 // with a stand-in for Resend (tools/takedown-checks.ts); the Privacy and Terms pages with the
-// links to them (tools/legal-checks.ts); and the account page, its export and its deletion
-// (tools/account-checks.ts).
+// links to them (tools/legal-checks.ts); the account page, its export and its deletion
+// (tools/account-checks.ts); and the accessibility pass: axe on the app's pages and the studio as
+// mounted, each form by the keyboard alone (tools/a11y-web-checks.ts, docs/research/a11y-m2.md).
 // Screenshots go to tools/out/.
 //
 // Sign-in needs the local stack (pnpm stack:start), with the app's migrations applied to its
@@ -34,6 +35,7 @@ import { isDataBlock, scriptElements } from "@scena/studio/policy";
 import { RUNTIME_SHA256, fontFaces } from "@scena/renderer";
 import { launch, repoRoot, sleep } from "./cdp.ts";
 import { checks, drawingInFrame, facesOf, input, isFace, originOf, settled } from "./checks.ts";
+import { a11yWebChecks } from "./a11y-web-checks.ts";
 import { accountChecks } from "./account-checks.ts";
 import { addressChecks } from "./address-checks.ts";
 import { autosaveChecks } from "./autosave-checks.ts";
@@ -544,6 +546,8 @@ if (!signInSkipped) {
     await takeDownChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
     console.log("NOTE  the account page, its export and its deletion");
     await accountChecks({ chrome, origin, stack, check, out, here });
+    console.log("NOTE  the accessibility pass: axe, the keyboard alone, the live regions, reduced motion");
+    await a11yWebChecks({ chrome, origin, stack, check, out, here });
   } else console.log("SKIP  the publishing checks: they need the server this check starts, with the stand-ins' addresses");
 } else if (stack) {
   console.log(`SKIP  the sign-in, autosave, address, try-first and publishing checks: ${origin} has no sign-in set up for the local stack (pnpm stack:env)`);

@@ -76,6 +76,12 @@ until a feature needs it.
 - **Tests:** Vitest 5. The renderer snapshot, a parity test against the prototype's output, the
   scene model, and the studio's editing operations. A headless-Chrome end-to-end check
   (`tools/verify-studio.ts`) drives the studio through real mouse, keyboard and file-chooser input.
+  - *Since the accessibility pass (issue 25, 9 December 2026):* parity compares the renderer's page
+    with the prototype's file after the changes `tools/parity.ts` names, each with its reason, are
+    applied to it: the envelope's name ends with its sign's word, and the focus outline of the
+    panel's button and the links is in the ink. Each must be found in the prototype's file exactly
+    once, or parity fails; the file itself stays as the prototype built it
+    ([docs/research/a11y-m2.md](../research/a11y-m2.md)).
 - **Type checking:** TypeScript 7 (the native compiler), strict, `tsc --noEmit` only. Vite and
   Vitest strip types themselves.
 - **Exact versions** are pinned in `package.json` (`save-exact`) and in `pnpm-lock.yaml`.

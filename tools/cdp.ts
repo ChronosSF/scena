@@ -160,7 +160,18 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
   const ws = new WebSocket(address);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let id = 0;
-  const pending = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void }>();
+  // each waiting call with the session it went to: a page that crashes, or goes, is never going to answer it
+  const pending = new Map<number, { method: string; session: string | undefined; resolve: (v: Json) => void; reject: (e: Error) => void }>();
+  /** The sessions whose page crashed or went, and which: a call to one is refused at once. */
+  const over = new Map<string, string>();
+  const end = (session: string, what: string) => {
+    over.set(session, what);
+    for (const [mid, p] of pending) {
+      if (p.session !== session) continue;
+      pending.delete(mid);
+      p.reject(new Error(`${p.method}: ${what}`));
+    }
+  };
   const listeners: ((m: Message) => void)[] = [];
   ws.onmessage = (ev) => {
     const msg: Message = JSON.parse(String(ev.data));
@@ -168,11 +179,18 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
       const p = pending.get(msg.id)!;
       pending.delete(msg.id);
       if (msg.error) p.reject(new Error(msg.error.message)); else p.resolve(msg.result);
-    } else if (msg.method) listeners.forEach((fn) => fn(msg));
+    } else if (msg.method) {
+      // Otherwise a check would wait for ever on its page, and the run end with no line to say why
+      if (msg.method === "Inspector.targetCrashed" && msg.sessionId) end(msg.sessionId, "the page crashed");
+      if (msg.method === "Target.detachedFromTarget" && msg.params?.sessionId) end(msg.params.sessionId, "the page went");
+      listeners.forEach((fn) => fn(msg));
+    }
   };
   const send = (method: string, params: Json = {}, sessionId?: string) => new Promise<Json>((resolve, reject) => {
+    const what = sessionId && over.get(sessionId);
+    if (what) return reject(new Error(`${method}: ${what}`));
     const mid = ++id;
-    pending.set(mid, { resolve, reject });
+    pending.set(mid, { method, session: sessionId, resolve, reject });
     ws.send(JSON.stringify({ id: mid, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
 
@@ -183,6 +201,8 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
     await s("Page.enable");
     await s("Runtime.enable");
     await s("Log.enable");
+    // for Inspector.targetCrashed, which ends the page's waiting calls (above)
+    await s("Inspector.enable");
     // sandboxed and cross-origin iframes run out of process: attach to them as they appear
     const frames: string[] = [];
     listeners.push((msg) => {

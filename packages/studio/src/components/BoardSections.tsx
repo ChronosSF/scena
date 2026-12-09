@@ -28,7 +28,8 @@ export function BackgroundInspector({ layer }: { layer: Layer }) {
       <div className="insp-head">
         <span className="layer-thumb"><span className="stage thumb-scope" data-theme={theme} dangerouslySetInnerHTML={{ __html: thumb }} /></span>
         <div className="insp-name">
-          <p className="insp-title">{layer.name || layer.id}</p>
+          {/* the panel's heading, as a link's form has its slot's: the sections under it are a level below */}
+          <h2 className="insp-title">{layer.name || layer.id}</h2>
           <p className="insp-meta" title={meta}>Background · {meta}</p>
         </div>
         <div className="insp-actions">

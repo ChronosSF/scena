@@ -223,27 +223,32 @@ export function App({ account, saving, address, notice, menu, publish, fonts }: 
       {faces ? <style>{faces}</style> : null}
       <style>{stageCss}</style>
       <div className={`app${dropping ? " dropping" : ""}`} data-view={view} data-notice={shownNotice ? "" : undefined}>
-        <a className="skip" href="#stage">Skip to the canvas</a>
+        {/* the workspace, which holds the canvas in Edit and the page in Preview: the canvas itself is not there in Preview */}
+        <a className="skip" href="#workspace">Skip to the canvas</a>
         <a className="skip" href="#inspector">Skip to the inspector</a>
         <TopBar onExport={() => setExportOpen(true)} onImport={() => importInput.current?.click()} onReset={() => setResetOpen(true)} onSetAside={() => setSetAsideOpen(true)} account={account} saving={saving?.words ?? null} menu={menu} publish={publish} />
         {/* a strip of other news is a new one, said as it appears */}
         {shownNotice ? <NoticeBar key={shownNotice.lead} notice={shownNotice} /> : null}
         {locked
-          ? <LinksPanel hidden={narrow && tab !== "layers"} tabbed={narrow} />
-          : <LayersPanel hidden={narrow && tab !== "layers"} tabbed={narrow} />}
+          ? <LinksPanel hidden={narrow && tab !== "layers"} />
+          : <LayersPanel hidden={narrow && tab !== "layers"} />}
         <Workspace fonts={fonts} />
+        {/* On a phone the two panels are tabs. The tabs are in a region of their own, as everything else is in a
+            landmark, and each controls its panel, which stays the landmark it is on a wider screen. */}
         {narrow && view === "edit" ? (
-          <div className="tabs" role="tablist" aria-label="Panels" onKeyDown={onTabKey}>
-            {tabs.map((t) => (
-              <button key={t.id} type="button" role="tab" className="tab" id={`tab-${t.id}`} aria-controls={t.panel}
-                aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} onClick={() => store.set({ tab: t.id })}>
-                {t.label}
-              </button>
-            ))}
-          </div>
+          <section className="tabs" aria-label="Panels">
+            <div role="tablist" aria-label="Panels" onKeyDown={onTabKey}>
+              {tabs.map((t) => (
+                <button key={t.id} type="button" role="tab" className="tab" id={`tab-${t.id}`} aria-controls={t.panel}
+                  aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} onClick={() => store.set({ tab: t.id })}>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </section>
         ) : null}
         {/* in Preview the inspector is beside the page, or under it on a phone, with no tabs */}
-        <Inspector hidden={narrow && view === "edit" && tab !== "inspect"} tabbed={narrow && view === "edit"} address={address} />
+        <Inspector hidden={narrow && view === "edit" && tab !== "inspect"} address={address} />
         <div className="drop-veil" aria-hidden="true"><p>Drop to add your drawings</p></div>
       </div>
       <input ref={importInput} type="file" id="import-file" accept=".json,application/json" multiple hidden

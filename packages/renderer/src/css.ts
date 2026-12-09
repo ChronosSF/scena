@@ -196,7 +196,8 @@ export function pageCss(scene: SceneDocument, palette: Palette, o: CssOptions = 
     `${S}.btn{display:inline-block;padding:.6rem 1.1rem;background:var(--line);color:var(--paper);font-family:var(--font);font-weight:${face.display};font-size:1rem;text-decoration:none;border:0;border-radius:12px 4px 14px 5px;box-shadow:4px 4px 0 var(--accent1);cursor:pointer;transition:transform .12s ease,box-shadow .12s ease}`,
     `${S}.btn:hover{transform:translate(-1px,-1px);box-shadow:5px 5px 0 var(--accent1)}`,
     `${S}.btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--accent1)}`,
-    `${S}.btn:focus-visible,${S}.links a:focus-visible,${S}.foot a:focus-visible{outline:3px dashed var(--accent1);outline-offset:4px}`,
+    // in the ink, as a drawing's own focus ring is: accent1 is under 3:1 on light paper in every palette (docs/research/a11y-m2.md)
+    `${S}.btn:focus-visible,${S}.links a:focus-visible,${S}.foot a:focus-visible{outline:3px dashed var(--line);outline-offset:4px}`,
     // plain list
     `${S}.links-h{margin:2.25rem 0 .25rem;font-size:1.1rem;font-weight:${face.strong};color:var(--muted)}`,
     `${S}.links ul{list-style:none;margin:0;padding:0}`,

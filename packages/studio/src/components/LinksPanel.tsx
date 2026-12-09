@@ -36,12 +36,11 @@ function LinkRow({ slot, layer }: { slot: Slot; layer: ObjectLayer }) {
   );
 }
 
-export function LinksPanel(props: { hidden?: boolean; tabbed?: boolean }) {
+export function LinksPanel(props: { hidden?: boolean }) {
   const { scene } = useStudio();
   const rows = slotRows(scene);
   return (
-    <aside className="panel panel-left" id="panel-layers" aria-label="Links" hidden={props.hidden}
-      {...(props.tabbed ? { role: "tabpanel", "aria-labelledby": "tab-layers" } : {})}>
+    <aside className="panel panel-left" id="panel-layers" aria-label="Links" hidden={props.hidden}>
       <div className="panel-head">
         <h2 className="panel-title">Links</h2>
         <span className="layer-badge" style={{ marginRight: 8 }} data-ui="ready-made"><Lock aria-hidden="true" strokeWidth={2} />Ready-made</span>

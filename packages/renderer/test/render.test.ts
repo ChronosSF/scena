@@ -10,10 +10,12 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { BACKGROUND_SAMPLES, DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { ADDRESS_PREFIX, DEFAULT_TYPEFACE, PAGE_IDS, faceFont, fontFile, typeface, validateScene, type PageDocument, type Part, type SceneDocument } from "@scena/scene";
+import { CLICK_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { renderNotice, renderPage, renderParts, RUNTIME_JS, RUNTIME_SHA256, type Notice, type RenderOptions } from "../src/index.ts";
 import { buildRuntime } from "../scripts/build-runtime.ts";
 import { stored } from "./stored.ts";
 import { parity } from "../../../tools/parity.ts";
+import { dataBlock } from "../../../tools/checks.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..");
@@ -213,7 +215,7 @@ describe("self-contained and secure", () => {
     expect(fresh.code, "src/runtime.generated.ts is stale; run pnpm gen").toBe(RUNTIME_JS);
     expect(RUNTIME_JS.length).toBeLessThanOrEqual(5120);
     expect(() => new Function(RUNTIME_JS)).not.toThrow();
-    for (const feature of ["IntersectionObserver", "visibilitychange", "45e3", "hardwareConcurrency", "deviceMemory", "saveData", "requestAnimationFrame", "aria-pressed", "prefers-reduced-motion"])
+    for (const feature of ["IntersectionObserver", "visibilitychange", "45e3", "hardwareConcurrency", "deviceMemory", "saveData", "requestAnimationFrame", "aria-pressed", "prefers-reduced-motion", "sendBeacon", VIEW_PATH, CLICK_PATH])
       expect(RUNTIME_JS, `runtime handles ${feature}`).toContain(feature);
   });
 
@@ -339,21 +341,42 @@ describe("rendering features", () => {
   });
 
   test("the studio preview's flag reaches the runtime data only when asked, and changes nothing else", () => {
-    // the JSON between the data block's tags, found by position: it is written as it is, escaped for a script element
-    const start = '<script type="application/json" id="sd">';
-    const data = (h: string) => h.slice(h.indexOf(start) + start.length, h.indexOf("</script", h.indexOf(start)));
     // without the option the data block has the keys it always had, and no other
     for (const p of [html, renderPage(desk, pia).html, renderPage(desk, pia, { forceMotion: true }).html]) {
-      expect(Object.keys(JSON.parse(data(p)))).not.toContain("ed");
+      expect(Object.keys(JSON.parse(dataBlock(p)))).not.toContain("ed");
     }
-    expect(Object.keys(JSON.parse(data(html)))).toEqual(["links", "boil", "motion", "demo"]);
+    expect(Object.keys(JSON.parse(dataBlock(html)))).toEqual(["links", "boil", "motion", "demo"]);
     // with it, the flag is the one difference in the whole page
     const preview = renderPage(desk, pia, { demo: true, editorPreview: true }).html;
-    expect(JSON.parse(data(preview))).toEqual({ ...JSON.parse(data(html)), ed: 1 });
-    expect(preview.replace(data(preview), "")).toBe(html.replace(data(html), ""));
+    expect(JSON.parse(dataBlock(preview))).toEqual({ ...JSON.parse(dataBlock(html)), ed: 1 });
+    expect(preview.replace(dataBlock(preview), "")).toBe(html.replace(dataBlock(html), ""));
     // What the runtime does with the flag is checked in a browser, where it runs: a page without
     // it posts nothing and does not scroll itself (tools/verify-runtime.ts). Nothing here reads
     // the minified text, which is the minifier's to write as it likes.
+  });
+
+  test("a publish's ids (RenderOptions.ids) reach the runtime data, after the keys it had, and the page's own policy lets it send to its own origin; nothing else of the page changes, and no other render carries either", () => {
+    const ids = { page: "6f1d2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", revision: "11111111-2222-4333-8444-555555555555" };
+    const page: PageDocument = { ...clone(pia), badge: true, handle: "pia" };
+    const publish: RenderOptions = { fonts: "/fonts/", card: `https://scena.example/pia/${ids.revision}.png` };
+    const without = renderPage(desk, page, publish).html, published = renderPage(desk, page, { ...publish, ids }).html;
+    expect(JSON.parse(dataBlock(published))).toEqual({ ...JSON.parse(dataBlock(without)), p: ids.page, r: ids.revision });
+    expect(Object.keys(JSON.parse(dataBlock(published))).slice(-2)).toEqual(["p", "r"]);
+    const policy = (h: string) => /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(h)![1]!;
+    expect(policy(published)).toBe(policy(without).replace("img-src data:; ", "img-src data:; connect-src 'self'; "));
+    expect(policy(published)).toContain("; img-src data:; connect-src 'self'; base-uri 'none'; ");
+    expect(published.replace(dataBlock(published), "").replace(policy(published), "")).toBe(without.replace(dataBlock(without), "").replace(policy(without), ""));
+    // the studio's canvas, its Preview, the scene picker's cards, the demo pages, an export, the web app's studio, a publish without them
+    const parts = renderParts(desk, page, { editor: true, scope: ".stage", idPrefix: "ed-" });
+    expect(Object.keys(JSON.parse(parts.data))).toEqual(["links", "boil", "motion", "demo"]);
+    for (const opts of [{}, { demo: true }, { demo: true, editorPreview: true, forceMotion: true }, { demo: true, selected: "shop" }, { fonts: "https://app.example/fonts/", demo: true, editorPreview: true }, { fonts: "/fonts/" }, publish] as RenderOptions[]) {
+      const h = renderPage(desk, page, opts).html;
+      expect(Object.keys(JSON.parse(dataBlock(h))), JSON.stringify(opts)).not.toContain("p");
+      expect(Object.keys(JSON.parse(dataBlock(h))), JSON.stringify(opts)).not.toContain("r");
+      expect(policy(h), JSON.stringify(opts)).not.toContain("connect-src");
+    }
+    // the demo page as built (pnpm parity holds it to the prototype's) is the render above without options but demo
+    expect(html).not.toContain("connect-src");
   });
 });
 

@@ -118,8 +118,10 @@ async function refused(q: PublishingQueries, userId: string, what: string, r: Re
 
 /**
  * Renders the page as its address will serve it (the draft as its account publishes it,
- * rules.ts), with the typefaces at /fonts/ (ADR 0012) and its link preview image named in its tags
- * (docs/adr/0015-link-preview-image.md); draws that image; and uploads the two under a new
+ * rules.ts), with the typefaces at /fonts/ (ADR 0012), its link preview image named in its tags
+ * (docs/adr/0015-link-preview-image.md), and the page's id and the new revision's for its beacons
+ * (plan §6.4), so that the page carries the id of the revision it is stored under, which is the
+ * one live whenever an address shows it; draws that image; and uploads the two under that
  * revision's id, the page's script's hash as its object's metadata (the contract), at once, and
  * waits for both: the revision, made ready for the database to write whole. Either failing fails
  * the publish before the transaction, so no revision is written and nothing points at either; the
@@ -129,7 +131,7 @@ export async function upload(outside: Outside, pageId: string, page: PageDocumen
   const scene = sceneOf(page);
   if (!scene) throw new Error("the page is on a scene this server does not have");
   const id = randomUUID();
-  const { html } = renderPage(scene, page, { fonts: "/fonts/", card: new URL(cardPath(page.handle, id), publicUrl(page.handle)).href });
+  const { html } = renderPage(scene, page, { fonts: "/fonts/", card: new URL(cardPath(page.handle, id), publicUrl(page.handle)).href, ids: { page: pageId, revision: id } });
   const png = await card(scene, page).catch((e: unknown) => { throw new Error(`the link preview image could not be made: ${whatFailed(e)}`); });
   // a new id is a new key: "there" can only be this very upload, answered once already
   const sent = await Promise.allSettled([

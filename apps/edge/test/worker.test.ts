@@ -9,6 +9,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { RESERVED_HANDLES } from "@scena/db";
 import { RUNTIME_SHA256 } from "@scena/renderer";
 import { HANDLE_PATTERN, TYPEFACES, fontFile, isHandle } from "@scena/scene";
+import { BEACON_BYTES, CLICK_PATH, HOST_MAX, VIEW_PATH, VIEWPORTS } from "@scena/scene/beacon";
 import { cardFace, cardFile } from "@scena/scene/card";
 import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, pageKey, readPointer } from "../src/contract.ts";
 import { noticePage } from "../src/pages.ts";
@@ -43,8 +44,10 @@ function edge() {
     },
   };
   const handle = makeHandler();
-  async function ask(path: string, { host = "scena.example", method = "GET" } = {}): Promise<Response> {
-    const answer = await handle(new Request(`https://${host}${path}`, { method }), env, { waitUntil: (p) => void waiting.push(p) }, cache);
+  async function ask(path: string, { host = "scena.example", method = "GET", body, headers }: { host?: string; method?: string; body?: string | ReadableStream<Uint8Array>; headers?: Record<string, string> } = {}): Promise<Response> {
+    // a stream is sent as it comes (Node asks for that to be said)
+    const init = { method, body, headers, ...(body instanceof ReadableStream ? { duplex: "half" } : {}) } as RequestInit;
+    const answer = await handle(new Request(`https://${host}${path}`, init), env, { waitUntil: (p) => void waiting.push(p) }, cache);
     await Promise.all(waiting.splice(0));
     // the cookie rule, held for every answer the tests see
     expect(answer.headers.has("set-cookie"), `${method} ${host}${path}`).toBe(false);
@@ -363,9 +366,10 @@ describe("addresses that are not a page", () => {
     expect(e.reads.kv).toEqual([hostKey("links.piamorandi.it"), hostKey("unknown.example")]);
   });
 
-  test("only GET and HEAD: anything else, the analytics beacons' POST included, is a 405", async () => {
+  test("only GET and HEAD, and the beacons' POST: anything else, a POST to any other path or another method at the beacons' paths, is a 405", async () => {
     const e = edge();
-    for (const method of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]) for (const path of ["/_/v", "/_/c", "/pia", "/"]) {
+    for (const method of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]) for (const path of ["/_/v", "/_/c", "/pia", "/", "/_/v/", "/_/V", "/_/x"]) {
+      if (method === "POST" && (path === "/_/v" || path === "/_/c")) continue;
       const r = await e.ask(path, { method });
       expect([r.status, r.headers.get("allow")], `${method} ${path}`).toEqual([405, "GET, HEAD"]);
     }
@@ -377,6 +381,90 @@ describe("addresses that are not a page", () => {
     for (const h of ["_", "_v", "_c", "__"]) expect(isHandle(h)).toBe(false);
     expect(RESERVED_HANDLES).toContain("fonts");
     expect(RESERVED_HANDLES).toContain("_");
+  });
+});
+
+describe("a page's beacons (plan §6.4), POST /_/v and /_/c", () => {
+  const VIEW = { p: PAGE, r: REV1, ref: "l.instagram.com", w: "phone" }, CLICK = { p: PAGE, s: "shop" };
+  /** A visitor's request as a browser sends it, with what it carries beside the body: none of it may reach the log. */
+  const VISITOR = { "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Instagram 360.0", Cookie: "seen=1", "CF-Connecting-IP": "203.0.113.7", "X-Forwarded-For": "203.0.113.7", "Content-Type": "text/plain;charset=UTF-8", Referer: "https://scena.example/pia" };
+  /** What the Worker logs while `fn` runs, a line for each call. */
+  async function logged(fn: () => Promise<void>): Promise<string[]> {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try { await fn(); return log.mock.calls.map((c) => c.map(String).join(" ")); } finally { log.mockRestore(); }
+  }
+  const answered = async (r: Response) => [r.status, Object.fromEntries(r.headers), await r.text()];
+  const NOTHING = [204, { "cache-control": "no-store" }, ""];
+
+  test("a view and a click, on the public host and on a custom hostname, are answered 204 with no body and kept by nothing, and each is logged as one line of its checked values, the kind first; nothing of the request's address, headers or cookie is in it, and KV and R2 are not asked", async () => {
+    const e = edge(), answers: unknown[] = [];
+    const lines = await logged(async () => {
+      for (const host of ["scena.example", "links.piamorandi.it"]) {
+        answers.push(await answered(await e.ask(VIEW_PATH, { host, method: "POST", body: JSON.stringify(VIEW), headers: VISITOR })));
+        answers.push(await answered(await e.ask(CLICK_PATH, { host, method: "POST", body: JSON.stringify(CLICK), headers: VISITOR })));
+      }
+    });
+    expect(answers).toEqual([NOTHING, NOTHING, NOTHING, NOTHING]);
+    const view = `{"kind":"view","p":"${PAGE}","r":"${REV1}","ref":"l.instagram.com","w":"phone"}`, click = `{"kind":"click","p":"${PAGE}","s":"shop"}`;
+    expect(lines).toEqual([view, click, view, click]);
+    for (const line of lines) for (const value of [...Object.values(VISITOR), "scena.example", "links.piamorandi.it", "/pia"]) expect(line, value).not.toContain(value);
+    expect(e.reads).toEqual({ kv: [], r2: [] });
+  });
+
+  test("only the values it knows are taken, the class as the list spells it, the host in lowercase: another key in the body is not in the line; no referrer, each class, a host as long as one may be, a host with capitals (an Android app's, as Chrome names it) or with \"_\"", async () => {
+    const e = edge();
+    const longest = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(HOST_MAX - 3 * 64)}`;
+    expect(longest).toHaveLength(HOST_MAX);
+    // as a URL's hostname gives them: an app's keeps its capitals, a web host's may hold "_"
+    expect([new URL("android-app://com.Slack/").hostname, new URL("https://My_Shop.Example.com/").hostname]).toEqual(["com.Slack", "my_shop.example.com"]);
+    const hosts = [["L.Instagram.com", "l.instagram.com"], ["com.Slack", "com.slack"], ["com.UCMobile.intl", "com.ucmobile.intl"], ["my_shop.example.com", "my_shop.example.com"]];
+    const bodies = [{ ...VIEW, x: "extra", ip: "203.0.113.7", kind: "click" }, { ...VIEW, ref: "" }, ...VIEWPORTS.map(([w]) => ({ ...VIEW, w })), { ...VIEW, ref: longest }, ...hosts.map(([ref]) => ({ ...VIEW, ref })), { ...CLICK, p: PAGE, r: REV1, extra: [1] }];
+    const lines = await logged(async () => { for (const [i, b] of bodies.entries()) expect(await answered(await e.ask(i === bodies.length - 1 ? CLICK_PATH : VIEW_PATH, { method: "POST", body: JSON.stringify(b) }))).toEqual(NOTHING); });
+    expect(lines.map((l) => JSON.parse(l))).toEqual([
+      { kind: "view", ...VIEW }, { kind: "view", ...VIEW, ref: "" }, ...VIEWPORTS.map(([w]) => ({ kind: "view", ...VIEW, w })), { kind: "view", ...VIEW, ref: longest },
+      ...hosts.map(([, ref]) => ({ kind: "view", ...VIEW, ref })), { kind: "click", ...CLICK },
+    ]);
+    expect(VIEWPORTS.map(([w]) => w)).toEqual(["phone", "tablet", "wider"]);
+    // the longest view there can be is under the most of a body that is read
+    expect(JSON.stringify({ ...VIEW, ref: longest, w: "tablet" }).length).toBeLessThanOrEqual(BEACON_BYTES);
+  });
+
+  test("anything that is not a beacon is answered the same, 204, and logs nothing: no body, not JSON, not an object, an id that is not the database's, a referrer that is not a host (a space, a line break, a port, a path, an empty label, a trailing \".\", an IPv6 address, too long), a class not in the list, a slot that is not one, a value missing or of another kind, a click's values at the view's path, or a body longer than a beacon can be", async () => {
+    const e = edge();
+    const views: unknown[] = [
+      { ...VIEW, p: PAGE.toUpperCase() }, { ...VIEW, p: "6f1d2a3b4c5d4e6f8a9b0c1d2e3f4a5b" }, { ...VIEW, p: `${PAGE}\n` }, { ...VIEW, r: "rev" }, { ...VIEW, r: undefined }, { ...VIEW, p: 1 },
+      { ...VIEW, ref: "a b.example" }, { ...VIEW, ref: "a.example\nforged line" }, { ...VIEW, ref: "a.example\r\n{\"kind\":\"view\"}" }, { ...VIEW, ref: "localhost:8080" },
+      { ...VIEW, ref: "l.instagram.com/p/x?y=1" }, { ...VIEW, ref: "https://l.instagram.com/" }, { ...VIEW, ref: ".example" }, { ...VIEW, ref: "a..example" }, { ...VIEW, ref: "a.example." }, { ...VIEW, ref: "[::1]" },
+      { ...VIEW, ref: "a".repeat(HOST_MAX + 1) }, { ...VIEW, ref: null }, { ...VIEW, ref: 1 }, { ...VIEW, w: "desktop" }, { ...VIEW, w: "PHONE" }, { ...VIEW, w: "toString" }, { ...VIEW, w: ["phone"] }, { ...VIEW, w: undefined },
+      { ...CLICK },
+    ];
+    const clicks: unknown[] = [{ ...CLICK, s: "a b" }, { ...CLICK, s: "-shop" }, { ...CLICK, s: "x".repeat(65) }, { ...CLICK, s: "../x" }, { ...CLICK, s: "shop\n" }, { ...CLICK, s: undefined }, { ...CLICK, p: "pia" }, { s: "shop" }];
+    const raw = ["", "not json", "{", "null", "[]", "1", "\"view\"", JSON.stringify([VIEW]), JSON.stringify(VIEW) + " ".repeat(BEACON_BYTES)];
+    const lines = await logged(async () => {
+      for (const b of views) expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: JSON.stringify(b) })), JSON.stringify(b)).toEqual(NOTHING);
+      for (const b of clicks) expect(await answered(await e.ask(CLICK_PATH, { method: "POST", body: JSON.stringify(b) })), JSON.stringify(b)).toEqual(NOTHING);
+      for (const body of raw) for (const path of [VIEW_PATH, CLICK_PATH]) expect(await answered(await e.ask(path, { method: "POST", body })), `${path} ${body.slice(0, 40)}`).toEqual(NOTHING);
+      expect(await answered(await e.ask(VIEW_PATH, { method: "POST" }))).toEqual(NOTHING);
+    });
+    expect(lines).toEqual([]);
+    expect(e.reads).toEqual({ kv: [], r2: [] });
+  });
+
+  test("a body is read no further than a beacon can be: one that goes on and on is let go once it passes BEACON_BYTES, the rest never asked for; one of BEACON_BYTES exactly is read whole", async () => {
+    const e = edge();
+    let given = 0, cancelled = false;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(c) { given += 100; c.enqueue(new TextEncoder().encode(" ".repeat(100))); },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 });
+    const json = JSON.stringify(VIEW), exactly = " ".repeat(BEACON_BYTES - json.length) + json;
+    const lines = await logged(async () => {
+      expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: endless }))).toEqual(NOTHING);
+      expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: exactly }))).toEqual(NOTHING);
+      expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: ` ${exactly}` }))).toEqual(NOTHING);
+    });
+    expect([cancelled, given <= BEACON_BYTES + 100]).toEqual([true, true]);
+    expect(lines).toEqual([JSON.stringify({ kind: "view", ...VIEW })]);
   });
 });
 

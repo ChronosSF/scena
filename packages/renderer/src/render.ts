@@ -64,6 +64,15 @@ export interface RenderOptions {
    * studio's Preview, the demo, an export) is as it was without it.
    */
   card?: string;
+  /**
+   * A publish only: the id of the page and the id of the revision it is stored under (the publish
+   * function's, apps/web/publishing/decide.ts). The page's runtime then sends a view and its clicks
+   * with them to its own origin (@scena/scene/beacon, plan §6.4), and its policy allows that origin
+   * for them and nothing else. Every other render (the studio's canvas and Preview, the scene
+   * picker's cards, the demo pages, an export, the web app's studio) carries neither, sends nothing,
+   * and is as it was without it.
+   */
+  ids?: { page: string; revision: string };
 }
 
 /** The link preview image (renderOg, card.ts): Open Graph's large card, 1.91 to 1, in PNG. */
@@ -88,6 +97,9 @@ export interface RuntimeData {
   force?: 1;
   /** RenderOptions.editorPreview: absent from every other page */
   ed?: 1;
+  /** RenderOptions.ids, the page's and its revision's, which its beacons carry: absent from every other page */
+  p?: string;
+  r?: string;
 }
 
 export interface RenderedParts {
@@ -613,6 +625,7 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
     demo: !!opts.demo,
     ...(opts.forceMotion ? { force: 1 as const } : {}),
     ...(opts.editorPreview ? { ed: 1 as const } : {}),
+    ...(opts.ids ? { p: opts.ids.page, r: opts.ids.revision } : {}),
   };
   const data = jsonForScript(runtimeData);
 
@@ -660,9 +673,10 @@ function cardTags(scene: SceneDocument, page: PageDocument, image: string): stri
  * The document around a page's body: its policy, which names `script` (a source, such as the
  * runtime's hash) for scripts, its title, its palette's colours for the browser, its typeface and
  * its CSS. `own` is the text the page shows, for the typeface's subsets; `tags`, what a publish
- * adds for link previews (cardTags).
+ * adds for link previews (cardTags); `beacons`, a publish's page, whose policy lets it send its
+ * beacons to its own origin, where every other page may send nothing anywhere.
  */
-function documentOf(scene: SceneDocument, p: RenderedParts, d: { title: string; desc: string; script: string; own: string; fonts: string | undefined; tags?: string }, body: string): string {
+function documentOf(scene: SceneDocument, p: RenderedParts, d: { title: string; desc: string; script: string; own: string; fonts: string | undefined; tags?: string; beacons?: boolean }, body: string): string {
   // The face's files, where they are served from, and the only place fonts may come from. The
   // first paint sets the page's text in its Latin files, which are preloaded; and in another
   // subset's file only when the page's own text has its letters. The renderer's own words are
@@ -675,7 +689,7 @@ function documentOf(scene: SceneDocument, p: RenderedParts, d: { title: string; 
       styleSrc: "'unsafe-inline'", fontSrc: fontsSource(d.fonts) }
     : { links: `<link rel="preconnect" href="https://fonts.googleapis.com">\n<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n<link href="${esc(fontsHref(scene.theme?.font))}" rel="stylesheet">`,
       styleSrc: "'unsafe-inline' https://fonts.googleapis.com", fontSrc: "https://fonts.gstatic.com" };
-  const csp = `default-src 'none'; script-src ${d.script}; style-src ${fonts.styleSrc}; font-src ${fonts.fontSrc}; img-src data:; base-uri 'none'; form-action 'none'`;
+  const csp = `default-src 'none'; script-src ${d.script}; style-src ${fonts.styleSrc}; font-src ${fonts.fontSrc}; img-src data:; ${d.beacons ? "connect-src 'self'; " : ""}base-uri 'none'; form-action 'none'`;
   const rootAttrs = (p.rootAttrs.theme ? ` data-theme="${p.rootAttrs.theme}"` : "") + (p.rootAttrs.motion ? ` data-motion="${p.rootAttrs.motion}"` : "");
   const L = p.palette.light, D = p.palette.dark;
   return `<!DOCTYPE html>
@@ -708,7 +722,7 @@ export function renderPage(scene: SceneDocument, page: PageDocument, opts: Rende
   const desc = page?.seo?.description || page?.profile?.bio || (opts.card === undefined ? "" : PUBLISHED_DESCRIPTION);
   const own = p.header + p.svg + p.panel + p.list + p.foot;
   const tags = opts.card === undefined ? undefined : cardTags(scene, page, opts.card);
-  const html = documentOf(scene, p, { title, desc, script: `'sha256-${RUNTIME_SHA256}'`, own, fonts: opts.fonts, tags }, `<main class="page">
+  const html = documentOf(scene, p, { title, desc, script: `'sha256-${RUNTIME_SHA256}'`, own, fonts: opts.fonts, tags, beacons: !!opts.ids }, `<main class="page">
 ${p.header}
 <figure class="desk">
 ${p.svg}

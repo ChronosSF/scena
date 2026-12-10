@@ -11,9 +11,10 @@
 // `pnpm legal` until the real ones replace them. The pages as built, the words a missing detail
 // is said with here and `pnpm legal`'s line for the details were approved by the founder on 8
 // December 2026 ("Approve"); its words for the hosts came after (docs/adr/0017-legal-and-privacy.md,
-// Decision 9). A sentence that changes here changes its test (test/legal.test.ts) and its date,
-// and every sentence of the Privacy text is to be true of the code: docs/adr/0017-legal-and-privacy.md
-// has the table.
+// Decision 9). The Privacy text's sentence on what a published page counts (item 15, the page's
+// beacons) was added on 9 December 2026, for the founder to approve. A sentence that changes here
+// changes its test (test/legal.test.ts) and its date, and every sentence of the Privacy text is to
+// be true of the code: docs/adr/0017-legal-and-privacy.md has the table.
 
 import { OPERATOR, type Operator } from "./operator.ts";
 
@@ -38,7 +39,7 @@ const RUN_BY: Detail = { detail: "runBy" }, WRITE_TO: Detail = { detail: "writeT
 
 export const PRIVACY: LegalText = {
   title: "Privacy",
-  updated: "8 December 2026",
+  updated: "9 December 2026",
   short: [
     "A published page sets no cookies and keeps nothing about who visits it.",
     "For an account we keep your email address, your page, and the few things signing in needs.",
@@ -49,7 +50,7 @@ export const PRIVACY: LegalText = {
       ["Scena is run by ", RUN_BY, ". For anything about your data, write to ", WRITE_TO, "."],
     ] },
     { heading: "Visitors of a published page", body: [
-      "A page at scena.example sets no cookies, stores nothing in your browser, and does not record your IP address or anything else that could tell you from another visitor. It loads nothing from other companies. The servers that deliver the page see your IP address while they answer, as every web server does; we do not keep it.",
+      "A page at scena.example sets no cookies, stores nothing in your browser, and does not record your IP address or anything else that could tell you from another visitor. It does count how often it is seen and which of its links are followed, noting with each view only the site you came from (not the page you were on) and the rough size of your screen: a phone's, a tablet's or larger. It loads nothing from other companies. The servers that deliver the page see your IP address while they answer, as every web server does; we do not keep it.",
       "If you report a page, we keep what you type: the reason, your words and, if you give one, your email address. The page's owner never sees them. We remove your email address once the report is settled.",
     ] },
     { heading: "People with an account", body: [

@@ -108,8 +108,9 @@ is, What the deploy has to set up says which.
 
 | The page says | What holds it |
 |---|---|
-| A published page sets no cookies and keeps nothing about who visits it (In short); a page at scena.example sets no cookies, stores nothing in your browser | No answer of the Worker sets a cookie: every header is its own (`apps/edge/src/worker.ts`), and `apps/edge/test/worker.test.ts` asserts no `Set-Cookie` on every answer it sees. The page's runtime uses no storage, no cookie and no request (`packages/renderer` names none of them), and its policy (`default-src 'none'`, no `connect-src`) lets it send nothing. In Chrome: `pnpm verify:edge` (no cookie), `tools/takedown-checks.ts` (the visitor's browser holds no cookie after the page, the report page and the Privacy page). Deploy: 4 |
-| …and does not record your IP address or anything else that could tell you from another visitor | The Worker writes nothing: its bindings are reads (`Env`: KV and R2 `get` alone), it logs nothing (no `console` in `apps/edge/src`), and the page asks nothing of anyone. Deploy: 4 |
+| A published page sets no cookies and keeps nothing about who visits it (In short); a page at scena.example sets no cookies, stores nothing in your browser | No answer of the Worker sets a cookie: every header is its own (`apps/edge/src/worker.ts`), and `apps/edge/test/worker.test.ts` asserts no `Set-Cookie` on every answer it sees. The page's runtime uses no storage and no cookie (`packages/renderer` names neither); since item 15 it sends its beacons (next rows), to its own origin alone, which a publish's policy allows (`connect-src 'self'`) and every other render's does not (`default-src 'none'`, no `connect-src`). In Chrome: `pnpm verify:edge` (no cookie), `tools/takedown-checks.ts` (the visitor's browser holds no cookie after the page, the report page and the Privacy page). Deploy: 4 |
+| …and does not record your IP address or anything else that could tell you from another visitor | The Worker writes nothing: its bindings are reads (`Env`: KV and R2 `get` alone). Since item 15 it logs one line for each beacon, of its checked values alone: the page's and the revision's ids and the referrer's host and the viewport's class, or the link's slot; never the request's address, its headers or its body as it came ([ADR 0013](0013-edge-worker.md), Decision 13; `apps/edge/test/worker.test.ts`; `pnpm verify:edge`). A host and one of three classes tell no visitor from another. The page asks nothing of anyone else. Deploy: 4 |
+| It does count how often it is seen and which of its links are followed, noting with each view only the site you came from (not the page you were on) and the rough size of your screen: a phone's, a tablet's or larger (item 15, for the founder's approval) | The runtime of a page published since item 15 sends a view once for a load, when it is first shown, and a click for each of its links followed, the panel's button or the plain list's (`packages/renderer/runtime/runtime.ts`; plan §6.4). A view carries the referrer's host alone (`URL.hostname`: no path, no query) and the viewport's class, one of three (`VIEWPORTS` in `@scena/scene/beacon`: under 600 px, under 1024, wider); a click carries the link's slot. Both carry the page's and the revision's ids, and nothing else. `pnpm verify:runtime` (the bodies as the server takes them, the referrer given whole); the demo pages, an export and every other render send nothing. Where the counts are kept is item 16's (Analytics Engine); until then the Worker's log, the row above |
 | It loads nothing from other companies | A publish renders with the typefaces from the page's own origin (`publishing/decide.ts`, `fonts: "/fonts/"`); the page's own policy allows fonts from there, images as `data:`, styles inline and its one script by hash; the Worker's header allows `'self'` alone. `pnpm verify:edge`: no other origin in Chrome. Deploy: 4 |
 | The servers that deliver the page see your IP address while they answer…; we do not keep it | As above for the Worker. Cloudflare's own request logs are kept only where a Logpush job or Workers Logs is set up. Deploy: 4 |
 | If you report a page, we keep what you type: the reason, your words and, if you give one, your email address | `reports` keeps the reason, the words, the address and when (`packages/db/src/schema.ts`: "Nothing else of a reporter is kept"); `reportFor` keeps only what was typed; the report page sets no cookie (`tools/takedown-checks.ts`); the server's log names no reporter's address or words (`apps/web/test/report.test.ts`) |
@@ -144,7 +145,10 @@ and put them to the founder: "download everything we keep about you", which the 
 three sentences say what it does not hold, the row above); and "without saying who did it"
 (Supabase Auth's own audit log names the account by its id, and by its address where it is written
 to the database, as on the local stack), which the founder was told of, and which What the deploy
-has to set up, 10, answers as far as the settings can.
+has to set up, 10, answers as far as the settings can. Item 15 (a published page's beacons, 9
+December 2026) added the sentence on what a page counts, and the page's date, for the founder to
+approve; the In short box's first line, which says a page "keeps nothing about who visits it", it
+left as it was, the counts saying nothing of who.
 
 ## Decision 6: email 3 leaves the reporter's address out
 
@@ -564,7 +568,8 @@ export's `steps`, new with the founder's answer on the download that day, as tol
 4. **On Cloudflare's public zone, nothing that sets a cookie, keeps a visitor's request or changes a
    page**: Bot Fight Mode and Super Bot Fight Mode off, and no challenge (they set `__cf_bm` and
    `cf_clearance`); Web Analytics' automatic setup off (it puts Cloudflare's script into every
-   page); the Worker's logs off (no `observability` in `wrangler.jsonc`, as today) and no Logpush
+   page); the Worker's logs off (no `observability` in `wrangler.jsonc`, as today: Workers Logs
+   would keep each request's details beside the beacons' lines, which hold none) and no Logpush
    job; no Zaraz; Email Address Obfuscation and Rocket Loader off (they rewrite pages and add a
    script). Each would make a sentence of "Visitors of a published page" false.
 5. **On Vercel, nothing that sets a cookie**: Skew Protection off (its `__vdpl` cookie), no

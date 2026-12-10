@@ -59,6 +59,38 @@ export async function facesOf(send: Page["send"], selector: string): Promise<str
  */
 export const originOf = (u: string): string => { try { return new URL(u).origin; } catch { return ""; } };
 
+/**
+ * What a rendered page gives its runtime (RuntimeData, packages/renderer): the JSON of its data
+ * block as it is written, escaped for a script element, found by its place: the first such tag (a
+ * drawing can hold no script, and the page's own text is escaped), to the end tag after it.
+ */
+export function dataBlock(html: string): string {
+  const start = '<script type="application/json" id="sd">', from = html.indexOf(start) + start.length;
+  return html.slice(from, html.indexOf("</script", from));
+}
+
+/** The ids a rendered page sends with its beacons (RenderOptions.ids): its page's and its revision's, null where it has none. */
+export function idsIn(html: string): [string | null, string | null] {
+  const data = JSON.parse(dataBlock(html)) as { p?: string; r?: string };
+  return [data.p ?? null, data.r ?? null];
+}
+
+/**
+ * Answers every https address the page asks for here, so that nothing goes out: a link followed
+ * from it arrives at a page of one word, and Google Fonts' stylesheet (a demo page's typeface) is an
+ * empty one. Its own origin, plain http in these checks, is left alone. Call it before the page is
+ * opened.
+ */
+export async function answerAway(page: Page): Promise<void> {
+  page.on("Fetch.requestPaused", (e: { requestId: string; request: { url: string } }) => {
+    const css = ["fonts.googleapis.com", "fonts.gstatic.com"].includes(new URL(e.request.url).hostname);
+    // not waited for: the page may have gone by the time it is answered
+    void page.send("Fetch.fulfillRequest", { requestId: e.requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: css ? "text/css" : "text/html; charset=utf-8" }],
+      body: Buffer.from(css ? "" : "<!DOCTYPE html><title>Arrived</title>").toString("base64") }).catch(() => {});
+  });
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: "https://*", requestStage: "Request" }] });
+}
+
 /** Whether a face the browser names is the family's own, or one of its instances. */
 export const isFace = (name: string, family: string) => name === family || name.startsWith(`${family} `);
 

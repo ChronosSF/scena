@@ -1269,11 +1269,15 @@ async function a11yChecks() {
   await k.press("Enter");
   await settled(() => page.eval<boolean>(`!!document.querySelector("dialog.picker[open] iframe")`), (open) => open, 5000);
   await axeAll("scene picker", () => 0);
-  // each stop: in the dialog (a card's frame is), or nowhere in the page (the browser's own controls); anything else is named
+  // Each stop: in the dialog (a card's frame is), or nowhere in the page (the browser's own controls);
+  // anything else is named. Read once, when the focus has come to rest: Tab into a card's frame, a
+  // page in a process of its own, can leave the studio's focus on its body for a moment before it is
+  // on the frame, and a stop read twice was once "not in the dialog", then the frame.
   const inPicker: string[] = [];
+  const stop = `(() => { const a = document.activeElement; return a.closest("dialog[open]") ? "in" : a === document.body || a === document.documentElement ? "browser" : a.outerHTML.slice(0, 80); })()`;
   for (let i = 0; i < 12; i++) {
     await k.press("Tab");
-    inPicker.push((await inDialog()) ? "in" : await page.eval<string>(`document.activeElement === document.body || document.activeElement === document.documentElement ? "browser" : document.activeElement.outerHTML.slice(0, 80)`));
+    inPicker.push(await settled(() => page.eval<string>(stop), (now, before) => now === before, 3000));
   }
   await tabTo("scene-use");
   await k.press("Enter");

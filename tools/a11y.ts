@@ -228,7 +228,14 @@ export async function axeLooks(page: Page, where: string, found: Record<string, 
     await settled(() => page.eval<string>(`innerWidth + " " + document.documentElement.scrollWidth + " " + document.querySelectorAll("iframe").length`), (now, before) => now === before, 3000);
     if (frame) await settled(() => Promise.resolve(page.frameCount()), (now, before) => now > 0 && now === before, 5000);
   };
-  const ran = (f: number) => page.frameCall(f, `async () => { for (let i = 0; i < 50 && !document.documentElement.dataset.boil; i++) await new Promise((r) => setTimeout(r, 100)); }`);
+  // The frame at `f` once Chrome has attached it, which comes a moment after its element is made (a
+  // scene card's, in a process of its own, was seen to come later than settledAt waits), and its
+  // page's runtime has run; false when it is not there to be read.
+  const ran = async (f: number) => {
+    if (!(await settled(() => Promise.resolve(page.frameCount() > f), (there) => there, 10_000))) return false;
+    await page.frameCall(f, `async () => { for (let i = 0; i < 50 && !document.documentElement.dataset.boil; i++) await new Promise((r) => setTimeout(r, 100)); }`);
+    return true;
+  };
   for (const l of LOOKS) {
     await look(page, l);
     const at = `${where} ${l.width} ${l.dark ? "dark" : "light"}`;
@@ -237,7 +244,8 @@ export async function axeLooks(page: Page, where: string, found: Record<string, 
     if (v.length) found[at] = v;
     if (!frame) continue;
     const f = frame();
-    await ran(f);
+    // a frame that never came is a finding of its own, not the end of the run
+    if (!(await ran(f))) { found[`${at} frame`] = [{ rule: "the frame's page was not there to be read", impact: null, nodes: [`frame ${f}; ${page.frameCount()} attached`] }]; continue; }
     const fv = await axe(page, `${at} frame`, f);
     if (fv.length) found[`${at} frame`] = fv;
   }

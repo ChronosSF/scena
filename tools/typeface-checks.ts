@@ -3,7 +3,7 @@
 // will (item 9). The page asks nothing of any other origin and shows its name in its own face;
 // and with that face's file held back until the page has painted, then let go, the text changes
 // face without moving the page: the layout shifts, summed as Lighthouse sums them (CLS, in
-// session windows), stay under the plan's 0.05 (§8.1). The same page without its fallback face in
+// session windows), stay under the plan's budget (§8.1, BUDGET.cls). The same page without its fallback face in
 // the stack is measured beside it, for comparison. A page whose text is Latin asks for its Latin
 // file alone; one with a Polish name and a Bulgarian bio asks for the Latin Extended and Cyrillic
 // files as well, and is drawn in its face alone where the face has those letters. Run by
@@ -17,13 +17,10 @@ import { DEFAULT_TYPEFACE, TYPEFACES, faceFont, faceSlug, fontFile, type PageDoc
 import { CLICK_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import type { Browser } from "./cdp.ts";
-import { facesOf, isFace, originOf, settled } from "./checks.ts";
+import { BUDGET, facesOf, isFace, originOf, settled } from "./checks.ts";
 import { FONTS_DIR } from "./typefaces.ts";
 
 type Check = (label: string, ok: boolean, detail?: unknown) => void;
-
-/** The plan's budget for layout shift (§8.1). */
-const CLS_BUDGET = 0.05;
 
 /** The desk and Pia's page (or another) in a curated face, rendered for publishing: its typefaces from its own origin. */
 function published(face: Typeface, page: PageDocument = PIA_PAGE): string {
@@ -32,8 +29,8 @@ function published(face: Typeface, page: PageDocument = PIA_PAGE): string {
   return renderPage(scene, page, { fonts: "/fonts/" }).html;
 }
 
-/** Pia's page with a Polish name and a Bulgarian bio. */
-const LETTERED: PageDocument = { ...PIA_PAGE, profile: { ...PIA_PAGE.profile, displayName: "Zofia Łęcka-Szczęsna", bio: "Илюстрации за деца и книги." } };
+/** Pia's page with a Polish name and a Bulgarian bio: a page that asks for more of its face's files than any other (pnpm budget measures it too). */
+export const LETTERED: PageDocument = { ...PIA_PAGE, profile: { ...PIA_PAGE.profile, displayName: "Zofia Łęcka-Szczęsna", bio: "Илюстрации за деца и книги." } };
 
 /** The same names, whatever their order. */
 const same = (a: string[], b: string[]) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
@@ -198,8 +195,8 @@ export async function typefaceChecks({ chrome, check }: { chrome: Browser; check
         console.log(`SKIP  ${face.family}'s fallback face stands on ${face.fallbackFace.local}, which this machine does not have  ${JSON.stringify(measured)}`);
         continue;
       }
-      check(`${face.family}'s file held back, then let go: the name shows in the fallback face (${face.fallbackFace.local}) and then its own, and the layout shift is under ${CLS_BUDGET}`,
-        inFace(r.held, face.fallbackFace.local) && !inFace(r.held, face.family) && inFace(r.arrived, face.family) && r.cls < CLS_BUDGET, measured);
+      check(`${face.family}'s file held back, then let go: the name shows in the fallback face (${face.fallbackFace.local}) and then its own, and the layout shift is under ${BUDGET.cls}`,
+        inFace(r.held, face.fallbackFace.local) && !inFace(r.held, face.family) && inFace(r.arrived, face.family) && r.cls < BUDGET.cls, measured);
     }
     // A Polish name and a Bulgarian bio. Shantell Sans has both subsets: the page asks for the three
     // files, preloaded or not, and nothing else, and draws the name and the bio in Shantell Sans alone.

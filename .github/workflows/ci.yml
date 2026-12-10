@@ -12,7 +12,10 @@
 #           Web Risk (tools/outside.ts) that write into its own KV and R2. Then the edge
 #           Worker (apps/edge) alone, with KV and R2 of its own. Nothing deploys it yet, and
 #           nothing reaches Cloudflare or Google (docs/adr/0013-edge-worker.md, Decision 11;
-#           docs/adr/0014-publish-pipeline.md).
+#           docs/adr/0014-publish-pipeline.md). Last, the plan's performance budget (pnpm
+#           budget): four pages rendered as a publish renders them, served by the Worker in
+#           workerd and loaded by Lighthouse, mobile preset, against the budget and the README's
+#           table of sizes; the runner's own numbers go into the job's summary.
 name: CI
 
 on:
@@ -75,8 +78,10 @@ jobs:
     runs-on: ubuntu-latest
     # the stack's first start pulls its images, a minute or two on a runner; the web app's browser
     # checks are most of the rest, 20 minutes of it by item 12a and more with each item that adds
-    # some (the job ran out of 25 there with no check failed)
-    timeout-minutes: 40
+    # some (the job ran out of 25 there with no check failed). It took 34 minutes by item 13 and
+    # item 15, and the performance budget (item 14) adds about three more, which left less room
+    # than one runner differs from the next: a job cut by its limit fails with no check failed
+    timeout-minutes: 50
     steps:
       # The local stack's ports (supabase/config.toml: the database's shadow 54420, the gateway
       # 54421, the database 54422, the mail catcher 54424) lie inside the range Linux takes a
@@ -116,11 +121,16 @@ jobs:
       - run: pnpm verify:web
       # the edge Worker in workerd, with local KV and R2; nothing reaches Cloudflare
       - run: pnpm verify:edge
-      - name: Keep the screenshots when a check fails
+      # Last, so that a page over its budget hides no other check's result. Lighthouse's Node
+      # module, five runs a page with its throttling simulated, about three minutes; its reports
+      # go to tools/out/budget/, kept below when a step fails
+      - name: Hold four pages to the plan's performance budget, and the README's table to the run
+        run: pnpm budget
+      - name: Keep the screenshots, axe's results and Lighthouse's reports when a check fails
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: verify-studio-screenshots
+          name: checks-screenshots-and-reports
           path: tools/out
           if-no-files-found: ignore
           retention-days: 7

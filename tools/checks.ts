@@ -1,7 +1,38 @@
-// What the headless-Chrome checks share (verify-studio, verify-web, verify-runtime): the
-// PASS/FAIL line with its count of failures, real input to a page by selector, a wait for what
-// a check is about to assert, and where a drawing is in a framed page.
-import { sleep, type Page } from "./cdp.ts";
+// What the headless-Chrome checks share (verify-studio, verify-web, verify-runtime, verify-edge,
+// budget): the plan's performance budget; the PASS/FAIL line with its count of failures, real
+// input to a page by selector, a wait for what a check is about to assert, and where a drawing is
+// in a framed page; and the studio's realistic page, made as a person makes it.
+import { LIMITS } from "@scena/scene";
+import { fixture, sleep, type Page } from "./cdp.ts";
+
+/**
+ * The plan's performance budget (§8.1), as the checks hold pages to it, each number declared here
+ * alone: the HTML's is the scene package's (LIMITS), which the studio's page budget shows too, and
+ * the runtime's is its build's (RUNTIME_BUDGET), which refuses a bigger one. A KB is 1,024 bytes,
+ * as the runtime's 5 KB is.
+ */
+export const BUDGET = {
+  /** the page and everything it loads, first view, compressed: at or under */
+  transfer: 150 * 1024,
+  /** the HTML, with its inline CSS, SVG and runtime, gzipped: at or under */
+  html: LIMITS.pageGzipBytes,
+  /** a face's files, as a Latin page loads them: at or under, but for the faces pnpm budget holds over it */
+  font: 60 * 1024,
+  /** Largest Contentful Paint, Lighthouse's mobile preset on slow 4G, in ms: under */
+  lcp: 1800,
+  /**
+   * Cumulative Layout Shift: under. Lighthouse loads a page unthrottled and simulates the rest, so
+   * its typeface arrives before its name paints, and it cannot see the swap from the fallback face:
+   * the hold-back checks of verify:runtime and verify:edge measure that, against this number.
+   */
+  cls: 0.05,
+  /**
+   * Total Blocking Time in ms, the issue's stand-in for Interaction to Next Paint (under 200 ms),
+   * which a load cannot measure: under. It counts from the first paint; a task that blocks before
+   * it shows in the Largest Contentful Paint alone.
+   */
+  tbt: 200,
+} as const;
 
 /**
  * Asks `read` again until `done` holds or `ms` pass, and gives the last answer. A check waits
@@ -156,4 +187,33 @@ export function input(page: Page) {
   }
 
   return { center, stillCenter, clickOn, keyWith, pressEnter, typeInto };
+}
+
+/** A point on the studio's empty workspace, left of the page: pressing it deselects, and brings up the page settings. */
+export const emptyWorkspace = (page: Page) => page.eval<[number, number]>(`(() => { const r = document.querySelector(".workspace").getBoundingClientRect(); return [r.x + 16, r.y + 120]; })()`);
+
+/**
+ * Pia's desk with the paper texture as its background and her lettered name (ADR 0003), made in
+ * the studio open in `page` by its own menu and file inputs, as a person makes it: the studio
+ * re-encodes the texture as WebP and sanitises the lettering, as it does for anyone. The plan's
+ * page "exported from the studio", which verify-studio exports and pnpm budget measures. Work on
+ * the canvas is replaced, as the studio asks.
+ */
+export async function deskWithBoard(page: Page): Promise<void> {
+  const { clickOn } = input(page);
+  const has = (expression: string) => settled(() => page.eval<boolean>(expression), (done) => done, 10_000);
+  const paper = `((s) => s.layers.some((l) => l.type === "background" && s.assets[l.asset] && s.assets[l.asset].kind === "raster"))(sceneStudio.store.getSnapshot().scene)`;
+  await clickOn('[data-ui="more"]');
+  await clickOn('[data-ui="menu-desk"]');
+  if (await page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="replace-ok"]')`)) await clickOn('dialog[open] [data-ui="replace-ok"]');
+  // the desk as it opens, without a background of its own
+  await has(`((s) => s.id === "desk" && s.license === "private")(sceneStudio.store.getSnapshot().scene) && !${paper}`);
+  await page.setFiles("#background-file", [fixture("paper-texture.png")]);
+  await has(paper);
+  // the page settings, where the lettering goes
+  const at = await emptyWorkspace(page);
+  await page.click(at[0], at[1]);
+  await has(`!!document.getElementById("lettering-file")`);
+  await page.setFiles("#lettering-file", [fixture("pia-lettering.svg")]);
+  await has(`!!(sceneStudio.store.getSnapshot().scene.header || {}).lettering`);
 }

@@ -71,7 +71,8 @@ tracked as [milestones and issues on GitHub](https://github.com/ChronosSF/scena/
   production code up to the wire; with no Cloudflare account and no Google key, the checks put
   local stand-ins at the other end, and the Worker above serves what they were sent. Without its
   configuration (`.env.example`) a server publishes nothing, and says so.
-- Vitest for tests, `tsc` 7 for type checks, headless Chrome over CDP for end-to-end checks.
+- Vitest for tests, `tsc` 7 for type checks, headless Chrome over CDP for end-to-end checks, and
+  Lighthouse's Node module for the performance budget (`pnpm budget`, under "Numbers" below).
 
 Why this and not the plan's full stack yet: [docs/adr/0001-tech-stack.md](docs/adr/0001-tech-stack.md).
 How the studio came to run in two apps: [docs/adr/0004-one-studio-two-apps.md](docs/adr/0004-one-studio-two-apps.md).
@@ -192,6 +193,7 @@ Other tools, all optional:
 | `pnpm fonts:upload` | Puts the typefaces' files into R2, where the Worker serves them at `/fonts/`, never replacing one that is there, with the publishing configuration of `.env.example`. Written for production; here it has only run against the local stand-in, in `pnpm verify:web` |
 | `pnpm typefaces` | Reads the typefaces' files in `fonts/` and the system faces under `C:\Windows\Fonts`, prints each fallback face's numbers and each face's link preview files' (their letters, x-height and joined pairs), and says whether `TYPEFACES` and `THEME_FACE` (Inter) have them (Windows only) |
 | `pnpm measure [--soft]` | Boil frame cost at 375×812 @3x with 1×, 4× and 6× CPU slowdown, against the original prototype; then the desk with three objects flipping frames at 6 fps |
+| `pnpm budget [--write]` | The plan's performance budget, on four pages rendered as a publish renders them and served by the edge Worker in workerd, the HTML gzipped as the edge would send it: Pia's desk, the desk with the steaming mug, the desk with a paper background and her lettered name made in the studio, and a page with a Polish name and a Bulgarian bio. Lighthouse (its Node module, mobile preset, simulated slow 4G) loads each five times; the medians of Largest Contentful Paint, Cumulative Layout Shift and Total Blocking Time, each page's HTML gzipped and what it transfers, its requests (its own origin alone) and its one script (the runtime, by its hash) are held to the budget, and so are the demo files as built, the runtime and each typeface's files; a page or a face over its budget only when it is named, held at exactly its font files' bytes. Fails on any number over its budget, or a size that is not the one under "Numbers" below; `--write` writes those tables. Run `pnpm build` first; Lighthouse's reports go to `tools/out/budget/`. Takes about two and a half minutes |
 
 The Chrome-based tools use the installed Chrome or Edge (or set `CHROME_PATH`). They write
 screenshots and exports to `tools/out/`, which git ignores.
@@ -308,21 +310,77 @@ The web app's own pages (sign-in, `/admin`) use the same theme at a roomier scal
 |---|---|---|
 | ![](docs/design/studio-light.png) | ![](docs/design/studio-dark.png) | ![](docs/design/studio-375.png) |
 
-## Numbers (measured 9 November 2026, this build)
+## Numbers
+
+The plan's performance budget ([§8.1](docs/development-plan.md#81-budget)), measured by `pnpm budget`
+on four pages as a publish renders them and the edge Worker serves them, compressed as the edge
+would send them (the HTML gzipped, at level 9; a woff2 file is compressed already). It writes the
+two tables below when given `--write`. CI runs it in the `chrome` job, where it fails when a number
+is over its budget or a size is not the one below, and puts the runner's own tables in the job's
+summary.
+
+<!-- pnpm budget: sizes -->
+| Page, as a publish renders it and the edge serves it | HTML | Gzipped (budget 60 KB) | Transfer, first view (budget 150 KB) |
+|---|---|---|---|
+| Pia's desk (the page `demo-desk.html` shows) | 26.0 KB | 8.1 KB | 85.6 KB: the page and 1 font file |
+| The desk with the steaming mug, three frames (`demo-frames.html`) | 29.3 KB | 8.8 KB | 86.2 KB: the page and 1 font file |
+| The desk with a paper-texture background and her lettered name, made in the studio | 33.6 KB | 14.0 KB | 91.4 KB: the page and 1 font file |
+| Pia's page with a Polish name and a Bulgarian bio, in Shantell Sans | 26.2 KB | 8.2 KB | 179.3 KB: the page and 3 font files: over, held at 175,160 B of font files |
+| `demo-desk.html` as built (its typeface from Google Fonts, not measured) | 24.0 KB | 7.6 KB | not measured |
+| `demo-frames.html` as built (its typeface from Google Fonts, not measured) | 27.4 KB | 8.3 KB | not measured |
+
+Held over the transfer budget, at exactly the bytes of its font files: Pia's page with a Polish name and a Bulgarian bio, in Shantell Sans, which needs all three of Shantell Sans's files; its weight is accepted with the two faces, by the founder's decision of 10 December 2026 (issue 26), taken with these pages measured: "Hold as exceptions".
+
+The page runtime: 4,037 B minified, 1.9 KB gzipped (budget 5,120 B minified, its build's `RUNTIME_BUDGET`).
+
+| Typeface | Its files | A Latin page loads (budget 60 KB) | A page with Latin Extended and Cyrillic letters loads |
+|---|---|---|---|
+| Shantell Sans | Latin 77.4 KB, Latin Extended 36.3 KB, Cyrillic 57.3 KB | 77.4 KB: over, held at 79,292 B | 171.1 KB |
+| Caveat | Latin 73.2 KB, Latin Extended 28.8 KB, Cyrillic 75.4 KB | 73.2 KB: over, held at 74,932 B | 177.4 KB |
+| Patrick Hand | Latin 23.4 KB, Latin Extended 19.6 KB | 23.4 KB | 43.0 KB (it has no Cyrillic) |
+| Kalam | Latin 400 21.8 KB, Latin 700 21.6 KB, Latin Extended 400 11.9 KB, Latin Extended 700 11.9 KB | 43.4 KB | 67.2 KB (it has no Cyrillic) |
+| Fredoka | Latin 29.0 KB, Latin Extended 4.5 KB | 29.0 KB | 33.5 KB (it has no Cyrillic) |
+| Instrument Serif | Latin 20.5 KB, Latin Extended 11.3 KB | 20.5 KB | 31.9 KB (it has no Cyrillic) |
+
+Held over the font's budget at exactly their size, by the founder's decision of 10 December 2026 (issue 26), taken with these pages measured ("Hold as exceptions"): Shantell Sans (the default face, one variable file for weights 400 to 800, Google Fonts' Latin subset as it comes) and Caveat (one variable file for weights 400 to 700, Google Fonts' Latin subset as it comes).
+<!-- pnpm budget: end of sizes -->
+
+By the files' sizes (10 December 2026), a page goes over the transfer budget when it needs all
+three of Shantell Sans's files, as the page with a Polish name and a Bulgarian bio does, and so
+would a page in Caveat with Cyrillic letters, at about 157 KB (not measured); every Latin page is
+under it, 86 to 91 KB.
+
+Timings move from machine to machine: CI holds them to the budget, not to these. Lighthouse
+simulates the slow phone by multiplying the main thread's work on the machine it runs on by four,
+so a slower machine reads slower; its benchmark index is in the line above the table. In about one
+load in four, of any page, Total Blocking Time also carries Lighthouse's own DevTools session
+attaching to the page as it loads (up to 150 ms here), which no visitor has: the median of five
+runs keeps one or two such loads out of the number.
+
+<!-- pnpm budget: timings -->
+Lighthouse 13.7.0, its mobile preset (a Moto G Power's screen on slow 4G, 150 ms and 1.6 Mbit/s, its CPU four times slower: simulated), the median of 5 runs a page, in headless Chrome 158 on Windows (Lighthouse's CPU benchmark there: 2536), 10 December 2026.
+
+| Page | Largest Contentful Paint (budget: under 1.8 s) | Its element | Cumulative Layout Shift (under 0.05) | Total Blocking Time (under 200 ms) |
+|---|---|---|---|---|
+| Pia's desk | 0.82 s | `h1.name`, "Pia Morandi" | 0.000 | 1 ms |
+| The desk with the steaming mug | 0.82 s | `h1.name`, "Pia Morandi" | 0.000 | 2 ms |
+| The desk on paper, lettered | 1.38 s | `g.bgr > image` | 0.000 | 0 ms |
+| A Polish name, a Bulgarian bio | 0.83 s | `h1.name`, "Zofia Łęcka-Szczęsna" | 0.000 | 9 ms |
+<!-- pnpm budget: end of timings -->
+
+Not measured on a real phone yet. Lighthouse simulates a slow phone on slow 4G from a load on a fast
+machine, and Chrome's CPU throttling (below) slows only the main thread: both can understate a budget
+Android.
+
+Measured by `pnpm measure` on 9 November 2026:
 
 | Item | Result | Budget in the plan |
 |---|---|---|
-| Page runtime | 3.1 KB minified, 1.5 KB gzipped | 5 KB |
-| `demo-desk.html` | 23.6 KB raw, 7.3 KB gzipped | 60 KB gzipped |
-| `demo-frames.html` (the desk plus the steaming mug, three frames) | 27.1 KB raw, 8.0 KB gzipped | 60 KB gzipped |
-| Pia's desk with a paper-texture background and her lettered name, exported from the studio | 31.0 KB raw, 12.8 KB gzipped | 60 KB gzipped |
-| Studio build (`dist/index.html`, React and Radix included) | 570 KB raw, 178 KB gzipped | — |
 | Frames: three objects flipping at 6 fps on top of the boil, 1× to 6× CPU | 8 to 30 ms of main thread per second; boil frames unchanged at 16.7 ms ([ADR 0002](docs/adr/0002-frame-animation.md)) | < 16 ms main-thread per frame |
-| Desk lint | 113 of 400 shapes, 5 of 8 clickable, 20 of 24 assets, worst contrast 5.2:1 | 4.5:1 |
 | Boil frame cost, headless Chrome, 375×812 at 3×, software rendering, 1× to 6× CPU slowdown | 16.6–16.7 ms per frame; drawing work 9–10 ms per seed change with per-object filters (11–14 ms with the prototype's single filter) | < 16 ms main-thread per frame |
 
-Not measured on a real phone yet. Chrome's CPU throttling slows only the main thread, so it
-understates a budget Android.
+The scene lint's counts are what `pnpm lint:scene packages/scenes/desk.scene.json` prints, and the
+studio build's size what `pnpm build:studio` prints for `dist/index.html`.
 
 ## Not built yet
 

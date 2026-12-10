@@ -15,7 +15,7 @@ import { smallDesk } from "@scena/scenes/testing";
 import { FIRST_FACES_HREF, MORE_FACES_HREF } from "@scena/studio/fonts";
 import { LOOKS, UNPRESSABLE, axOf, axe, axeLooks, keys, look, unclear, type AxeFinding } from "./a11y.ts";
 import { fixture, launch, sleep } from "./cdp.ts";
-import { checks, dataBlock, drawingInFrame, input, settled } from "./checks.ts";
+import { BUDGET, checks, dataBlock, deskWithBoard, drawingInFrame, emptyWorkspace, input, settled } from "./checks.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "tools", "out");
@@ -30,10 +30,6 @@ await page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900
 await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
 
 const { center, clickOn, keyWith, typeInto } = input(page);
-/** Opening another scene asks first when there is work on the canvas: agree. */
-async function confirmReplace() {
-  if (await page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="replace-ok"]')`)) await clickOn('dialog[open] [data-ui="replace-ok"]');
-}
 const state = () => page.eval<any>(`(() => { const s = sceneStudio.store.getSnapshot(); return { layers: s.scene.layers.map((l) => l.id + ":" + l.type), sel: s.sel, links: s.page.links, palette: s.page.theme.palette, mode: s.page.theme.mode, view: s.view }; })()`);
 const layer = (id: string) => page.eval<any>(`sceneStudio.store.getSnapshot().scene.layers.find((l) => l.id === ${JSON.stringify(id)})`);
 const ALT = 1, CTRL = 2, SHIFT = 8;
@@ -86,8 +82,6 @@ const hookDownloads = () => page.eval(`(() => {
   };
 })()`);
 const downloads = () => page.eval<Record<string, string>>(`(async () => { const o = {}; for (const [k, v] of Object.entries(window.__dl)) o[k] = await v; return o; })()`);
-/** A point on the empty workspace, left of the page: pressing it deselects. */
-const emptyWorkspace = () => page.eval<[number, number]>(`(() => { const r = document.querySelector(".workspace").getBoundingClientRect(); return [r.x + 16, r.y + 120]; })()`);
 
 // boot clean
 await page.goto(target, 1200);
@@ -333,7 +327,7 @@ check("the drawn desk top sample goes over the mat; both backgrounds draw clippe
   (boardHtml.match(/<g class="bg" aria-hidden="true" clip-path=/g) || []).length === 2 && !/filter="url\(#ed-b-(paper-texture|desk-top)\)"/.test(boardHtml), board.bgs);
 
 // nothing selected: a press on the empty workspace shows the page settings
-const ws = await emptyWorkspace();
+const ws = await emptyWorkspace(page);
 await page.click(ws[0], ws[1]);
 await sleep(250);
 const inspLabel = await page.eval<string>(`document.getElementById("inspector").getAttribute("aria-label")`);
@@ -478,17 +472,7 @@ check("the round trip carries backgrounds, lettering and the typeface", /"type":
 
 // a realistic export: Pia's desk with the paper texture under it and her lettered name, against the plan's budget
 await clickOn('[data-ui="view-edit"]');
-await clickOn('[data-ui="more"]');
-await clickOn('[data-ui="menu-desk"]');
-await confirmReplace();
-await sleep(300);
-await setFiles("#background-file", [fixture("paper-texture.png")]);
-await sleep(1500);
-const wsAt = await emptyWorkspace();
-await page.click(wsAt[0], wsAt[1]);
-await sleep(300);
-await setFiles("#lettering-file", [fixture("pia-lettering.svg")]);
-await sleep(1200);
+await deskWithBoard(page);
 await hookDownloads();
 await clickOn('[data-ui="export"]');
 await sleep(400);
@@ -498,7 +482,7 @@ const piaHtml = Object.values(await downloads())[0] || "";
 await page.eval(`document.querySelector("dialog[open]")?.close()`);
 writeFileSync(join(out, "pia-board-lettering.html"), piaHtml);
 const piaGz = gzipSync(Buffer.from(piaHtml), { level: 9 }).length;
-check("Pia's desk with a paper background and lettering exports within the 60 KB compressed budget", piaGz <= 60 * 1024 && piaHtml.includes("data:image/webp") && piaHtml.includes('class="name lettered"'),
+check(`Pia's desk with a paper background and lettering exports within the ${BUDGET.html / 1024} KB compressed budget`, piaGz <= BUDGET.html && piaHtml.includes("data:image/webp") && piaHtml.includes('class="name lettered"'),
   { raw: `${(piaHtml.length / 1024).toFixed(1)} KB`, gzip: `${(piaGz / 1024).toFixed(1)} KB` });
 
 // keyboard: Tab reaches the skip link first, and focus is drawn

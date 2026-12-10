@@ -82,6 +82,19 @@ until a feature needs it.
     panel's button and the links is in the ink. Each must be found in the prototype's file exactly
     once, or parity fails; the file itself stays as the prototype built it
     ([docs/research/a11y-m2.md](../research/a11y-m2.md)).
+  - *Since the performance budget (issue 26, 10 December 2026):* `lighthouse` (13.7.0, the newest
+    release a week old), a development dependency of the root, pinned beside `axe-core` (the
+    accessibility pass's, above), measures the plan's budget (§8.1) on the sample pages
+    (`tools/budget.ts`, `pnpm budget`) in the Chrome `tools/cdp.ts` starts: it downloads no
+    browser and runs no install script, and its Node module never starts the error reporting its
+    command line asks about. **Lighthouse alone, not `@lhci/cli`**, by the founder's choice of 9
+    December 2026: Lighthouse CI brings a server, prompts and uploads this project would not use,
+    on older major versions; the assertions and the README's table are this repository's own.
+    Lighthouse asks for `axe-core` 4.14.1, the root's, so there is one copy. Two typefaces over the
+    font's 60 KB (Shantell Sans and Caveat), and the sample page over 150 KB with all three of
+    Shantell Sans's files, are held as exceptions at exactly their bytes, by the founder's decision
+    of 10 December 2026 with the pages measured ("Hold as exceptions"; a subsetting tool was not
+    taken).
 - **Type checking:** TypeScript 7 (the native compiler), strict, `tsc --noEmit` only. Vite and
   Vitest strip types themselves.
 - **Exact versions** are pinned in `package.json` (`save-exact`) and in `pnpm-lock.yaml`.

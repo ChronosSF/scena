@@ -543,7 +543,7 @@ Link-in-bio services attract phishing. Minimum set: Safe Browsing check at publi
 
 ## 8. Performance budget for animated SVG scenes on low-end phones
 
-Target devices: a 2020-class budget Android (Moto G Power, Galaxy A14 class, 4 cores, 3 to 4 GB RAM) on throttled 4G, and iPhone SE (2nd generation). Test in Chrome Android, Safari iOS and Firefox Android. Lighthouse CI runs on the built-in sample pages on every renderer change; a real low-end Android is bought in week 1 (around €120) and used at every milestone.
+Target devices: a 2020-class budget Android (Moto G Power, Galaxy A14 class, 4 cores, 3 to 4 GB RAM) on throttled 4G, and iPhone SE (2nd generation). Test in Chrome Android, Safari iOS and Firefox Android. Lighthouse runs on the built-in sample pages, as a publish renders them and the edge serves them, on every push and pull request, and fails the build on a number over budget (`pnpm budget`, issue 26: Lighthouse's Node module alone, not Lighthouse CI, whose server and uploads this project does not use); a real low-end Android is bought in week 1 (around €120) and used at every milestone.
 
 ### 8.1 Budget
 

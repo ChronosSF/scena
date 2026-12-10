@@ -105,12 +105,24 @@ function startFailure(exe: string, port: number, what: string, said: string): st
   ].join("\n");
 }
 
-export async function launch({ port = 9333, headed = false, gpu = true, fileAccess = true } = {}): Promise<Browser> {
+/**
+ * `local`: Chrome reaches nothing beyond this machine. Its own requests in the background (updates
+ * of its components, its lists, its field trials: a fresh profile made a dozen, to Google) are
+ * off, as Chrome's switch for network performance testing turns them off; no host resolves but
+ * this machine's, localhost and 127.0.0.1, so nothing else can be reached either; and the media
+ * router, which looks for screens to cast to on the local network (it opened mDNS's port), is off.
+ * `motion`: pages see no reduced motion asked for, as a visitor's browser has it by default,
+ * whatever this machine's own setting says (a Remote Desktop session asks for reduced motion), for
+ * the pages a check cannot emulate it in itself (Lighthouse opens its own).
+ */
+export async function launch({ port = 9333, headed = false, gpu = true, fileAccess = true, local = false, motion = false } = {}): Promise<Browser> {
   const exe = CANDIDATES.find((p) => existsSync(p));
   if (!exe) throw new Error("No Chrome or Edge found; set CHROME_PATH.");
   const profile = mkdtempSync(join(tmpdir(), "scena-cdp-"));
   const flags = [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
     "--hide-scrollbars", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows"];
+  if (local) flags.push("--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "--disable-features=MediaRouter");
+  if (motion) flags.push("--force-prefers-no-reduced-motion");
   if (fileAccess) flags.push("--allow-file-access-from-files");
   flags.push(headed ? "--window-position=-2400,0" : "--headless=new");
   if (headed) flags.push("--window-size=420,900");

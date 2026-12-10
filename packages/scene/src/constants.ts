@@ -177,4 +177,9 @@ export const LIMITS = {
   /** a hand-lettered name: warn above, error above */
   letteringBytesSoft: 60 * 1024,
   letteringBytes: 150 * 1024,
+  /**
+   * a published page's HTML, its CSS, drawings and runtime inline, gzipped: the plan's budget
+   * (§8.1), which the studio's page budget shows and pnpm budget (tools/budget.ts) holds
+   */
+  pageGzipBytes: 60 * 1024,
 } as const;

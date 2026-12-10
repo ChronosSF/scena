@@ -9,10 +9,10 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { BACKGROUND_SAMPLES, DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { ADDRESS_PREFIX, DEFAULT_TYPEFACE, PAGE_IDS, faceFont, fontFile, typeface, validateScene, type PageDocument, type Part, type SceneDocument } from "@scena/scene";
+import { ADDRESS_PREFIX, DEFAULT_TYPEFACE, LIMITS, PAGE_IDS, faceFont, fontFile, typeface, validateScene, type PageDocument, type Part, type SceneDocument } from "@scena/scene";
 import { CLICK_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { renderNotice, renderPage, renderParts, RUNTIME_JS, RUNTIME_SHA256, type Notice, type RenderOptions } from "../src/index.ts";
-import { buildRuntime } from "../scripts/build-runtime.ts";
+import { RUNTIME_BUDGET, buildRuntime } from "../scripts/build-runtime.ts";
 import { stored } from "./stored.ts";
 import { parity } from "../../../tools/parity.ts";
 import { dataBlock } from "../../../tools/checks.ts";
@@ -180,7 +180,7 @@ describe("desk + Pia", () => {
       expect(html, JSON.stringify(opts)).not.toContain("/privacy");
     }
     // a published page with them stays within the page's budget
-    expect(gzipSync(Buffer.from(renderPage(desk, { ...clone(pia), badge: true, handle: "pia" }, { fonts: "/fonts/", card }).html), { level: 9 }).length).toBeLessThanOrEqual(60 * 1024);
+    expect(gzipSync(Buffer.from(renderPage(desk, { ...clone(pia), badge: true, handle: "pia" }, { fonts: "/fonts/", card }).html), { level: 9 }).length).toBeLessThanOrEqual(LIMITS.pageGzipBytes);
   });
 
   test("the public host is written once, in ADDRESS_PREFIX (@scena/scene): the renderer's source names it nowhere of its own", () => {
@@ -213,14 +213,14 @@ describe("self-contained and secure", () => {
   test("the runtime is in sync with its source and within 5 KB minified", async () => {
     const fresh = await buildRuntime({ write: false });
     expect(fresh.code, "src/runtime.generated.ts is stale; run pnpm gen").toBe(RUNTIME_JS);
-    expect(RUNTIME_JS.length).toBeLessThanOrEqual(5120);
+    expect(RUNTIME_JS.length).toBeLessThanOrEqual(RUNTIME_BUDGET);
     expect(() => new Function(RUNTIME_JS)).not.toThrow();
     for (const feature of ["IntersectionObserver", "visibilitychange", "45e3", "hardwareConcurrency", "deviceMemory", "saveData", "requestAnimationFrame", "aria-pressed", "prefers-reduced-motion", "sendBeacon", VIEW_PATH, CLICK_PATH])
       expect(RUNTIME_JS, `runtime handles ${feature}`).toContain(feature);
   });
 
   test("page HTML stays within 60 KB compressed", () => {
-    expect(gzipSync(Buffer.from(html), { level: 9 }).length).toBeLessThanOrEqual(60 * 1024);
+    expect(gzipSync(Buffer.from(html), { level: 9 }).length).toBeLessThanOrEqual(LIMITS.pageGzipBytes);
   });
 
   test("user text is escaped everywhere", () => {

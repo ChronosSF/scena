@@ -4,20 +4,17 @@
 // back at the browser until the page has painted, then let go. The page asks nothing of any origin
 // but the app's own; its text is drawn in the fallback face (a system face sized to Inter) and then
 // in Inter, at weights Inter's files have; and the layout shift when Inter arrives, summed as
-// Lighthouse sums it, stays under the plan's 0.05 (§8.1). The same page without the fallback face,
+// Lighthouse sums it, stays under the plan's budget (§8.1, BUDGET.cls). The same page without the fallback face,
 // its rule taken out of the document, is measured beside it, for comparison. Run by
 // tools/verify-web.ts.
 import { fontFaces } from "@scena/renderer";
 import { fontFile } from "@scena/scene";
 import { THEME_FACE, THEME_LATIN } from "@scena/studio/fonts";
 import type { Browser, Page } from "./cdp.ts";
-import { facesOf, isFace, originOf, settled } from "./checks.ts";
+import { BUDGET, facesOf, isFace, originOf, settled } from "./checks.ts";
 import { SHIFTS, TWO_FRAMES, facesHere } from "./typeface-checks.ts";
 
 type Check = (label: string, ok: boolean, detail?: unknown) => void;
-
-/** The plan's budget for layout shift (§8.1). */
-const CLS_BUDGET = 0.05;
 
 const INTER_FILES = THEME_FACE.files.map((f) => fontFile(THEME_FACE, f));
 const FALLBACK = THEME_FACE.fallbackFace.local;
@@ -139,12 +136,12 @@ export async function themeFaceChecks({ chrome, origin, signIn, check }: { chrom
       ok &&= r.elsewhere.length === 0 && r.inter.join() === THEME_LATIN && r.errors.length === 0
         && r.arrived.length > 0 && r.arrived.every((n) => isFace(n, THEME_FACE.family))
         && r.weights.length > 0 && r.weights.every((w) => THEME_FACE.weights.includes(w)) && bare.taken === true
-        && (!fallbackHere || (r.held.length > 0 && r.held.every((n) => isFace(n, FALLBACK)) && r.shift < CLS_BUDGET));
+        && (!fallbackHere || (r.held.length > 0 && r.held.every((n) => isFace(n, FALLBACK)) && r.shift < BUDGET.cls));
       widths[width] = { shift: r.shift, withoutFallbackFace: bare.shift, cls: r.cls, held: r.held, arrived: r.arrived, weights: r.weights,
-        elsewhere: r.elsewhere, inter: r.inter, errors: r.errors, ...(r.shift >= CLS_BUDGET || r.cls >= CLS_BUDGET ? { shifts: r.shifts } : {}) };
+        elsewhere: r.elsewhere, inter: r.inter, errors: r.errors, ...(r.shift >= BUDGET.cls || r.cls >= BUDGET.cls ? { shifts: r.shifts } : {}) };
     }
     if (!fallbackHere) console.log(`SKIP  ${place.name}: Inter's fallback face stands on ${FALLBACK}, which this machine does not have, so the held face and the shift are not checked  ${JSON.stringify(widths)}`);
-    check(`${place.name}, cold, Inter's Latin file held back until it has painted and then let go, at 375 and 1440 px: nothing asked of any origin but this one, and of Inter's files the Latin one alone; the text ${fallbackHere ? `in the fallback face (${FALLBACK}) and ` : ""}then in Inter, at weights Inter's files have${fallbackHere ? `; the layout shift as Inter arrives under ${CLS_BUDGET}` : ""}`,
+    check(`${place.name}, cold, Inter's Latin file held back until it has painted and then let go, at 375 and 1440 px: nothing asked of any origin but this one, and of Inter's files the Latin one alone; the text ${fallbackHere ? `in the fallback face (${FALLBACK}) and ` : ""}then in Inter, at weights Inter's files have${fallbackHere ? `; the layout shift as Inter arrives under ${BUDGET.cls}` : ""}`,
       ok, widths);
   }
 }

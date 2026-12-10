@@ -19,7 +19,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { renderPage, RUNTIME_JS, RUNTIME_SHA256 } from "@scena/renderer";
+import { RUNTIME_JS, RUNTIME_SHA256 } from "@scena/renderer";
 import { DEFAULT_TYPEFACE, TYPEFACES, fontFile } from "@scena/scene";
 import { BEACON_BYTES, CLICK_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
@@ -27,9 +27,11 @@ import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, cardKey, cardPat
 import { POINTERS_KEPT } from "../apps/edge/src/worker.ts";
 import { startAsker, startEdge, type LocalWorker } from "../apps/edge/local.ts";
 import { drawCard } from "../apps/web/publishing/card.ts";
+import { renderPublished } from "../apps/web/publishing/decide.ts";
+import { asPublished } from "../apps/web/publishing/rules.ts";
 import { LOOKS, axe, look, type AxeFinding } from "./a11y.ts";
 import { launch, repoRoot, type Browser, type Page } from "./cdp.ts";
-import { answerAway, checks, facesOf, isFace, originOf, settled } from "./checks.ts";
+import { BUDGET, answerAway, checks, facesOf, isFace, originOf, settled } from "./checks.ts";
 import { SHIFTS, TWO_FRAMES, facesHere } from "./typeface-checks.ts";
 import { FONTS_DIR } from "./typefaces.ts";
 
@@ -39,7 +41,6 @@ const { check, failed } = checks();
 
 /** The app's origin, pointed at nothing: .invalid never resolves. */
 const APP = "https://app.scena.invalid";
-const CLS_BUDGET = 0.05;
 /** How long the isolate keeps a pointer, as the issue says it: the check's own number, not the Worker's. */
 const MINUTE = 60_000;
 
@@ -87,9 +88,9 @@ try {
   const point = (key: string, pointer: Pointer) => edge.bindings.POINTERS.put(key, JSON.stringify(pointer));
   const published = (p: ReturnType<typeof page>): Pointer => ({ pageId: p.id, revisionId: p.rev });
 
-  // as publishing renders it (apps/web/publishing/decide.ts): its link preview image named, the badge on, so its foot has its three links, and the ids it is stored under for its beacons
+  // as a publish renders it (renderPublished): its link preview image named, the badge on, so its foot has its three links, and the ids it is stored under for its beacons
   const piaIds = { page: randomUUID(), revision: randomUUID() };
-  const PIA = page(renderPage(DESK_SCENE, { ...PIA_PAGE, badge: true }, { fonts: "/fonts/", card: `${PUBLIC}${cardPath("pia", "0")}`, ids: piaIds }).html, RUNTIME_SHA256, piaIds);
+  const PIA = page(renderPublished(DESK_SCENE, asPublished(PIA_PAGE, "pia"), piaIds), RUNTIME_SHA256, piaIds);
   // A page rendered last month: its runtime is not today's (other bytes, the same behaviour), and
   // its own policy and its object's metadata name that runtime's hash, as they did when it was made.
   const OLD_JS = `${RUNTIME_JS}/* the runtime of an older renderer */`, OLD_SHA = sha256(OLD_JS, "base64");
@@ -446,7 +447,7 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
   const shift = await held.page.call<{ cls: number; shifts: unknown[] }>(SHIFTS);
   const measured = { cls: +shift.cls.toFixed(4), held: held.heldFaces, arrived: held.faces, shifts: shift.shifts };
   if (!fallbackHere) console.log(`SKIP  the 404's held face: its fallback face stands on ${DEFAULT_TYPEFACE.fallbackFace.local}, which this machine does not have  ${JSON.stringify(measured)}`);
-  else check(`the 404 with its typeface held back until it has painted, then let go: the heading in the fallback face (${DEFAULT_TYPEFACE.fallbackFace.local}), then in its own, and the layout shift under ${CLS_BUDGET}`,
-    held.heldFaces.some((n) => isFace(n, DEFAULT_TYPEFACE.fallbackFace.local)) && held.faces.some((n) => isFace(n, DEFAULT_TYPEFACE.family)) && shift.cls < CLS_BUDGET, measured);
+  else check(`the 404 with its typeface held back until it has painted, then let go: the heading in the fallback face (${DEFAULT_TYPEFACE.fallbackFace.local}), then in its own, and the layout shift under ${BUDGET.cls}`,
+    held.heldFaces.some((n) => isFace(n, DEFAULT_TYPEFACE.fallbackFace.local)) && held.faces.some((n) => isFace(n, DEFAULT_TYPEFACE.family)) && shift.cls < BUDGET.cls, measured);
   await held.close();
 }

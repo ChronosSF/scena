@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { CircleCheck, CircleX, TriangleAlert } from "lucide-react";
-import { lintPage, lintScene, type LintCheck } from "@scena/scene";
+import { LIMITS, lintPage, lintScene, type LintCheck } from "@scena/scene";
 import { renderPage } from "@scena/renderer";
 import { useStudio } from "../store.ts";
 import { useDebounced } from "../hooks.ts";
@@ -63,9 +63,10 @@ function usePageWeight(): LintCheck | null {
     const images = Object.values(scene.assets).reduce((s, a) => s + (a.kind === "raster" ? a.url.length : 0), 0);
     void gzipSize(html.replace(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/g, "data:")).then((gz) => {
       if (!live) return;
-      const level = gz > 60 * 1024 ? "error" : gz > 48 * 1024 ? "warn" : "ok";
+      // over the budget, or within its last fifth
+      const level = gz > LIMITS.pageGzipBytes ? "error" : gz > 0.8 * LIMITS.pageGzipBytes ? "warn" : "ok";
       setCheck({ id: "weight", level, label: "Page weight",
-        detail: `${kb(gz)} gzipped HTML, CSS, SVG and script of a 60 KB budget` + (images ? `; plus ${kb(images)} of inlined PNG (served from the CDN when published)` : "") });
+        detail: `${kb(gz)} gzipped HTML, CSS, SVG and script of a ${LIMITS.pageGzipBytes / 1024} KB budget` + (images ? `; plus ${kb(images)} of inlined PNG (served from the CDN when published)` : "") });
     });
     return () => { live = false; };
   }, [settled]); // the documents are read when the edits settle

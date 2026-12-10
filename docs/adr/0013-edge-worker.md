@@ -10,8 +10,9 @@
   writes to, the security headers, "No page here" and "Nothing here yet", the old address's
   redirect, and the checks, all local. Not part of it: the publish pipeline and anything that
   writes R2 or KV (item 10), the link preview image (item 8, which adds its route here:
-  [ADR 0015](0015-link-preview-image.md)), the badge (item 7), the analytics beacons,
-  custom-domain provisioning, abuse controls, a real deploy.
+  [ADR 0015](0015-link-preview-image.md)), the badge (item 7), the analytics beacons (item 15,
+  which adds their route here: Decision 13), custom-domain provisioning, abuse controls, a real
+  deploy.
 
 ## Context
 
@@ -35,7 +36,7 @@ pipeline will write. A package of its own was the other way: one more package fo
 |---|---|---|
 | KV | `h:{handle}` (`handleKey`) | JSON, one of: `{"pageId", "revisionId"}` (published), `{"pageId", "revisionId": null}` (unpublished; an address claimed and never published has no key, since ADR 0014), `{"movedTo": "<handle>", "until": "<ISO 8601>"}` (an address the page left, `until` being `heldHandle(page, now).until` from `@scena/db`) |
 | KV | `d:{hostname}` (`hostKey`), the hostname as a URL's `hostname` gives it: lowercase, punycode, no port | the first two shapes; a `movedTo` there leads nowhere |
-| R2 | `p/{pageId}/{revisionId}.html` (`pageKey`) | the page as `renderPage(scene, page, { fonts: "/fonts/" })` writes it, never replaced; custom metadata `script-sha256` (`SCRIPT_SHA256`): the page's script's SHA-256 in base64, as `RUNTIME_SHA256` was when it was rendered |
+| R2 | `p/{pageId}/{revisionId}.html` (`pageKey`) | the page as `renderPage(scene, page, { fonts: "/fonts/" })` writes it (since items 8 and 15 with `card` and `ids`, the same two ids for its beacons), never replaced; custom metadata `script-sha256` (`SCRIPT_SHA256`): the page's script's SHA-256 in base64, as `RUNTIME_SHA256` was when it was rendered |
 | R2 | `fonts/{name}` (`fontKey`) | the bytes of `fonts/{name}`, for each name of `FONT_FILES` (`fontFile` over `TYPEFACES`, sixteen today), never replaced |
 | R2 | `p/{pageId}/{revisionId}.png` (`cardKey`, item 8) | the page's link preview image of that revision, a PNG of 1200 x 630 drawn at publish, beside its page, never replaced ([ADR 0015](0015-link-preview-image.md)) |
 
@@ -69,7 +70,8 @@ mend one it wrote for an operation that was then undone.
 | the public host's `/report/{handle}` (item 11b: "Report this page", [ADR 0016](0016-abuse-controls.md)), the handle to the letter | 302 to the app's `/report/{handle}`, built from the checked handle, five minutes; anything else under `/report/` (no handle, one in capitals, a path below it) is "No page here". Whether a page is live there is the app's to say | none |
 | the public host's `/privacy` (item 12a: "Privacy" at a published page's foot, [ADR 0017](0017-legal-and-privacy.md)), the path to the letter | 302 to the app's `/privacy`, five minutes. `/Privacy` and `/privacy/` are sent to `/privacy` first, as any handle-shaped word is; anything below it (`/privacy/more`) is "No page here"; `/terms`, which no page links to, is an address like any other (a reserved handle, so "No page here") | none (`/terms`: `h:terms`) |
 | any path but `/` on a custom hostname | "No page here" | none |
-| a method other than `GET` and `HEAD`, the beacons' `POST /_/v` and `/_/c` included | 405 with `Allow: GET, HEAD` | none |
+| `POST /_/v` and `POST /_/c`, any host (a page's two beacons, item 15: Decision 13) | 204, no body, `Cache-Control: no-store`, whatever was sent; logged when it is a beacon | none |
+| any other method, or a `POST` to any other path | 405 with `Allow: GET, HEAD` | none |
 
 A `HEAD` is the `GET` without its body. The robots file is not served: its 404 means every
 crawler may read every page, which is what a published page wants; "Nothing here yet" is kept
@@ -132,10 +134,11 @@ A page, the edge's two included, is sent with:
 The page's own `<meta>` policy stays in the file, and a browser applies both: the header allows
 everything the meta allows (the same hash, inline styles, fonts from `'self'`, `data:` images), so
 it narrows nothing the page uses, and adds what a `<meta>` cannot say, `frame-ancestors`.
-`connect-src 'self'` is in the header as the issue asks, but the meta, with `default-src 'none'`,
-still forbids any request from the page; the beacons will need the renderer's policy to allow
-`'self'` too. **No answer sets a cookie**: every answer is built here from these headers and
-`FONT_HEADERS`, and none copies a header from R2 or from the cache.
+`connect-src 'self'` is in the header as the issue asks; since item 15 a publish's page says it in
+its own policy too (`RenderOptions.ids`), for its beacons (Decision 13), and every other render's
+policy, with `default-src 'none'` and no `connect-src`, still lets a page send nothing anywhere.
+**No answer sets a cookie**: every answer is built here from these headers and `FONT_HEADERS`, and
+none copies a header from R2 or from the cache.
 
 ## Decision 6: the address a page left leads to its handle for the hold alone
 
@@ -232,6 +235,48 @@ contract, `@scena/scene`'s constants and rules, the renderer without its runtime
 the edge's pages have no script), and `@scena/scenes`' JSON (the desk, 25 KB, and the samples, 8
 KB, which the package's index brings with it). Workers allow 3 MB gzipped on the free plan.
 
+## Decision 13: a page's two beacons, taken and logged as their checked values (item 15)
+
+[Issue 30](https://github.com/ChronosSF/scena/issues/30), plan §6.4. A page published since item 15
+carries its page's id and the id of the revision it is stored under (`RenderOptions.ids`, given by
+the publish function's `upload`), and its runtime sends, to its own origin, a view once for a load
+(`{p, r, ref, w}`: the ids, the referrer's host, the viewport's class) and a click when a link of
+the page is followed (`{p, s}`: the page and the link's slot). The paths, the two bodies' names, the
+classes and the limits are declared once, in `@scena/scene/beacon`, which the runtime and the Worker
+both import: the runtime is bundled from the renderer, which the Worker depends on, so it cannot
+take the contract, which would also bring it the typefaces' table.
+
+- **Every host**, as a page is served on every host, and **one answer**: 204, no body,
+  `Cache-Control: no-store`, whatever was sent, so that the address tells whoever posts to it
+  nothing. Nothing is asked of KV or R2.
+- **One function turns a request into a beacon, or nothing** (`beaconOf`, `worker.ts`): it keeps no
+  more of the body than `BEACON_BYTES` (512; a view at its longest is 362) and stops reading at the
+  chunk that would pass it; then JSON, and each value by its rule: a page's and a revision's id the
+  database's UUID (`isId`, the contract's, as a pointer's are), a slot's id the scene package's
+  (`isSafeId`), the referrer a host once lowercased (letters, digits, `-` and `_` in labels `.`
+  parts, none empty, `HOST_MAX` 253 at most, or none: a web host as a URL's `hostname` gives it, `_`
+  included, and an Android app's as Chrome names the app a page was opened from,
+  `android-app://com.Slack/`, whose `hostname` keeps its capitals), looked at a character at a time,
+  and logged lowercased; and the class one of `VIEWPORTS`, taken from the list. A referrer that still
+  fails (a port, a path, a space, a trailing `.`, an IPv6 address) drops the view whole. Another key
+  in the body is not taken. Item 16 adds to this function: the bot list, the country, the device.
+- **What is logged**: one line, `console.log`, of the beacon as taken, the kind first:
+  `{"kind":"view","p":"…","r":"…","ref":"l.instagram.com","w":"phone"}` or
+  `{"kind":"click","p":"…","s":"shop"}`. Never the address the request came from, its headers (the
+  user agent, a cookie, Cloudflare's), or its body as it came; a value with a line break fails its
+  rule. Anything that is not a beacon logs nothing. Deployed with the Worker's logs off (ADR 0017,
+  What the deploy has to set up, 4), the lines are seen only while someone tails the Worker; item 16
+  writes them to Analytics Engine instead.
+- **Not held to the page that sent it**: a view's ids are not checked against the address it came
+  to, so anyone can post a beacon for any page's ids. Holding them would take the pointer of the
+  host and path the `Referer` names (a read of KV, kept a minute as a page's is), or the beacon's
+  path carrying the handle; it is item 16's to decide, with the bot list and a limit on how often.
+  Until a limit exists, a flood of beacons costs a Worker request each (plan §6.5: about $0.30 a
+  million beyond the plan's), a log line each, and nothing else.
+
+A page published before item 15 is not rendered again (issue 121): it carries no ids, its policy
+allows no request, and it sends nothing until its page is published again.
+
 ## What the founder has to provide to deploy
 
 1. A Cloudflare account (the Workers Paid plan, for Cloudflare for SaaS and the request volume of
@@ -254,7 +299,8 @@ KB, which the package's index brings with it). Workers allow 3 MB gzipped on the
 
 ## Not built
 
-The analytics beacons (405 for now), Analytics Engine and the nightly rollup; the pipeline's
+Analytics Engine, the bot list, the country and the device (item 16; the beacons themselves since
+item 15, Decision 13), and the nightly rollup; the pipeline's
 writes (since built: ADR 0014); deleting a pointer whose hold has ended (it answers "No page here" and is harmless);
 revalidation by `ETag` (a browser fetches the page again after its minute); a favicon (each first
 visit to a page asks `/favicon.ico` of the Worker and is answered by "No page here": a page could
@@ -275,8 +321,11 @@ request fails instead); HSTS, which the zone's settings give.
   address it left until the hold ends, never another page's, paths not to the letter asking
   nothing), `/report/{handle}` sent on to the app's report page and nothing else under `/report/`
   (item 11b), `/privacy` sent on to the app's Privacy page and nothing below it, `/terms` no page
-  (item 12a), and the two pages. `packages/renderer/test/render.test.ts`: `renderNotice` (escaping, the
-  button's address, the typeface, the drawing as decoration, the face's size).
+  (item 12a), and the two pages; the beacons (item 15): a view and a click on either host, 204 and
+  one line each of the checked values, none of the visitor's headers in it; every body that is not
+  one, logged not at all; a body that goes on read no further than `BEACON_BYTES`.
+  `packages/renderer/test/render.test.ts`: `renderNotice` (escaping, the button's address, the
+  typeface, the drawing as decoration, the face's size); a publish's ids, and no other render's.
 - `pnpm verify:edge` (`tools/verify-edge.ts`), in CI's headless job: the control; then the Worker
   in workerd, filled as the pipeline will fill it, asked as curl asks: a published handle, a
   `HEAD`, a page whose script is not today's, an unknown handle, a page not published, a pointer to
@@ -289,8 +338,10 @@ request fails instead); HSTS, which the zone's settings give.
   policies, a tap opening the panel, a `data:` image, the typeface from `/fonts/`, no other origin,
   no error, no cookie), the control of an older page sent with today's hash (its script refused),
   both of the edge's pages light and dark at 375 and 1280 px (pictures in `tools/out/edge-*.png`),
-  and the 404's layout shift with its typeface held back; and no request of the Worker's own, and
-  no error in its log.
+  and the 404's layout shift with its typeface held back; the beacons (item 15), as curl sends them
+  and as Chrome sends them from a published page under both policies, in the Worker's log as their
+  checked values alone, and what is not one logged not at all; and no request of the Worker's own,
+  and no error in its log.
 
 ## Costs and risks
 
@@ -309,6 +360,4 @@ request fails instead); HSTS, which the zone's settings give.
 ## Open questions
 
 - Whether a page should declare an icon (or none), sparing the favicon's request.
-- Whether the beacons' renderer change (`connect-src 'self'` in the page's own policy) comes with
-  them, and whether `/_/` answers 404 or 405 until then.
 - Whether `robots.txt` should name a sitemap of published pages.

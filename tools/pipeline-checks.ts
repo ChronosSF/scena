@@ -26,7 +26,8 @@
 // two tabs; another device, and a publish that changes nothing while another device has saved;
 // Back and Forward; a request that tries to turn the badge off; an address claimed and never published, which has no pointer and whose claim
 // asks nothing of KV; the version before and unpublish, each at the address; a change of address,
-// the old one leading to the new; the More menu's View published page; the button's three faces
+// the old one leading to the new; the ids of its page and its live revision a page at its address
+// carries for its beacons, after each of those; the More menu's View published page; the button's three faces
 // in one place, at laptop widths from 900 to 1366 px and at 1440; a phone; signed out and on
 // drawings of one's own, no Publish; no secret of the configuration in what a browser gets; and
 // no error logged.
@@ -54,7 +55,7 @@ import { asPublished } from "../apps/web/publishing/rules.ts";
 import { repoRoot, sleep, type Browser, type Page } from "./cdp.ts";
 import { FIELD } from "./address-checks.ts";
 import { accountPeople, type Stored } from "./autosave-checks.ts";
-import { facesOf, input, isFace, originOf, settled } from "./checks.ts";
+import { facesOf, idsIn, input, isFace, originOf, settled } from "./checks.ts";
 import { startOutside, workerStore, type StandIns } from "./outside.ts";
 import type { Stack } from "./stack.ts";
 import { FONTS_DIR } from "./typefaces.ts";
@@ -360,7 +361,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     // ── the page at its address ───────────────────────────────────────────────────────────
     const key = pageKey(s1.id, s1.live!);
     const object = await objectOf(key), meta = await here.edge.bindings.FILES.head(key);
-    const rendered = renderPage(DESK_SCENE, asPublished(s1.draft, handle), { fonts: "/fonts/", card: `https://${PUBLIC_HOST}${cardPath(handle, s1.live!)}` }).html;
+    const rendered = renderPage(DESK_SCENE, asPublished(s1.draft, handle), { fonts: "/fonts/", card: `https://${PUBLIC_HOST}${cardPath(handle, s1.live!)}`, ids: { page: s1.id, revision: s1.live! } }).html;
     const at1 = await ask(`/${handle}`);
     const headers = Object.fromEntries(Object.entries(pageHeaders(RUNTIME_SHA256)).map(([k, v]) => [k.toLowerCase(), v]));
     check("the page at its address is, byte for byte, what the function rendered of the draft as the account publishes it (with the badge) with the typefaces at /fonts/ and its link preview image named, the object R2 has under its revision with its script's hash as metadata and the immutable cache header, and the hash the database wrote; with the Worker's headers",
@@ -890,6 +891,13 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const l3 = await stored(leeAddress), leeHome = await atAddress(leeHandle, (a) => a.status === 200);
     check("back to the address it holds: the page there is A's revision as it was published there, pointed at as it is; nothing was drawn or uploaded",
       l3.live === lA.live && leeHome.body.equals((await objectOf(pageKey(lA.id, lA.live!)))!) && r2Puts() === leePuts, { live: l3.live, a: lA.live, puts: r2Puts() - leePuts });
+    // the ids each page sends with its beacons (plan §6.4), as its address serves it, beside its page's and its live revision's
+    const ways = Object.entries({
+      "a first publish": [at1.body, s1.id, s1.live], "a publish again": [newObject, s2.id, s2.live], "the version before, pointed back": [kimBefore.body, k1.id, k1.live],
+      "the render after a change of address": [leeNew.body, l1.id, l1.live], "the version before, rendered at the new address": [leeBack.body, l2.id, l2.live], "back to an address it holds, pointed at": [leeHome.body, l3.id, l3.live],
+    }).map(([way, [html, page, live]]) => ({ way, carries: JSON.stringify(idsIn(html!.toString())), live: JSON.stringify([page, live]) }));
+    check("a page published through the app carries, for its beacons, the ids of its page and of its live revision, whichever way it came to be at its address: a first publish, a publish again, the version before pointed back, the render after a change of address, the version before rendered at the new address, and a revision pointed at again at an address the page holds",
+      ways.every((w) => w.carries === w.live), Object.fromEntries(ways.map((w) => [w.way, w.carries === w.live ? "its own" : w])));
     console.log(`NOTE  a change of address of a published page, from the press to the address in the studio: ${renderedIn} ms with the page rendered again at it, ${pointedIn} ms back to one it holds, a pointer alone (local stand-ins)`);
     const down = await kimDown, imageDown = await kimImageDown;
     check("unpublish: the address says \"Nothing here yet\", within the isolate's minute of the last read",

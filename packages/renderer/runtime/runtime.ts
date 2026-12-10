@@ -3,6 +3,8 @@
 // Budget: 5 KB minified. It reads its data from <script type="application/json" id="sd">,
 // the element renderPage writes just before this script (see RuntimeData in src/render.ts).
 
+import { CLICK_PATH, VIEW_PATH, VIEWPORTS, type Click, type View } from "@scena/scene/beacon";
+
 interface Link { t: string; d: string; c: string; u: string; s?: string; sc?: string; m?: string }
 interface Data {
   links: Record<string, Link>;
@@ -13,6 +15,9 @@ interface Data {
   force?: 1;
   /** the studio's Preview only: tell the studio which drawing was activated, and keep the page's place when it is rendered again */
   ed?: 1;
+  /** a publish only: the page's id and its revision's, which its view and its clicks carry */
+  p?: string;
+  r?: string;
 }
 type Nav = Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
 
@@ -155,16 +160,21 @@ type Nav = Navigator & { deviceMemory?: number; connection?: { saveData?: boolea
     }
   });
 
+  /** The slot of the page's link a click is on (the panel's button, or a link of the plain list), or "": the foot's links are not the page's. */
+  const linkAt = (e: Event) => {
+    const k = (e.target as Element).closest?.<HTMLElement>("a[data-k]")?.dataset.k || "";
+    return L[k] ? k : "";
+  };
+
   /* ---------- demo pages: explain the link instead of leaving ---------- */
   if (D.demo) {
     const toast = $("toast");
     let tm = 0;
     d.addEventListener("click", (e) => {
-      const a = (e.target as Element).closest && (e.target as Element).closest<HTMLElement>("a[data-k]");
-      const l = a && L[a.dataset.k || ""];
-      if (!l) return;
+      const k = linkAt(e);
+      if (!k) return;
       e.preventDefault();
-      toast.textContent = l.m || "";
+      toast.textContent = L[k]!.m || "";
       toast.classList.add("show");
       clearTimeout(tm);
       tm = setTimeout(() => toast.classList.remove("show"), 2800);
@@ -203,5 +213,37 @@ type Nav = Navigator & { deviceMemory?: number; connection?: { saveData?: boolea
         d.fonts.ready.then(() => { if (W.scrollY == y) back(); });
       }
     }
+  }
+
+  /* ---------- the beacons (plan §6.4): a published page's alone (RenderOptions.ids), never a demo's, and only where it is served ---------- */
+  // Each is sent to the page's own origin and asks nothing back: no cookie, no storage, nothing that
+  // tells one visitor from another. A page opened from a file has no origin to send to, and a browser
+  // with beacons switched off (Firefox's beacon.enabled) has no sendBeacon: neither sends anything.
+  if (D.p && !D.demo && location.protocol.startsWith("http") && N.sendBeacon) {
+    const p = D.p, send = (path: string, body: View | Click) => N.sendBeacon(path, JSON.stringify(body));
+    // A view, once for a load, when the page is first shown: one loaded hidden (a tab opened
+    // behind another, a page prerendered) sends it when it is first looked at. A page Back restores
+    // from the browser's cache runs no script again: its view was sent when it loaded (one Back
+    // loads again is a load like any other). The referrer's host alone, never
+    // its path or query; a page on the same host is where the visitor came from as much as any
+    // (another person's page on the public host), so it is sent as it is.
+    let viewed = 0;
+    const view = () => {
+      if (d.hidden || viewed) return;
+      viewed = 1;
+      send(VIEW_PATH, { p, r: D.r!, ref: d.referrer && new URL(d.referrer).hostname, w: VIEWPORTS.find(([, under]) => W.innerWidth < under)![0] });
+    };
+    view();
+    d.addEventListener("visibilitychange", view);
+    // A click on one of the page's links, by the pointer or the keyboard (Enter on a link is a
+    // click), with a modifier key or the middle button (a new tab), each of which follows it: the
+    // main button's click, or the middle button's auxclick, each once, where a browser fires both;
+    // the right button only opens a menu. Nothing waits for the beacon: the link is followed as it would be.
+    const follow = (e: MouseEvent) => {
+      const s = linkAt(e);
+      if (s && e.button == (e.type == "click" ? 0 : 1)) send(CLICK_PATH, { p, s });
+    };
+    d.addEventListener("click", follow);
+    d.addEventListener("auxclick", follow);
   }
 })();

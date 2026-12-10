@@ -14,6 +14,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { renderPage } from "@scena/renderer";
 import { DEFAULT_TYPEFACE, TYPEFACES, faceFont, faceSlug, fontFile, type PageDocument, type Subset, type Typeface } from "@scena/scene";
+import { CLICK_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import type { Browser } from "./cdp.ts";
 import { facesOf, isFace, originOf, settled } from "./checks.ts";
@@ -40,21 +41,31 @@ const same = (a: string[], b: string[]) => JSON.stringify([...a].sort()) === JSO
 /** A face's files of the given subsets, by name. */
 const named = (face: Typeface, subsets: Subset[]) => face.files.filter((f) => subsets.includes(f.subset)).map((f) => fontFile(face, f));
 
+/** A beacon as the server took it: its path, the type it was sent as, its body as it came, and when it arrived (Date.now()). */
+export interface Arrived { path: string; type: string; body: string; at: number }
+
 /**
  * The server: the pages at /p/<name>, and the table's files at /fonts/<name>, each of which can
  * be held back until it is let go. Nothing it is asked for is written into a path: the files are
- * read once, by the names the table gives them. The link preview image's look check
- * (card-checks.ts) serves its compositions of sheet K by it too.
+ * read once, by the names the table gives them. The beacons a page sends (plan §6.4) are taken at
+ * their paths, as the Worker takes them, and kept as they came, in `beacons`. The link preview
+ * image's look check (card-checks.ts) serves its compositions of sheet K by it too.
  */
 export async function serve(pages: Map<string, string>) {
   const files = new Map(TYPEFACES.flatMap((face) => face.files.map((f) => [fontFile(face, f), readFileSync(join(FONTS_DIR, fontFile(face, f)))] as const)));
   const held = new Map<string, Promise<void>>();
   const asked = new Set<string>();
+  const beacons: Arrived[] = [];
   const server = createServer(async (req, res) => {
     const path = new URL(req.url || "/", "http://localhost").pathname;
     const page = /^\/p\/([a-z-]+)$/.exec(path)?.[1];
     const font = /^\/fonts\/([^/]+)$/.exec(path)?.[1];
-    if (page && pages.has(page)) {
+    if (req.method === "POST" && (path === VIEW_PATH || path === CLICK_PATH)) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      beacons.push({ path, type: req.headers["content-type"] ?? "", body: Buffer.concat(chunks).toString(), at: Date.now() });
+      res.writeHead(204, { "Cache-Control": "no-store" }).end();
+    } else if (page && pages.has(page)) {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
       res.end(pages.get(page));
     } else if (font && files.has(font)) {
@@ -70,6 +81,7 @@ export async function serve(pages: Map<string, string>) {
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   return {
     origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    beacons,
     /** Holds a face's Latin files back until `release`; `asked` says whether the page has asked for each yet. */
     hold(face: Typeface) {
       const names = named(face, ["latin"]);
@@ -78,7 +90,9 @@ export async function serve(pages: Map<string, string>) {
       for (const n of names) { asked.delete(n); held.set(n, until); }
       return { asked: () => names.every((n) => asked.has(n)), release: () => { for (const n of names) held.delete(n); release(); } };
     },
-    close: () => new Promise<void>((done) => server.close(() => done())),
+    // Chrome may keep a connection open that never asks anything (one it opened ahead of need), which
+    // would keep close() waiting for ever: every connection still open is ended with it
+    close: () => new Promise<void>((done) => { server.close(() => done()); server.closeAllConnections(); }),
   };
 }
 

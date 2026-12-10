@@ -5,17 +5,21 @@
 // flip, hold frame 1 for reduced motion and Save-Data, and pause with the boil. Then a page rendered
 // for publishing, served with its typefaces from one origin (tools/typeface-checks.ts), and its
 // accessibility (axe in every palette and state, the keyboard alone, Chrome's accessibility tree,
-// reduced motion: docs/research/a11y-m2.md); and the link preview image against sheet K as Chrome
-// draws the sheet's card (tools/card-checks.ts). Run `pnpm build` first.
+// reduced motion: docs/research/a11y-m2.md); the link preview image against sheet K as Chrome
+// draws the sheet's card (tools/card-checks.ts); and a published page's two beacons, taken by the
+// server where it is served, and what sends none (plan §6.4). Run `pnpm build` first.
 //   pnpm verify:runtime
-import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
-import { renderPage } from "@scena/renderer";
+import { renderPage, type RenderOptions } from "@scena/renderer";
+import type { PageDocument } from "@scena/scene";
+import { CLICK_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { DESK_SCENE, PIA_PAGE, framesDemo } from "@scena/scenes";
 import { LOOKS, axe, axOf, keys, look, tree, type AxeFinding } from "./a11y.ts";
-import { launch, sleep, type Page } from "./cdp.ts";
-import { checks, drawingInFrame, settled } from "./checks.ts";
+import { launch, repoRoot, sleep, type Page } from "./cdp.ts";
+import { answerAway, checks, drawingInFrame, input, settled } from "./checks.ts";
 import { serve, typefaceChecks } from "./typeface-checks.ts";
 import { cardChecks } from "./card-checks.ts";
 
@@ -247,8 +251,161 @@ await typefaceChecks({ chrome, check });
 // ---------------------------------------------------------------- the link preview image against sheet K, as Chrome draws the sheet's card
 await cardChecks({ chrome, check });
 
+// ---------------------------------------------------------------- a published page's two beacons (plan §6.4)
+await beaconChecks();
+
 await chrome.close();
 process.exit(failed() ? 1 : 0);
+
+/**
+ * A published page's view and clicks, as Chrome sends them and a local server takes them where the
+ * page is served (tools/verify-edge.ts has the Worker's side, under the Worker's policy). Each is
+ * counted where it arrives, never in the page: one sent as a navigation begins may never show to the
+ * page that sent it. The page's links lead to an address under .invalid, which Chrome is answered for
+ * here, as it is for every other https address (answerAway), so nothing goes out. What must send
+ * nothing (the demo pages as built, a demo render that carries ids, a publish's render without them,
+ * the published page opened from a file, and in a browser with no sendBeacon) is followed by one more
+ * load of the published page: its view is then the next thing the server takes, so nothing came from
+ * them before it.
+ */
+async function beaconChecks() {
+  const ids = { page: randomUUID(), revision: randomUUID() }, AWAY = "https://away.invalid";
+  const page: PageDocument = { ...PIA_PAGE, badge: true, links: Object.fromEntries(Object.entries(PIA_PAGE.links).map(([k, l]) => [k, { ...l, url: `${AWAY}/${k}` }])) };
+  const publish: RenderOptions = { fonts: "/fonts/", card: "https://scena.example/pia/card.png" };
+  const published = renderPage(DESK_SCENE, page, { ...publish, ids }).html;
+  const server = await serve(new Map([["published", published], ["unpublished", renderPage(DESK_SCENE, page, publish).html], ["demo-ids", renderPage(DESK_SCENE, page, { demo: true, ids }).html],
+    ["demo-desk", readFileSync(distPath("demo-desk.html"), "utf8")], ["demo-frames", readFileSync(distPath("demo-frames.html"), "utf8")]]));
+  const at = (name: string) => `${server.origin}/p/${name}`;
+  /** What the server has taken since `from`, each body read as JSON where it is JSON. */
+  const since = (from: number) => server.beacons.slice(from).map((b) => { let body: unknown = b.body; try { body = JSON.parse(b.body); } catch { /* kept as it came */ } return { ...b, body: body as Record<string, string> }; });
+  const until = (from: number, done: (taken: ReturnType<typeof since>) => boolean) => settled(() => Promise.resolve(since(from)), done, 10_000);
+  const view = (ref: string, w: string) => JSON.stringify({ p: ids.page, r: ids.revision, ref, w }), click = (s: string) => JSON.stringify({ p: ids.page, s });
+  /** Loaded hidden until window.__show(), as a tab opened behind another; and a browser with beacons switched off (Firefox's beacon.enabled). */
+  const HIDDEN = `Object.defineProperty(document, "hidden", { configurable: true, get: () => !window.__shown }); window.__show = () => { window.__shown = true; document.dispatchEvent(new Event("visibilitychange")); };`;
+  const NO_BEACON = `delete Navigator.prototype.sendBeacon;`;
+  /** A page of the server, or a file, at a width, with a referrer given whole, and `before` run before its own script; once its runtime has run. */
+  async function open(url: string, { width = 375, referrer, before }: { width?: number; referrer?: string; before?: string } = {}) {
+    const p = await chrome.newPage();
+    await p.send("Emulation.setDeviceMetricsOverride", width < 768 ? { width, height: 812, deviceScaleFactor: 2, mobile: true } : { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await p.send("Network.enable");
+    // where the links lead, the foot's, and the demo pages' Google Fonts
+    await answerAway(p);
+    if (before) await p.send("Page.addScriptToEvaluateOnNewDocument", { source: before });
+    await p.send("Page.navigate", { url, ...(referrer ? { referrer, referrerPolicy: "unsafeUrl" } : {}) });
+    await settled(() => p.call<boolean>(`(href) => location.href === href && !!document.documentElement.dataset.boil`, url).catch(() => false), (ran) => ran, 15_000);
+    return p;
+  }
+  /** Where the page is once a navigation it began has ended: `href`, or wherever it is after ten seconds. */
+  const arrived = (p: Page, href: string) => settled(() => p.call<string>(`() => location.href`).catch(() => ""), (now) => now === href, 10_000);
+  /** A press of a mouse button on the first element that matches, with modifiers (2 Ctrl), as a person presses it. */
+  async function press(p: Page, selector: string, button: "left" | "middle" | "right", modifiers = 0) {
+    const [x, y] = (await input(p).center(selector))!;
+    await p.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await p.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, buttons: { left: 1, right: 2, middle: 4 }[button], clickCount: 1, modifiers });
+    await p.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, buttons: 0, clickCount: 1, modifiers });
+  }
+  const errorsOf = (p: Page) => p.logs.filter((l) => /^(error|exception)/i.test(l));
+
+  try {
+    // a phone, from another site: its referrer given whole, with a path and a query
+    const fromA = server.beacons.length, instagram = "https://l.instagram.com/?u=https%3A%2F%2Fscena.example%2Fpia&e=AT0x";
+    let p = await open(at("published"), { referrer: instagram });
+    const given = await p.call<string>(`() => document.referrer`);
+    await until(fromA, (t) => t.length > 0);
+    // hidden and shown again, as a tab put behind another and brought back
+    for (const hidden of [true, false]) await p.call(`(hidden) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden }); document.dispatchEvent(new Event("visibilitychange")); }`, hidden);
+    // the panel's button: the drawing tapped, then the button followed
+    const drawing = (await p.call<[number, number]>(`(slot) => { const o = [...document.querySelectorAll(".obj")].find((x) => x.getAttribute("data-k") === slot); o.scrollIntoView({ block: "center" }); const r = o.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }`, "portfolio"));
+    await p.click(drawing[0], drawing[1]);
+    await settled(() => p.call<boolean>(`() => !document.getElementById("tb").hidden`), (open) => open);
+    await press(p, "#tbtn", "left");
+    const buttonTo = await arrived(p, `${AWAY}/portfolio`);
+    const a = await until(fromA, (t) => t.some((b) => b.path === CLICK_PATH));
+    const aErrors = errorsOf(p);
+    await p.close();
+    check("a published page, served, sends one view as it loads: its page's and its revision's ids, the referrer's host alone (the page was given the whole address, with its path and query) and a phone's class, one string of JSON sent as plain text; none more when it is hidden and shown again; the panel's button followed sends the click with its link's slot, and the browser arrives where the link leads; no error, so its own policy let it send",
+      given === instagram && JSON.stringify(a.map((b) => [b.path, b.type, JSON.stringify(b.body)])) === JSON.stringify([[VIEW_PATH, "text/plain;charset=UTF-8", view("l.instagram.com", "phone")], [CLICK_PATH, "text/plain;charset=UTF-8", click("portfolio")]])
+      && buttonTo === `${AWAY}/portfolio` && aErrors.length === 0, { given, sent: a.map((b) => `${b.path} ${b.type} ${JSON.stringify(b.body)}`), at: buttonTo, errors: aErrors });
+
+    // a laptop, from nowhere: the middle button and Ctrl, each a new tab; the right button and the foot's link; a link of the list followed
+    const fromB = server.beacons.length;
+    p = await open(at("published"), { width: 1440 });
+    await until(fromB, (t) => t.length > 0);
+    // the check's own, after the page's: the new tabs and the foot's page are not opened, so that this page stays where it is
+    await p.call(`() => { addEventListener("auxclick", (e) => e.preventDefault()); addEventListener("click", (e) => { if (e.ctrlKey || e.target.closest(".foot")) e.preventDefault(); }); }`);
+    await press(p, 'nav.links a[data-k="social"]', "middle");
+    await until(fromB, (t) => t.some((b) => b.body.s === "social"));
+    await press(p, 'nav.links a[data-k="commissions"]', "left", 2);
+    await until(fromB, (t) => t.some((b) => b.body.s === "commissions"));
+    await press(p, 'nav.links a[data-k="portfolio"]', "right");
+    await press(p, '.foot a[href$="/privacy"]', "left");
+    await press(p, 'nav.links a[data-k="shop"]', "left");
+    const listTo = await arrived(p, `${AWAY}/shop`);
+    const b = await until(fromB, (t) => t.some((x) => x.body.s === "shop"));
+    await p.close();
+    check("at a laptop's width with no referrer the view says \"wider\" and no host; the middle button and Ctrl each send the link's click (each opens it in a new tab); the right button and the foot's \"Privacy\" send nothing; a link of the plain list followed sends its click, and the browser arrives there",
+      JSON.stringify(b.map((x) => JSON.stringify(x.body))) === JSON.stringify([view("", "wider"), click("social"), click("commissions"), click("shop")]) && listTo === `${AWAY}/shop`,
+      { sent: b.map((x) => `${x.path} ${JSON.stringify(x.body)}`), at: listTo });
+
+    // a tablet, from the page's own host; Enter on a link of the list
+    const fromC = server.beacons.length;
+    p = await open(at("published"), { width: 800, referrer: `${at("unpublished")}?from=x` });
+    await until(fromC, (t) => t.length > 0);
+    await p.call(`() => document.querySelector('nav.links a[data-k="newsletter"]').focus()`);
+    await keys(p).press("Enter");
+    const keyTo = await arrived(p, `${AWAY}/newsletter`);
+    const c = await until(fromC, (t) => t.some((x) => x.path === CLICK_PATH));
+    await p.close();
+    check("at a tablet's width, from a page of its own host, the view says \"tablet\" and that host, as it is; Enter on a link of the list sends its click as a press does, and the browser arrives there",
+      JSON.stringify(c.map((x) => JSON.stringify(x.body))) === JSON.stringify([view(new URL(server.origin).hostname, "tablet"), click("newsletter")]) && keyTo === `${AWAY}/newsletter`,
+      { sent: c.map((x) => `${x.path} ${JSON.stringify(x.body)}`), at: keyTo });
+
+    // loaded hidden (a tab opened behind another, a page prerendered), then shown
+    const fromD = server.beacons.length;
+    p = await open(at("published"), { before: HIDDEN });
+    const shownAt = Date.now();
+    await p.call(`() => window.__show()`);
+    const d = await until(fromD, (t) => t.length > 0);
+    await p.close();
+    check("a page loaded hidden sends no view while it is hidden: its one view arrives once it is shown",
+      d.length === 1 && JSON.stringify(d[0]!.body) === view("", "phone") && d[0]!.at >= shownAt, { sent: d.map((x) => `${x.path} ${JSON.stringify(x.body)}`), afterShown: d.map((x) => x.at - shownAt) });
+
+    // what sends nothing, followed by one more load of the published page
+    const fromN = server.beacons.length, nothing: Record<string, { toast?: boolean; stayed?: boolean; panel?: boolean; at?: string; asked?: string[]; errors?: string[] }> = {};
+    for (const name of ["demo-desk", "demo-frames", "demo-ids"]) {
+      p = await open(at(name));
+      await press(p, "nav.links a[data-k]", "left");
+      nothing[name] = { toast: await settled(() => p.call<boolean>(`() => document.getElementById("toast").classList.contains("show")`), (shown) => shown), stayed: (await p.call<string>(`() => location.href`)) === at(name) };
+      await p.close();
+    }
+    p = await open(at("unpublished"));
+    await press(p, 'nav.links a[data-k="shop"]', "left");
+    nothing.unpublished = { at: await arrived(p, `${AWAY}/shop`) };
+    await p.close();
+    const file = join(repoRoot, "tools", "out", "beacons-published.html"); // (card-checks.ts made the folder)
+    writeFileSync(file, published);
+    p = await open(pathToFileURL(file).href);
+    await press(p, 'nav.links a[data-k="shop"]', "left");
+    // (a file has no /fonts/ beside it, nor an origin to ask: the typeface's files fail to load, which is left out of the errors)
+    nothing.file = { at: await arrived(p, `${AWAY}/shop`), asked: p.requests.filter((u) => /^\/_\//.test(new URL(u).pathname)), errors: errorsOf(p).filter((l) => !l.includes("/fonts/") && !/Failed to load resource/.test(l)) };
+    await p.close();
+    // the published page in a browser with beacons switched off: its panel opens, its link is followed, and nothing throws
+    p = await open(at("published"), { before: NO_BEACON });
+    const offPanel = await p.call<boolean>(`() => { document.querySelector('.obj[data-k="shop"]').dispatchEvent(new MouseEvent("click", { bubbles: true })); return !document.getElementById("tb").hidden && typeof navigator.sendBeacon === "undefined"; }`);
+    await press(p, 'nav.links a[data-k="shop"]', "left");
+    nothing.off = { panel: offPanel, at: await arrived(p, `${AWAY}/shop`), errors: errorsOf(p) };
+    await p.close();
+    p = await open(at("published"));
+    const n = await until(fromN, (t) => t.length > 0);
+    await p.close();
+    check("nothing is sent by the demo pages as built nor by a demo render that carries ids (a link shows its toast, and the page stays), nor by a publish's render without ids, nor by the published page opened from a file (no request to /_/, no error), nor by it in a browser with no sendBeacon (its panel opens, no error); each followed link arrives; the next thing the server takes is the view of the published page loaded after them",
+      ["demo-desk", "demo-frames", "demo-ids"].every((k) => nothing[k]!.toast && nothing[k]!.stayed) && nothing.unpublished!.at === `${AWAY}/shop` && nothing.file!.at === `${AWAY}/shop` && nothing.file!.asked!.length === 0 && nothing.file!.errors!.length === 0
+      && nothing.off!.panel === true && nothing.off!.at === `${AWAY}/shop` && nothing.off!.errors!.length === 0
+      && n.length === 1 && JSON.stringify(n[0]!.body) === view("", "phone"), { nothing, then: n.map((x) => `${x.path} ${JSON.stringify(x.body)}`) });
+  } finally {
+    await server.close();
+  }
+}
 
 /**
  * The published page's accessibility (docs/research/a11y-m2.md): the desk and the frames demo as

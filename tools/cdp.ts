@@ -137,7 +137,7 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
   // as Chrome has gone.
   const asked = async (): Promise<string> => {
     // a second at most: whatever holds the port may accept the question and never answer it
-    try { return (await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) })).json()).webSocketDebuggerUrl || ""; } catch { return ""; }
+    try { return ((await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) })).json()) as { webSocketDebuggerUrl?: string }).webSocketDebuggerUrl || ""; } catch { return ""; }
   };
   let address = "";
   const started = Date.now();

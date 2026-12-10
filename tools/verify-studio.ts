@@ -15,7 +15,7 @@ import { smallDesk } from "@scena/scenes/testing";
 import { FIRST_FACES_HREF, MORE_FACES_HREF } from "@scena/studio/fonts";
 import { LOOKS, UNPRESSABLE, axOf, axe, axeLooks, keys, look, unclear, type AxeFinding } from "./a11y.ts";
 import { fixture, launch, sleep } from "./cdp.ts";
-import { checks, drawingInFrame, input, settled } from "./checks.ts";
+import { checks, dataBlock, drawingInFrame, input, settled } from "./checks.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "tools", "out");
@@ -459,6 +459,9 @@ check("export dialog offers the three files", names.length === 3 && /no external
 check("exported page has no external script and a CSP", !/<script[^>]+src=/i.test(html) && html.includes("Content-Security-Policy") && html.includes("data:image/png;base64"), `${html.length} B`);
 check("the exported page is the published one, not the preview's: its runtime data has no editor flag, so it posts nothing to a frame's parent",
   html.includes('"demo":false') && !html.includes('"ed":'), html.slice(html.indexOf('"motion":'), html.indexOf('"motion":') + 40));
+const exported = JSON.parse(dataBlock(html)) as Record<string, unknown>, exportPolicy = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1] ?? "";
+check("the exported page carries no ids, so it sends no view and no click (plan §6.4), and its policy lets it send nothing anywhere",
+  !("p" in exported) && !("r" in exported) && exportPolicy.includes("default-src 'none'") && !exportPolicy.includes("connect-src"), { keys: Object.keys(exported), policy: exportPolicy });
 for (const n of names) writeFileSync(join(out, n), files[n]!);
 const beforeImport = await page.eval<string>(`JSON.stringify({ s: sceneStudio.store.getSnapshot().scene, p: sceneStudio.store.getSnapshot().page })`);
 await page.eval(`document.querySelector("dialog[open]")?.close()`);
@@ -1266,11 +1269,15 @@ async function a11yChecks() {
   await k.press("Enter");
   await settled(() => page.eval<boolean>(`!!document.querySelector("dialog.picker[open] iframe")`), (open) => open, 5000);
   await axeAll("scene picker", () => 0);
-  // each stop: in the dialog (a card's frame is), or nowhere in the page (the browser's own controls); anything else is named
+  // Each stop: in the dialog (a card's frame is), or nowhere in the page (the browser's own controls);
+  // anything else is named. Read once, when the focus has come to rest: Tab into a card's frame, a
+  // page in a process of its own, can leave the studio's focus on its body for a moment before it is
+  // on the frame, and a stop read twice was once "not in the dialog", then the frame.
   const inPicker: string[] = [];
+  const stop = `(() => { const a = document.activeElement; return a.closest("dialog[open]") ? "in" : a === document.body || a === document.documentElement ? "browser" : a.outerHTML.slice(0, 80); })()`;
   for (let i = 0; i < 12; i++) {
     await k.press("Tab");
-    inPicker.push((await inDialog()) ? "in" : await page.eval<string>(`document.activeElement === document.body || document.activeElement === document.documentElement ? "browser" : document.activeElement.outerHTML.slice(0, 80)`));
+    inPicker.push(await settled(() => page.eval<string>(stop), (now, before) => now === before, 3000));
   }
   await tabTo("scene-use");
   await k.press("Enter");

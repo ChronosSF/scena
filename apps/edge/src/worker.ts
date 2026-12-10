@@ -7,9 +7,11 @@
 // Every answer is made here, with headers from this file and the contract alone: nothing read
 // from storage reaches a header but a checked hash, nothing in a header comes from the request
 // unchecked, and no answer sets a cookie. Nothing is asked of anything but the bindings, so the
-// pages keep serving whatever state the app is in.
-import { isHandle } from "@scena/scene";
-import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, pageKey, readPointer, type Pointer } from "./contract.ts";
+// pages keep serving whatever state the app is in. A page's two beacons (plan §6.4) are taken on
+// every host, answered alike whatever they carry, and logged as their checked values alone.
+import { isHandle, isSafeId } from "@scena/scene";
+import { BEACON_BYTES, CLICK_PATH, HOST_MAX, VIEW_PATH, VIEWPORTS, type Click, type View } from "@scena/scene/beacon";
+import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, isId, pageKey, readPointer, type Pointer } from "./contract.ts";
 import { noticePage, type NoticeName } from "./pages.ts";
 
 /** What the Worker is given (wrangler.jsonc), and only what it uses of KV and R2. */
@@ -79,6 +81,80 @@ function appOrigin(env: Env): string {
 
 const notice = (env: Env, name: NoticeName, status = 404, cache = OWN_CACHE) =>
   new Response(noticePage(name, appOrigin(env)), { status, headers: { ...pageHeaders(null), "Cache-Control": cache } });
+
+/** A beacon as the Worker takes it: its kind, and the values of its body that passed their rules, and nothing else of the request. */
+type Beacon = ({ kind: "view" } & View) | ({ kind: "click" } & Click);
+
+/**
+ * A host, lowercased (beaconOf does that first): letters, digits, "-" and "_", in labels that "."
+ * parts, none of them empty, HOST_MAX characters at most; or "", no referrer. A web host's name as
+ * a URL's hostname gives it is one, "_" included; so is an app's, as Chrome on Android names the app
+ * a page was opened from (android-app://com.Slack/, whose hostname keeps its capitals). Looked at a
+ * character at a time, once each, so a value of any length takes linear time.
+ */
+function isHost(v: string): boolean {
+  if (v.length > HOST_MAX) return false;
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i]!;
+    if (c === ".") { if (i === 0 || i === v.length - 1 || v[i - 1] === ".") return false; }
+    else if (!((c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "-" || c === "_")) return false;
+  }
+  return true;
+}
+
+/**
+ * A body as text, read no further than BEACON_BYTES: null once it would take more, the rest not
+ * read. Whatever the request says of its length, only what arrives is counted.
+ */
+async function shortBody(request: Request): Promise<string | null> {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const kept = new Uint8Array(BEACON_BYTES);
+  for (let size = 0; ;) {
+    const { done, value } = await reader.read();
+    if (done) return new TextDecoder().decode(kept.subarray(0, size));
+    if (size + value.byteLength > BEACON_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    kept.set(value, size);
+    size += value.byteLength;
+  }
+}
+
+/**
+ * The beacon of `kind` a request to its path (VIEW_PATH or CLICK_PATH) carries, or null for
+ * anything that is not one: a body longer than a beacon can be, one that is not JSON, or a value that
+ * fails its rule (a page's or a revision's id is the database's UUID, a slot's id the scene package's
+ * rule for one, the referrer a host once lowercased, the viewport one of VIEWPORTS). Only those
+ * values are taken; nothing else of the request (its address, its headers, the rest of its body) is
+ * in what this gives. It is the one place a request becomes a beacon: what the Worker adds to a
+ * beacon (the plan's country and device), and any request it drops (a bot's), is added here.
+ */
+async function beaconOf(request: Request, kind: Beacon["kind"]): Promise<Beacon | null> {
+  const text = await shortBody(request);
+  if (text === null) return null;
+  let body: unknown;
+  try { body = JSON.parse(text); } catch { return null; }
+  if (typeof body !== "object" || body === null) return null;
+  const { p, r, ref, w, s } = body as Record<string, unknown>;
+  if (!isId(p)) return null;
+  if (kind === "click") return isSafeId(s) ? { kind, p, s } : null;
+  // the class as the list has it, not as the body spelt it; the host in lowercase, as a host is one name in any case
+  const viewport = VIEWPORTS.find(([name]) => name === w)?.[0], host = typeof ref === "string" ? ref.toLowerCase() : null;
+  return isId(r) && host !== null && isHost(host) && viewport ? { kind, p, r, ref: host, w: viewport } : null;
+}
+
+/**
+ * The beacons' answer, the same whatever was sent, so that it says nothing to whoever sends it:
+ * no body, kept by nothing. A beacon is logged, one line of its checked values, which hold no line
+ * break; anything else logs nothing.
+ */
+async function beacon(request: Request, kind: Beacon["kind"]): Promise<Response> {
+  const taken = await beaconOf(request, kind);
+  if (taken) console.log(JSON.stringify(taken));
+  return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+}
 
 /**
  * An address a page left: what was asked of it is sent on to `to`, the same thing at the page's
@@ -184,6 +260,11 @@ export function makeHandler() {
   }
 
   return async function handle(request: Request, env: Env, ctx: Waits, cache: EdgeCache): Promise<Response> {
+    // a page's beacons, on every host it can be served on; any other POST, as any other method, is refused
+    if (request.method === "POST") {
+      const path = new URL(request.url).pathname;
+      if (path === VIEW_PATH || path === CLICK_PATH) return beacon(request, path === VIEW_PATH ? "view" : "click");
+    }
     if (request.method !== "GET" && request.method !== "HEAD") return plain(405, "Method not allowed", { Allow: "GET, HEAD" });
     const answer = await route(request, env, cache, ctx);
     if (request.method === "GET") return answer;

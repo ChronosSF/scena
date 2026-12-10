@@ -9,8 +9,11 @@
 // but its bindings, which a control Worker shows would be seen. Then a custom hostname, the
 // address a page left, a page not published, a republish within the minute and not before the
 // pointer changes, a page served twice from one read of R2, a HEAD, the fonts, a page's link
-// preview image beside it, and the isolate's memory of pointers staying bounded. axe runs on a
-// published page as the Worker serves it and on the two pages (docs/research/a11y-m2.md).
+// preview image beside it, and the isolate's memory of pointers staying bounded. A page's two
+// beacons (plan §6.4), as curl sends them and as Chrome does under the page's policies, each
+// answered 204 and in the Worker's log as its checked values alone, and what is not one logged not
+// at all. axe runs on a published page as the Worker serves it and on the two pages
+// (docs/research/a11y-m2.md).
 //   pnpm verify:edge
 import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
@@ -18,6 +21,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderPage, RUNTIME_JS, RUNTIME_SHA256 } from "@scena/renderer";
 import { DEFAULT_TYPEFACE, TYPEFACES, fontFile } from "@scena/scene";
+import { BEACON_BYTES, CLICK_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, cardKey, cardPath, fontKey, handleKey, hostKey, pageKey, type Pointer } from "../apps/edge/src/contract.ts";
 import { POINTERS_KEPT } from "../apps/edge/src/worker.ts";
@@ -25,7 +29,7 @@ import { startAsker, startEdge, type LocalWorker } from "../apps/edge/local.ts";
 import { drawCard } from "../apps/web/publishing/card.ts";
 import { LOOKS, axe, look, type AxeFinding } from "./a11y.ts";
 import { launch, repoRoot, type Browser, type Page } from "./cdp.ts";
-import { checks, facesOf, isFace, originOf, settled } from "./checks.ts";
+import { answerAway, checks, facesOf, isFace, originOf, settled } from "./checks.ts";
 import { SHIFTS, TWO_FRAMES, facesHere } from "./typeface-checks.ts";
 import { FONTS_DIR } from "./typefaces.ts";
 
@@ -57,18 +61,20 @@ const PUBLIC = `http://localhost:${port}`, CUSTOM = `http://127.0.0.1:${port}`;
 const chrome: Browser = await launch({ port: 9351, fileAccess: false });
 
 interface Answer { status: number; headers: Record<string, string>; body: Buffer }
-/** A request as curl sends one: to the Worker's port, with the Host header given, nothing else. */
-function ask(path: string, { host = `localhost:${port}`, method = "GET" } = {}): Promise<Answer> {
+/** A request as curl sends one: to the Worker's port, with the Host header given, and the headers and the body given, nothing else. */
+function ask(path: string, { host = `localhost:${port}`, method = "GET", headers = {}, body }: { host?: string; method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Answer> {
   return new Promise((done, fail) => {
-    const req = request({ host: "127.0.0.1", port, path, method, headers: { host } }, (res) => {
+    const req = request({ host: "127.0.0.1", port, path, method, headers: { ...headers, host } }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (c: Buffer) => chunks.push(c));
       res.on("end", () => done({ status: res.statusCode!, headers: Object.fromEntries(Object.entries(res.headers).map(([k, v]) => [k, String(v)])), body: Buffer.concat(chunks) }));
     });
     req.on("error", fail);
-    req.end();
+    req.end(body);
   });
 }
+/** The beacons the Worker has logged since its `from`th line: the lines that are one, as they were written. */
+const beaconLines = (from: number) => edge.logs().slice(from).map((l) => l.message).filter((m) => { try { return "kind" in JSON.parse(m); } catch { return false; } });
 /** An answer's own headers: without those that only carry it (length, chunks, the connection, the date). */
 const own = (a: Answer) => Object.fromEntries(Object.entries(a.headers).filter(([k]) => !/^(content-length|transfer-encoding|connection|keep-alive|date)$/.test(k)));
 const sha256 = (b: Buffer | string, as: "hex" | "base64") => createHash("sha256").update(b).digest(as);
@@ -76,13 +82,14 @@ const sha256 = (b: Buffer | string, as: "hex" | "base64") => createHash("sha256"
 try {
   // ── filled as the pipeline will: the files of fonts/, the pages, then the pointers ─────────
   for (const name of readdirSync(FONTS_DIR).filter((n) => n.endsWith(".woff2"))) await edge.bindings.FILES.put(fontKey(name), readFileSync(join(FONTS_DIR, name)));
-  const page = (html: string, sha: string) => ({ html, sha, id: randomUUID(), rev: randomUUID() });
+  const page = (html: string, sha: string, ids = { page: randomUUID(), revision: randomUUID() }) => ({ html, sha, id: ids.page, rev: ids.revision });
   const upload = async (p: ReturnType<typeof page>) => { await edge.bindings.FILES.put(pageKey(p.id, p.rev), p.html, { customMetadata: { [SCRIPT_SHA256]: p.sha } }); };
   const point = (key: string, pointer: Pointer) => edge.bindings.POINTERS.put(key, JSON.stringify(pointer));
   const published = (p: ReturnType<typeof page>): Pointer => ({ pageId: p.id, revisionId: p.rev });
 
-  // as publishing renders it (apps/web/publishing/decide.ts): its link preview image named, the badge on, so its foot has its three links
-  const PIA = page(renderPage(DESK_SCENE, { ...PIA_PAGE, badge: true }, { fonts: "/fonts/", card: `${PUBLIC}${cardPath("pia", "0")}` }).html, RUNTIME_SHA256);
+  // as publishing renders it (apps/web/publishing/decide.ts): its link preview image named, the badge on, so its foot has its three links, and the ids it is stored under for its beacons
+  const piaIds = { page: randomUUID(), revision: randomUUID() };
+  const PIA = page(renderPage(DESK_SCENE, { ...PIA_PAGE, badge: true }, { fonts: "/fonts/", card: `${PUBLIC}${cardPath("pia", "0")}`, ids: piaIds }).html, RUNTIME_SHA256, piaIds);
   // A page rendered last month: its runtime is not today's (other bytes, the same behaviour), and
   // its own policy and its object's metadata name that runtime's hash, as they did when it was made.
   const OLD_JS = `${RUNTIME_JS}/* the runtime of an older renderer */`, OLD_SHA = sha256(OLD_JS, "base64");
@@ -140,14 +147,39 @@ try {
     { during: { status: moved.status, headers: own(moved) }, after: expired.status });
 
   const paths: Record<string, Answer> = {};
-  for (const path of ["/Pia", "/pia/", "/pia?x=1", "/pia/more", "/favicon.ico", "/robots.txt", "/", "/?from=pia"]) paths[path] = await ask(path);
-  const posts = await Promise.all(["/_/v", "/_/c", "/pia"].map((p) => ask(p, { method: "POST" })));
-  check("/Pia and /pia/ lead to /pia; /pia?x=1 is the page; /pia/more, /favicon.ico and /robots.txt are no page; the public host's / leads to the landing page, ?from= with it; a POST, the beacons' included, is a 405",
+  for (const path of ["/Pia", "/pia/", "/pia?x=1", "/pia/more", "/favicon.ico", "/robots.txt", "/", "/?from=pia", VIEW_PATH, CLICK_PATH]) paths[path] = await ask(path);
+  const posts = await Promise.all(["/pia", "/", "/_/x", `${VIEW_PATH}/`].map((p) => ask(p, { method: "POST" })));
+  check("/Pia and /pia/ lead to /pia; /pia?x=1 is the page; /pia/more, /favicon.ico and /robots.txt are no page, nor is a GET of the beacons' paths; the public host's / leads to the landing page, ?from= with it; a POST anywhere but the beacons' paths is a 405",
     paths["/Pia"]!.status === 301 && paths["/Pia"]!.headers.location === "/pia" && paths["/pia/"]!.status === 301 && paths["/pia/"]!.headers.location === "/pia"
-    && paths["/pia?x=1"]!.body.equals(Buffer.from(PIA.html)) && ["/pia/more", "/favicon.ico", "/robots.txt"].every((p) => paths[p]!.status === 404 && paths[p]!.body.equals(nobody.body))
+    && paths["/pia?x=1"]!.body.equals(Buffer.from(PIA.html)) && ["/pia/more", "/favicon.ico", "/robots.txt", VIEW_PATH, CLICK_PATH].every((p) => paths[p]!.status === 404 && paths[p]!.body.equals(nobody.body))
     && paths["/"]!.status === 302 && paths["/"]!.headers.location === `${APP}/` && paths["/?from=pia"]!.headers.location === `${APP}/?from=pia`
     && posts.every((r) => r.status === 405 && r.headers.allow === "GET, HEAD"),
     Object.fromEntries([...Object.entries(paths).map(([p, r]) => [p, `${r.status} ${r.headers.location ?? ""}`.trim()]), ["POST", posts.map((r) => r.status)]]));
+
+  // ── a page's beacons, as curl sends them (plan §6.4) ────────────────────────────────────
+  // A visitor's request, with what a browser and Cloudflare put beside the body, and a key the
+  // body should not have: the line logged is the checked values, and none of the rest.
+  const VISITOR = { "user-agent": "Mozilla/5.0 (Linux; Android 15) Instagram 360.0", "x-forwarded-for": "203.0.113.7", "cf-connecting-ip": "203.0.113.7", cookie: "seen=1", "content-type": "text/plain;charset=UTF-8" };
+  const asView = { p: PIA.id, r: PIA.rev, ref: "l.instagram.com", w: "phone" }, asClick = { p: PIA.id, s: "shop" };
+  const curlFrom = edge.logs().length;
+  const beacons = [await ask(VIEW_PATH, { method: "POST", headers: VISITOR, body: JSON.stringify({ ...asView, x: "from the body" }) }), await ask(CLICK_PATH, { method: "POST", host: `127.0.0.1:${port}`, headers: VISITOR, body: JSON.stringify(asClick) })];
+  const curlLines = await settled(() => Promise.resolve(beaconLines(curlFrom)), (l) => l.length >= 2, 5000);
+  check("a view on the public host and a click on a custom hostname, as curl sends them: each a 204 with no body, kept by nothing and setting no cookie; each logged as one line of its checked values alone, without the request's address, its user agent, its cookie or what else its body held",
+    beacons.every((r) => r.status === 204 && r.body.length === 0 && same(own(r), { "cache-control": "no-store" })) && JSON.stringify(curlLines) === JSON.stringify([JSON.stringify({ kind: "view", ...asView }), JSON.stringify({ kind: "click", ...asClick })])
+    && curlLines.every((l) => ![...Object.values(VISITOR), "from the body", "127.0.0.1"].some((v) => l.includes(v))), { answers: beacons.map((r) => `${r.status} ${JSON.stringify(own(r))}`), lines: curlLines });
+  // what is not a beacon: answered the same, and nothing logged. A last view, good, is the next line: nothing came before it.
+  const bad: Record<string, string> = {
+    "not JSON": "not json", "too long": JSON.stringify(asView) + " ".repeat(BEACON_BYTES), "a wrong id": JSON.stringify({ ...asView, p: PIA.id.toUpperCase() }), "a revision that is not an id": JSON.stringify({ ...asView, r: "latest" }),
+    "a host with a space": JSON.stringify({ ...asView, ref: "l.instagram .com" }), "a host with a line break": JSON.stringify({ ...asView, ref: "l.instagram.com\n{\"kind\":\"view\"}" }), "a host with its path": JSON.stringify({ ...asView, ref: "l.instagram.com/p/1" }),
+    "a class not in the list": JSON.stringify({ ...asView, w: "desktop" }), "a slot that is not one": JSON.stringify({ ...asClick, s: "shop\nforged" }),
+  };
+  const badFrom = edge.logs().length;
+  const badAnswers = Object.fromEntries(await Promise.all(Object.entries(bad).map(async ([what, body]) => [what, await ask(what === "a slot that is not one" ? CLICK_PATH : VIEW_PATH, { method: "POST", body })] as const)));
+  await ask(VIEW_PATH, { method: "POST", body: JSON.stringify(asView) });
+  const badLines = await settled(() => Promise.resolve(beaconLines(badFrom)), (l) => l.length >= 1, 5000);
+  check("a body that is not a beacon (not JSON, too long, a wrong id, a revision that is not one, a referrer's host with a space, a line break or its path in it, a class not in the list, a slot that is not one) is answered the same 204 and logs nothing: the next line logged is the good view sent after them",
+    Object.values(badAnswers).every((r) => r.status === 204 && r.body.length === 0 && same(own(r), { "cache-control": "no-store" })) && JSON.stringify(badLines) === JSON.stringify([JSON.stringify({ kind: "view", ...asView })]),
+    { answers: Object.fromEntries(Object.entries(badAnswers).map(([k, r]) => [k, r.status])), lines: badLines });
 
   // "Report this page", at the foot of a published page (docs/adr/0016-abuse-controls.md)
   const reportsAsked = await Promise.all(["/report/pia", "/report/Pia", "/report/pia/more", "/report/"].map(async (path) => ({ path, r: await ask(path) })));
@@ -236,7 +268,7 @@ try {
   const newcomer = watch("/newcomer", () => point(handleKey("newcomer"), published(newcomerPage)), (a) => a.status === 200);
 
   // ── in Chrome ───────────────────────────────────────────────────────────────────────────
-  await chromeChecks(PUBLIC, CUSTOM);
+  await chromeChecks(PUBLIC, CUSTOM, piaIds);
 
   for (const [what, w] of [["a republish", await republish], ["a page published at an address remembered as having none", await newcomer]] as const) {
     // The pointer was read at the first ask or after it, so no answer can be the new one until the
@@ -259,12 +291,17 @@ try {
 process.exit(failed() ? 1 : 0);
 
 // ── the checks in Chrome ────────────────────────────────────────────────────────────────────
-async function chromeChecks(PUBLIC: string, CUSTOM: string) {
+/** The checks in Chrome, of the Worker serving PUBLIC and CUSTOM, its page "pia" published with the ids `pia`. */
+async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string; revision: string }) {
   const fallbackHere = process.platform === "win32" || (await facesHere(chrome, [DEFAULT_TYPEFACE.fallbackFace.local])).has(DEFAULT_TYPEFACE.fallbackFace.local);
   const latin = fontFile(DEFAULT_TYPEFACE, DEFAULT_TYPEFACE.files.find((f) => f.subset === "latin")!);
 
-  /** A page opened cold in a browser of its own, at a phone's width or a laptop's, light or dark; `hold` keeps /fonts/ back until it has painted. */
-  async function open(url: string, { width = 375, dark = false, hold = false } = {}) {
+  /**
+   * A page opened cold in a browser of its own, at a phone's width or a laptop's, light or dark; `hold` keeps /fonts/ back until it
+   * has painted; `referrer`, the address it was opened from, given whole; `away`, a link followed from it arriving with nothing
+   * gone out (answerAway).
+   */
+  async function open(url: string, { width = 375, dark = false, hold = false, referrer = "", away = false } = {}) {
     const context = await chrome.newContext();
     const page: Page = await chrome.newPage(context);
     const phone = width < 768;
@@ -277,8 +314,8 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string) {
       const off = page.on("Fetch.requestPaused", (p) => { held.push(p.requestId); });
       await page.send("Fetch.enable", { patterns: [{ urlPattern: `${originOf(url)}/fonts/*`, requestStage: "Request" }] });
       release = async () => { off(); for (const id of held.splice(0)) await page.send("Fetch.continueRequest", { requestId: id }); await page.send("Fetch.disable"); };
-    }
-    await page.send("Page.navigate", { url });
+    } else if (away) await answerAway(page);
+    await page.send("Page.navigate", { url, ...(referrer ? { referrer, referrerPolicy: "unsafeUrl" } : {}) });
     if (hold) await settled(() => Promise.resolve(held.length > 0), (any) => any, 15_000);
     await settled(() => page.call<boolean>(`(href) => location.href === href && document.readyState !== "loading" && performance.getEntriesByType("paint").some((e) => e.name === "first-contentful-paint")`, url).catch(() => false), (painted) => painted, 15_000);
     await page.call(TWO_FRAMES);
@@ -328,6 +365,31 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string) {
       && r.elsewhere.length === 0 && r.errors.length === 0 && r.cookies.length === 0, r);
     await o.close();
   }
+  // A published page's beacons (plan §6.4), as Chrome sends them under the header's policy and the
+  // page's own, and as the Worker logs them: a phone from another site, its referrer given whole, a
+  // drawing tapped and its panel's button followed; then a custom hostname's page, at a laptop's width.
+  const beaconsFrom = edge.logs().length, instagram = "https://l.instagram.com/?u=https%3A%2F%2Flocalhost%2Fpia&e=AT0x";
+  const visitor = await open(`${PUBLIC}/pia`, { referrer: instagram, away: true });
+  const ua = await visitor.page.call<string>(`() => navigator.userAgent`);
+  await settled(() => Promise.resolve(beaconLines(beaconsFrom)), (l) => l.length > 0, 10_000);
+  const panel = await tap(visitor.page, "portfolio");
+  const to = await visitor.page.call<{ at: [number, number]; href: string }>(`() => { const b = document.getElementById("tbtn"); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return { at: [r.x + r.width / 2, r.y + r.height / 2], href: b.href }; }`);
+  await visitor.page.click(to.at[0], to.at[1]);
+  const arrived = await settled(() => visitor.page.call<string>(`() => location.href`).catch(() => ""), (u) => u === to.href, 10_000);
+  const sentHere = await settled(() => Promise.resolve(beaconLines(beaconsFrom)), (l) => l.length > 1, 10_000);
+  const visitorErrors = visitor.errors();
+  await visitor.close();
+  const customFrom = edge.logs().length;
+  const onCustom = await open(`${CUSTOM}/`, { width: 1440, away: true });
+  const sentThere = await settled(() => Promise.resolve(beaconLines(customFrom)), (l) => l.length > 0, 10_000);
+  await onCustom.close();
+  const line = (b: object) => JSON.stringify(b);
+  check("a published page in Chrome sends its view and its click to the Worker under both policies, and each is in the Worker's log, one line of its checked values and nothing else: from another site at a phone's width, the referrer's host alone and \"phone\"; its panel's button followed, the link's slot, the browser arriving where the link leads; a custom hostname's page at a laptop's width, opened from nowhere, \"wider\" and no host; no line has the user agent or the address the request came from; no error",
+    JSON.stringify(sentHere) === JSON.stringify([line({ kind: "view", p: pia.page, r: pia.revision, ref: "l.instagram.com", w: "phone" }), line({ kind: "click", p: pia.page, s: "portfolio" })])
+    && JSON.stringify(sentThere) === JSON.stringify([line({ kind: "view", p: pia.page, r: pia.revision, ref: "", w: "wider" })]) && panel?.open === true && arrived === to.href && new URL(to.href).protocol === "https:"
+    && [...sentHere, ...sentThere].every((l) => !l.includes(ua) && !l.includes("127.0.0.1")) && visitorErrors.length === 0,
+    { sentHere, sentThere, arrived, errors: visitorErrors });
+
   // the control: the same file under a header that names today's runtime, not its own
   const control = await open(`${PUBLIC}/old-runtime-today`);
   const blocked = { ...(await ran(control.page)), errors: control.errors() };

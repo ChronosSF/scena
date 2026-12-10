@@ -27,7 +27,8 @@ export type Pointer =
 
 // Page and revision ids are the database's random UUIDs, and go into an R2 key.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const isId = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+/** Whether a value is a page's or a revision's id as the database writes one: a UUID, lowercase. A pointer's ids and a beacon's are held to it. */
+export const isId = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
 
 /** A pointer read from KV, or null for anything that is not one: what is not a pointer points nowhere. */
 export function readPointer(value: unknown): Pointer | null {

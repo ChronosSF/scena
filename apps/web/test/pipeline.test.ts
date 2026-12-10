@@ -17,6 +17,7 @@ import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { migrate } from "../../../packages/db/src/migrate.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "../../../packages/db/test/database.ts";
 import { stored } from "../../../packages/renderer/test/stored.ts";
+import { dataBlock, idsIn } from "../../../tools/checks.ts";
 import { memoryStore, startOutside, type StandIns } from "../../../tools/outside.ts";
 import { FONTS_DIR } from "../../../tools/typefaces.ts";
 import { publishedOf } from "../publishing/answer.ts";
@@ -220,7 +221,7 @@ describe("what stops a publish (publishing/rules.ts)", () => {
       const p = page(); p.badge = false; change(p);
       const html = renderPage(DESK_SCENE, p, { fonts: "/fonts/" }).html;
       const opened = new Set([...html.matchAll(/\bhref="(https?:[^"]*)"/gi)].map((m) => m[1]!.replaceAll("&amp;", "&")));
-      const data = JSON.parse(/<script type="application\/json" id="sd">([\s\S]*?)<\/script>/.exec(html)![1]!) as { links: Record<string, { u: string }> };
+      const data = JSON.parse(dataBlock(html)) as { links: Record<string, { u: string }> };
       for (const l of Object.values(data.links)) if (/^https?:/i.test(l.u)) opened.add(l.u);
       expect(addressesToCheck(p).toSorted()).toEqual([...opened].toSorted());
     }
@@ -348,7 +349,7 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
   // the account), held to three seconds as the best of three whole publishes, each the first of an
   // account of its own, start to end: a run slowed by other work beside it (the rest of the suite, a
   // CI runner's neighbours) does not decide it, and a pipeline that is slow every time still fails.
-  test("a publish: checked, its links asked about, rendered with the typefaces at /fonts/ and its link preview image named, the image drawn, both uploaded under a new revision, the page with its script's hash, written whole, and the pointer told; within three seconds, the best of three accounts' publishes", async () => {
+  test("a publish: checked, its links asked about, rendered with the typefaces at /fonts/, its link preview image named and the ids of the page and the new revision for its beacons, the image drawn, both uploaded under that revision, the page with its script's hash, written whole, and the pointer told; within three seconds, the best of three accounts' publishes", async () => {
     const timed = async (x: ReturnType<typeof account>) => {
       const started = performance.now();
       const answer = await publishFor(x.q, sent(x));
@@ -363,8 +364,10 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     const html = mem.files.get(key)!.body.toString(), published = { ...PIA_PAGE, handle: a.page.handle!, badge: true };
     // the image's address: the page's own on the public host, by the revision
     const address = `https://${ADDRESS_PREFIX}${a.page.handle}/${rev!.id}.png`;
-    expect(html).toBe(renderPage(DESK_SCENE, published, { fonts: "/fonts/", card: address }).html);
+    expect(html).toBe(renderPage(DESK_SCENE, published, { fonts: "/fonts/", card: address, ids: { page: a.page.id, revision: rev!.id } }).html);
     expect(html).toContain(`<meta property="og:image" content="${address}">`);
+    // the ids its beacons carry: the page's, and the revision's it is stored under, which the pointer names
+    expect(idsIn(html)).toEqual([a.page.id, rev!.id]);
     expect(rev!.htmlSha256).toBe(sha256(html));
     expect(mem.files.get(key)!.customMetadata).toEqual({ [SCRIPT_SHA256]: RUNTIME_SHA256 });
     // the image: the page as published drawn, stored as a PNG and kept a year, as every object is
@@ -445,13 +448,14 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     expect([stand.seen.slice(seen).map((s) => s.service), a.revisions.length]).toEqual([["kv"], 1]);
   });
 
-  test("snapshot: the HTML the publish function uploads, as stored, apart from the runtime and the revision's random id", async () => {
+  test("snapshot: the HTML the publish function uploads, as stored, apart from the runtime and the random ids of the page and the revision", async () => {
     // the sample page's own address, so that the snapshot does not depend on the accounts made before it
     const a = account({ handle: PIA_PAGE.handle });
     await publishFor(a.q, sent(a));
     const id = a.revisions[0]!.id, html = stored(mem.files.get(pageKey(a.page.id, id))!.body.toString());
-    expect(html.split(id)).toHaveLength(2);
-    await expect(html.replace(id, "<revision>")).toMatchFileSnapshot("./__snapshots__/published-pia.html");
+    // the revision's in its link preview image's address and in its runtime's data, the page's in its data alone
+    expect([html.split(id).length, html.split(a.page.id).length]).toEqual([3, 2]);
+    await expect(html.replaceAll(id, "<revision>").replace(a.page.id, "<page>")).toMatchFileSnapshot("./__snapshots__/published-pia.html");
   });
 
   test("not set up, signed out, not verified, the draft moved on, no address: refused before anything is asked outside or noted", async () => {
@@ -638,6 +642,8 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: r1!.id });
     // the version before is that revision's own page and image, as uploaded then: nothing drawn or uploaded
     expect([a.asked.filter((s) => s === "card").length, stand.seen.filter((s) => s.service === "r2").length]).toEqual([2, puts]);
+    // so the page live carries its own revision's id, as each did from its publish
+    expect([r1, r2].map((r) => idsIn(mem.files.get(pageKey(a.page.id, r!.id))!.body.toString()))).toEqual([[a.page.id, r1!.id], [a.page.id, r2!.id]]);
     expect(await unpublishFor(a.q)).toMatchObject({ ok: true, changed: true });
     expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: null });
     mem.pointers.set(handleKey(a.page.handle!), JSON.stringify({ pageId: a.page.id, revisionId: r1!.id }));
@@ -716,6 +722,7 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     const html = mem.files.get(pageKey(pia.pageId, now!.publishedRevisionId!))!.body.toString();
     const [row] = [...await db.$client<{ html_sha256: string }[]>`select html_sha256 from page_revisions where id = ${now!.publishedRevisionId}`];
     expect(row!.html_sha256).toBe(sha256(html));
+    expect(idsIn(html)).toEqual([pia.pageId, now!.publishedRevisionId]);
   });
 
   test("a Free page on Postgres: a draft saved with the badge off and another handle, as a request could send it, is published with the badge and the page's own address; the revision carries the badge, the draft keeps its own; published again, nothing is checked, uploaded or written; a draft stored before with the badge left out is published with it too", async () => {
@@ -802,6 +809,8 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
   const turnsOf = async (userId: string) => (await db.$client<{ n: number }[]>`select count(*)::int as n from publish_attempts where user_id = ${userId}`)[0]!.n;
   /** The page's HTML live at its address, as R2 has it. */
   const liveHtml = async (userId: string) => { const p = (await getPageByUser(db, userId))!; return mem.files.get(pageKey(p.id, p.publishedRevisionId!))!.body.toString(); };
+  /** The ids the page live at its address sends with its beacons, beside its own and its live revision's, which they are to be. */
+  const carried = async (userId: string) => { const p = (await getPageByUser(db, userId))!; return [idsIn(await liveHtml(userId)), [p.id, p.publishedRevisionId]]; };
 
   test("a claim of a new address for a published page renders the live work there, uploaded with a publish turn: the page at the new address names it in og:url, og:image and the badge's link, its image beside it; nothing is asked of Web Risk, no step is recorded, the draft is the claim's; the claim answers what is published after it", async () => {
     const handle = `pg-fol-${Date.now().toString(36)}`;
@@ -827,6 +836,9 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     expect(mem.files.get(cardKey(pia.pageId, now.publishedRevisionId!))!.body.subarray(1, 4).toString()).toBe("PNG");
     expect(JSON.parse(mem.pointers.get(handleKey(`${handle}-m`))!)).toEqual({ pageId: pia.pageId, revisionId: now.publishedRevisionId });
     expect(JSON.parse(mem.pointers.get(handleKey(handle))!)).toMatchObject({ movedTo: `${handle}-m` });
+    // its beacons carry the new revision's id, the one live
+    const [carries, live] = await carried(pia.userId);
+    expect(carries).toEqual(live);
     // the work is the one that was live, at the new address: the tab hears the same work, and its comparison says nothing
     const [then, after] = [(await publicationOf(db, was)).live!, (await publicationOf(db, now)).live!];
     expect([after.document, after.work, after.publishedAt]).toEqual([{ ...then.document, handle: `${handle}-m` }, then.work, then.publishedAt]);
@@ -855,6 +867,9 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     let turns = await turnsOf(pia.userId);
     expect(await addressClaim(claims, { address: handle })).toMatchObject({ ok: true, address: handle, published: { revision: first } });
     expect(await turnsOf(pia.userId)).toBe(turns);
+    // the revision pointed at carries its own id, from its publish
+    const [carries, live] = await carried(pia.userId);
+    expect([carries, live[1]]).toEqual([live, first]);
     // the claim of the address it has: live there already, nothing
     expect(await addressClaim(claims, { address: handle })).toMatchObject({ ok: true, published: { revision: first } });
     expect(await turnsOf(pia.userId)).toBe(turns);
@@ -964,12 +979,17 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     expect([back.ok && back.changed, now.publishedRevisionId === a, await turnsOf(pia.userId)]).toEqual([true, false, 1]);
     const html = await liveHtml(pia.userId);
     expect([html.includes(`content="https://${ADDRESS_PREFIX}${handle}-m"`), html.includes(`?from=${handle}-m"`), html.includes("Second.")]).toEqual([true, true, false]);
+    // rendered again: its beacons carry the new revision's id, not A's
+    expect(idsIn(html)).toEqual([pia.pageId, now.publishedRevisionId]);
     expect(await versionBeforeFor(pia.q, { from: now.publishedRevisionId })).toMatchObject({ ok: false, reason: "no-earlier" });
     // forward by a publish (B's work again), then back to A at this address: the pointer alone, with no turn, at the limit too
     await publishFor(pia.q, { revision: now.draftRevision });
     for (let i = await turnsOf(pia.userId); i < PUBLISH_LIMIT.publishes; i++) await takePublishTurn(db, pia.userId);
     const forward = (await getPageByUser(db, pia.userId))!.publishedRevisionId!;
     expect(await versionBeforeFor(pia.q, { from: forward })).toMatchObject({ ok: true, changed: true, published: { revision: b } });
+    // the pointer alone: the page live is B's, carrying B's id
+    const [carries, live] = await carried(pia.userId);
+    expect([carries, live[1]]).toEqual([live, b]);
     expect(await versionBeforeFor(pia.q, { from: b })).toMatchObject({ ok: true, changed: true, published: { revision: now.publishedRevisionId } });
     await db.$client`delete from publish_attempts where user_id = ${pia.userId}`;
   });

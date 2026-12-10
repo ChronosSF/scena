@@ -186,15 +186,23 @@ export function keys(page: Page, frame?: number) {
     return { tag: node.nodeName.toLowerCase(), role: ax.role, name: ax.name, shown: await call<boolean>(SHOWN), ui };
   }
   /**
+   * What has the focus once it has come to rest after a key. On its way into a frame's page or out
+   * of one (a page in a process of its own), the focus is for a moment on the body, or on the
+   * frame's element with nothing in the frame focused yet. Either reading is taken again, for a
+   * second at most, and stands if it is still so: the focus has left the page, or the frame has
+   * nothing to give it to. A walk that read the body in that moment ended at the frame's door.
+   */
+  const atRest = () => settled(focused, (f) => f.tag !== "body" && f.tag !== "iframe", 1000);
+  /**
    * Tab, and Tab again, from where the focus is, until it leaves the page (or comes back to where it
-   * started), at most `max` times: each stop as `focused` says it.
+   * started), at most `max` times: each stop as `focused` says it, at rest.
    */
   async function walk(max = 150): Promise<Focused[]> {
     const stops: Focused[] = [];
     const id = (f: Focused) => `${f.tag} ${f.ui} ${f.role} ${f.name}`;
     for (let i = 0; i < max; i++) {
       await press("Tab");
-      const f = await focused();
+      const f = await atRest();
       if (f.tag === "body" || (stops.length > 1 && id(f) === id(stops[0]!))) break;
       stops.push(f);
     }
@@ -204,7 +212,7 @@ export function keys(page: Page, frame?: number) {
   async function tabTo(to: string | ((f: Focused) => boolean), back = false): Promise<Focused> {
     const is = typeof to === "string" ? (f: Focused) => f.ui === to : to;
     let f = await focused();
-    for (let i = 0; i < 80 && !is(f); i++) { await press("Tab", back); f = await focused(); }
+    for (let i = 0; i < 80 && !is(f); i++) { await press("Tab", back); f = await atRest(); }
     return f;
   }
   return { press, type, focused, walk, tabTo };
@@ -228,7 +236,14 @@ export async function axeLooks(page: Page, where: string, found: Record<string, 
     await settled(() => page.eval<string>(`innerWidth + " " + document.documentElement.scrollWidth + " " + document.querySelectorAll("iframe").length`), (now, before) => now === before, 3000);
     if (frame) await settled(() => Promise.resolve(page.frameCount()), (now, before) => now > 0 && now === before, 5000);
   };
-  const ran = (f: number) => page.frameCall(f, `async () => { for (let i = 0; i < 50 && !document.documentElement.dataset.boil; i++) await new Promise((r) => setTimeout(r, 100)); }`);
+  // The frame at `f` once Chrome has attached it, which comes a moment after its element is made (a
+  // scene card's, in a process of its own, was seen to come later than settledAt waits), and its
+  // page's runtime has run; false when it is not there to be read.
+  const ran = async (f: number) => {
+    if (!(await settled(() => Promise.resolve(page.frameCount() > f), (there) => there, 10_000))) return false;
+    await page.frameCall(f, `async () => { for (let i = 0; i < 50 && !document.documentElement.dataset.boil; i++) await new Promise((r) => setTimeout(r, 100)); }`);
+    return true;
+  };
   for (const l of LOOKS) {
     await look(page, l);
     const at = `${where} ${l.width} ${l.dark ? "dark" : "light"}`;
@@ -237,7 +252,8 @@ export async function axeLooks(page: Page, where: string, found: Record<string, 
     if (v.length) found[at] = v;
     if (!frame) continue;
     const f = frame();
-    await ran(f);
+    // a frame that never came is a finding of its own, not the end of the run
+    if (!(await ran(f))) { found[`${at} frame`] = [{ rule: "the frame's page was not there to be read", impact: null, nodes: [`frame ${f}; ${page.frameCount()} attached`] }]; continue; }
     const fv = await axe(page, `${at} frame`, f);
     if (fv.length) found[`${at} frame`] = fv;
   }

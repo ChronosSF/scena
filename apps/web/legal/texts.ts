@@ -12,7 +12,8 @@
 // is said with here and `pnpm legal`'s line for the details were approved by the founder on 8
 // December 2026 ("Approve"); its words for the hosts came after (docs/adr/0017-legal-and-privacy.md,
 // Decision 9). The Privacy text's sentence on what a published page counts (item 15, the page's
-// beacons) was added on 9 December 2026, for the founder to approve. A sentence that changes here
+// beacons) was added on 9 December 2026 and approved by the founder on 10 December 2026
+// ("Approve"). A sentence that changes here
 // changes its test (test/legal.test.ts) and its date, and every sentence of the Privacy text is to
 // be true of the code: docs/adr/0017-legal-and-privacy.md has the table.
 

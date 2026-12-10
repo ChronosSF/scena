@@ -49,8 +49,8 @@ async function given(operator: { name: string; postalAddress: string; privacyEma
 
 // legal-privacy.md, as approved with its five corrections on 8 December 2026, and its two sentences on the download changed the same
 // day (item 12b, "Add two, say the third"): without the note at its top, "[date]" given, and the line on where each company keeps
-// the data left out until the accounts exist; with the sentence on what a published page counts added on 9 December 2026 (item 15),
-// for the founder to approve
+// the data left out until the accounts exist; with the sentence on what a published page counts added on 9 December 2026 (item 15)
+// and approved by the founder on 10 December 2026 ("Approve")
 const PRIVACY_DRAFT = `# Privacy
 
 Last updated on 9 December 2026.

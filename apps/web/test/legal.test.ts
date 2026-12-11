@@ -50,10 +50,12 @@ async function given(operator: { name: string; postalAddress: string; privacyEma
 // legal-privacy.md, as approved with its five corrections on 8 December 2026, and its two sentences on the download changed the same
 // day (item 12b, "Add two, say the third"): without the note at its top, "[date]" given, and the line on where each company keeps
 // the data left out until the accounts exist; with the sentence on what a published page counts added on 9 December 2026 (item 15)
-// and approved by the founder on 10 December 2026 ("Approve")
+// and approved by the founder on 10 December 2026 ("Approve"); and, for item 16 on 10 December 2026, that sentence and the one on
+// the servers that deliver the page changed for the country, Cloudflare's line changed for the counts it keeps, and the line on how
+// long they are kept added, approved by the founder the same day ("Approve")
 const PRIVACY_DRAFT = `# Privacy
 
-Last updated on 9 December 2026.
+Last updated on 10 December 2026.
 
 **In short**
 
@@ -67,7 +69,7 @@ Scena is run by [name of the person or company, and its postal address]. For any
 
 ## Visitors of a published page
 
-A page at scena.example sets no cookies, stores nothing in your browser, and does not record your IP address or anything else that could tell you from another visitor. It does count how often it is seen and which of its links are followed, noting with each view only the site you came from (not the page you were on) and the rough size of your screen: a phone's, a tablet's or larger. It loads nothing from other companies. The servers that deliver the page see your IP address while they answer, as every web server does; we do not keep it.
+A page at scena.example sets no cookies, stores nothing in your browser, and does not record your IP address or anything else that could tell you from another visitor. It does count how often it is seen and which of its links are followed, noting with each only the country you are in and, with each view, the site you came from (not the page you were on) and the rough size of your screen: a phone's, a tablet's or larger. It loads nothing from other companies. The servers that deliver the page see your IP address while they answer, as every web server does, and work out your country from it; we do not keep the address.
 
 If you report a page, we keep what you type: the reason, your words and, if you give one, your email address. The page's owner never sees them. We remove your email address once the report is settled.
 
@@ -91,7 +93,7 @@ These companies work for us, under contract, and may not use your data for anyth
 
 - Supabase: the database and sign-in.
 - Vercel: runs the app.
-- Cloudflare: delivers published pages and stores their files.
+- Cloudflare: delivers published pages, stores their files and keeps their counts.
 - Resend: sends our emails.
 - Google: checks links (Web Risk), and signs you in if you choose "Continue with Google".
 
@@ -99,6 +101,7 @@ These companies work for us, under contract, and may not use your data for anyth
 
 - Your account and your page: until you delete your account.
 - After you delete it: your page's address is held for 30 days, so that nobody else can take it at once. The record of what was done stays, without saying who did it.
+- A published page's counts: three months.
 - A reporter's email address: until the report is settled.
 
 ## Your rights
@@ -183,9 +186,9 @@ describe("the two pages' words (legal/texts.ts), as LegalPage.tsx draws them", (
     expect(await page("TERMS")).toBe(TERMS_DRAFT);
   });
 
-  test("each says when it was last changed: the Privacy page on 9 December 2026, with what a published page counts, and the Terms on 8 December 2026", async () => {
+  test("each says when it was last changed: the Privacy page on 10 December 2026, with the country a published page counts by, and the Terms on 8 December 2026", async () => {
     const { PRIVACY, TERMS } = await import("../legal/texts.ts");
-    expect([PRIVACY.updated, TERMS.updated]).toEqual(["9 December 2026", "8 December 2026"]);
+    expect([PRIVACY.updated, TERMS.updated]).toEqual(["10 December 2026", "8 December 2026"]);
   });
 });
 

@@ -1,5 +1,6 @@
 // What the publish pipeline writes and the Worker reads: the keys in KV and R2, a pointer's shape,
-// a page object's metadata, and the typefaces' files with the headers they are served with. It
+// a page object's metadata, and the typefaces' files with the headers they are served with; and
+// what the Worker writes and the web app will read, a beacon's data point in Analytics Engine. It
 // imports nothing of the Worker's, so the web app takes it as it is (@scena/edge/contract), and
 // it serves the files with the same headers. docs/adr/0013-edge-worker.md
 import { TYPEFACES, fontFile, isHandle } from "@scena/scene";
@@ -112,3 +113,16 @@ export const FONT_HEADERS = {
   "Cache-Control": OBJECT_CACHE,
   "Access-Control-Allow-Origin": "*",
 } as const;
+
+/**
+ * Analytics Engine: a beacon (@scena/scene/beacon) as the Worker writes it, one data point, whose
+ * one index is the page's id and whose blobs are these values, in this order, each a string, ""
+ * where the beacon has none: the page's id; "view" or "click"; the link's slot (a click's); the host
+ * of the referrer and the viewport's class, the plan's device (a view's); and the country, as
+ * Cloudflare gives it. The dataset's columns are named by place, blob1 (the page's id) to blob6 (the
+ * country), so whatever reads them back (the nightly rollup, the dashboard) takes the place from
+ * here, never from memory; and the order never changes, since the points written keep theirs. Not
+ * in @scena/scene/beacon beside the beacon's own names: the page's runtime is bundled from that
+ * module, and a value it does not use there still changed the runtime's bytes.
+ */
+export const BLOBS = ["page", "kind", "slot", "referrer", "device", "country"] as const;

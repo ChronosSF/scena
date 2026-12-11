@@ -11,10 +11,13 @@
 // pointer changes, a page served twice from one read of R2, a HEAD, the fonts, a page's link
 // preview image beside it, and the isolate's memory of pointers staying bounded. A page's two
 // beacons (plan §6.4), as curl sends them and as Chrome does under the page's policies, each
-// answered 204 and in the Worker's log as its checked values alone, and what is not one logged not
-// at all. axe runs on a published page as the Worker serves it and on the two pages
+// answered 204: a browser's written as one data point of its checked values and its country, which
+// the check sees in the Worker's log, where the Worker logs each point it writes, since the local
+// Analytics Engine keeps none; what is not one, and a bot's (curl itself, Chrome headless as it
+// is), written not at all. axe runs on a published page as the Worker serves it and on the two pages
 // (docs/research/a11y-m2.md).
 //   pnpm verify:edge
+import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -74,8 +77,10 @@ function ask(path: string, { host = `localhost:${port}`, method = "GET", headers
     req.end(body);
   });
 }
-/** The beacons the Worker has logged since its `from`th line: the lines that are one, as they were written. */
-const beaconLines = (from: number) => edge.logs().slice(from).map((l) => l.message).filter((m) => { try { return "kind" in JSON.parse(m); } catch { return false; } });
+/** The data points the Worker has written since its `from`th line of log: the lines that are one, as they were written. */
+const pointLines = (from: number) => edge.logs().slice(from).map((l) => l.message).filter((m) => { try { return "blobs" in JSON.parse(m); } catch { return false; } });
+/** A data point's line, as the plan has it: index the page, then the six blobs in the plan's order. */
+const pointLine = (page: string, kind: string, slot: string, referrer: string, device: string, country: string) => JSON.stringify({ indexes: [page], blobs: [page, kind, slot, referrer, device, country] });
 /** An answer's own headers: without those that only carry it (length, chunks, the connection, the date). */
 const own = (a: Answer) => Object.fromEntries(Object.entries(a.headers).filter(([k]) => !/^(content-length|transfer-encoding|connection|keep-alive|date)$/.test(k)));
 const sha256 = (b: Buffer | string, as: "hex" | "base64") => createHash("sha256").update(b).digest(as);
@@ -159,28 +164,50 @@ try {
 
   // ── a page's beacons, as curl sends them (plan §6.4) ────────────────────────────────────
   // A visitor's request, with what a browser and Cloudflare put beside the body, and a key the
-  // body should not have: the line logged is the checked values, and none of the rest.
+  // body should not have; and what Cloudflare gives a Worker beside a request (request.cf), here
+  // in Miniflare's own header for it (apps/edge/local.ts): a country, and much else the Worker must
+  // not read. The point written is the checked values and the country, and none of the rest. A
+  // request without that header has Miniflare's stand-in, whose country is "US".
   const VISITOR = { "user-agent": "Mozilla/5.0 (Linux; Android 15) Instagram 360.0", "x-forwarded-for": "203.0.113.7", "cf-connecting-ip": "203.0.113.7", cookie: "seen=1", "content-type": "text/plain;charset=UTF-8" };
+  const MILAN = { country: "IT", city: "Milan", region: "Lombardy", postalCode: "20121", latitude: "45.46420", longitude: "9.18998", asn: 3269, asOrganization: "Telecom Italia", colo: "MXP", timezone: "Europe/Rome" };
   const asView = { p: PIA.id, r: PIA.rev, ref: "l.instagram.com", w: "phone" }, asClick = { p: PIA.id, s: "shop" };
   const curlFrom = edge.logs().length;
-  const beacons = [await ask(VIEW_PATH, { method: "POST", headers: VISITOR, body: JSON.stringify({ ...asView, x: "from the body" }) }), await ask(CLICK_PATH, { method: "POST", host: `127.0.0.1:${port}`, headers: VISITOR, body: JSON.stringify(asClick) })];
-  const curlLines = await settled(() => Promise.resolve(beaconLines(curlFrom)), (l) => l.length >= 2, 5000);
-  check("a view on the public host and a click on a custom hostname, as curl sends them: each a 204 with no body, kept by nothing and setting no cookie; each logged as one line of its checked values alone, without the request's address, its user agent, its cookie or what else its body held",
-    beacons.every((r) => r.status === 204 && r.body.length === 0 && same(own(r), { "cache-control": "no-store" })) && JSON.stringify(curlLines) === JSON.stringify([JSON.stringify({ kind: "view", ...asView }), JSON.stringify({ kind: "click", ...asClick })])
-    && curlLines.every((l) => ![...Object.values(VISITOR), "from the body", "127.0.0.1"].some((v) => l.includes(v))), { answers: beacons.map((r) => `${r.status} ${JSON.stringify(own(r))}`), lines: curlLines });
-  // what is not a beacon: answered the same, and nothing logged. A last view, good, is the next line: nothing came before it.
+  // with the encodings the client takes, none, as Miniflare's own carries them: without it, workerd encodes even an empty answer
+  const fromMilan = { ...VISITOR, "mf-cf-blob": JSON.stringify({ ...MILAN, clientAcceptEncoding: "" }) };
+  const beacons = [await ask(VIEW_PATH, { method: "POST", headers: fromMilan, body: JSON.stringify({ ...asView, x: "from the body" }) }), await ask(CLICK_PATH, { method: "POST", host: `127.0.0.1:${port}`, headers: fromMilan, body: JSON.stringify(asClick) })];
+  const curlLines = await settled(() => Promise.resolve(pointLines(curlFrom)), (l) => l.length >= 2, 5000);
+  check("a view on the public host and a click on a custom hostname, from a browser in Milan: each a 204 with no body, kept by nothing and setting no cookie; each one data point, indexed by its page, its blobs the page, the kind, the slot, the referrer's host, the device and the country, the plan's six in its order, the country alone of all Cloudflare gives; the revision in neither, nor the request's address, its user agent, its cookie or what else its body held",
+    beacons.every((r) => r.status === 204 && r.body.length === 0 && same(own(r), { "cache-control": "no-store" }))
+    && JSON.stringify(curlLines) === JSON.stringify([pointLine(PIA.id, "view", "", "l.instagram.com", "phone", "IT"), pointLine(PIA.id, "click", "shop", "", "", "IT")])
+    && curlLines.every((l) => ![...Object.values(VISITOR), "from the body", "127.0.0.1", PIA.rev].some((v) => l.includes(v))), { answers: beacons.map((r) => `${r.status} ${JSON.stringify(own(r))}`), lines: curlLines });
+  // what is not a beacon: answered the same, and nothing written. A last view, good, is the next point: nothing came before it.
   const bad: Record<string, string> = {
     "not JSON": "not json", "too long": JSON.stringify(asView) + " ".repeat(BEACON_BYTES), "a wrong id": JSON.stringify({ ...asView, p: PIA.id.toUpperCase() }), "a revision that is not an id": JSON.stringify({ ...asView, r: "latest" }),
-    "a host with a space": JSON.stringify({ ...asView, ref: "l.instagram .com" }), "a host with a line break": JSON.stringify({ ...asView, ref: "l.instagram.com\n{\"kind\":\"view\"}" }), "a host with its path": JSON.stringify({ ...asView, ref: "l.instagram.com/p/1" }),
+    "a host with a space": JSON.stringify({ ...asView, ref: "l.instagram .com" }), "a host with a line break": JSON.stringify({ ...asView, ref: "l.instagram.com\n{\"blobs\":[]}" }), "a host with its path": JSON.stringify({ ...asView, ref: "l.instagram.com/p/1" }),
     "a class not in the list": JSON.stringify({ ...asView, w: "desktop" }), "a slot that is not one": JSON.stringify({ ...asClick, s: "shop\nforged" }),
   };
   const badFrom = edge.logs().length;
-  const badAnswers = Object.fromEntries(await Promise.all(Object.entries(bad).map(async ([what, body]) => [what, await ask(what === "a slot that is not one" ? CLICK_PATH : VIEW_PATH, { method: "POST", body })] as const)));
-  await ask(VIEW_PATH, { method: "POST", body: JSON.stringify(asView) });
-  const badLines = await settled(() => Promise.resolve(beaconLines(badFrom)), (l) => l.length >= 1, 5000);
-  check("a body that is not a beacon (not JSON, too long, a wrong id, a revision that is not one, a referrer's host with a space, a line break or its path in it, a class not in the list, a slot that is not one) is answered the same 204 and logs nothing: the next line logged is the good view sent after them",
-    Object.values(badAnswers).every((r) => r.status === 204 && r.body.length === 0 && same(own(r), { "cache-control": "no-store" })) && JSON.stringify(badLines) === JSON.stringify([JSON.stringify({ kind: "view", ...asView })]),
+  const badAnswers = Object.fromEntries(await Promise.all(Object.entries(bad).map(async ([what, body]) => [what, await ask(what === "a slot that is not one" ? CLICK_PATH : VIEW_PATH, { method: "POST", headers: VISITOR, body })] as const)));
+  await ask(VIEW_PATH, { method: "POST", headers: VISITOR, body: JSON.stringify(asView) });
+  const badLines = await settled(() => Promise.resolve(pointLines(badFrom)), (l) => l.length >= 1, 5000);
+  check("a body from a browser that is not a beacon (not JSON, too long, a wrong id, a revision that is not one, a referrer's host with a space, a line break or its path in it, a class not in the list, a slot that is not one) is answered the same 204 and writes nothing: the next point logged is the good view sent after them, with Miniflare's country",
+    Object.values(badAnswers).every((r) => r.status === 204 && r.body.length === 0 && same(own(r), { "cache-control": "no-store" })) && JSON.stringify(badLines) === JSON.stringify([pointLine(PIA.id, "view", "", "l.instagram.com", "phone", "US")]),
     { answers: Object.fromEntries(Object.entries(badAnswers).map(([k, r]) => [k, r.status])), lines: badLines });
+  // the same beacons from what is no browser: curl itself, as it is installed here, which says
+  // what it is, and a request with no user agent at all (Node's own, as `ask` sends it)
+  // ten seconds for curl's answer, and fifteen for curl itself, so that a Worker that stops answering fails this check, not the run
+  const curl = (path: string, body: string) => execFileSync("curl", ["--silent", "--max-time", "10", "--noproxy", "*", "--write-out", "%{http_code}", "--header", "Content-Type: text/plain;charset=UTF-8", "--data-raw", body, `${PUBLIC}${path}`], { encoding: "utf8", timeout: 15_000 });
+  const botFrom = edge.logs().length;
+  const curled = [curl(VIEW_PATH, JSON.stringify(asView)), curl(CLICK_PATH, JSON.stringify(asClick))];
+  const { "user-agent": _, ...noAgent } = VISITOR;
+  const unnamed = [await ask(VIEW_PATH, { method: "POST", headers: noAgent, body: JSON.stringify(asView) }), await ask(CLICK_PATH, { method: "POST", headers: noAgent, body: JSON.stringify(asClick) })];
+  await ask(VIEW_PATH, { method: "POST", headers: VISITOR, body: JSON.stringify({ ...asView, w: "tablet" }) });
+  const botLines = await settled(() => Promise.resolve(pointLines(botFrom)), (l) => l.length >= 1, 5000);
+  const curlVersion = execFileSync("curl", ["--version"], { encoding: "utf8", timeout: 15_000 }).split("\n").find((l) => l.startsWith("curl "))?.split(" ").slice(0, 2).join(" ");
+  check("the same view and click made by curl itself, which names itself in its user agent, and with no user agent at all: each answered the same 204, and none written: the next point logged is a browser's view sent after them",
+    curled.join() === "204,204" && unnamed.every((r) => r.status === 204 && r.body.length === 0 && same(own(r), { "cache-control": "no-store" }))
+    && JSON.stringify(botLines) === JSON.stringify([pointLine(PIA.id, "view", "", "l.instagram.com", "tablet", "US")]),
+    { curl: curlVersion, answers: { curl: curled, none: unnamed.map((r) => r.status) }, lines: botLines });
 
   // "Report this page", at the foot of a published page (docs/adr/0016-abuse-controls.md)
   const reportsAsked = await Promise.all(["/report/pia", "/report/Pia", "/report/pia/more", "/report/"].map(async (path) => ({ path, r: await ask(path) })));
@@ -283,7 +310,7 @@ try {
 
   // ── nothing but the bindings ────────────────────────────────────────────────────────────
   const errors = edge.logs().filter((l) => l.level === "error");
-  check("pages keep serving with the app pointed at nothing (.invalid): the Worker asked nothing of the network in all of this, and logged no error", outbound.length === 0 && errors.length === 0, { outbound, errors });
+  check("pages keep serving with the app pointed at nothing (.invalid): the Worker asked nothing of the network in all of this, nor did Miniflare running it (no name but this machine's looked up), and it logged no error", outbound.length === 0 && errors.length === 0, { outbound, errors });
 } finally {
   await chrome.close();
   await edge.close();
@@ -300,15 +327,19 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
   /**
    * A page opened cold in a browser of its own, at a phone's width or a laptop's, light or dark; `hold` keeps /fonts/ back until it
    * has painted; `referrer`, the address it was opened from, given whole; `away`, a link followed from it arriving with nothing
-   * gone out (answerAway).
+   * gone out (answerAway); `asBrowser`, sending this Chrome's user agent as it says it with a window, a visitor's, where headless
+   * it names itself HeadlessChrome, which the Worker does not count. `viewAnswers` are the statuses its views were answered with.
    */
-  async function open(url: string, { width = 375, dark = false, hold = false, referrer = "", away = false } = {}) {
+  async function open(url: string, { width = 375, dark = false, hold = false, referrer = "", away = false, asBrowser = false } = {}) {
     const context = await chrome.newContext();
     const page: Page = await chrome.newPage(context);
     const phone = width < 768;
     await page.send("Emulation.setDeviceMetricsOverride", { width, height: phone ? 812 : 800, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
     await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+    if (asBrowser) await page.send("Emulation.setUserAgentOverride", { userAgent: (await page.call<string>(`() => navigator.userAgent`)).replace("HeadlessChrome/", "Chrome/") });
     await page.send("Network.enable");
+    const viewAnswers: number[] = [];
+    page.on("Network.responseReceived", (r: { response: { url: string; status: number } }) => { if (new URL(r.response.url).pathname === VIEW_PATH) viewAnswers.push(r.response.status); });
     const held: string[] = [];
     let release = async () => {};
     if (hold) {
@@ -328,7 +359,7 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
     await page.call(TWO_FRAMES);
     const origin = originOf(url);
     const result = {
-      page, context, heldFaces, from,
+      page, context, heldFaces, from, viewAnswers,
       faces: await facesOf(page.send, "h1"),
       elsewhere: () => page.requests.filter((u) => new URL(u).protocol !== "data:" && originOf(u) !== origin),
       fonts: () => [...new Set(page.requests.filter((u) => originOf(u) === origin && new URL(u).pathname.startsWith("/fonts/")).map((u) => new URL(u).pathname.slice(7)))],
@@ -367,29 +398,42 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
     await o.close();
   }
   // A published page's beacons (plan §6.4), as Chrome sends them under the header's policy and the
-  // page's own, and as the Worker logs them: a phone from another site, its referrer given whole, a
-  // drawing tapped and its panel's button followed; then a custom hostname's page, at a laptop's width.
+  // page's own with a visitor's user agent, and as the Worker writes them: a phone from another site,
+  // its referrer given whole, a drawing tapped and its panel's button followed; then a custom
+  // hostname's page, at a laptop's width. Each request has Miniflare's stand-in for what Cloudflare
+  // gives (apps/edge/local.ts), a country, "US", a city, a postcode and the rest.
   const beaconsFrom = edge.logs().length, instagram = "https://l.instagram.com/?u=https%3A%2F%2Flocalhost%2Fpia&e=AT0x";
-  const visitor = await open(`${PUBLIC}/pia`, { referrer: instagram, away: true });
+  const visitor = await open(`${PUBLIC}/pia`, { referrer: instagram, away: true, asBrowser: true });
   const ua = await visitor.page.call<string>(`() => navigator.userAgent`);
-  await settled(() => Promise.resolve(beaconLines(beaconsFrom)), (l) => l.length > 0, 10_000);
+  await settled(() => Promise.resolve(pointLines(beaconsFrom)), (l) => l.length > 0, 10_000);
   const panel = await tap(visitor.page, "portfolio");
   const to = await visitor.page.call<{ at: [number, number]; href: string }>(`() => { const b = document.getElementById("tbtn"); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return { at: [r.x + r.width / 2, r.y + r.height / 2], href: b.href }; }`);
   await visitor.page.click(to.at[0], to.at[1]);
   const arrived = await settled(() => visitor.page.call<string>(`() => location.href`).catch(() => ""), (u) => u === to.href, 10_000);
-  const sentHere = await settled(() => Promise.resolve(beaconLines(beaconsFrom)), (l) => l.length > 1, 10_000);
+  const sentHere = await settled(() => Promise.resolve(pointLines(beaconsFrom)), (l) => l.length > 1, 10_000);
   const visitorErrors = visitor.errors();
   await visitor.close();
   const customFrom = edge.logs().length;
-  const onCustom = await open(`${CUSTOM}/`, { width: 1440, away: true });
-  const sentThere = await settled(() => Promise.resolve(beaconLines(customFrom)), (l) => l.length > 0, 10_000);
+  const onCustom = await open(`${CUSTOM}/`, { width: 1440, away: true, asBrowser: true });
+  const sentThere = await settled(() => Promise.resolve(pointLines(customFrom)), (l) => l.length > 0, 10_000);
   await onCustom.close();
-  const line = (b: object) => JSON.stringify(b);
-  check("a published page in Chrome sends its view and its click to the Worker under both policies, and each is in the Worker's log, one line of its checked values and nothing else: from another site at a phone's width, the referrer's host alone and \"phone\"; its panel's button followed, the link's slot, the browser arriving where the link leads; a custom hostname's page at a laptop's width, opened from nowhere, \"wider\" and no host; no line has the user agent or the address the request came from; no error",
-    JSON.stringify(sentHere) === JSON.stringify([line({ kind: "view", p: pia.page, r: pia.revision, ref: "l.instagram.com", w: "phone" }), line({ kind: "click", p: pia.page, s: "portfolio" })])
-    && JSON.stringify(sentThere) === JSON.stringify([line({ kind: "view", p: pia.page, r: pia.revision, ref: "", w: "wider" })]) && panel?.open === true && arrived === to.href && new URL(to.href).protocol === "https:"
-    && [...sentHere, ...sentThere].every((l) => !l.includes(ua) && !l.includes("127.0.0.1")) && visitorErrors.length === 0,
-    { sentHere, sentThere, arrived, errors: visitorErrors });
+  check("a published page in Chrome, with a visitor's user agent, sends its view and its click to the Worker under both policies, and each is one data point, the plan's six blobs and the country alone of what Cloudflare gives: from another site at a phone's width, the referrer's host alone and \"phone\"; its panel's button followed, the link's slot, the browser arriving where the link leads; a custom hostname's page at a laptop's width, opened from nowhere, \"wider\" and no host; no line has the user agent or the address the request came from; no error",
+    JSON.stringify(sentHere) === JSON.stringify([pointLine(pia.page, "view", "", "l.instagram.com", "phone", "US"), pointLine(pia.page, "click", "portfolio", "", "", "US")])
+    && JSON.stringify(sentThere) === JSON.stringify([pointLine(pia.page, "view", "", "", "wider", "US")]) && panel?.open === true && arrived === to.href && new URL(to.href).protocol === "https:"
+    && !ua.includes("Headless") && [...sentHere, ...sentThere].every((l) => !l.includes(ua) && !l.includes("127.0.0.1")) && visitorErrors.length === 0,
+    { ua, sentHere, sentThere, arrived, errors: visitorErrors });
+  // the same page in this Chrome as it is, headless and saying so: its view is sent and answered as
+  // any other, and nothing is written; a browser's view after it is the next point
+  const headlessFrom = edge.logs().length;
+  const headless = await open(`${PUBLIC}/pia`, { referrer: instagram });
+  const headlessUa = await headless.page.call<string>(`() => navigator.userAgent`);
+  const headlessAnswers = await settled(() => Promise.resolve([...headless.viewAnswers]), (a) => a.length > 0, 10_000);
+  await headless.close();
+  await ask(VIEW_PATH, { method: "POST", headers: { "user-agent": ua, "content-type": "text/plain;charset=UTF-8" }, body: JSON.stringify({ p: pia.page, r: pia.revision, ref: "", w: "tablet" }) });
+  const afterHeadless = await settled(() => Promise.resolve(pointLines(headlessFrom)), (l) => l.length > 0, 5000);
+  check("the same page in headless Chrome as it is, its user agent saying HeadlessChrome: its view is sent and answered 204 as any other, and writes nothing: the next point logged is a browser's view sent after it",
+    headlessUa.includes("HeadlessChrome/") && headlessAnswers.join() === "204" && JSON.stringify(afterHeadless) === JSON.stringify([pointLine(pia.page, "view", "", "", "tablet", "US")]),
+    { ua: headlessUa, answers: headlessAnswers, lines: afterHeadless });
 
   // the control: the same file under a header that names today's runtime, not its own
   const control = await open(`${PUBLIC}/old-runtime-today`);

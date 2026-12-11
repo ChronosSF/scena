@@ -11,8 +11,8 @@ import type { Activation } from "@scena/db";
 export const RANGES = [7, 30, 90] as const;
 export type Range = (typeof RANGES)[number];
 
-/** The range a query string asks for, looked up in the list by equality: anything else is 30 days. */
-export const rangeOf = (asked: unknown): Range => RANGES.find((d) => String(d) === asked) ?? 30;
+/** The range a query string asks for, looked up in the list by equality: anything else is `otherwise`, 30 days for /admin (the stats page's is 7). */
+export const rangeOf = (asked: unknown, otherwise: Range = 30): Range => RANGES.find((d) => String(d) === asked) ?? otherwise;
 
 /** Gate 1's targets (plan §9.2). */
 export const GATE = { share: 0.6, minutes: 15 } as const;

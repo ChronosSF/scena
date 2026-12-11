@@ -8,19 +8,18 @@
 // row no longer found, a page that does not exist, the bound, a count that is the points' sample
 // intervals, and the SQL API failing. The database's own rules are in packages/db/test/db.test.ts;
 // the end to end, from Chrome through the Worker, in tools/takedown-checks.ts.
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { changeHandle, createPage, createUser, daysCounted, noteDayCounted, OTHERS, pagesCounted, publishPage, setDayCounts, type Database, type DayCount } from "@scena/db";
-import { BLOBS, DATASET } from "@scena/edge/contract";
-import { PIA_PAGE } from "@scena/scenes";
+import { daysCounted, noteDayCounted, OTHERS, pagesCounted, setDayCounts, type Database, type DayCount } from "@scena/db";
+import { DATASET } from "@scena/edge/contract";
 import { migrate } from "../../../packages/db/src/migrate.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "../../../packages/db/test/database.ts";
-import { memoryStore, startOutside, type Point, type StandIns } from "../../../tools/outside.ts";
+import { memoryStore, startOutside, type StandIns } from "../../../tools/outside.ts";
 import { readCountingConfig } from "../publishing/config.ts";
 import { analyticsOf, type AskAnalytics } from "../publishing/outside.ts";
 import { ROLLUP, countBatch, countDays, countable, dayNamed, groupsQuery, totalsQuery, type CountQueries } from "../stats/rollup.ts";
-import { clone } from "./stand-ins.ts";
+import { point, publishedOn } from "./stand-ins.ts";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 const quiet = () => vi.spyOn(console, "error").mockImplementation(() => {});
@@ -29,12 +28,6 @@ const A = "aaaaaaaa-0000-4000-8000-00000000000a", B = "bbbbbbbb-0000-4000-8000-0
 const H = 3_600_000, DAY = 24 * H;
 /** 11 December 2026 at 03:00 UTC, when the job runs. */
 const NIGHT = Date.UTC(2026, 11, 11, 3);
-
-/** A point as the Worker writes it (apps/edge/src/worker.ts: its blobs in the order of BLOBS), written at `at`. */
-function point(at: number, b: { page: string; kind: "view" | "click"; slot?: string; referrer?: string; device?: string; country?: string }, sampleInterval?: number): Point {
-  const values: Record<(typeof BLOBS)[number], string> = { page: b.page, kind: b.kind, slot: b.slot ?? "", referrer: b.referrer ?? "", device: b.device ?? "", country: b.country ?? "IT" };
-  return { at: new Date(at), indexes: [b.page], blobs: BLOBS.map((name) => values[name]), ...(sampleInterval ? { sampleInterval } : {}) };
-}
 
 describe("the query, as it is built from the edge's contract (stats/rollup.ts)", () => {
   test("the day's groups: by the page (the one index), the kind, the slot, the referrer and the device, each column by its place in BLOBS; a count the sum of _sample_interval; the largest first, ten thousand at most; the day's bounds in UTC; the pages by their ids", () => {
@@ -276,20 +269,8 @@ describe.skipIf(!DATABASE_URL)("the rollup on Postgres, with the stand-in for th
   afterAll(async () => { await stand?.close(); await t?.drop(); }, 60_000);
   afterEach(() => { stand.points.length = 0; stand.fail.analytics = undefined; });
 
-  let n = 0;
   /** A page published once, as the rollup finds it. */
-  async function published() {
-    const user = await createUser(db, { id: randomUUID(), email: `counted-${++n}@example.com` });
-    if (!user.ok) throw new Error(user.problems.join("; "));
-    const handle = `counted-${n}-${Date.now().toString(36)}`;
-    const page = await createPage(db, { userId: user.user.id, draft: { ...clone(PIA_PAGE), handle } });
-    if (!page.ok) throw new Error(page.problems.join("; "));
-    const named = await changeHandle(db, { pageId: page.page.id, userId: user.user.id, handle });
-    if (!named.ok) throw new Error(named.problems.join("; "));
-    const r = await publishPage(db, { pageId: page.page.id, userId: user.user.id, revision: named.page.draftRevision, made: { id: randomUUID(), htmlSha256: createHash("sha256").update(randomUUID()).digest("hex") }, badge: false });
-    if (!r.ok) throw new Error(JSON.stringify(r));
-    return page.page.id;
-  }
+  const published = async () => (await publishedOn(db)).pageId;
   /** The run's queries on this database and the stand-in, on a clock. */
   const queries = (now = NIGHT): CountQueries => ({
     pages: () => pagesCounted(db), counted: (first, last) => daysCounted(db, first, last), set: (input) => setDayCounts(db, input), done: (day) => noteDayCounted(db, day), ask, now: () => now,

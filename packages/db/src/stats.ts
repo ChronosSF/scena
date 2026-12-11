@@ -9,7 +9,7 @@
 // - Only pages that exist are kept: rows of a page that is not there (an id no page has, or a page
 //   deleted since the run read its list) are not written, and a deletion takes a page's rows with it.
 
-import { and, asc, between, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, between, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import type { Database } from "./client.ts";
 import { isUuid } from "./result.ts";
 import { pageStatsDaily, pageStatsDays, pages } from "./schema.ts";
@@ -80,4 +80,34 @@ export async function setDayCounts(db: Database, input: { day: string; pageIds: 
 /** Notes that `day` has been counted for every page; counted again, when. */
 export async function noteDayCounted(db: Database, day: string): Promise<void> {
   await db.insert(pageStatsDays).values({ day }).onConflictDoUpdate({ target: pageStatsDays.day, set: { countedAt: sql`now()` } });
+}
+
+// What the stats page reads of one page (apps/web/stats/read.ts; docs/adr/0019-stats-page.md): its
+// counts of the days from one day to another, both in, added up. A view's row is one whose slot is
+// "", a click's one with a slot; OTHERS comes back as it is kept, for the reader to count as the rest.
+
+const daily = pageStatsDaily;
+const ofPage = (pageId: string, from: string, to: string) => and(eq(daily.pageId, pageId), between(daily.day, from, to));
+
+/** A page's views and clicks of each day from `from` to `to` (YYYY-MM-DD), the first first; a day with neither is not there. */
+export async function countsByDay(db: Reader, pageId: string, from: string, to: string): Promise<{ day: string; views: number; clicks: number }[]> {
+  const views = sql<number>`coalesce(sum(${daily.count}) filter (where ${daily.slotId} = ''), 0)`.mapWith(Number);
+  const clicks = sql<number>`coalesce(sum(${daily.count}) filter (where ${daily.slotId} <> ''), 0)`.mapWith(Number);
+  return db.select({ day: daily.day, views, clicks }).from(daily).where(ofPage(pageId, from, to)).groupBy(daily.day).orderBy(asc(daily.day));
+}
+
+/** What a page's counts are added up by: its clicks by their link's slot, or its views by their referrer's host or their device. */
+export type CountedBy = "link" | "referrer" | "device";
+
+/** A page's counts from `from` to `to`, added up by `by`: the largest first (then by what they are), `limit` at most. */
+export async function countsBy(db: Reader, pageId: string, from: string, to: string, by: CountedBy, limit: number): Promise<{ key: string; count: number }[]> {
+  const key = by === "link" ? daily.slotId : by === "referrer" ? daily.referrerHost : daily.device;
+  const count = sql<number>`sum(${daily.count})`.mapWith(Number);
+  return db.select({ key, count }).from(daily).where(and(ofPage(pageId, from, to), by === "link" ? ne(daily.slotId, "") : eq(daily.slotId, "")))
+    .groupBy(key).orderBy(desc(count), asc(key)).limit(limit);
+}
+
+/** Whether any count of a page is kept, of any day. */
+export async function hasCounts(db: Reader, pageId: string): Promise<boolean> {
+  return (await db.select({ one: sql`1` }).from(daily).where(eq(daily.pageId, pageId)).limit(1)).length > 0;
 }

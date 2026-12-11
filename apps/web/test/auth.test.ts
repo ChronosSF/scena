@@ -11,7 +11,7 @@ import { emailVerified } from "../auth/verified.ts";
 
 describe("the return address", () => {
   test("is one of the known paths, taken as it is", () => {
-    expect(RETURN_PATHS).toEqual(["/studio", "/admin", "/account"]);
+    expect(RETURN_PATHS).toEqual(["/studio", "/admin", "/account", "/stats"]);
     for (const path of RETURN_PATHS) expect(returnPath(path)).toBe(path);
     expect(DEFAULT_RETURN).toBe("/studio");
   });

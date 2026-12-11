@@ -572,6 +572,14 @@ dialog.picker[open] { display: flex; flex-direction: column; }
   .bar .account-words { display: none; }
   .bar :is(a, button):has(> .account-words) { width: var(--ui-h-control); padding: 0; }
 }
+/* .account-ample is for a control the bar has room for on an ample window alone (the web app's
+   Stats): measured with a signed-in person's bar, its icon ran the groups together by 18 px at
+   900 px and by 24 px on a phone, so below 1024 px it is not in the bar, and the host offers it in
+   More (StudioProps.menu) instead; and its words, in Preview with the indicator's longest words
+   ("Changed elsewhere"), by 42 px at 1280 px and 27 px at 1440 px, so in Preview it is its icon. */
+@media (max-width: 1023.98px) { .bar .account-ample { display: none; } }
+.app[data-view="preview"] .bar .account-ample .account-words { display: none; }
+.app[data-view="preview"] .bar .account-ample { width: var(--ui-h-control); padding: 0; }
 /* The save indicator's words, when a host gives them (StudioProps.saving), give way to their
    icon on the same widths as the host's words do; the tooltip and a screen reader still have
    the whole sentence. */

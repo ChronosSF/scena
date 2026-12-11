@@ -1,6 +1,6 @@
 // The frame of the app's own pages (the home placeholder, sign-in, the confirm page, /admin, the
 // report page, the page for an address with nothing at it, the Privacy and Terms pages, the account
-// page and the page after a deletion): the
+// page and the page after a deletion, and the stats page): the
 // product mark, one card on the workspace, and under it the way back where a page has one and the
 // footer's links to the Terms and Privacy pages, at the theme's page scale
 // (docs/design/app-pages.md). Rendered on the server.
@@ -50,6 +50,42 @@ export function PageAddress({ handle, live, ui }: { handle: string; live: boolea
   return live
     ? <a className={styles.addr} href={publicUrl(handle)} target="_blank" rel="noopener noreferrer" data-ui={ui}>{at(handle)}<ExternalLink aria-hidden="true" strokeWidth={1.75} /></a>
     : <span className={styles.addr} data-ui={ui}>{at(handle)}</span>;
+}
+
+/** A row of counts: its name (quieter for a name the app gives a row that is no one thing), its count as written, its share ("" or null for none), and how wide its bar is, in percent of its track. */
+interface CountRow { label: string; quiet?: boolean; count: string; share: string | null; width: number }
+
+/**
+ * Rows of counts (/admin's Activation, the stats page's lists): each a name, a neutral bar on its
+ * track, the count and its share. The bar is drawn alone, for the eye: the count and the share say
+ * it in words. `ui` names each row for the checks; `ordered` for steps that follow one another.
+ */
+export function CountRows({ rows, ui, ordered = false }: { rows: readonly CountRow[]; ui: string; ordered?: boolean }) {
+  const List = ordered ? "ol" : "ul";
+  return (
+    <List className={styles.rows}>
+      {rows.map((row, i) => (
+        <li key={i} className={styles.countRow} data-ui={ui}>
+          <span className={row.quiet ? `${styles.label} ${styles.quiet}` : styles.label}>{row.label}</span>
+          {/* neutral, never the accent: blue stays for focus and selection */}
+          <span className={styles.track} aria-hidden="true"><span className={styles.bar} style={{ width: `${row.width}%` }} /></span>
+          <span className={styles.count}>{row.count}</span>
+          <span className={styles.of}>{row.share ?? ""}</span>
+        </li>
+      ))}
+    </List>
+  );
+}
+
+/** A fact (/admin's Gate 1, the stats page's views and clicks): its name, its value, and the line under it. */
+export function Fact({ title, value, children, ui }: { title: string; value: string; children: ReactNode; ui: string }) {
+  return (
+    <div className={styles.fact} data-ui={ui}>
+      <p className={styles.factTitle}>{title}</p>
+      <p className={styles.value}>{value}</p>
+      {children}
+    </div>
+  );
 }
 
 /**

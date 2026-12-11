@@ -22,11 +22,13 @@
 // (PublishingDialog.tsx). No dialog opens over another: the question of which version to keep
 // first, then the address picker, and a confirmation or a publish's dialog only while neither is open.
 // A page taken down for abuse has a strip of its own, which says when and why, and the row's hint
-// says when; Publish is off while the admin holds it (docs/adr/0016-abuse-controls.md).
+// says when; Publish is off while the admin holds it (docs/adr/0016-abuse-controls.md). Where the
+// top bar has no room for the way to the stats page (AccountSlot.tsx), More has it, as "Stats"
+// (docs/adr/0019-stats-page.md).
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { unstable_isUnrecognizedActionError as isUnknownAction, useRouter } from "next/navigation";
-import { CloudOff, ExternalLink, EyeOff, History, PenLine, TriangleAlert } from "lucide-react";
+import { ChartColumn, CloudOff, ExternalLink, EyeOff, History, PenLine, TriangleAlert } from "lucide-react";
 import { suggestHandle } from "@scena/scene";
 import { Button, Studio, exposeForChecks, type StudioAddress, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "@scena/studio";
 import { browserStorage, visitorHere } from "../../activation/here.ts";
@@ -41,7 +43,8 @@ import { BAR } from "../../drafts/messages.ts";
 import { publishPage, publishVersionBefore, unpublishPage } from "../../publishing/actions.ts";
 import type { Published } from "../../publishing/answer.ts";
 import { DOWN, HINT, MENU, STRIP, revertSaid, said, type Face } from "../../publishing/messages.ts";
-import { AccountSlot, SIGN_IN, type SignedIn } from "./AccountSlot.tsx";
+import { STATS } from "../../stats/messages.ts";
+import { AccountSlot, SIGN_IN, STATS_IN_MORE, STATS_PATH, type SignedIn } from "./AccountSlot.tsx";
 import { AddressDialog, type Taken } from "./AddressDialog.tsx";
 import { KeepDialog } from "./KeepDialog.tsx";
 import { PublishButton } from "./PublishButton.tsx";
@@ -229,10 +232,21 @@ function takenDownBar(published: Published | null, kept: boolean): StudioNotice 
   return { icon: TriangleAlert, tone: "warn", lead: DOWN.lead(published.down, Date.now()), text: DOWN.text(published.down), action: null };
 }
 
+/** Whether the window is narrower than the top bar has room for the way to the stats page in (AccountSlot.tsx, STATS_IN_MORE). */
+const statsInMore = (onChange: () => void) => { const q = matchMedia(STATS_IN_MORE); q.addEventListener("change", onChange); return () => q.removeEventListener("change", onChange); };
+const statsInMoreNow = () => matchMedia(STATS_IN_MORE).matches;
+
 /**
- * The More menu's items while the page is published: the live page, opened in a new tab at its
- * public address; the version before, when there is one; and Unpublish.
+ * The More menu's items: for a signed-in person, where the top bar has no room for it, the way to
+ * the stats page (sheet AB's "Stats"), which the router follows inside this document as the bar's
+ * link does; and while the page is published, the live page, opened in a new tab at its public
+ * address, the version before, when there is one, and Unpublish.
  */
+function moreMenu(stats: (() => void) | null, published: Published | null, address: string | null, ask: (c: Confirming) => void): StudioMenuItem[] | undefined {
+  const items = [...(stats ? [{ icon: ChartColumn, label: STATS.bar, ui: "menu-stats", onSelect: stats }] : []), ...(publishedMenu(published, address, ask) ?? [])];
+  return items.length ? items : undefined;
+}
+
 function publishedMenu(published: Published | null, address: string | null, ask: (c: Confirming) => void): StudioMenuItem[] | undefined {
   if (published?.status !== "published" || !address) return undefined;
   const live = { revision: published.revision, at: published.at }, before = published.before;
@@ -275,6 +289,7 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
   const published = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getPublished ?? noPublished, noPublished);
   const differs = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getDiffers ?? noKept, noKept);
   const changed = useSyncExternalStore(visitor?.subscribe ?? noSubscribe, visitor?.getChanged ?? noKept, noKept);
+  const narrowBar = useSyncExternalStore(statsInMore, statsInMoreNow, noKept), router = useRouter();
   const hidden = useSyncExternalStore(visitor?.subscribe ?? noSubscribe, visitor?.getHidden ?? noKept, noKept);
   // what this document heard last, for the studio opening again in it (thisDocument)
   useEffect(() => { if (signedIn && published) thisDocument.published.set(signedIn.email, published); }, [signedIn, published]);
@@ -428,7 +443,7 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
     <>
       <Studio account={signIn ? <AccountSlot signedIn={signedIn} /> : undefined} saving={saving} address={addressRow(signIn, signedIn ? keeper : null, address, kept, account, publishedHint(published, differs), pick)}
         notice={signInBar(!!signedIn, changed, hidden, () => visitor?.hide()) ?? takenDownBar(account, kept) ?? unpublishedBar(account, differs, address, revert)}
-        menu={publishedMenu(account, address, confirm)} publish={publishButton} fonts={fontsHere()} />
+        menu={moreMenu(signedIn && narrowBar ? () => router.push(STATS_PATH) : null, account, address, confirm)} publish={publishButton} fonts={fontsHere()} />
       {keeper ? <KeepDialog question={question} onKeep={keep} /> : null}
       {keeper ? <AddressDialog picker={picking?.picker ?? null} current={picking?.current ?? null} onClose={close} /> : null}
       {keeper ? <PublishingDialog asking={confirming} busy={busy} onGo={() => void go()} onClose={unconfirm} /> : null}

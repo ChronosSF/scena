@@ -30,11 +30,11 @@
 //   holds goes into it; what it answers is held to the rules the Worker wrote it by before it is kept.
 
 import { OTHERS, type DayCount } from "@scena/db";
-import { DATASET, blobColumn, isHost, isId } from "@scena/edge/contract";
+import { DATASET, blobColumn, isHost } from "@scena/edge/contract";
 import { isSafeId } from "@scena/scene";
-import { VIEWPORTS } from "@scena/scene/beacon";
 import { whatFailed } from "../drafts/save.ts";
 import type { AskAnalytics } from "../publishing/outside.ts";
+import { DAY_MS, DEVICES, PAGES_A_QUERY, countOf, dayOf, daysOf, where } from "./analytics.ts";
 
 /** How the rollup counts. */
 export const ROLLUP = {
@@ -46,32 +46,18 @@ export const ROLLUP = {
   lateMs: 2 * 3_600_000,
   /** How many of the latest days a run looks back over for one not counted: Analytics Engine keeps a point three months, and a day nearer that edge may have lost some. */
   backDays: 80,
-  /** How many pages one query names: a query stays under 10 KiB, the most Cloudflare's SQL API pages give a statement (those of its general SQL API; Analytics Engine's say none). */
-  pagesAQuery: 200,
+  /** How many pages one query names (analytics.ts). */
+  pagesAQuery: PAGES_A_QUERY,
   /** How many groups one answer holds at most, the largest first: what is beyond them is counted with the rest. */
   rowsAQuery: 10_000,
   /** How many of a page's day's groups of views, and of clicks, are kept by name, the largest; the rest are counted together (OTHERS). */
   kept: 100,
 } as const;
 
-const DAY_MS = 86_400_000;
-/** A moment's day in UTC, as Analytics Engine stamps its points: YYYY-MM-DD. */
-const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
-const startOf = (day: string): number => Date.parse(`${day}T00:00:00Z`);
-/** Whether `day` is one as this file writes it: YYYY-MM-DD, a date the calendar has. */
-const isDay = (day: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(startOf(day)) && dayOf(startOf(day)) === day;
-
 /** The days a run at `now` may count: from the first to the last, the latest being the last that has been over for ROLLUP.lateMs. */
 export function countable(now: number): { first: string; last: string } {
   const last = Math.floor((now - ROLLUP.lateMs) / DAY_MS) * DAY_MS - DAY_MS;
   return { first: dayOf(last - (ROLLUP.backDays - 1) * DAY_MS), last: dayOf(last) };
-}
-
-/** The days from the first to the last, in their order. */
-function daysOf({ first, last }: { first: string; last: string }): string[] {
-  const days: string[] = [];
-  for (let at = startOf(first); at <= startOf(last); at += DAY_MS) days.push(dayOf(at));
-  return days;
 }
 
 /**
@@ -84,16 +70,6 @@ export const dayNamed = (asked: string, now: number): string | null => daysOf(co
 /** One of a day's groups as the SQL API answers it, held to the rules the Worker writes a point by. */
 interface Group { page: string; kind: "view" | "click"; slot: string; referrer: string; device: string; total: number }
 
-const DEVICES = new Set<string>(VIEWPORTS.map(([name]) => name));
-
-/** A day's bounds and the pages asked for, each held to its shape, as the query's WHERE. */
-function where(day: string, pageIds: readonly string[]): string {
-  if (!isDay(day)) throw new Error("a day to count must be written YYYY-MM-DD");
-  if (pageIds.length === 0 || pageIds.length > ROLLUP.pagesAQuery || !pageIds.every(isId)) throw new Error("the pages to count must be pages' ids, one query's worth");
-  const next = dayOf(startOf(day) + DAY_MS);
-  return `WHERE timestamp >= toDateTime('${day} 00:00:00', 'Etc/UTC') AND timestamp < toDateTime('${next} 00:00:00', 'Etc/UTC') AND index1 IN (${pageIds.map((id) => `'${id}'`).join(", ")})`;
-}
-
 /**
  * The day's groups of `pageIds`, as one query: by the page (the point's one index, which Analytics
  * Engine samples and filters by), the kind, the link's slot, the referrer's host and the device, each
@@ -104,7 +80,7 @@ export function groupsQuery(day: string, pageIds: readonly string[]): string {
   return [
     `SELECT index1 AS page, ${blobColumn("kind")} AS kind, ${blobColumn("slot")} AS slot, ${blobColumn("referrer")} AS referrer, ${blobColumn("device")} AS device, SUM(_sample_interval) AS total`,
     `FROM ${DATASET}`,
-    where(day, pageIds),
+    where(day, day, pageIds),
     "GROUP BY page, kind, slot, referrer, device",
     "ORDER BY total DESC, page, kind, slot, referrer, device",
     `LIMIT ${ROLLUP.rowsAQuery}`,
@@ -117,17 +93,10 @@ export function totalsQuery(day: string, pageIds: readonly string[]): string {
   return [
     `SELECT index1 AS page, ${blobColumn("kind")} AS kind, ${blobColumn("device")} AS device, SUM(_sample_interval) AS total`,
     `FROM ${DATASET}`,
-    where(day, pageIds),
+    where(day, day, pageIds),
     "GROUP BY page, kind, device",
     "FORMAT JSON",
   ].join(" ");
-}
-
-/** A count as the SQL API writes one: a whole number, as a number or (a 64-bit one) as its digits. */
-function countOf(v: unknown): number {
-  const n = typeof v === "number" ? v : typeof v === "string" && /^[0-9]{1,15}$/.test(v) ? Number(v) : NaN;
-  if (!Number.isSafeInteger(n) || n < 1) throw new Error("Analytics Engine answered a count that is not one");
-  return n;
 }
 
 /** A row of an answer, as a group of one of the pages asked for, held to the Worker's rules for a point: a view has no slot, a device and a referrer's host or none; a click a slot and neither. Throws for anything else, so that nothing is kept of an answer that is not what the Worker wrote. */

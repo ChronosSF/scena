@@ -18,7 +18,9 @@
 // same day ("Approve"): what a page notes with its counts, that the servers work out the country,
 // Cloudflare's part, and how long the counts are kept. For item 17 (each day's totals kept in the
 // database after the counts are gone), the line on how long the counts are kept was changed on 11
-// December 2026, with the date, and approved by the founder the same day ("Approve"). A sentence
+// December 2026, with the date, and approved by the founder the same day ("Approve"). For item 18
+// (the stats page, where an owner sees the counts), one sentence was added on 11 December 2026, the
+// date staying that day, and approved by the founder the same day ("Approve"). A sentence
 // that changes here changes its test (test/legal.test.ts) and its date, and every sentence of the
 // Privacy text is to be true of the code: docs/adr/0017-legal-and-privacy.md has the table.
 
@@ -57,7 +59,8 @@ export const PRIVACY: LegalText = {
       ["Scena is run by ", RUN_BY, ". For anything about your data, write to ", WRITE_TO, "."],
     ] },
     { heading: "Visitors of a published page", body: [
-      "A page at scena.example sets no cookies, stores nothing in your browser, and does not record your IP address or anything else that could tell you from another visitor. It does count how often it is seen and which of its links are followed, noting with each only the country you are in and, with each view, the site you came from (not the page you were on) and the rough size of your screen: a phone's, a tablet's or larger. It loads nothing from other companies. The servers that deliver the page see your IP address while they answer, as every web server does, and work out your country from it; we do not keep the address.",
+      // "The page's owner sees these counts added up: …" added for item 18 (the stats page) on 11 December 2026, approved by the founder the same day ("Approve")
+      "A page at scena.example sets no cookies, stores nothing in your browser, and does not record your IP address or anything else that could tell you from another visitor. It does count how often it is seen and which of its links are followed, noting with each only the country you are in and, with each view, the site you came from (not the page you were on) and the rough size of your screen: a phone's, a tablet's or larger. The page's owner sees these counts added up: by day, and by link, site, size of screen and country. It loads nothing from other companies. The servers that deliver the page see your IP address while they answer, as every web server does, and work out your country from it; we do not keep the address.",
       "If you report a page, we keep what you type: the reason, your words and, if you give one, your email address. The page's owner never sees them. We remove your email address once the report is settled.",
     ] },
     { heading: "People with an account", body: [

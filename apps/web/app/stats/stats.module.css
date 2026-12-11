@@ -1,0 +1,64 @@
+/* The stats page (page.tsx; sheets Y, Z, AA and AB; docs/design/app-pages.md): what it has of its own,
+   with the theme's tokens alone. The card, its sections and headings with their tallies, the rows of
+   counts and the two facts are the shell's, as /admin draws them; the range is the theme's segmented
+   control. The chart is the one new piece: the rules here are the sheet's (mock-stats.body.html,
+   "proposed for item 18"). */
+
+/* the page's address and "Published", and the range, on one line, close under the title; the range
+   under the address where the line has no room for both */
+.kv { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-3); margin-top: calc(-1 * var(--ui-2)); }
+.where { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--ui-2); }
+/* a range the plan does not have: the segmented control's item, quiet, with its lock; it is no control */
+.locked { display: inline-flex; align-items: center; gap: var(--ui-1); height: 22px; padding: 0 10px; color: var(--ui-text-3); font-size: var(--ui-md); line-height: var(--ui-md-lh); font-weight: 500; white-space: nowrap; }
+.locked svg { width: 12px; height: 12px; }
+
+/* the chart, or the days as a table, and under them the note and the way between the two */
+.figure { display: grid; gap: var(--ui-3); container-type: inline-size; }
+.chart { position: relative; width: fit-content; max-width: 100%; border-radius: var(--ui-r); }
+/* the wide drawing in the wide card, the phone's where the card is narrower than it */
+@container (width < 576px) { .wide { display: none; } }
+@container (width >= 576px) { .narrow { display: none; } }
+.plot { display: block; max-width: 100%; height: auto; overflow: visible; }
+.grid { stroke: var(--ui-line); stroke-width: 1; }
+.tick { font-size: var(--ui-xs); fill: var(--ui-text-3); font-variant-numeric: tabular-nums; }
+.wash { fill: var(--ui-text-3); opacity: 0.1; }
+.line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.line.views { stroke: var(--ui-text-3); }
+.line.clicks { stroke: var(--ui-text); }
+/* today's stretch: the day is not over */
+.open { stroke-dasharray: 1 5; }
+.dot { stroke: var(--ui-panel); stroke-width: 2; }
+.dot.views { fill: var(--ui-text-3); }
+.dot.clicks { fill: var(--ui-text); }
+.dot.today { fill: var(--ui-panel); }
+.dot.today.views { stroke: var(--ui-text-3); }
+.dot.today.clicks { stroke: var(--ui-text); }
+.name { font-size: var(--ui-sm); font-weight: 500; fill: var(--ui-text-2); }
+/* the readout (Readout.tsx): the hairline and the day's two points over the drawing, and its words in a box beside them */
+.over { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.cross { stroke: var(--ui-control); stroke-width: 1; }
+.tip { position: absolute; display: grid; gap: 6px; padding: 10px var(--ui-3) var(--ui-3); border: 1px solid var(--ui-line); border-radius: var(--ui-r-lg); background: var(--ui-panel); box-shadow: var(--ui-shadow-pop); pointer-events: none; white-space: nowrap; }
+.tipDay { color: var(--ui-text-3); font-size: var(--ui-xs); line-height: var(--ui-xs-lh); }
+.tipLine { display: flex; align-items: center; gap: var(--ui-2); color: var(--ui-text-2); font-size: var(--ui-sm); line-height: var(--ui-sm-lh); }
+.tipLine b { color: var(--ui-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.key { width: 12px; height: 2px; overflow: visible; }
+.under { display: grid; gap: var(--ui-2); color: var(--ui-text-3); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+/* the way between the chart and the table: a link on a line of its own, as the way back is */
+.switch { justify-self: start; color: var(--ui-accent-text); font-weight: 500; text-decoration: none; }
+.switch:hover { text-decoration: underline; text-underline-offset: 2px; }
+.days { width: 100%; border-collapse: collapse; font-size: var(--ui-md); line-height: var(--ui-md-lh); font-variant-numeric: tabular-nums; }
+.days th { padding: 6px 0; border-bottom: 1px solid var(--ui-line); color: var(--ui-text-2); font-weight: 500; text-align: right; }
+.days td { padding: 6px 0; border-bottom: 1px solid var(--ui-line); text-align: right; }
+.days :is(th, td):first-child { text-align: left; }
+/* a day's own cell names its row, in the row's type */
+.days tbody th { color: var(--ui-text); font-weight: 400; }
+.days tbody tr:last-child :is(th, td) { border-bottom: 0; color: var(--ui-text-2); }
+
+/* what Pro adds, while the account is on Free: one line, with no button until billing is built */
+.pro { display: flex; align-items: flex-start; gap: var(--ui-2); padding: var(--ui-3); border-radius: var(--ui-r-lg); background: var(--ui-field); color: var(--ui-text-2); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+.pro svg { width: 14px; height: 14px; margin-top: 3px; flex: none; color: var(--ui-text-3); }
+.pro b { color: var(--ui-text); font-weight: 500; }
+
+/* published, and no view counted yet (sheet AA): under a hairline, its heading, its sentence and the way to the page */
+.empty { display: grid; justify-items: start; gap: var(--ui-3); padding-top: var(--ui-5); border-top: 1px solid var(--ui-line); }
+.empty p { color: var(--ui-text-2); }

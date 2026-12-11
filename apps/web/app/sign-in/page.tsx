@@ -20,7 +20,9 @@ export const metadata: Metadata = {
 type Search = Promise<Record<string, string | string[] | undefined>>;
 
 /** The way on, for someone signed in already, to where they were going. */
-const GO_TO: Record<ReturnPath, string> = { "/studio": "Go to the studio", "/admin": "Go to admin", "/account": "Go to your account" };
+// "Go to your stats": added for item 18 (the stats page), as "Go to your account" was for 12b, and
+// approved by the founder on 11 December 2026 ("Approve"; docs/adr/0019-stats-page.md, Decision 10)
+const GO_TO: Record<ReturnPath, string> = { "/studio": "Go to the studio", "/admin": "Go to admin", "/account": "Go to your account", "/stats": "Go to your stats" };
 
 export default async function SignInPage({ searchParams }: { searchParams: Search }) {
   const search = await searchParams;

@@ -120,6 +120,13 @@
       "when": 1796744857324,
       "tag": "0016_handles_held",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796982624557,
+      "tag": "0017_page_stats_daily",
+      "breakpoints": true
     }
   ]
 }

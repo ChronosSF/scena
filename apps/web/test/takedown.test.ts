@@ -24,7 +24,8 @@ import { drawCard } from "../publishing/card.ts";
 import { EMAIL_VARIABLES, readEmailConfig, readPublishConfig } from "../publishing/config.ts";
 import { publishFor, versionBeforeFor, type PublishingQueries } from "../publishing/decide.ts";
 import { DOWN, EMAIL, HINT, REASONS, STOPPED, said } from "../publishing/messages.ts";
-import { mailerOf, outsideOf, type Mailer, type Outside } from "../publishing/outside.ts";
+import { mailerOf, outsideOf, WAIT_MS, type Mailer, type Outside } from "../publishing/outside.ts";
+import type { CountQueries } from "../stats/rollup.ts";
 import { adminFor, reportFor, type AdminQueries, type ReportQueries } from "../publishing/reports.ts";
 import { NIGHTLY, nightly, takeDownFor, type TakeDownQueries } from "../publishing/takedown.ts";
 import type { FinishingQueries } from "../account/delete.ts";
@@ -170,15 +171,23 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     expect(proxy).toMatch(/request\.nextUrl\.pathname === JOB_PATH && !mayRun\(request\)\s*\? NextResponse\.rewrite\(new URL\(`\$\{JOB_PATH\}\/nothing-here`, request\.url\)/);
   });
 
-  test("the route answers as an address with nothing at it does, unless it is a GET with the secret this server has, as Vercel's Cron sends it; then it runs the job, and finishes the deletions that stopped, and answers its numbers alone, which go to the log too, the secret in neither; its limit is the job's", async () => {
+  /** The counts' part with nothing due (stats/rollup.ts), counting `asked` each time it is run. */
+  const counting = (asked: { n: number }, ask: (() => Promise<never[]>) | null = async () => []): CountQueries => ({
+    pages: async () => [], counted: async () => { asked.n++; return []; }, set: async () => 0, done: async () => {}, ask, now: () => Date.UTC(2026, 11, 11, 3),
+  });
+
+  test("the route answers as an address with nothing at it does, unless it is a GET with the secret this server has, as Vercel's Cron sends it; then it runs the job, finishes the deletions that stopped and counts the days due, and answers its numbers alone, which go to the log too, the secret in neither; its limit is the job's", async () => {
     const SECRET = "the-job's-secret-" + randomUUID();
     let built = 0, ran = 0, finished = 0;
-    const fake = { outside, now: () => 0, toCheck: async () => { ran++; return []; }, astray: async () => [] } as unknown as TakeDownQueries;
+    const counted = { n: 0 };
+    const fake = { outside, toCheck: async () => { ran++; return []; }, astray: async () => [] } as unknown as TakeDownQueries;
     const finishing: FinishingQueries = { beingDeleted: async () => { finished++; return []; }, removeSignIn: null, forgetAccount: async () => false, endHolds: async () => 1 };
     vi.doMock("server-only", () => ({}));
     vi.doMock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_HTTP_ERROR_FALLBACK;404"); } }));
     vi.doMock("../publishing/queries.ts", () => ({ takeDownQueries: () => { built++; return fake; } }));
     vi.doMock("../account/queries.ts", () => ({ finishingQueries: () => finishing }));
+    // every day of the window counted already but none: 80 due, and no page to count them for
+    vi.doMock("../stats/queries.ts", () => ({ countQueries: () => counting(counted) }));
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       vi.resetModules();
@@ -190,25 +199,30 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       expect([await asks(), await asks("Bearer wrong"), await asks(SECRET)]).toEqual(Array(3).fill("NEXT_HTTP_ERROR_FALLBACK;404"));
       // a POST with the secret, and every other method: nothing here
       for (const method of ["POST", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS"] as const) expect(() => route[method](), method).toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
-      expect([built, ran, finished]).toEqual([0, 0, 0]);
+      expect([built, ran, finished, counted.n]).toEqual([0, 0, 0, 0]);
       const answer = await asks(`Bearer ${SECRET}`) as Response;
       const body = await answer.json();
-      expect([answer.status, body, built, ran, finished]).toEqual([200, { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0, deletions: { finished: 0, waiting: 0, holdsEnded: 1 } }, 1, 1, 1]);
-      expect(String(log.mock.calls[0]?.[0])).toMatch(/^nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 1; in \d+\.\d s$/);
+      expect([answer.status, body, built, ran, finished, counted.n]).toEqual([200, { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0, deletions: { finished: 0, waiting: 0, holdsEnded: 1 }, counts: { days: 80, waiting: 0 } }, 1, 1, 1, 1]);
+      expect(String(log.mock.calls[0]?.[0])).toMatch(/^nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 1; days counted 80, still waiting 0; in \d+\.\d s$/);
       expect(JSON.stringify([body, log.mock.calls])).not.toContain(SECRET);
-      // Next.js reads the limit as written in the route; the job stops starting pages well inside it
+      // Next.js reads the limit as written in the route; the job stops starting work well inside it,
+      // and the links' part stops 120 s before that, kept for the deletions and the counts
       expect(route.maxDuration).toBe(NIGHTLY.seconds);
       expect(NIGHTLY.seconds * 1000 - NIGHTLY.startMs).toBeGreaterThanOrEqual(30_000);
+      expect(NIGHTLY.startMs - NIGHTLY.linksMs).toBeGreaterThanOrEqual(120_000);
+      // the SQL API is given 10 s a query, and a day's batch asks it twice: inside what is left after the last start
+      expect(2 * WAIT_MS.analytics).toBeLessThan(NIGHTLY.seconds * 1000 - NIGHTLY.startMs);
     } finally {
       vi.unstubAllEnvs();
-      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts"]) vi.doUnmock(name);
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts"]) vi.doUnmock(name);
     }
   });
 
-  test("the deletions' part runs whatever came of the links': on a server with no publishing (503, after it) and after a links' part that stopped (500, after it); a deletions' part that stops leaves the links' numbers said, and answers 500", async () => {
+  test("each part runs whatever came of the others: the deletions and the counts on a server with no publishing (503, after them) and after a links' part that stopped (500, after them); a deletions' part that stops leaves the others' numbers said, and answers 500; on a server that does not count, the others run and it answers 503; a counts' part that stops answers 500", async () => {
     const SECRET = "the-job's-secret-" + randomUUID();
     let finished = 0, failing = false;
-    let fake = { outside: null } as unknown as TakeDownQueries;
+    const counted = { n: 0 };
+    let fake = { outside: null } as unknown as TakeDownQueries, counts = counting(counted);
     const finishing: FinishingQueries = {
       beingDeleted: async () => { finished++; if (failing) throw new Error("connection refused"); return []; },
       removeSignIn: null, forgetAccount: async () => false, endHolds: async () => 2,
@@ -217,6 +231,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     vi.doMock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_HTTP_ERROR_FALLBACK;404"); } }));
     vi.doMock("../publishing/queries.ts", () => ({ takeDownQueries: () => fake }));
     vi.doMock("../account/queries.ts", () => ({ finishingQueries: () => finishing }));
+    vi.doMock("../stats/queries.ts", () => ({ countQueries: () => counts }));
     const log = vi.spyOn(console, "log").mockImplementation(() => {}), error = quiet();
     try {
       vi.resetModules();
@@ -224,32 +239,80 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       vi.stubEnv("CRON_SECRET", SECRET);
       const asks = () => route.GET(new Request("http://app.example/nightly", { headers: { authorization: `Bearer ${SECRET}` } }));
       const said = () => [log.mock.calls.map((c) => String(c[0]).replace(/in \d+\.\d s$/, "in … s")), error.mock.calls.map((c) => String(c[0]))];
-      // no publishing: the deletions all the same, then 503
-      expect([(await asks()).status, finished]).toEqual([503, 1]);
-      expect(said()).toEqual([["nightly: deletions finished 0, still waiting 0, holds ended 2; in … s"], ["nightly: publishing is not set up on this server, so no link was checked and no page followed"]]);
+      const DAYS = "days counted 80, still waiting 0";
+      // no publishing: the deletions and the counts all the same, then 503
+      expect([(await asks()).status, finished, counted.n]).toEqual([503, 1, 1]);
+      expect(said()).toEqual([[`nightly: deletions finished 0, still waiting 0, holds ended 2; ${DAYS}; in … s`], ["nightly: publishing is not set up on this server, so no link was checked and no page followed"]]);
       log.mockClear(); error.mockClear();
-      // the links' part stops: the deletions all the same, then 500
-      fake = { outside, now: () => 0, toCheck: async () => { throw new Error("connection refused"); }, astray: async () => [] } as unknown as TakeDownQueries;
-      expect([(await asks()).status, finished]).toEqual([500, 2]);
-      expect(said()).toEqual([["nightly: deletions finished 0, still waiting 0, holds ended 2; in … s"], ["nightly: the run stopped: connection refused"]]);
+      // the links' part stops: the deletions and the counts all the same, then 500
+      fake = { outside, toCheck: async () => { throw new Error("connection refused"); }, astray: async () => [] } as unknown as TakeDownQueries;
+      expect([(await asks()).status, finished, counted.n]).toEqual([500, 2, 2]);
+      expect(said()).toEqual([[`nightly: deletions finished 0, still waiting 0, holds ended 2; ${DAYS}; in … s`], ["nightly: the run stopped: connection refused"]]);
       log.mockClear(); error.mockClear();
-      // the deletions' part stops: the links' numbers said, then 500
-      fake = { outside, now: () => 0, toCheck: async () => [], astray: async () => [] } as unknown as TakeDownQueries;
+      // the deletions' part stops: the others' numbers said, then 500
+      fake = { outside, toCheck: async () => [], astray: async () => [] } as unknown as TakeDownQueries;
       failing = true;
-      expect([(await asks()).status, finished]).toEqual([500, 3]);
-      expect(said()).toEqual([["nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; in … s"], ["nightly: the deletions could not be finished: connection refused"]]);
+      expect([(await asks()).status, finished, counted.n]).toEqual([500, 3, 3]);
+      expect(said()).toEqual([[`nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; ${DAYS}; in … s`], ["nightly: the deletions could not be finished: connection refused"]]);
+      log.mockClear(); error.mockClear();
+      failing = false;
+      // a server that does not count: the links and the deletions, then 503
+      counts = counting(counted, null);
+      expect([(await asks()).status, finished, counted.n]).toEqual([503, 4, 3]);
+      expect(said()).toEqual([["nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 2; in … s"], ["nightly: counting is not set up on this server, so no day was counted"]]);
+      log.mockClear(); error.mockClear();
+      // the counts' part stops (the database, reading the days counted): the others said, then 500
+      counts = { ...counting(counted), counted: async () => { throw new Error("connection refused"); } };
+      expect((await asks()).status).toBe(500);
+      expect(said()).toEqual([["nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 2; in … s"], ["nightly: the counts could not be made: connection refused"]]);
     } finally {
       vi.unstubAllEnvs();
-      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts"]) vi.doUnmock(name);
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts"]) vi.doUnmock(name);
+    }
+  });
+
+  test("the links' part uses its share of the run and no more: with more live pages than it reaches, the same run still finishes a deletion that is waiting and counts a day that is due, and the pages it did not reach wait", async () => {
+    const SECRET = "the-job's-secret-" + randomUUID();
+    const ids = Array.from({ length: 10 }, (_, i) => `00000000-0000-4000-8000-0000000000${String(i).padStart(2, "0")}`);
+    // each page's links take 100 s on the run's clock: two pages fill the links' share, ten would fill the run
+    const links = { outside, toCheck: async () => ids, astray: async () => [], pageById: async () => { vi.setSystemTime(Date.now() + 100_000); return null; } } as unknown as TakeDownQueries;
+    const removed: string[] = [];
+    const finishing: FinishingQueries = { beingDeleted: async () => [USER], removeSignIn: async (id) => { removed.push(id); }, forgetAccount: async () => true, endHolds: async () => 0 };
+    // every day of the window counted but the last, which is due
+    const counted: string[] = [];
+    const counts: CountQueries = {
+      pages: async () => [ids[0]!], set: async (input) => { counted.push(input.day); return 0; }, done: async () => {}, ask: async () => [], now: () => Date.UTC(2026, 11, 11, 3),
+      counted: async (first, last) => { const days: string[] = []; for (let at = Date.parse(`${first}T00:00:00Z`); at < Date.parse(`${last}T00:00:00Z`); at += 86_400_000) days.push(new Date(at).toISOString().slice(0, 10)); return days; },
+    };
+    vi.doMock("server-only", () => ({}));
+    vi.doMock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_HTTP_ERROR_FALLBACK;404"); } }));
+    vi.doMock("../publishing/queries.ts", () => ({ takeDownQueries: () => links }));
+    vi.doMock("../account/queries.ts", () => ({ finishingQueries: () => finishing }));
+    vi.doMock("../stats/queries.ts", () => ({ countQueries: () => counts }));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.UTC(2026, 11, 11, 3));
+    try {
+      vi.resetModules();
+      const route = await import("../app/nightly/route.ts");
+      vi.stubEnv("CRON_SECRET", SECRET);
+      const answer = await route.GET(new Request("http://app.example/nightly", { headers: { authorization: `Bearer ${SECRET}` } }));
+      expect([answer.status, await answer.json(), removed, counted]).toEqual([200,
+        { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 8, deletions: { finished: 1, waiting: 0, holdsEnded: 0 }, counts: { days: 1, waiting: 0 } }, [USER], ["2026-12-10"]]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts"]) vi.doUnmock(name);
     }
   });
 });
 
 describe("the nightly job's own rules, with stand-ins (publishing/takedown.ts)", () => {
   const LIVE = "22222222-0000-4000-8000-000000000003";
-  /** A job over live pages `ids`, each Pia's page, on a clock that each Web Risk request moves on by `step`. */
+  /** A job over live pages `ids`, each Pia's page, on a clock that each Web Risk request moves on by `step`, its links' part given the share of the run the route gives it. */
   function job(ids: string[], step = 0, over: Partial<TakeDownQueries> = {}) {
     let clock = 0;
+    const inTime = () => clock < NIGHTLY.linksMs;
     const asked: string[] = [], sent: unknown[] = [];
     const q = {
       pageById: async (id) => pageRow({ id, handle: "pia", status: "published", publishedRevisionId: LIVE }),
@@ -260,30 +323,29 @@ describe("the nightly job's own rules, with stand-ins (publishing/takedown.ts)",
       takeDown: async (input) => { asked.push(`down ${input.pageId}`); return { ok: true, changed: true, publication: { status: "unpublished", live: null, before: null, takenDown: null } }; },
       emailOf: async () => "pia@example.com",
       mail: { send: async (e) => { sent.push(e); } },
-      now: () => clock,
       ...over,
     } as TakeDownQueries;
     const unsafe: Outside = { ...outside, point: async () => {}, forget: async () => {}, unsafe: async (urls) => { clock += step; asked.push("web-risk"); return outside.unsafe(urls); } };
-    return { q, unsafe, asked, sent };
+    return { q, unsafe, asked, sent, inTime };
   }
 
-  test("a run starts a page only while its time lasts, the ones checked longest ago first as it is given them; the rest wait, unchecked and unnoted, for the next run", async () => {
+  test("a run starts a page only while its share of the run lasts, the ones checked longest ago first as it is given them; the rest wait, unchecked and unnoted, for the next run", async () => {
     const ids = ["a", "b", "c", "d", "e"].map((x) => `00000000-0000-4000-8000-00000000000${x}`);
-    const { q, unsafe, asked } = job(ids, 100_000);
-    expect(await nightly(q, unsafe)).toEqual({ checked: 3, takenDown: 0, unchecked: 0, followed: 0, waiting: 2 });
+    const { q, unsafe, asked, inTime } = job(ids, 60_000);
+    expect(await nightly(q, unsafe, inTime)).toEqual({ checked: 3, takenDown: 0, unchecked: 0, followed: 0, waiting: 2 });
     expect(asked).toEqual(ids.slice(0, 3).flatMap((id) => ["web-risk", `checked ${id}`]));
   });
 
   test("Web Risk failing, or a scene this server does not have: the page is left as it is, counted, and not noted as checked; the run goes on; nothing secret in the log", async () => {
     const log = quiet();
     stand.fail.webRisk = 503;
-    const { q, unsafe, asked } = job(["00000000-0000-4000-8000-00000000000a"]);
-    expect(await nightly(q, unsafe)).toEqual({ checked: 0, takenDown: 0, unchecked: 1, followed: 0, waiting: 0 });
+    const { q, unsafe, asked, inTime } = job(["00000000-0000-4000-8000-00000000000a"]);
+    expect(await nightly(q, unsafe, inTime)).toEqual({ checked: 0, takenDown: 0, unchecked: 1, followed: 0, waiting: 0 });
     stand.fail.webRisk = undefined;
     const gone = job(["00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-00000000000b"], 0, {
       published: async (page) => ({ status: "published", revision: LIVE, at: 0, page: { ...clone(PIA_PAGE), scene: { id: page.id.endsWith("a") ? "gone" : "desk", version: "1" } }, before: null }),
     });
-    expect(await nightly(gone.q, gone.unsafe)).toEqual({ checked: 1, takenDown: 0, unchecked: 1, followed: 0, waiting: 0 });
+    expect(await nightly(gone.q, gone.unsafe, gone.inTime)).toEqual({ checked: 1, takenDown: 0, unchecked: 1, followed: 0, waiting: 0 });
     expect([asked, gone.asked]).toEqual([["web-risk"], ["web-risk", "checked 00000000-0000-4000-8000-00000000000b"]]);
     expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["nightly: a page's links could not be checked: Web Risk answered 503", "nightly: a page's links could not be checked: the page is on a scene this server does not have"]);
     expect(JSON.stringify(log.mock.calls)).not.toContain(stand.env.SCENA_WEB_RISK_KEY);
@@ -295,16 +357,16 @@ describe("the nightly job's own rules, with stand-ins (publishing/takedown.ts)",
     const takenDown: unknown[] = [];
     const listed = [{ slot: "shop", name: PIA_PAGE.links.shop!.title, url: PIA_PAGE.links.shop!.url }];
     const r = job(ids, 0, { takeDown: async (input) => { takenDown.push(input); return { ok: true, changed: input.pageId === ids[0], publication: { status: "unpublished", live: null, before: null, takenDown: null } }; } });
-    expect(await nightly(r.q, r.unsafe)).toEqual({ checked: 2, takenDown: 1, unchecked: 0, followed: 0, waiting: 0 });
+    expect(await nightly(r.q, r.unsafe, r.inTime)).toEqual({ checked: 2, takenDown: 1, unchecked: 0, followed: 0, waiting: 0 });
     expect(takenDown).toEqual(ids.map((pageId) => ({ pageId, by: "check", revision: LIVE, links: listed })));
     expect(r.sent).toEqual([{ to: "pia@example.com", ...EMAIL.checked("pia", listed) }]);
     // the email fails: logged, the take-down counted, the next page taken down too
     const log = quiet();
     const failing = job(ids, 0, { mail: { send: async () => { throw new Error("Resend answered 500"); } } });
-    expect(await nightly(failing.q, failing.unsafe)).toEqual({ checked: 2, takenDown: 2, unchecked: 0, followed: 0, waiting: 0 });
+    expect(await nightly(failing.q, failing.unsafe, failing.inTime)).toEqual({ checked: 2, takenDown: 2, unchecked: 0, followed: 0, waiting: 0 });
     // the take-down fails for the first page (KV): it waits for the next run, unnoted; the second goes on
     const broken = job(ids, 0, { takeDown: async (input) => { if (input.pageId === ids[0]) throw new Error("KV answered 500"); return { ok: true, changed: true, publication: { status: "unpublished", live: null, before: null, takenDown: null } }; } });
-    expect(await nightly(broken.q, broken.unsafe)).toEqual({ checked: 1, takenDown: 1, unchecked: 0, followed: 0, waiting: 1 });
+    expect(await nightly(broken.q, broken.unsafe, broken.inTime)).toEqual({ checked: 1, takenDown: 1, unchecked: 0, followed: 0, waiting: 1 });
     expect(broken.asked.filter((a) => a.startsWith("checked"))).toEqual([`checked ${ids[1]}`]);
     expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["takedown: the page's owner was not emailed: Resend answered 500", "takedown: the page's owner was not emailed: Resend answered 500", "nightly: a page could not be checked or taken down: KV answered 500"]);
   });
@@ -330,9 +392,11 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     ...publishing(USER),
     pageById: (id) => getPageById(db, id), takeDown: (input, tell) => takePageDown(db, input, tell),
     toCheck: () => pagesToCheck(db), checked: (id) => noteLinksChecked(db, id), astray: () => pagesAstray(db),
-    emailOf: async (u) => (await getUser(db, u))?.email ?? null, mail, now: () => Date.now(),
+    emailOf: async (u) => (await getUser(db, u))?.email ?? null, mail,
     ...over,
   });
+  /** A links' part with time for every page. */
+  const always = () => true;
 
   /** A person with a page at `handle` whose shop link opens `shop`, published. */
   async function published(handle: string, shop = `https://${handle}.example/sale`) {
@@ -359,7 +423,7 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     expect(pointer(pia.handle)).toEqual({ pageId: pia.pageId, revisionId: live });
     stand.unsafe.set(pia.shop, "SOCIAL_ENGINEERING");
     const mails = stand.mail.length;
-    expect(await nightly(queries(), outside)).toEqual({ checked: 1, takenDown: 1, unchecked: 0, followed: 0, waiting: 0 });
+    expect(await nightly(queries(), outside, always)).toEqual({ checked: 1, takenDown: 1, unchecked: 0, followed: 0, waiting: 0 });
     const page = await pageNow(pia), links = [{ slot: "shop", name: PIA_PAGE.links.shop!.title, url: pia.shop }];
     expect([page.status, page.publishedRevisionId, page.takenDown]).toEqual(["unpublished", null, { by: "check", at: expect.any(Date), links }]);
     expect(pointer(pia.handle)).toEqual({ pageId: pia.pageId, revisionId: null });
@@ -367,7 +431,7 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     // what every answer to the studio says now
     const told = await pia.q.published(page) as Extract<Published, { status: "unpublished" }>;
     expect(told).toEqual({ status: "unpublished", down: { by: "check", at: page.takenDown!.at.getTime(), links } });
-    expect(await nightly(queries(), outside)).toEqual({ checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0 });
+    expect(await nightly(queries(), outside, always)).toEqual({ checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0 });
     expect(stand.mail.length).toBe(mails + 1);
     // the owner changes the link and publishes: live again, and nothing says it was taken down
     const saved = await saveDraft(db, { pageId: pia.pageId, userId: pia.userId, draft: { ...clone(page.draft), links: { ...page.draft.links, shop: { ...page.draft.links.shop!, url: `${pia.shop.replace("/sale", "")}/fixed` } } } });
@@ -386,13 +450,13 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     const pages = [await published(`nd1-${Date.now().toString(36)}`), await published(`nd2-${Date.now().toString(36)}`), await published(`nd3-${Date.now().toString(36)}`)];
     const lookups = () => stand.seen.filter((s) => s.service === "web-risk").length;
     let asked = lookups();
-    expect(await nightly(queries(), outside)).toEqual({ checked: 3, takenDown: 0, unchecked: 0, followed: 0, waiting: 0 });
+    expect(await nightly(queries(), outside, always)).toEqual({ checked: 3, takenDown: 0, unchecked: 0, followed: 0, waiting: 0 });
     expect(lookups() - asked).toBeGreaterThan(0);
     asked = lookups();
-    expect(await nightly(queries(), outside)).toEqual({ checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0 });
+    expect(await nightly(queries(), outside, always)).toEqual({ checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0 });
     expect(lookups()).toBe(asked);
     await db.$client`update pages set links_checked_at = now() - make_interval(hours => ${LINKS_CHECKED_EVERY_HOURS + 1}::int) where id = ${pages[1]!.pageId}`;
-    expect(await nightly(queries(), outside)).toEqual({ checked: 1, takenDown: 0, unchecked: 0, followed: 0, waiting: 0 });
+    expect(await nightly(queries(), outside, always)).toEqual({ checked: 1, takenDown: 0, unchecked: 0, followed: 0, waiting: 0 });
     expect(lookups()).toBeGreaterThan(asked);
   });
 
@@ -403,11 +467,11 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     const moved = await published(`nlm-${Date.now().toString(36)}`);
     const to = await changeHandle(db, { pageId: moved.pageId, userId: moved.userId, handle: `${moved.handle}-new` });
     if (!to.ok) throw new Error("not moved");
-    // a clock on which each page's lookups take 100 s: three pages' links take the run's time
+    // a clock on which each page's lookups take 60 s: three pages' links take the links' share of the run
     const night = () => {
       let clock = 0;
-      const slow: Outside = { ...outside, unsafe: async (urls) => { clock += 100_000; return outside.unsafe(urls); } };
-      return nightly(queries({ now: () => clock, outside: slow }), slow);
+      const slow: Outside = { ...outside, unsafe: async (urls) => { clock += 60_000; return outside.unsafe(urls); } };
+      return nightly(queries({ outside: slow }), slow, () => clock < NIGHTLY.linksMs);
     };
     expect(await night()).toEqual({ checked: 3, takenDown: 0, unchecked: 0, followed: 0, waiting: 1 });
     expect(await night()).toEqual({ checked: 0, takenDown: 0, unchecked: 0, followed: 1, waiting: 0 });
@@ -420,7 +484,7 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     const pia = await published(`nf-${Date.now().toString(36)}`);
     stand.unsafe.set(pia.shop, "MALWARE");
     stand.fail.webRisk = 500;
-    expect(await nightly(queries(), outside)).toEqual({ checked: 0, takenDown: 0, unchecked: 1, followed: 0, waiting: 0 });
+    expect(await nightly(queries(), outside, always)).toEqual({ checked: 0, takenDown: 0, unchecked: 1, followed: 0, waiting: 0 });
     expect([(await pageNow(pia)).status, (await pagesToCheck(db))[0]]).toEqual(["published", pia.pageId]);
     expect(String(log.mock.calls[0]?.[0])).toBe("nightly: a page's links could not be checked: Web Risk answered 500");
   });
@@ -443,7 +507,7 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
       // the job's lookup answers once Pia's publish has gone through, with the old links' answer
       const asking: Outside = { ...outside, unsafe: async (urls) => { const listed = await outside.unsafe(urls); if (when === "while Web Risk is asked") republished = await republish(pia); return listed; } };
       const q = queries({ outside: asking, takeDown: async (input, tell) => { if (when === "before the take-down") republished = await republish(pia); return takePageDown(db, input, tell); } });
-      expect(await nightly(q, asking), when).toEqual({ checked: 1, takenDown: 0, unchecked: 0, followed: 0, waiting: 0 });
+      expect(await nightly(q, asking, always), when).toEqual({ checked: 1, takenDown: 0, unchecked: 0, followed: 0, waiting: 0 });
       expect([(await pageNow(pia)).publishedRevisionId, stand.mail.length, await takeDowns(pia.pageId)], when).toEqual([republished, mails, 0]);
       await alone();
     }
@@ -454,7 +518,7 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     const pia = await published(`n2-${Date.now().toString(36)}`);
     stand.unsafe.set(pia.shop, "SOCIAL_ENGINEERING");
     const mails = stand.mail.length;
-    const [a, b] = await Promise.all([nightly(queries(), outside), nightly(queries(), outside)]);
+    const [a, b] = await Promise.all([nightly(queries(), outside, always), nightly(queries(), outside, always)]);
     expect([a.takenDown + b.takenDown, stand.mail.length - mails, await takeDowns(pia.pageId)]).toEqual([1, 1, 1]);
   });
 
@@ -465,7 +529,7 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     stand.unsafe.set(pia.shop, "SOCIAL_ENGINEERING");
     stand.unsafe.set(kim.shop, "SOCIAL_ENGINEERING");
     stand.fail.email = 500;
-    expect(await nightly(queries(), outside)).toEqual({ checked: 2, takenDown: 2, unchecked: 0, followed: 0, waiting: 0 });
+    expect(await nightly(queries(), outside, always)).toEqual({ checked: 2, takenDown: 2, unchecked: 0, followed: 0, waiting: 0 });
     expect([(await pageNow(pia)).takenDown?.by, (await pageNow(kim)).takenDown?.by]).toEqual(["check", "check"]);
     expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["takedown: the page's owner was not emailed: Resend answered 500", "takedown: the page's owner was not emailed: Resend answered 500"]);
     for (const secret of [stand.env.SCENA_RESEND_API_KEY!, pia.email, kim.email]) expect(JSON.stringify(log.mock.calls)).not.toContain(secret);
@@ -481,11 +545,11 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     expect((await pagesAstray(db)).map((p) => p.id)).toEqual([pia.pageId]);
     // no turn left: it waits
     for (let i = 0; i < PUBLISH_LIMIT.publishes; i++) await takePublishTurn(db, pia.userId);
-    expect(await nightly(queries(), outside)).toEqual({ checked: 1, takenDown: 0, unchecked: 0, followed: 0, waiting: 1 });
+    expect(await nightly(queries(), outside, always)).toEqual({ checked: 1, takenDown: 0, unchecked: 0, followed: 0, waiting: 1 });
     expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["publishing: the page was not rendered again at its address (limited)"]);
     await db.$client`delete from publish_attempts where user_id = ${pia.userId}`;
     // its links were asked about on the run before: only its address is left to do
-    expect(await nightly(queries(), outside)).toEqual({ checked: 0, takenDown: 0, unchecked: 0, followed: 1, waiting: 0 });
+    expect(await nightly(queries(), outside, always)).toEqual({ checked: 0, takenDown: 0, unchecked: 0, followed: 1, waiting: 0 });
     const now = await pageNow(pia);
     expect([(await publicationOf(db, now)).live!.document.handle, pointer(`${pia.handle}-m`).revisionId, await pagesAstray(db)]).toEqual([`${pia.handle}-m`, now.publishedRevisionId, []]);
   });

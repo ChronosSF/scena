@@ -167,19 +167,33 @@ queries, the world outside and a mailer as the pipeline's are.
   that keeps failing must not hold up the checks. Once the day's pages are asked about, a run has no
   page due and its time is the addresses'; `waiting` above 0 run after run means the schedule is too
   sparse for both.
-- *Item 12b:* **the deletions, third**, with the time left: each account marked deleted whose
+- *Item 12b:* **the deletions, third**, with the time the links leave (since item 17, at least the
+  run's last 120 s of starts: Its time, below): each account marked deleted whose
   sign-in or row a request could not remove is removed now, and the rows of deleted accounts'
   addresses whose hold is over go ([ADR 0017](0017-legal-and-privacy.md), Decision 12). Its
   numbers join the answer and the log line as `deletions: { finished, waiting, holdsEnded }`. It
   needs neither publishing nor the links, so it runs whatever came of them: on a server with no
   publishing (the route still answers 503, after it) and after a links' part that stopped (logged;
   500, after it); a deletions' part that stops is logged too, the links' numbers said, and 500.
+- *Item 17:* **the counts, last**, with the time left and whatever came of the others: each day's
+  counts of the pages, read from Analytics Engine's SQL API into `page_stats_daily`, every day due
+  ([ADR 0018](0018-nightly-rollup.md)). Its numbers join the answer and the log line as `counts: {
+  days, waiting }`. On a server that does not count (no token) the others run, the log says so, and
+  the route answers 503; a counts' part that stops is logged, and 500. The same route with
+  `?day=YYYY-MM-DD` and the same secret counts that day alone (ADR 0018, Decision 7).
 - **Its time.** `maxDuration` 300 s, which Vercel allows on every plan with fluid compute (read on
-  7 December 2026: "Configuring Maximum Duration for Vercel Functions"); the job starts a page's
-  work only during its first 270 s (`NIGHTLY`), so that the longest one page can take (its lookups,
-  4 s; a take-down's KV write and the mend of one that failed, 5 s each; the email, 5 s; or a render's
-  drawing, two uploads and KV) ends inside the limit. One page at a time, which keeps one run's
-  lookups far inside Web Risk's quota and Resend's rate limit.
+  7 December 2026: "Configuring Maximum Duration for Vercel Functions"); the job starts a piece of
+  work only during its first 270 s (`NIGHTLY.startMs`), so that the longest one piece can take (a
+  page's lookups, 4 s; a take-down's KV write and the mend of one that failed, 5 s each; the email,
+  5 s; or a render's drawing, two uploads and KV; a day's batch of counts) ends inside the limit. One
+  page at a time, which keeps one run's lookups far inside Web Risk's quota and Resend's rate limit.
+  *Since item 17* **the links and the addresses start pages only during the first 150 s**
+  (`NIGHTLY.linksMs`), on the route's clock, which `nightly()` is handed as the other parts are: every
+  live page is due each night, so once there are more than a run reaches, the links' part would use
+  the whole run and leave the deletions (since item 12b) and the counts (item 17) no time, night after
+  night. 120 s of starts are kept for those two ([ADR 0018](0018-nightly-rollup.md), Decision 1, says
+  why that much). The links reach fewer pages a night at scale for it; the pages not reached are first
+  in the next run's turn, and `waiting` says when the schedule is too sparse.
 - **Its answer**, and its line in the server's log: `checked`, `takenDown`, `unchecked`,
   `followed`, `waiting` (a page due that the run did not reach before its time was up, a take-down
   that failed, or an address not followed, each once). No page's address, link or email address. 503 where publishing
@@ -495,7 +509,8 @@ Put together from the drawn words and the app's own, in `publishing/messages.ts`
    domain); `SCENA_EMAIL_REPLY_TO`, the founder's address that replies go to, and reports (email 3).
    On the free plan, 100 emails a day: if Supabase Auth's sign-in emails go through the same
    account (ADR 0006, "For a Supabase account", 5), they share it too (Costs and risks).
-4. Migrations 0013, 0014 and 0015 applied.
+4. Migrations 0013, 0014 and 0015 applied (and, for item 17, 0017; with its token,
+   `SCENA_ANALYTICS_API_TOKEN`: [ADR 0018](0018-nightly-rollup.md), What the deploy has to set up).
 5. The Worker deployed with item 11b's `/report/{handle}` (ADR 0013), before the first page that
    carries the link is published.
 

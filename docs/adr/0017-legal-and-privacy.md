@@ -19,7 +19,10 @@
   whether or not the browser sends Global Privacy Control or Do Not Track ("Count anyway",
   Decision 5's table and the note under it); and, for item 16 the same day, approved the Privacy
   page's new wording, which adds a visitor's country to each count ("Approve", Decision 5's table
-  and the note under it); with Claude as the implementer
+  and the note under it); and, for item 17 on 11 December 2026, approved the Privacy page's line
+  on how long the counts are kept, the account page's sentence on the file and the download's daily
+  counts ("Approve", Decision 5's table and the note under it, Decision 16); with Claude as the
+  implementer
 - **Scope:** [issue 27](https://github.com/ChronosSF/scena/issues/27), "Terms, privacy policy,
   cookie-free statement, account export and deletion" (plan §1, "Legal and privacy"; §7.1), in two
   pull requests. The first, item 12a (Decisions 1 to 9): the Privacy and Terms pages (sheet V),
@@ -132,9 +135,9 @@ is, What the deploy has to set up says which.
 | For that it keeps a random number in your browser's storage on app.scena.example. It is not a cookie, it is never sent to a published page, and by itself it says nothing about you | `VISITOR_KEY` in the app origin's `localStorage`, a `crypto.randomUUID` (`activation/visitor.ts`, `activation/here.ts`), sent only to the app's own server actions (`activation/actions.ts`); published pages are another origin and read no storage. `activation_steps` keeps no address and no browser (`schema.ts`). Beside it in the same storage, for the studio and not for the counts: the time the work last changed, the "sign in to save" bar hidden for the visit, and the work itself |
 | Once you sign up, these steps are linked to your account until you delete it | The `signed-in` and `published` steps name the account, and the funnel links the other steps of a browser to it through that browser's sign-in (`activationFunnel`); the export holds them all as the account's `steps` (Decision 11); `activation_steps.user_id` is `on delete set null` (`schema.ts`). 12b: the deletion removes the account's row once its sign-in is gone (`forgetAccount`, Decision 12; at once, or by the nightly job within a day), and the steps lose its id with it (`packages/db/test/account.test.ts`, "the account's row goes once its sign-in has") |
 | Supabase: the database and sign-in. Vercel: runs the app. Cloudflare: delivers published pages, stores their files and keeps their counts (changed for item 16 on 10 December 2026, from "and stores their files", approved by the founder the same day). Resend: sends our emails. Google: checks links (Web Risk), and signs you in if you choose "Continue with Google" | `packages/db` and `auth/` (Supabase); `apps/web` (Vercel, ADR 0016's Cron); `apps/edge`, R2, KV and, since item 16, Analytics Engine, the dataset `scena_beacons` (Cloudflare); `mailerOf` (Resend); `outside.unsafe` and `app/auth/google` (Google). The button says "Continue with Google" (`SignInForm.tsx`). No other company is asked anything: the web app's policy names no host (`csp.ts`; `pnpm verify:web`), and every typeface is its own file. "Under contract": Deploy: 7 |
-| Your account and your page: until you delete your account | Nothing deletes either before: no expiry in the code. 12b: the deletion unpublishes the page, removes every file under it (listed, one no row names included), then the page with its drafts, revisions, pointers and reports, then the sign-in, then the account (Decision 12; `apps/web/test/account.test.ts`, "deleting a test account leaves no page, file or pointer"; `tools/account-checks.ts`) |
+| Your account and your page: until you delete your account | Nothing deletes either before: no expiry in the code. 12b: the deletion unpublishes the page, removes every file under it (listed, one no row names included), then the page with its drafts, revisions, pointers and reports (and, since item 17, its counts of each day), then the sign-in, then the account (Decision 12; `apps/web/test/account.test.ts`, "deleting a test account leaves no page, file or pointer"; `tools/account-checks.ts`) |
 | After you delete it: your page's address is held for 30 days, so that nobody else can take it at once | 12b: `handles_held` keeps the address `HANDLE_HOLD_DAYS` (30) from the deletion, and an address the page had left until its own hold ends; a claim of either answers "taken" until then, to anyone, the person's own new account included, and the nightly job removes the row once it is over (Decision 12, "Where the hold lives"; `packages/db/test/account.test.ts`, "the hold") |
-| A published page's counts: three months (added for item 16 on 10 December 2026, approved by the founder the same day) | Analytics Engine keeps a data point three months (Cloudflare's limits for it), and nothing here keeps a count anywhere else (the nightly rollup into `page_stats_daily`, which will keep each day's totals for longer, is item 17's, and changes this line). Analytics Engine has no way to remove a point sooner: a deleted page's counts stay until they age out, with its id and nothing of its account's or of any visitor's that tells who ([ADR 0013](0013-edge-worker.md), Decision 14) |
+| A published page's counts: three months; its totals for each day, without the country, until its owner deletes their account (added for item 16 on 10 December 2026, "A published page's counts: three months.", approved by the founder the same day; changed for item 17 on 11 December 2026, from "three months." to the rest, worded for a visitor as much as for an owner after the review, approved by the founder the same day) | Analytics Engine keeps a data point three months (Cloudflare's limits for it), and has no way to remove one sooner: a deleted page's points stay until they age out, with its id and nothing of its account's or of any visitor's that tells who ([ADR 0013](0013-edge-worker.md), Decision 14). Since item 17 the nightly job keeps each day's totals in the database, `page_stats_daily`: by page, link, device and referrer's host, and no country ([ADR 0018](0018-nightly-rollup.md), Decision 2); nothing removes them but the page's deletion, which the account's deletion does (`on delete cascade`; `packages/db/test/account.test.ts`, `apps/web/test/account.test.ts`, "deleting a test account leaves no page, file or pointer") |
 | The record of what was done stays, without saying who did it | 12b: the audit entries stay; the account's id goes from them with its row (`on delete set null`), and the deletion's transaction takes out of every entry that names the account or is about its page what names its addresses or its links (Decision 12, "The record"; `packages/db/test/account.test.ts`). **Supabase Auth's own record is not the app's**: its audit log names the account by its id (and, on the local stack, which writes it to the database, by its address), and the deletion cannot reach it through the admin API (What the deploy has to set up, 10; Open questions) |
 | From your account page you can download what we keep about you and delete your account. The file does not hold what the sign-in service notes when you sign in; write to us for that (and In short's third line, "You can download your data, or delete your account, at any time from your account page"; the Terms' "Ending your account" and "download your data") | 12b: the account page (Decision 10), the export (Decision 11) and the deletion (Decision 12). The three sentences ("what we keep", "your data", and the account page's "One file with what Scena keeps about you") were changed by the founder on 8 December 2026 ("Add two, say the third"), so that no "everything" promises what the file cannot hold: it holds the account, its page and versions, its activity with the take-downs of its page, and the steps counted as its own, and leaves out, each with its reason, what Decision 11 lists (a publish's moment for the rate limit, kept ten minutes, among them); what Supabase Auth notes at each sign-in (each session's address and browser, its audit log) is not in it, as the second sentence says, and the operator answers a person who writes for it (`apps/web/test/account.test.ts`, the schema walked; `test/legal.test.ts`, the words) |
 | You change your page in the studio. For anything else…, write to us | The studio; the address to write to is the operator's (Decision 3) |
@@ -171,7 +174,20 @@ counts stay up to three months, and that the "three months" line changes with it
 rollup. The In short box's first line stays as it was: a country beside a referrer's host and a
 screen's class says roughly where a visit came from, not who made it, nothing in a point ties one
 visit to another, and the line holds of what is kept. The Worker still counts whatever signal the
-browser sends ("Count anyway").
+browser sends ("Count anyway"). Item 17 (each day's totals in the database, 11 December 2026)
+changed the line on how long the counts are kept, and the page's date: the totals by day are kept
+until the page's owner deletes their account (the line is read by visitors as much as by owners, so
+it names the owner's account, not "your"), without the country, which the rollup does not keep. The
+founder approved it on 11 December 2026 ("Approve", to "Approve item 17's new Privacy line,
+account-page sentence and download fields?"; the other answer offered was "Change the wording"),
+shown with the question, as old and new, this line with the page's date moving to 11 December 2026,
+the account page's sentence on the file and the download's daily counts (Decision 16's last table);
+told before it that the daily totals are deleted with the account, where the plan (§7.1) said they
+would be anonymised and kept, and that the Privacy line says what is built; and that two of the
+drafts had been reworded before they were shown ("until you delete your account" and "its counts for
+each day"). The In short box's first line still holds of them: a day's totals by link, screen class
+and referrer's host say nothing of who visited; "Supabase: the database and sign-in." already names
+who holds them.
 
 ## Decision 6: email 3 leaves the reporter's address out
 
@@ -292,7 +308,8 @@ person to read (two spaces):
 { "exported": "2026-12-08T10:15:00Z",
   "account": { "email", "created", "lastSeen", "name" (Google's, when there is one) },
   "page": { "address": "scena.example/pia", "status", "draft": { the page as last saved },
-            "published": [ { "number", "at", "document" }, … ] } (null with no page),
+            "published": [ { "number", "at", "document" }, … ],
+            "counts": [ { "day", "views", "device", "from" } or { "day", "clicks", "link" }, … ] } (null with no page),
   "activity": [ { "at", "what": "page.publish", "details": { … } }, … ],
   "steps": [ { "at", "step": "signed-in" }, … ] }
 ```
@@ -343,12 +360,19 @@ entries whose `user_id` is the account's, and the take-downs of its page and the
 | `publish_attempts.*` | a publish's moment, kept ten minutes for the rate limit and then removed: the activity has every publish |
 | `reports.*` | a visitor's report of the page: the reason, their words and their address are theirs, not the owner's |
 | `handles_reserved.*`, `handles_held.*` | nobody's: the words no page may take, and a deleted account's address with nothing of whose it was |
+| `page_stats_daily.page_id`; `page_stats_days.*` (item 17) | the page's id, as `pages.id`; and the days the nightly rollup has counted for every page, nobody's |
 
 Nothing of anyone else's is in it: no report, no entry of another account's, no entry of the
 admin's about the page but its take-down and their lifting, nothing of who took it down, and no
 step of a browser the account did not sign in from (`apps/web/test/account.test.ts` and
-`packages/db/test/account.test.ts`). Daily counts join it when they exist (items 15 to 19), and the
-test then names their columns. What it does not hold is Supabase Auth's (the sessions' addresses
+`packages/db/test/account.test.ts`). **Since item 17 the page's counts of each day join it**
+(`page.counts`, the first day first, a day's views before its clicks: a view's by its device and the
+site it came from, `from` null for none and "other sites" for the day's rest; a click's by its link,
+"other links" for the rest; [ADR 0018](0018-nightly-rollup.md), Decision 5), read in the same
+snapshot, and the walk names their columns: `page_stats_daily.day`, `slot_id`, `device`,
+`referrer_host` and `count` in the file, `page_stats_daily.page_id` left out as an id, and
+`page_stats_days.*`, the days the rollup has counted, nobody's. The keys and the two words for the
+rest were approved by the founder on 11 December 2026 ("Approve", Decision 16). What it does not hold is Supabase Auth's (the sessions' addresses
 and browsers, its audit log): the app reads the sign-in through Supabase Auth's API, which gives
 none of it. The Privacy page says so ("The file does not hold what the sign-in service notes when
 you sign in; write to us for that"), and the operator answers such a request by hand from the
@@ -464,8 +488,8 @@ saying "No page here", since another page may hold it by now); the page with its
 and reports, whoever made them (another page's reports stay); the account and its sign-in, its
 sessions and identities; the browser's session; and the studio's work in this browser (Decision
 15). **The issue says "no pointer"**, so the address answers the edge's "No page here", where sheet
-X's first line has "Nothing here yet" (Open questions). The Stripe customer and the daily stats do
-not exist yet (items 15 to 23).
+X's first line has "Nothing here yet" (Open questions). The page's counts of each day (item 17,
+`page_stats_daily`) go with the page's row; the Stripe customer does not exist yet (items 20 to 23).
 
 **Where the hold lives.** The page's row goes, so the hold has a table of its own,
 `handles_held` (`schema.ts`, migration 0016): an address and until when, and nothing of whose it
@@ -576,6 +600,18 @@ export's `steps`, new with the founder's answer on the download that day, as tol
 | Email 4, with no address | "Your page is offline, and your work and every version you published are removed from our servers." | drawn, the address and the hold left out |
 | Sign-in, signed in already, going to the account page | "Go to your account" | "Go to the studio", "Go to admin" |
 | The studio's link to the account page, its tooltip | "Your account" | sheet W's name for a screen reader |
+
+**Item 17, approved by the founder on 11 December 2026** ("Approve", to "Approve item 17's new
+Privacy line, account-page sentence and download fields?"; the other answer offered was "Change the
+wording"; Decision 5's note says what was shown with the question), kept where the others are
+(`account/messages.ts`, `ACCOUNT.dataText` and `COUNTS`; `account/export.ts`), each marked there and in
+its test:
+
+| Where | Words | Made from |
+|---|---|---|
+| The account page, "Your data" | "One file with what Scena keeps about you: your account, your page as you last saved it, each version you published, your page's counts for each day, and what you did when." (was "…, each version you published, and what you did when.") | the approved sentence, the file's new part named as the Privacy page names the counts; "your page's", so that it is not read as each version's counts |
+| The export's daily counts | `"counts": [ { "day": "2026-12-10", "views": 12, "device": "phone", "from": "l.instagram.com" }, { "day": "2026-12-10", "clicks": 5, "link": "shop" }, … ]` in `page`, after `published`; `from` null for no referrer | the table's dimensions in the file's plain keys; "device" as the plan says it, "from" as the Privacy page says "the site you came from", "link" as the page's own links are |
+| The export, the day's rest | "other sites" (views), "other links" (clicks) | new: the day's views from beyond its 100 largest sites, and its clicks of links beyond its 100 largest, counted together (ADR 0018, Decision 5) |
 
 ## What the deploy has to set up
 
@@ -774,6 +810,9 @@ the deletion of an account whose page has no address; no error logged.
 
 ## Open questions
 
+- ~~**Item 17, for the founder**: the Privacy page's line on how long the counts are kept (Decision 5's
+  table), and the account page's sentence on the file and the download's daily counts (Decision 16's
+  last table).~~ Approved by the founder on 11 December 2026 ("Approve").
 - **The lawyer's review** of both texts (issue 27 asks for one): the legal bases, the complaint to
   the Garante, the liability clause, and whether Google as a sign-in provider is one of the companies
   that "work for us, under contract" (it is its own controller of a person's Google account), and

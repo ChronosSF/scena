@@ -22,6 +22,15 @@
 // - Resend's API, Send email: a POST to /emails with the key as a bearer token and a JSON body of
 //   `from`, `to` (one address), `reply_to`, `subject` and `text`, each checked, and no HTML; what it
 //   was sent goes into `mail`, and it answers with the email's id.
+// - Cloudflare's Analytics Engine SQL API, for the nightly rollup (apps/web/stats/rollup.ts): a POST
+//   to the account's analytics_engine/sql with its own token as a bearer token and the query as the
+//   body, answered from `points` (the data points a check gives it, as the local Worker logged them,
+//   each with when it was written and how many beacons it stands for) in the API's JSON format: `meta`,
+//   `data` and `rows`, a sum as its digits, as a 64-bit count is written there. It reads the query
+//   itself, and only as much SQL as the rollup's own queries are made of (answerQuery): columns by
+//   their names, SUM(_sample_interval) and count() with their meanings, a day's bounds and a list of
+//   indexes, GROUP BY, ORDER BY and LIMIT; anything else it refuses, saying what, so that a query
+//   built otherwise fails rather than being answered as it was hoped to mean.
 //
 // `store` is the local Worker's own KV and R2 (apps/edge/local.ts), so that a page the pipeline
 // publishes is then served by the Worker at its address; or maps of a test's own (memoryStore).
@@ -33,6 +42,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { LocalBindings } from "../apps/edge/local.ts";
+import { DATASET } from "../apps/edge/src/contract.ts";
 
 export interface Store {
   files: {
@@ -70,21 +80,158 @@ export function memoryStore() {
 
 /** How a service fails, when a check asks it to: a status in place of its answer, no answer until the server closes, or (KV) the write done and then a 500. */
 export type Failing = number | "hang" | "after";
-export interface Seen { service: "r2" | "kv" | "web-risk" | "email"; method: string; path: string; query: string; headers: Record<string, string>; body: string }
+export interface Seen { service: "r2" | "kv" | "web-risk" | "email" | "analytics"; method: string; path: string; query: string; headers: Record<string, string>; body: string }
 /** An email the Resend stand-in took. */
 export interface Mail { from: string; to: string; replyTo: string; subject: string; text: string }
+/**
+ * A data point as the stand-in for Analytics Engine keeps it: its index and blobs as the Worker wrote
+ * them (the line it logs of each), when it was written, and how many beacons it stands for: 1 unless
+ * a check says otherwise, as Analytics Engine's sampling keeps one point for many.
+ */
+export interface Point { at: Date; indexes: string[]; blobs: string[]; sampleInterval?: number }
 
 export interface StandIns {
   origin: string;
-  /** The pipeline's configuration, and email's, for these stand-ins (apps/web/publishing/config.ts). */
+  /** The pipeline's configuration, email's and counting's, for these stand-ins (apps/web/publishing/config.ts). */
   env: Record<string, string>;
   /** The addresses Web Risk lists, each with the list it is on (a ThreatType). */
   unsafe: Map<string, string>;
-  fail: { r2?: Failing; kv?: Failing; webRisk?: Failing; email?: Failing };
+  fail: { r2?: Failing; kv?: Failing; webRisk?: Failing; email?: Failing; analytics?: Failing };
   seen: Seen[];
   /** The emails sent, in order. */
   mail: Mail[];
+  /** The data points Analytics Engine has, which its SQL API answers from. */
+  points: Point[];
   close(): Promise<void>;
+}
+
+/**
+ * A query of the SQL API, answered from `points` as Analytics Engine's documentation says it would be
+ * (its SQL reference's SELECT statement, read on 11 December 2026), in the JSON format; or, for SQL
+ * beyond what the rollup sends, what this does not take. One table, `dataset`; columns `index1`,
+ * `blob1` to `blob20` (a blob a point does not have is ""), compared in WHERE with `timestamp` (as
+ * toDateTime('YYYY-MM-DD hh:mm:ss', 'Etc/UTC') gives it) and `index1 IN (...)`; SUM(_sample_interval)
+ * and count(), with their meanings; each column AS one of the rollup's names (ALIASES); every other
+ * column in GROUP BY; ORDER BY names, DESC or ASC; LIMIT; FORMAT JSON, the default.
+ */
+/** The names a column of an answer may be given (AS), the rollup's own. */
+const ALIASES = ["page", "kind", "slot", "referrer", "device", "total"] as const;
+
+function answerQuery(sql: string, dataset: string, points: readonly Point[]): { meta: { name: string; type: string }[]; data: Record<string, string>[]; rows: number } | { refused: string } {
+  // the words, a character at a time: names, numbers, quoted strings (no quote inside one), and the few signs SQL here uses
+  const t: string[] = [];
+  for (let i = 0; i < sql.length;) {
+    const c = sql[i]!;
+    if (c === " " || c === "\n" || c === "\r" || c === "\t") { i++; continue; }
+    if (c === "'") {
+      const end = sql.indexOf("'", i + 1);
+      if (end < 0) return { refused: "a string that does not end" };
+      t.push(sql.slice(i, end + 1));
+      i = end + 1;
+    } else if ((c === ">" || c === "<") && sql[i + 1] === "=") { t.push(`${c}=`); i += 2; }
+    else if ("(),=<>*".includes(c)) { t.push(c); i++; }
+    else {
+      let j = i;
+      while (j < sql.length && /[A-Za-z0-9_]/.test(sql[j]!)) j++;
+      if (j === i) return { refused: "a sign SQL here does not use" };
+      t.push(sql.slice(i, j));
+      i = j;
+    }
+  }
+  // What it says it does not take is its own words, and the names it answers with are its own
+  // (ALIASES), never what the query sent: nothing of a request is written into an answer.
+  let at = 0;
+  const word = () => t[at]?.toUpperCase();
+  const take = (w: string) => { if (word() !== w) throw new Error(`${w} expected`); at++; };
+  const name = () => { const n = t[at++]; if (!n || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) throw new Error("a name expected"); return n; };
+  const alias = () => { const n = t[at++], own = ALIASES.find((a) => a === n); if (!own) throw new Error(`a name for a column, one of ${ALIASES.join(", ")}`); return own; };
+  const text = () => { const s = t[at++]; if (!s?.startsWith("'")) throw new Error("a string expected"); return s.slice(1, -1); };
+  const column = (n: string): ((p: Point) => string) => {
+    if (n === "index1") return (p) => p.indexes[0] ?? "";
+    const blob = /^blob([1-9][0-9]?)$/.exec(n);
+    if (blob && Number(blob[1]) <= 20) return (p) => p.blobs[Number(blob[1]) - 1] ?? "";
+    throw new Error("a column that is not index1 or blob1 to blob20");
+  };
+  type Item = { as: string; sum?: true; count?: true; of?: (p: Point) => string; column?: string };
+  try {
+    take("SELECT");
+    const items: Item[] = [];
+    do {
+      let item: Omit<Item, "as">;
+      if (word() === "SUM") { at++; take("("); take("_SAMPLE_INTERVAL"); take(")"); item = { sum: true }; }
+      else if (word() === "COUNT") { at++; take("("); take(")"); item = { count: true }; }
+      else { const n = name(); item = { of: column(n), column: n }; }
+      take("AS");
+      items.push({ ...item, as: alias() });
+    } while (t[at] === "," && ++at);
+    take("FROM");
+    if (name() !== dataset) throw new Error("a table that is not the dataset");
+    const where: ((p: Point) => boolean)[] = [];
+    if (word() === "WHERE") {
+      at++;
+      do {
+        const n = name();
+        if (n === "timestamp") {
+          const op = t[at++];
+          take("TODATETIME"); take("(");
+          const when = text();
+          take(","); if (text() !== "Etc/UTC") throw new Error("a time zone but UTC"); take(")");
+          if (!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(when)) throw new Error("a time written YYYY-MM-DD hh:mm:ss");
+          const ms = Date.parse(`${when.replace(" ", "T")}Z`);
+          if (op === ">=") where.push((p) => p.at.getTime() >= ms);
+          else if (op === "<") where.push((p) => p.at.getTime() < ms);
+          else throw new Error("a comparison of a time but >= or <");
+        } else {
+          const of = column(n), list: string[] = [];
+          take("IN"); take("(");
+          do list.push(text()); while (t[at] === "," && ++at);
+          take(")");
+          where.push((p) => list.includes(of(p)));
+        }
+      } while (word() === "AND" && ++at);
+    }
+    take("GROUP"); take("BY");
+    const groupBy: string[] = [];
+    do groupBy.push(name()); while (t[at] === "," && ++at);
+    const itemOf = (n: string) => items.find((i) => i.as === n || i.column === n);
+    for (const n of groupBy) if (!itemOf(n)?.of) throw new Error("GROUP BY a name that is no column selected");
+    for (const i of items) if (i.of && !groupBy.some((n) => itemOf(n) === i)) throw new Error("a column neither grouped by nor summed");
+    const order: { item: Item; down: boolean }[] = [];
+    if (word() === "ORDER") {
+      at++; take("BY");
+      do {
+        const item = itemOf(name());
+        if (!item) throw new Error("ORDER BY a name not selected");
+        const down = word() === "DESC";
+        if (down || word() === "ASC") at++;
+        order.push({ item, down });
+      } while (t[at] === "," && ++at);
+    }
+    let limit = Infinity;
+    if (word() === "LIMIT") { at++; const n = t[at++] ?? ""; if (!/^[0-9]+$/.test(n)) throw new Error("LIMIT and a number"); limit = Number(n); }
+    if (word() === "FORMAT") { at++; if (name() !== "JSON") throw new Error("a format but JSON"); }
+    if (at !== t.length) throw new Error("more after the query");
+
+    const groups = new Map<string, Point[]>();
+    for (const p of points.filter((p) => where.every((w) => w(p)))) {
+      const key = JSON.stringify(groupBy.map((n) => itemOf(n)!.of!(p)));
+      groups.set(key, [...(groups.get(key) ?? []), p]);
+    }
+    const data = [...groups.values()].map((ps) => Object.fromEntries(items.map((i) => [i.as,
+      i.sum ? String(ps.reduce((n, p) => n + (p.sampleInterval ?? 1), 0)) : i.count ? String(ps.length) : i.of!(ps[0]!)])));
+    data.sort((a, b) => {
+      for (const { item, down } of order) {
+        const [x, y] = [a[item.as]!, b[item.as]!];
+        const by = item.of ? (x < y ? -1 : x > y ? 1 : 0) : Number(x) - Number(y);
+        if (by) return down ? -by : by;
+      }
+      return 0;
+    });
+    const rows = data.slice(0, limit);
+    return { meta: items.map((i) => ({ name: i.as, type: i.of ? "String" : "UInt64" })), data: rows, rows: rows.length };
+  } catch (e) {
+    return { refused: (e as Error).message };
+  }
 }
 
 /** Web Risk's ThreatType values a request may name (THREAT_TYPE_UNSPECIFIED matches nothing). */
@@ -136,8 +283,8 @@ const json = (res: ServerResponse, status: number, value: unknown) => { res.writ
 
 export async function startOutside(store: Store): Promise<StandIns> {
   const made = (bytes: number) => randomBytes(bytes).toString("hex");
-  const secrets = { account: made(16), bucket: "scena-files", keyId: made(16), secret: made(32), namespace: made(16), token: made(20), webRiskKey: `AIza${made(16)}`, resendKey: `re_${made(16)}` };
-  const unsafe = new Map<string, string>(), seen: Seen[] = [], fail: StandIns["fail"] = {}, mail: Mail[] = [];
+  const secrets = { account: made(16), bucket: "scena-files", keyId: made(16), secret: made(32), namespace: made(16), token: made(20), webRiskKey: `AIza${made(16)}`, resendKey: `re_${made(16)}`, analyticsToken: made(20) };
+  const unsafe = new Map<string, string>(), seen: Seen[] = [], fail: StandIns["fail"] = {}, mail: Mail[] = [], points: Point[] = [];
   const hanging = new Set<ServerResponse>();
 
   const server = createServer((req, res) => {
@@ -150,14 +297,25 @@ export async function startOutside(store: Store): Promise<StandIns> {
 
   async function answer(req: IncomingMessage, res: ServerResponse, body: Buffer) {
     const url = new URL(req.url ?? "/", "http://stand-in");
-    const service = url.pathname.startsWith("/r2/") ? "r2" : url.pathname.startsWith("/client/v4/") ? "kv" : url.pathname === "/v1/uris:search" ? "web-risk" : url.pathname === "/emails" ? "email" : null;
+    const service = url.pathname.startsWith("/r2/") ? "r2" : url.pathname.endsWith("/analytics_engine/sql") ? "analytics" : url.pathname.startsWith("/client/v4/") ? "kv"
+      : url.pathname === "/v1/uris:search" ? "web-risk" : url.pathname === "/emails" ? "email" : null;
     if (!service) return json(res, 404, { error: "no such service here" });
     seen.push({ service, method: req.method ?? "", path: url.pathname, query: url.search, headers: Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, String(v)])), body: body.toString("utf8") });
     const failing = fail[service === "web-risk" ? "webRisk" : service];
     if (failing === "hang") { hanging.add(res); return; }
     if (typeof failing === "number") {
-      return service === "r2" ? xml(res, failing, "InternalError") : service === "kv" ? json(res, failing, { success: false, errors: [{ code: 10000 + failing }] })
+      return service === "r2" ? xml(res, failing, "InternalError") : service === "kv" || service === "analytics" ? json(res, failing, { success: false, errors: [{ code: 10000 + failing }] })
         : service === "email" ? json(res, failing, { statusCode: failing, name: "application_error", message: "the stand-in was asked to fail" }) : json(res, failing, { error: { code: failing } });
+    }
+
+    if (service === "analytics") {
+      // the account's own address, a POST, the token as a bearer token, the query as the body
+      if (url.pathname !== `/client/v4/accounts/${secrets.account}/analytics_engine/sql`) return json(res, 404, { success: false, errors: [{ code: 7003, message: "Could not route to the path" }] });
+      if (req.method !== "POST") return json(res, 405, { success: false, errors: [{ code: 10405, message: "Method not allowed" }] });
+      if (req.headers.authorization !== `Bearer ${secrets.analyticsToken}`) return json(res, 403, { success: false, errors: [{ code: 10000, message: "Authentication error" }] });
+      const answer = answerQuery(body.toString("utf8"), DATASET, points);
+      if ("refused" in answer) { res.writeHead(400, { "Content-Type": "text/plain" }).end(`the stand-in does not take this query: ${answer.refused}`); return; }
+      return json(res, 200, answer);
     }
 
     if (service === "email") {
@@ -250,8 +408,9 @@ export async function startOutside(store: Store): Promise<StandIns> {
       SCENA_WEB_RISK_KEY: secrets.webRiskKey,
       SCENA_R2_URL: `${origin}/r2`, SCENA_CLOUDFLARE_API_URL: `${origin}/client/v4`, SCENA_WEB_RISK_URL: origin,
       SCENA_RESEND_API_KEY: secrets.resendKey, SCENA_EMAIL_FROM: "Scena <scena@stand-in.example>", SCENA_EMAIL_REPLY_TO: "replies@stand-in.example", SCENA_RESEND_URL: origin,
+      SCENA_ANALYTICS_API_TOKEN: secrets.analyticsToken,
     },
-    unsafe, fail, seen, mail,
+    unsafe, fail, seen, mail, points,
     close: async () => {
       for (const res of hanging) res.destroy();
       server.closeAllConnections();

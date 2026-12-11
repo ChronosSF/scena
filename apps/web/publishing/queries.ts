@@ -40,7 +40,6 @@ export const takeDownQueries = (): TakeDownQueries => ({
   astray: () => pagesAstray(database()),
   emailOf: async (userId) => (await getUser(database(), userId))?.email ?? null,
   mail: emailing(),
-  now: () => Date.now(),
 });
 
 /** For a server with sign-in, and so a database (the report page answers nothing elsewhere). */

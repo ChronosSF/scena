@@ -12,18 +12,18 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate as applyMigrations } from "drizzle-orm/postgres-js/migrator";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, allowPublishing, changeHandle, createPage, createUser, dismissReports, fileReport, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteLinksChecked, notePublished, noteSeen, noteStep, openReports, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
+import { activationFunnel, allowPublishing, changeHandle, createPage, createUser, daysCounted, dismissReports, fileReport, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
 import { brokenUnique, serverError } from "../src/result.ts";
 import { LINKS_CHECKED_EVERY_HOURS } from "../src/revisions.ts";
-import { activationSteps, auditLog, handlesHeld, handlesReserved, pageRevisions, pages, publishAttempts, reports, users } from "../src/schema.ts";
+import { activationSteps, auditLog, handlesHeld, handlesReserved, pageRevisions, pageStatsDaily, pageStatsDays, pages, publishAttempts, reports, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const draftAt = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
-const TABLES = ["activation_steps", "audit_log", "handles_held", "handles_reserved", "page_revisions", "pages", "publish_attempts", "reports", "users"];
+const TABLES = ["activation_steps", "audit_log", "handles_held", "handles_reserved", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "publish_attempts", "reports", "users"];
 /** A revision made ready, as the publish pipeline makes one before it publishes: an id, and its file's hash. */
 const made = (): Made => ({ id: randomUUID(), htmlSha256: createHash("sha256").update(randomUUID()).digest("hex") });
 /** An answer that went through, or the test fails with what it was. */
@@ -134,7 +134,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const type = (table: string, column: string) => columns.find((c) => c.table_name === table && c.column_name === column)?.udt_name;
       for (const [table, column] of [["users", "email"], ["pages", "handle"], ["pages", "previous_handle"], ["handles_reserved", "handle"], ["handles_held", "handle"]]) expect(type(table!, column!), `${table}.${column}`).toBe("citext");
       const times = columns.filter((c) => c.column_name.endsWith("_at"));
-      expect(times).toHaveLength(13);
+      expect(times).toHaveLength(14);
       for (const c of times) expect(c.data_type, `${c.table_name}.${c.column_name}`).toBe("timestamp with time zone");
       expect(type("pages", "draft")).toBe("jsonb");
     });
@@ -2035,6 +2035,90 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     }, 60_000);
   });
 
+  describe("each day's counts of a page (stats.ts; docs/adr/0018-nightly-rollup.md)", () => {
+    const D1 = "2026-12-07", D2 = "2026-12-08";
+    /** A page published once, with an address. */
+    async function publishedPage(handle: string) {
+      const { user, page } = await pageFor(handle);
+      ok(await publishPage(db, { pageId: page.id, userId: user.id, revision: page.draftRevision, made: made(), badge: false }));
+      return page.id;
+    }
+    const countsOf = (pageId: string) => rows<{ day: string; slot: string; device: string; referrer: string; count: number }>(
+      sql`select day::text, slot_id as slot, device, referrer_host as referrer, count::int from page_stats_daily where page_id = ${pageId} order by day, slot_id, device, referrer_host`);
+    const view = (pageId: string, referrerHost: string, count: number, device = "phone") => ({ pageId, slotId: "", device, referrerHost, count });
+    const click = (pageId: string, slotId: string, count: number) => ({ pageId, slotId, device: "", referrerHost: "", count });
+
+    test("a day's counts are set, never added to: set again, the same; set with less, a row no longer found is gone; another day's rows, and a page not named, untouched", async () => {
+      const a = await publishedPage("counts-a"), b = await publishedPage("counts-b");
+      const day1 = [view(a, "l.instagram.com", 12), view(a, OTHERS, 3, "wider"), click(a, "shop", 5), view(b, "", 7, "tablet")];
+      expect(await setDayCounts(db, { day: D1, pageIds: [a, b], rows: day1 })).toBe(4);
+      await setDayCounts(db, { day: D2, pageIds: [a], rows: [click(a, OTHERS, 2)] });
+      const once = { a: await countsOf(a), b: await countsOf(b) };
+      expect(once.a).toEqual([
+        { day: D1, slot: "", device: "phone", referrer: "l.instagram.com", count: 12 }, { day: D1, slot: "", device: "wider", referrer: OTHERS, count: 3 },
+        { day: D1, slot: "shop", device: "", referrer: "", count: 5 }, { day: D2, slot: OTHERS, device: "", referrer: "", count: 2 },
+      ]);
+      // counted again from the same points: the same, not twice as much
+      await setDayCounts(db, { day: D1, pageIds: [a, b], rows: day1 });
+      expect({ a: await countsOf(a), b: await countsOf(b) }).toEqual(once);
+      // counted again and the referrer's views are not found now: that row is gone; the other day and the page not named stay
+      await setDayCounts(db, { day: D1, pageIds: [a], rows: [click(a, "shop", 6)] });
+      expect(await countsOf(a)).toEqual([{ day: D1, slot: "shop", device: "", referrer: "", count: 6 }, { day: D2, slot: OTHERS, device: "", referrer: "", count: 2 }]);
+      expect(await countsOf(b)).toEqual(once.b);
+      // nothing found for the page that day: none of its rows of that day left
+      await setDayCounts(db, { day: D1, pageIds: [a], rows: [] });
+      expect((await countsOf(a)).map((r) => r.day)).toEqual([D2]);
+    });
+
+    test("only pages that exist: a row of a page not named, of an id no page has, or of a page deleted since, is kept nowhere; an id that is not one is passed over; a page's rows go with it", async () => {
+      const a = await publishedPage("counts-there"), gone = await publishedPage("counts-gone"), nobody = randomUUID();
+      await db.delete(pages).where(eq(pages.id, gone));
+      expect(await setDayCounts(db, { day: D1, pageIds: [a, gone, nobody, "not-an-id"], rows: [view(a, "", 1), view(gone, "", 2), view(nobody, "", 3), view(randomUUID(), "", 4)] })).toBe(1);
+      expect(await rows(sql`select page_id from page_stats_daily where page_id in (${gone}, ${nobody})`)).toEqual([]);
+      expect(await countsOf(a)).toHaveLength(1);
+      expect(await setDayCounts(db, { day: D1, pageIds: ["not-an-id"], rows: [] })).toBe(0);
+      await db.delete(pages).where(eq(pages.id, a));
+      expect(await countsOf(a)).toEqual([]);
+    });
+
+    test("two counts of one day at once (a run delivered twice, or the day named by hand during the night's run): both go through, one after the other, and the day holds what one count sets", async () => {
+      const a = await publishedPage("counts-twice"), b = await publishedPage("counts-twice-b");
+      // enough rows that the two transactions are under way together
+      const day = [...Array.from({ length: 1500 }, (_, i) => view(a, `r${i}.example`, 1)), click(b, "shop", 1)];
+      for (let round = 0; round < 3; round++) {
+        const both = await Promise.allSettled([setDayCounts(db, { day: D2, pageIds: [a, b], rows: day }), setDayCounts(db, { day: D2, pageIds: [a, b], rows: day })]);
+        expect(both.map((r) => (r.status === "fulfilled" ? r.value : serverError(r.reason)?.message ?? String(r.reason))), `round ${round}`).toEqual([1501, 1501]);
+        const [held] = await rows<{ n: number; sum: number }>(sql`select count(*)::int as n, sum(count)::int as sum from page_stats_daily where day = ${D2} and page_id in (${a}, ${b})`);
+        expect([held!.n, held!.sum]).toEqual([1501, 1501]);
+      }
+    });
+
+    test("the database's rules: a count of one at least; a click with no device and no referrer", async () => {
+      const a = await publishedPage("counts-rules");
+      expect(await refusal(setDayCounts(db, { day: D1, pageIds: [a], rows: [view(a, "", 0)] }))).toMatch(/page_stats_daily_count_rule/);
+      expect(await refusal(setDayCounts(db, { day: D1, pageIds: [a], rows: [{ pageId: a, slotId: "shop", device: "phone", referrerHost: "", count: 1 }] }))).toMatch(/page_stats_daily_click_rule/);
+      expect(await refusal(setDayCounts(db, { day: D1, pageIds: [a], rows: [{ pageId: a, slotId: "shop", device: "", referrerHost: "x.example", count: 1 }] }))).toMatch(/page_stats_daily_click_rule/);
+      // a refused write writes nothing, and leaves what was there
+      await setDayCounts(db, { day: D1, pageIds: [a], rows: [view(a, "", 2)] });
+      await refusal(setDayCounts(db, { day: D1, pageIds: [a], rows: [view(a, "x.example", 3), view(a, "", 0)] }));
+      expect(await countsOf(a)).toEqual([{ day: D1, slot: "", device: "phone", referrer: "", count: 2 }]);
+    });
+
+    test("the pages that could have counts are every page ever published, unpublished or taken down since included, and no page never published; the days counted, noted once each", async () => {
+      const live = await publishedPage("counts-live"), off = await publishedPage("counts-off"), never = (await pageFor("counts-never")).page.id;
+      const [offPage] = await db.select().from(pages).where(eq(pages.id, off));
+      ok(await unpublishPage(db, { pageId: off, userId: offPage!.userId }));
+      const counted = await pagesCounted(db);
+      expect([counted.includes(live), counted.includes(off), counted.includes(never)]).toEqual([true, true, false]);
+      expect(counted).toEqual([...counted].sort());
+      await noteDayCounted(db, "2025-11-30");
+      await noteDayCounted(db, "2025-12-02");
+      await noteDayCounted(db, "2025-12-02");
+      expect(await daysCounted(db, "2025-12-01", "2025-12-31")).toEqual(["2025-12-02"]);
+      expect(await daysCounted(db, "2025-11-01", "2025-12-31")).toEqual(["2025-11-30", "2025-12-02"]);
+    });
+  });
+
   describe("row-level security", () => {
     test("is on in every table of the public schema", async () => {
       const tables = await rows<{ name: string; on: boolean }>(sql`select relname as name, relrowsecurity as on from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' order by 1`);
@@ -2049,6 +2133,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await takePublishTurn(db, user.id)).toBe(true);
       await db.insert(reports).values({ pageId: page.id, reason: "other", text: "", email: "someone@example.com" });
       await db.insert(handlesHeld).values({ handle: "private-held", heldUntil: new Date(Date.now() + 60_000) });
+      await setDayCounts(db, { day: "2026-12-07", pageIds: [page.id], rows: [{ pageId: page.id, slotId: "", device: "phone", referrerHost: "", count: 1 }] });
+      await noteDayCounted(db, "2026-12-07");
       for (const table of TABLES) {
         const [{ n }] = await rows<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`) as [{ n: number }];
         expect(n, `rows in ${table}, as the owner`).toBeGreaterThan(0);
@@ -2087,7 +2173,9 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         publishAttempts: await tx.select().from(publishAttempts),
         reports: await tx.select().from(reports),
         handlesHeld: await tx.select().from(handlesHeld),
-      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [], reports: [], handlesHeld: [] });
+        pageStatsDaily: await tx.select().from(pageStatsDaily),
+        pageStatsDays: await tx.select().from(pageStatsDays),
+      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [], reports: [], handlesHeld: [], pageStatsDaily: [], pageStatsDays: [] });
 
       // changes: nothing to change
       expect(await asOutsider(async (tx) => [
@@ -2107,7 +2195,10 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         await tx.delete(reports).returning({ id: reports.id }),
         await tx.update(handlesHeld).set({ heldUntil: new Date(0) }).returning({ handle: handlesHeld.handle }),
         await tx.delete(handlesHeld).returning({ handle: handlesHeld.handle }),
-      ])).toEqual([[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []]);
+        await tx.update(pageStatsDaily).set({ count: 1_000_000 }).returning({ day: pageStatsDaily.day }),
+        await tx.delete(pageStatsDaily).returning({ day: pageStatsDaily.day }),
+        await tx.delete(pageStatsDays).returning({ day: pageStatsDays.day }),
+      ])).toEqual([[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []]);
 
       // inserts: refused by the row-level security check, not by a missing privilege
       const refusedBySecurity = /new row violates row-level security policy/;
@@ -2120,6 +2211,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await refusal(asOutsider((tx) => tx.insert(publishAttempts).values({ userId: user.id })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(reports).values({ pageId: page.id, reason: "other", text: "" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(handlesHeld).values({ handle: "intruder", heldUntil: new Date() })))).toMatch(refusedBySecurity);
+      expect(await refusal(asOutsider((tx) => tx.insert(pageStatsDaily).values({ pageId: page.id, day: "2026-12-08", slotId: "", device: "phone", referrerHost: "intruder.example", count: 1 })))).toMatch(refusedBySecurity);
+      expect(await refusal(asOutsider((tx) => tx.insert(pageStatsDays).values({ day: "2026-12-08" })))).toMatch(refusedBySecurity);
 
       // and the owner still sees everything it had
       expect((await getPageByUser(db, user.id))!.handle).toBe("private-page");

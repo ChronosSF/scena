@@ -2,8 +2,9 @@
 // (docs/development-plan.md §5), the activation steps Gate 1 is measured by (§9.2), a page's
 // published revisions (docs/adr/0011-page-revisions.md), an account's recent publishes for the
 // rate limit (docs/adr/0014-publish-pipeline.md), the reports of published pages
-// (docs/adr/0016-abuse-controls.md), and the addresses a deleted account's page held
-// (docs/adr/0017-legal-and-privacy.md), in plain Postgres. drizzle-kit writes
+// (docs/adr/0016-abuse-controls.md), the addresses a deleted account's page held
+// (docs/adr/0017-legal-and-privacy.md), and each day's counts of a page
+// (docs/adr/0018-nightly-rollup.md), in plain Postgres. drizzle-kit writes
 // migrations/ from this file (`pnpm db:generate`), and `pnpm db:check` fails when the two
 // disagree. Why each column is the way it is: docs/adr/0005-database-package.md.
 //
@@ -16,7 +17,7 @@
 // outside it cannot write a table directly, around the checks in the queries.
 
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, customType, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn, type PgTableExtraConfigValue } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn, type PgTableExtraConfigValue } from "drizzle-orm/pg-core";
 import { HANDLE_PATTERN } from "@scena/scene";
 import type { CheckedDraft } from "./draft.ts";
 import type { StoredTakeDown } from "./pages.ts";
@@ -246,6 +247,43 @@ export const handlesReserved = pgTable("handles_reserved", {
 export const handlesHeld = pgTable("handles_held", {
   handle: citext("handle").primaryKey(),
   heldUntil: at("held_until").notNull(),
+}).enableRLS();
+
+/**
+ * Each day's counts of a page, kept after Analytics Engine has let its data points go (three
+ * months): the nightly rollup (apps/web/stats/rollup.ts) groups a day's points by page, link, device
+ * and referrer's host and writes the totals here, a page's rows for the day replaced whole each time
+ * the day is counted (stats.ts). "" where a count has none of a dimension, as the data point has it,
+ * since a primary key holds no null: a view has no slot (a click has one), a click no device and no
+ * referrer. OTHERS ("*", stats.ts) in place of a referrer or a slot is the rest of the day's views or
+ * clicks beyond the largest that are kept, so that what a stranger posts cannot make a page's day
+ * any number of rows. No country, the plan's five dimensions alone. The rows go with their page.
+ * docs/adr/0018-nightly-rollup.md
+ */
+export const pageStatsDaily = pgTable("page_stats_daily", {
+  pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+  // the day in UTC, as Analytics Engine stamps its points
+  day: date("day", { mode: "string" }).notNull(),
+  slotId: text("slot_id").notNull(),
+  device: text("device").notNull(),
+  referrerHost: text("referrer_host").notNull(),
+  // Analytics Engine's SUM(_sample_interval): the beacons a day's points stand for
+  count: bigint("count", { mode: "number" }).notNull(),
+}, (t) => [
+  primaryKey({ name: "page_stats_daily_pkey", columns: [t.pageId, t.day, t.slotId, t.device, t.referrerHost] }),
+  check("page_stats_daily_count_rule", sql`${t.count} >= 1`),
+  // a click carries neither a device nor a referrer
+  check("page_stats_daily_click_rule", sql`${t.slotId} = '' or (${t.device} = '' and ${t.referrerHost} = '')`),
+]).enableRLS();
+
+/**
+ * The days the nightly rollup has counted for every page that could have counts: each is counted
+ * once, once it has been over long enough for Analytics Engine to have every point of it, and a run
+ * counts each day not here, back as far as the points are kept (apps/web/stats/rollup.ts). Nobody's.
+ */
+export const pageStatsDays = pgTable("page_stats_days", {
+  day: date("day", { mode: "string" }).primaryKey(),
+  countedAt: at("counted_at").notNull().defaultNow(),
 }).enableRLS();
 
 /** What was done, by whom, to what: publishes, domain changes, plan changes (plan §5). */

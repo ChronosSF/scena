@@ -3,14 +3,15 @@
 // docs/adr/0017-legal-and-privacy.md
 //
 // - **The export** (accountExport) reads the account's own, in one snapshot: its profile, its page
-//   with its draft and every revision, the audit entries that name it and the take-downs of its
-//   page and their lifting, and the counted steps linked to it. Nothing of anyone else's: no report,
+//   with its draft, every revision and its counts of each day, the audit entries that name it and
+//   the take-downs of its page and their lifting, and the counted steps linked to it. Nothing of
+//   anyone else's: no report,
 //   whose words are a reporter's, no other entry of the admin's about the page, and nothing of who
 //   took it down.
 // - **The deletion** is the web app's to order (apps/web/account/delete.ts), around storage, the
 //   pointers and Supabase Auth, which are other servers. What the database does of it is two
 //   writes, each safe to ask for again: deleteAccount, one transaction that removes the page (its
-//   drafts, revisions and reports with it), holds its addresses, takes the addresses and links out
+//   drafts, revisions, reports and counts with it), holds its addresses, takes the addresses and links out
 //   of the audit entries' details, and marks the account deleted; then, once the account's sign-in
 //   is gone at Supabase Auth, forgetAccount removes the account's row. An account marked deleted is
 //   gone to the app (users.ts: no profile to read, none to make, its address free for a new
@@ -23,7 +24,8 @@ import type { Database } from "./client.ts";
 import { heldHandle, holdEnds } from "./handles.ts";
 import type { AtTheEdge, PageStatus } from "./pages.ts";
 import { isUuid, refuse, type Result } from "./result.ts";
-import { activationSteps, auditLog, handlesHeld, pageRevisions, pages, users } from "./schema.ts";
+import { activationSteps, auditLog, handlesHeld, pageRevisions, pageStatsDaily, pages, users } from "./schema.ts";
+import type { DayCount } from "./stats.ts";
 
 type Reader = Pick<Database, "select">;
 
@@ -38,6 +40,8 @@ export interface AccountExport {
     draft: PageDocument;
     /** Every revision, the first first. */
     revisions: { number: number; publishedAt: Date; document: PageDocument }[];
+    /** Its counts of each day (stats.ts), the first day first, a day's views before its clicks. */
+    counts: (Omit<DayCount, "pageId"> & { day: string })[];
   } | null;
   /**
    * What was done, in the order it was written: the audit entries that name the account, and the
@@ -73,6 +77,11 @@ export async function accountExport(db: Database, userId: string): Promise<Accou
       ? await tx.select({ number: pageRevisions.number, publishedAt: pageRevisions.publishedAt, document: pageRevisions.document }).from(pageRevisions)
         .where(eq(pageRevisions.pageId, page.id)).orderBy(asc(pageRevisions.number))
       : [];
+    const s = pageStatsDaily;
+    const counts = page
+      ? await tx.select({ day: s.day, slotId: s.slotId, device: s.device, referrerHost: s.referrerHost, count: s.count }).from(s)
+        .where(eq(s.pageId, page.id)).orderBy(asc(s.day), asc(s.slotId), asc(s.device), asc(s.referrerHost))
+      : [];
     // a take-down's `by` says whether the nightly check or the admin took the page down: who did it, which the file leaves out
     const activity = await tx.select({ at: auditLog.createdAt, action: auditLog.action, meta: sql`case when ${auditLog.action} = 'page.take-down' then ${auditLog.meta} - 'by' else ${auditLog.meta} end`.mapWith(auditLog.meta) })
       .from(auditLog)
@@ -85,7 +94,7 @@ export async function accountExport(db: Database, userId: string): Promise<Accou
       .orderBy(asc(activationSteps.createdAt), asc(activationSteps.step));
     return {
       account,
-      page: page ? { handle: page.handle, status: page.status, draft: migrate(page.draft, "page"), revisions: revisions.map((r) => ({ ...r, document: migrate(r.document, "page") })) } : null,
+      page: page ? { handle: page.handle, status: page.status, draft: migrate(page.draft, "page"), revisions: revisions.map((r) => ({ ...r, document: migrate(r.document, "page") })), counts } : null,
       activity,
       steps,
     };
@@ -136,7 +145,7 @@ export type Deleted = Result<{ changed: boolean; at: Date; held: { handle: strin
  * - the audit entries that name the account, or are about its page, keep what was done and when but
  *   nothing that names the page's addresses or its links: a change of address keeps none of its
  *   details, and the nightly check's take-down keeps its revision but not the links it found;
- * - the page goes, and with it its draft, its revisions and the reports of it;
+ * - the page goes, and with it its draft, its revisions, the reports of it and its counts of each day;
  * - the account is marked deleted, its row kept until its sign-in is gone (forgetAccount).
  *
  * `forget`, when given, is called inside the transaction with the page as it was locked, after the

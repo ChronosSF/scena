@@ -11,8 +11,8 @@
 // every host and answered alike whatever they carry; a browser's is written to Analytics Engine,
 // one data point of its checked values and the country Cloudflare gives, and logged as that point.
 import { isHandle, isSafeId } from "@scena/scene";
-import { BEACON_BYTES, CLICK_PATH, HOST_MAX, VIEW_PATH, VIEWPORTS } from "@scena/scene/beacon";
-import { BLOBS, CARD_HEADERS, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, isId, pageKey, readPointer, type Pointer } from "./contract.ts";
+import { BEACON_BYTES, CLICK_PATH, VIEW_PATH, VIEWPORTS } from "@scena/scene/beacon";
+import { BLOBS, CARD_HEADERS, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, isHost, isId, pageKey, readPointer, type Pointer } from "./contract.ts";
 import { noticePage, type NoticeName } from "./pages.ts";
 
 /** What the Worker is given (wrangler.jsonc), and only what it uses of KV, R2 and Analytics Engine. */
@@ -138,23 +138,6 @@ function isBot(agent: string | null): boolean {
 function countryOf(request: Request): string {
   const country = (request as Request & { cf?: { country?: unknown } }).cf?.country;
   return typeof country === "string" && /^[A-Z]{2}$/.test(country) && country !== "XX" ? country : "";
-}
-
-/**
- * A host, lowercased (beaconOf does that first): letters, digits, "-" and "_", in labels that "."
- * parts, none of them empty, HOST_MAX characters at most; or "", no referrer. A web host's name as
- * a URL's hostname gives it is one, "_" included; so is an app's, as Chrome on Android names the app
- * a page was opened from (android-app://com.Slack/, whose hostname keeps its capitals). Looked at a
- * character at a time, once each, so a value of any length takes linear time.
- */
-function isHost(v: string): boolean {
-  if (v.length > HOST_MAX) return false;
-  for (let i = 0; i < v.length; i++) {
-    const c = v[i]!;
-    if (c === ".") { if (i === 0 || i === v.length - 1 || v[i - 1] === ".") return false; }
-    else if (!((c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "-" || c === "_")) return false;
-  }
-  return true;
 }
 
 /**

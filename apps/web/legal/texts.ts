@@ -16,9 +16,11 @@
 // ("Approve"). For item 16 (the counts kept in Cloudflare's Analytics Engine, with the country),
 // three sentences were changed and one added on 10 December 2026, and approved by the founder the
 // same day ("Approve"): what a page notes with its counts, that the servers work out the country,
-// Cloudflare's part, and how long the counts are kept. A sentence that changes here
-// changes its test (test/legal.test.ts) and its date, and every sentence of the Privacy text is to
-// be true of the code: docs/adr/0017-legal-and-privacy.md has the table.
+// Cloudflare's part, and how long the counts are kept. For item 17 (each day's totals kept in the
+// database after the counts are gone), the line on how long the counts are kept was changed on 11
+// December 2026, with the date, and approved by the founder the same day ("Approve"). A sentence
+// that changes here changes its test (test/legal.test.ts) and its date, and every sentence of the
+// Privacy text is to be true of the code: docs/adr/0017-legal-and-privacy.md has the table.
 
 import { OPERATOR, type Operator } from "./operator.ts";
 
@@ -43,7 +45,8 @@ const RUN_BY: Detail = { detail: "runBy" }, WRITE_TO: Detail = { detail: "writeT
 
 export const PRIVACY: LegalText = {
   title: "Privacy",
-  updated: "10 December 2026",
+  // changed for item 17 from "10 December 2026", with the line on the counts below, approved by the founder on 11 December 2026 ("Approve")
+  updated: "11 December 2026",
   short: [
     "A published page sets no cookies and keeps nothing about who visits it.",
     "For an account we keep your email address, your page, and the few things signing in needs.",
@@ -80,7 +83,8 @@ export const PRIVACY: LegalText = {
       { list: [
         "Your account and your page: until you delete your account.",
         "After you delete it: your page's address is held for 30 days, so that nobody else can take it at once. The record of what was done stays, without saying who did it.",
-        "A published page's counts: three months.",
+        // changed for item 17 from "A published page's counts: three months.", approved by the founder on 11 December 2026 ("Approve")
+        "A published page's counts: three months; its totals for each day, without the country, until its owner deletes their account.",
         "A reporter's email address: until the report is settled.",
       ] },
     ] },

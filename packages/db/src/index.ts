@@ -13,6 +13,7 @@ export { dismissReports, fileReport, openReports, REPORT_TEXT_MAX, type ReportRe
 export { PUBLISH_LIMIT, REPORT_LIMIT, takePublishTurn } from "./limits.ts";
 export { writeAudit, type AuditEntry } from "./audit.ts";
 export { accountExport, accountsBeingDeleted, accountToDelete, deleteAccount, endHolds, forgetAccount, type AccountExport, type Deleted, type ToDelete } from "./account.ts";
+export { daysCounted, noteDayCounted, OTHERS, pagesCounted, setDayCounts, type DayCount } from "./stats.ts";
 export { activationFunnel, notePublished, noteStep, type Activation, type BrowserStep } from "./activation.ts";
 export { handleProblem, heldHandle, type HandleAvailability } from "./handles.ts";
 export { RESERVED_HANDLES } from "./reserved.ts";

@@ -25,7 +25,9 @@ export const ACCOUNT = {
   noAddress: "Your page has no address yet.",
   studio: "Open the studio",
   data: "Your data",
-  dataText: "One file with what Scena keeps about you: your account, your page as you last saved it, each version you published, and what you did when.",
+  // "your page's counts for each day" added for item 17 on 11 December 2026, the file holding them now,
+  // approved by the founder the same day ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 16)
+  dataText: "One file with what Scena keeps about you: your account, your page as you last saved it, each version you published, your page's counts for each day, and what you did when.",
   download: "Download my data",
   /** The export could not be made just now (the database did not answer): the studio's sentence for it, for the file. */
   exportFailed: "Your data could not be gathered just now, so nothing was downloaded. Try again in a moment.",
@@ -39,6 +41,14 @@ export const ACCOUNT = {
   removeOpen: "Delete my account…",
   back: "Back to the studio",
 } as const;
+
+/**
+ * The export's words for a page's counts of a day beyond the largest kept (packages/db, OTHERS): the
+ * views from the day's other sites together, the clicks of its other links together. Added for
+ * item 17 on 11 December 2026, with the file's `counts`, and approved by the founder the same day
+ * ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 16).
+ */
+export const COUNTS = { otherSites: "other sites", otherLinks: "other links" } as const;
 
 /** "Delete my account…" pressed: the section asks once more (sheet U). */
 export const DELETE = {

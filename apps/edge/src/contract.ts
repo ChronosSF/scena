@@ -4,6 +4,7 @@
 // imports nothing of the Worker's, so the web app takes it as it is (@scena/edge/contract), and
 // it serves the files with the same headers. docs/adr/0013-edge-worker.md
 import { TYPEFACES, fontFile, isHandle } from "@scena/scene";
+import { HOST_MAX } from "@scena/scene/beacon";
 
 /** KV: the pointer for a handle, on the public host (scena.example/<handle>). */
 export const handleKey = (handle: string): string => `h:${handle}`;
@@ -126,3 +127,32 @@ export const FONT_HEADERS = {
  * module, and a value it does not use there still changed the runtime's bytes.
  */
 export const BLOBS = ["page", "kind", "slot", "referrer", "device", "country"] as const;
+
+/** The column of the dataset a blob of BLOBS is in, by its place there: "referrer" is blob4. What reads the dataset (apps/web/stats) names a column by this alone. */
+export const blobColumn = (name: (typeof BLOBS)[number]): string => `blob${BLOBS.indexOf(name) + 1}`;
+
+/**
+ * The dataset's name: the binding's in wrangler.jsonc, which cannot import it, and a table's in the
+ * SQL API, written as a plain SQL name so that a query needs no quotes. A test holds the two to one
+ * name (apps/edge/test/worker.test.ts).
+ */
+export const DATASET = "scena_beacons";
+
+/**
+ * A referrer's host as a data point holds it, lowercased (the Worker does that first): letters,
+ * digits, "-" and "_", in labels that "." parts, none of them empty, HOST_MAX characters at most; or
+ * "", no referrer. A web host's name as a URL's hostname gives it is one, "_" included; so is an
+ * app's, as Chrome on Android names the app a page was opened from (android-app://com.Slack/, whose
+ * hostname keeps its capitals). Looked at a character at a time, once each, so a value of any length
+ * takes linear time. The Worker takes a view's referrer by it, and the nightly rollup holds what the
+ * dataset gives back to it.
+ */
+export function isHost(v: string): boolean {
+  if (v.length > HOST_MAX) return false;
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i]!;
+    if (c === ".") { if (i === 0 || i === v.length - 1 || v[i - 1] === ".") return false; }
+    else if (!((c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "-" || c === "_")) return false;
+  }
+  return true;
+}

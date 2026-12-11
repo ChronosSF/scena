@@ -58,7 +58,9 @@ tracked as [milestones and issues on GitHub](https://github.com/ChronosSF/scena/
   typefaces' files at `/fonts/`; a page's link preview image under its address, while the address
   shows the page; a page's two beacons, a view and a followed link (`POST /_/v` and `/_/c`),
   answered 204, a browser's each written to Analytics Engine as one data point of its checked
-  values and the country Cloudflare gives, and a known bot's not at all; and two pages of its own, made by the
+  values and the country Cloudflare gives, and a known bot's not at all (the web app's nightly job
+  then keeps each day's totals in the database, `page_stats_daily`:
+  [ADR 0018](docs/adr/0018-nightly-rollup.md)); and two pages of its own, made by the
   renderer, "No page here" and "Nothing here yet". `src/contract.ts` is what the publish pipeline writes to. It runs and is
   checked locally in workerd, through Wrangler's Miniflare; nothing is deployed, and no
   Cloudflare account exists yet.

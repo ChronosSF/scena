@@ -29,7 +29,8 @@
 // (item 17, docs/adr/0018-nightly-rollup.md): a published page's view and a followed link in a
 // visitor's phone, the Worker's data points given to the stand-in for the SQL API, the job with the
 // day named counting them into the database, refused without the secret, and run again, by the day
-// and as the night's run, leaving the rows as they were; and no error logged.
+// and as the night's run, leaving the rows as they were; from there, the stats page of that account
+// and of a Pro one (item 18, tools/stats-checks.ts); and no error logged.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -44,10 +45,13 @@ import { input, pointsLogged, settled } from "./checks.ts";
 import { LEGAL_LINKS_NOW, footerAsDrawn, type LegalLinks } from "./legal-checks.ts";
 import { publishingPeople, type Answer, type PipelineRun } from "./pipeline-checks.ts";
 import { moreMenu } from "./publish-checks.ts";
+import { statsChecks } from "./stats-checks.ts";
 
 export interface TakeDownRun extends PipelineRun {
   /** The job's secret, as the server was given it. */
   secret: string;
+  /** The address of the account the server takes as Pro (SCENA_PRO_ACCOUNTS), for the stats page's checks. */
+  pro: string;
 }
 
 /**
@@ -129,7 +133,7 @@ const ADMIN_NOW = `(() => { const sec = (ui) => document.querySelector('[data-ui
     && [...document.querySelectorAll("main *")].every((e) => { const b = e.getBoundingClientRect(); return b.width === 0 || (b.left >= -0.5 && b.right <= innerWidth + 0.5); }) }; })()`;
 const TITLE_NOW = `(document.querySelector("h1") || {}).textContent || ""`;
 
-export async function takeDownChecks({ chrome, origin, stack, check, out, here, secret }: TakeDownRun): Promise<void> {
+export async function takeDownChecks({ chrome, origin, stack, check, out, here, secret, pro }: TakeDownRun): Promise<void> {
   const h = accountPeople({ chrome, origin, stack });
   const { sql, person, counted, toStudio, chooseDesk, newAddress, stored, signIn, viaHome, backAndForward, sameDocument, pressBeside, heard, errors, done } = h;
   type Person = Awaited<ReturnType<typeof person>>;
@@ -166,9 +170,13 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     await typeUrl(p, "shop", url);
     await settled(async () => ({ url: (await h.pageOf(address))?.draft.links.shop?.url, saying: (await h.indicator(p))?.saving }), (s) => s.url === url && s.saying === "saved", 10_000);
   }
-  /** Signs a new person in, on Pia's desk with every link given an address (the shop's typed: `shop`, when given), and publishes at `handle` through the address picker. */
-  async function publisher(what: string, handle: string, shop?: string) {
-    const p = await counted(), address = newAddress(what);
+  /**
+   * Signs a new person in (at `as.address`, when given), on Pia's desk with every link given an
+   * address (the shop's typed: `shop`, when given), runs `as.before` while the page is not
+   * published, and publishes at `handle` through the address picker.
+   */
+  async function publisher(what: string, handle: string, shop?: string, as: { address?: string; before?: (p: Person) => Promise<void> } = {}) {
+    const p = await counted(), address = as.address ?? newAddress(what);
     await toStudio(p);
     await chooseDesk(p);
     await signIn(p, address);
@@ -176,6 +184,7 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     if (shop) await retype(p, address, shop);
     await settled(async () => (await h.pageOf(address))?.draft.links.shop?.url, (u) => !!u, 10_000);
     await h.indicatorAt(p, "saved");
+    if (as.before) await as.before(p);
     await p.keys.clickOn('[data-ui="publish"]');
     await settled(() => p.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="address-dialog"]')`), (o) => o, 10_000);
     await p.keys.typeInto(FIELD, handle);
@@ -635,7 +644,7 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     // day a run may count, and the job, that day named, counts them into the database; run again, by
     // the day named and as the night's run, it leaves the rows as they were.
     const countHandle = `tc-${run}`;
-    const { address: countAddress } = await publisher("td-count", countHandle);
+    const { p: countOwner, address: countAddress } = await publisher("td-count", countHandle);
     const countPage = (await stored(countAddress)).id;
     const logFrom = here.edge.logs().length;
     const linesOfPage = () => Promise.resolve(pointsLogged(here.edge.logs().slice(logFrom)).filter((l) => (JSON.parse(l) as { indexes: string[] }).indexes[0] === countPage));
@@ -670,6 +679,16 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     const after = await countsOf();
     check("run again, the day named and then as the night's run: each answers 200 with its numbers, and the day's counts are as they were",
       recounted.status === 200 && night.status === 200 && !!nightSaid.counts && JSON.stringify(after) === JSON.stringify(expected), { recounted: recounted.status, night: night.status, counts: nightSaid.counts, after });
+
+    // ── the stats page (item 18): this account's, and a Pro account's (tools/stats-checks.ts) ─
+    console.log("NOTE  the stats page: Free and Pro, the numbers against the rollup's, the table, the readout");
+    const statsStarted = Date.now();
+    await statsChecks({
+      origin, check, out, h, stand: here.stand, countDay: (d) => fetch(`${origin}/nightly?day=${d}`, { headers: { ...CRON, authorization: `Bearer ${secret}` } }),
+      free: { person: countOwner, pageId: countPage }, day, quiet: { person: kim, handle: kimHandle },
+      publishPro: async (handle, before) => { const { p, address } = await publisher("td-pro", handle, undefined, { address: pro, before }); return { person: p, pageId: (await stored(address)).id }; },
+    });
+    console.log(`NOTE  the stats page's checks took ${Math.round((Date.now() - statsStarted) / 1000)} s`);
 
     // the five 404s these checks ask for themselves: two report pages with no live page, and three
     // buttons pressed by someone who is not the admin; anything else is an error

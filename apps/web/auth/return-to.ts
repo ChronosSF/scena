@@ -3,7 +3,7 @@
 // as it is: it is looked up in this list, by equality, and anything else is the studio. No text
 // is parsed, and no address on another host, or a path this list does not name, can come out.
 
-export const RETURN_PATHS = ["/studio", "/admin", "/account"] as const;
+export const RETURN_PATHS = ["/studio", "/admin", "/account", "/stats"] as const;
 
 export type ReturnPath = (typeof RETURN_PATHS)[number];
 

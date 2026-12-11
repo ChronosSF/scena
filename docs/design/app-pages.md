@@ -2,7 +2,7 @@
 
 The web app's own pages (sign-in at both of its steps, the confirm page behind the email's link,
 `/admin`, the report page, the home placeholder, "Page not found", the Privacy and Terms pages,
-and the account page with the page after a deletion) are drawn with the studio's design system
+the account page with the page after a deletion, and the stats page) are drawn with the studio's design system
 ([studio-ui.md](studio-ui.md)): its tokens, its type and its controls, at a roomier scale for pages
 a person reads and fills in. The pages to come (the dashboard, billing) start from here. [ADR 0009](../adr/0009-one-theme.md) records why there is one theme and no
 second styling system.
@@ -246,6 +246,59 @@ section under a hairline (`.section`) with its heading (`.heading`), a page's ad
   be left; email 4 writes its moments in UTC and says so ("…at 10:15 UTC."). The sheet as corrected
   on 8 December 2026 draws both, and the file's `details` and `steps`; the founder approved the
   words the sheets do not draw the same day ([ADR 0017](../adr/0017-legal-and-privacy.md), Decision 16).
+
+## The stats page
+
+Sheets Y, Z, AA and AB, approved by the founder on 11 December 2026 ([ADR 0019](../adr/0019-stats-page.md)):
+`/stats`, one of the app's pages in the shell's wide card, for whoever is signed in, their own
+published page's views and clicks; anyone else is sent to sign in and back. The pieces are
+`/admin`'s, which now live in the shell for both (`shell.module.css`, `CountRows`, `Fact`): the
+segmented range, the two facts, the rows of a name, a neutral bar, a count and its share. The chart
+is the one new piece.
+
+<img src="app-stats-light.png" alt="The stats page on Free, a week, with the sheets' sample numbers" width="560">
+<img src="app-stats-dark.png" alt="The same, dark" width="560">
+<img src="app-stats-375.png" alt="The same on a phone, 375 px" width="300">
+<img src="app-stats-pro.png" alt="The stats page on Pro, at 30 days, with its three lists" width="560">
+
+- "Stats"; the page's address (a link to it in a new tab, with its icon) and "Published" in
+  `--ui-text-3`, and on the same line the range: "7 days", "30 days", "90 days" as links, the current
+  one `aria-current`; on Free the two longer ones quiet in `--ui-text-3` with a 12 px lock, no link
+  ("30 days, with Pro" to a screen reader). The range goes under the address where the line has no
+  room for both.
+- Two facts side by side, at every width (on a phone too, as sheet Y draws them; `/admin`'s stand
+  one above the other there): "Views" with "Today so far: 96", "Clicks" with "Click-through: 27%",
+  the lines at 12 / 16 in `--ui-text-3`.
+- **The chart**: views and clicks by day on one scale, the scale's lines in `--ui-line` and its
+  numbers and the days under it at 11 px in `--ui-text-3`; clicks in `--ui-text`, views in
+  `--ui-text-3` with a wash of it at 10% under them, both 2 px, never the accent; a dot on each day
+  of a week (5 px, ringed in the panel's colour), none on a longer range; today's point hollow and
+  its stretch dotted, since the day is not over; each line named at its end at 12 px 500 in
+  `--ui-text-2`. Drawn at the card's 576 px, and at a phone's 303 px with fewer days named, the one
+  that fits shown, so that its type is never scaled. Under the pointer, or with the arrow keys once it
+  has the focus, a hairline in `--ui-control`, the day's two points larger, and a readout in a box
+  of the panel with a `--ui-line` hairline, radius 8 and the pop shadow: the day in 11 px
+  `--ui-text-3`, then each number at 600 with a short stroke of its line and its word.
+- Under the chart, "Counts come from the page itself…" at 13 / 20 in `--ui-text-3`, and "Show the
+  days as a table", a link on a line of its own in `--ui-accent-text` at 500 (underlined on hover,
+  as the way back is), which shows the days as a table in the chart's place (its rows in hairlines,
+  today's "Today, so far" in `--ui-text-2`) and reads "Show the chart".
+- Each list a section under a hairline, its heading at 15 / 22 600 and its tally in `--ui-text-3`:
+  Links ("342 clicks"), and on Pro where visitors came from ("5,680 views"), Screens and Countries.
+  A name the app gives a row that is no one thing ("Other sites", "Direct or unknown", "A link no
+  longer on the page") is in `--ui-text-2`; a link nobody followed has no bar and no share. On a
+  phone a row's name and numbers share a line, its bar under them, as `/admin`'s.
+- On Free, "With Pro: 30 and 90 days, …" in a box of `--ui-field`, radius 8, 12 px inside, a 14 px
+  lock in `--ui-text-3`, "With Pro:" at 500 in `--ui-text`; no button until billing is built.
+- "A day runs from midnight to midnight, UTC. …" closes the card, at 13 / 20 in `--ui-text-3`.
+- **The SQL API not read**: "Today's counts could not be read just now. …" above the two numbers,
+  the theme's warning line (`field-msg warn`, the triangle); "–" for what is not known.
+- **No views yet**: under a hairline, "No views yet", its sentence in `--ui-text-2` and "Open your
+  page" (outline, with the external-link icon). **Not published**: its sentence in `--ui-text-2`
+  and "Open the studio" (primary).
+- **The way to it** (sheet AB): "Stats" with the chart's icon in the studio's top bar, beside the
+  account's address, its word where Sign out has its own and its icon alone where those give way,
+  and in Preview; below 1024 px the bar has no room for it, and it is an item of More.
 
 ## What is said
 

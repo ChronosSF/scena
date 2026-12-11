@@ -1,7 +1,7 @@
 // The checks of tools/verify-web.ts for the accessibility pass (docs/research/a11y-m2.md), against
 // the local stack and the edge Worker with its stand-ins, as a person who uses the keyboard alone:
 // signing in, the studio as the web app mounts it with Publish and the address picker, the report
-// page, the account page with its deletion, /admin, and the app's other pages. axe runs in each
+// page, /admin, the stats page, the account page with its deletion, and the app's other pages. axe runs in each
 // state, at 1440 and 375 px, light and dark; every form is filled and sent by the keyboard, its
 // problems reached and said; the live regions are held by their role and politeness as Chrome gives
 // them; and with reduced motion asked for nothing on the app's pages animates. Checks wait for state,
@@ -185,6 +185,29 @@ export async function a11yWebChecks({ chrome, origin, stack, check, here }: Pipe
   check("/admin by the keyboard alone: every control named and showing the focus; \"Take down\" is said to be off until a reason is chosen, and pressed says why; a reason chosen by its first letters turns it on; \"Dismiss\" with Enter",
     unclear(adminWalk).length === 0 && takeDown.role === "button" && off === "true" && why.text !== "" && on === "" && dismissed, { unclear: unclear(adminWalk), off, why: why.text, on, dismissed });
 
+  // ── the stats page (item 18), with a view and a click of today, by the keyboard ────────────
+  const statsPage = (await h.stored(address)).id, now = new Date();
+  here.stand.points.push({ at: now, indexes: [statsPage], blobs: [statsPage, "view", "", "", "phone", "IT"] }, { at: now, indexes: [statsPage], blobs: [statsPage, "click", "shop", "", "", "IT"] });
+  const statsReady = () => settled(() => p.page.eval<boolean>(`!!document.querySelector('[data-ui="stats-chart"][tabindex="0"]')`), (ok) => ok, 10_000);
+  await p.page.goto(`${origin}/stats`);
+  await statsReady();
+  await axeAll(p.page, "stats");
+  const statsWalk = await k.walk();
+  await p.page.goto(`${origin}/stats`);
+  await statsReady();
+  const chartStop = await k.tabTo("stats-chart");
+  await k.press("ArrowLeft");
+  // what the region says, and how Chrome gives it to a screen reader (a paragraph has no name of its own: its words are what is said)
+  const daySaid = await settled(async () => ({ text: await p.page.eval<string>(`[...document.querySelectorAll('[data-ui="stats-said"]')].map((e) => e.textContent).join("")`),
+    ax: await axOf(p.page, '[data-ui="stats-said"]') }), (s) => !!s.text, 5000);
+  await k.tabTo("stats-switch");
+  await k.press("Enter");
+  const asTable = await settled(() => p.page.eval<boolean>(`!!document.querySelector('[data-ui="stats-table"] th[scope="row"]')`), (ok) => ok, 10_000);
+  await axeAll(p.page, "stats table");
+  check("the stats page by the keyboard alone: every control named and showing the focus, the chart among them, which the arrow keys read a day at a time and a polite live region says; \"Show the days as a table\" with Enter, its rows named by their days",
+    unclear(statsWalk).length === 0 && statsWalk.some((f) => f.ui === "stats-chart") && chartStop.ui === "stats-chart" && !!daySaid.text && daySaid.ax?.props.live === "polite" && asTable,
+    { walk: statsWalk.map((f) => f.ui || f.tag), unclear: unclear(statsWalk), said: daySaid, asTable });
+
   // ── the account page, its deletion, by the keyboard ───────────────────────────────────────
   await p.page.goto(`${origin}/account`);
   await axeAll(p.page, "account");
@@ -210,7 +233,7 @@ export async function a11yWebChecks({ chrome, origin, stack, check, here }: Pipe
     { unclear: unclear(accountWalk), field: field.tag, said: wrongAddress.said.text, deleted });
 
   // ── axe, every state above ─────────────────────────────────────────────────────────────
-  check("axe finds nothing on the app's pages (home, Privacy, Terms, Page not found, sign-in and its code step and a wrong code, the report page and its problem and thanks, /admin, the account page with its form open and a problem said, the page after a deletion) nor in the studio as the web app mounts it (signed in, the address picker, the dialog a publish ends in), at 1440 and 375 px, light and dark",
+  check("axe finds nothing on the app's pages (home, Privacy, Terms, Page not found, sign-in and its code step and a wrong code, the report page and its problem and thanks, /admin, the stats page with its chart and as a table, the account page with its form open and a problem said, the page after a deletion) nor in the studio as the web app mounts it (signed in, the address picker, the dialog a publish ends in), at 1440 and 375 px, light and dark",
     Object.keys(found).length === 0, found);
 
   // ── reduced motion on the app's pages: nothing animates; with motion a field's ring eases in, which shows the check can see it ──

@@ -13,7 +13,7 @@
 // to the edge Worker run locally with stand-ins for R2, KV and Web Risk
 // (tools/pipeline-checks.ts); a page taken down for abuse, by the nightly job and by the admin,
 // with a stand-in for Resend, and the job's counts of a day, with a stand-in for Analytics Engine's
-// SQL API (tools/takedown-checks.ts); the Privacy and Terms pages with the
+// SQL API (tools/takedown-checks.ts), and from there the stats page (tools/stats-checks.ts); the Privacy and Terms pages with the
 // links to them (tools/legal-checks.ts); the account page, its export and its deletion
 // (tools/account-checks.ts); and the accessibility pass: axe on the app's pages and the studio as
 // mounted, each form by the keyboard alone (tools/a11y-web-checks.ts, docs/research/a11y-m2.md).
@@ -83,6 +83,8 @@ let server: WebServer | null = null;
 let here: PublishingHere | null = null;
 // the nightly job's secret, made here for the server this starts, as the deploy sets one
 const jobSecret = randomBytes(24).toString("hex");
+// the one account on Pro (account/plan.ts), made for this run, for the stats page's checks
+const proAddress = `st-pro-${Date.now().toString(36)}@example.com`;
 if (!given) {
   // Sign-in on, against the stack, or off: whatever the shell has set is replaced, so the server
   // is never half set up by a variable left over from something else.
@@ -91,7 +93,7 @@ if (!given) {
     : NO_SIGN_IN;
   try {
     if (stack) here = await startPublishing(origin);
-    server = await serveWeb(PORT, { ...signIn, ...here?.env, CRON_SECRET: jobSecret });
+    server = await serveWeb(PORT, { ...signIn, ...here?.env, CRON_SECRET: jobSecret, SCENA_PRO_ACCOUNTS: proAddress });
   } catch (e) {
     await here?.close();
     console.error((e as Error).message);
@@ -543,8 +545,8 @@ if (!signInSkipped) {
     await publishChecks({ chrome, origin, stack, check, out, outside: here.outside });
     console.log("NOTE  publishing from the editor, to the edge Worker in workerd, with stand-ins for R2, KV and Web Risk");
     await pipelineChecks({ chrome, origin, stack, check, out, here });
-    console.log("NOTE  a page taken down, by the nightly job and by the admin, with a stand-in for Resend; and the job's counts, with a stand-in for the SQL API");
-    await takeDownChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
+    console.log("NOTE  a page taken down, by the nightly job and by the admin, with a stand-in for Resend; and the job's counts, with a stand-in for the SQL API, and the stats page");
+    await takeDownChecks({ chrome, origin, stack, check, out, here, secret: jobSecret, pro: proAddress });
     console.log("NOTE  the account page, its export and its deletion");
     await accountChecks({ chrome, origin, stack, check, out, here });
     console.log("NOTE  the accessibility pass: axe, the keyboard alone, the live regions, reduced motion");

@@ -22,15 +22,16 @@
 // - Resend's API, Send email: a POST to /emails with the key as a bearer token and a JSON body of
 //   `from`, `to` (one address), `reply_to`, `subject` and `text`, each checked, and no HTML; what it
 //   was sent goes into `mail`, and it answers with the email's id.
-// - Cloudflare's Analytics Engine SQL API, for the nightly rollup (apps/web/stats/rollup.ts): a POST
-//   to the account's analytics_engine/sql with its own token as a bearer token and the query as the
-//   body, answered from `points` (the data points a check gives it, as the local Worker logged them,
-//   each with when it was written and how many beacons it stands for) in the API's JSON format: `meta`,
-//   `data` and `rows`, a sum as its digits, as a 64-bit count is written there. It reads the query
-//   itself, and only as much SQL as the rollup's own queries are made of (answerQuery): columns by
-//   their names, SUM(_sample_interval) and count() with their meanings, a day's bounds and a list of
-//   indexes, GROUP BY, ORDER BY and LIMIT; anything else it refuses, saying what, so that a query
-//   built otherwise fails rather than being answered as it was hoped to mean.
+// - Cloudflare's Analytics Engine SQL API, for the nightly rollup (apps/web/stats/rollup.ts) and the
+//   stats page (apps/web/stats/read.ts): a POST to the account's analytics_engine/sql with its own
+//   token as a bearer token and the query as the body, answered from `points` (the data points a check
+//   gives it, as the local Worker logged them, each with when it was written and how many beacons it
+//   stands for) in the API's JSON format: `meta`, `data` and `rows`, a sum as its digits, as a 64-bit
+//   count is written there. It reads the query itself, and only as much SQL as those queries are made
+//   of (answerQuery): columns by their names, SUM(_sample_interval) and count() with their meanings, a
+//   point's day as formatDateTime(timestamp, '%Y-%m-%d', 'Etc/UTC') gives it, a span of days, a list
+//   of indexes and a column equal to a string, GROUP BY, ORDER BY and LIMIT; anything else it refuses,
+//   saying what, so that a query built otherwise fails rather than being answered as it was hoped to mean.
 //
 // `store` is the local Worker's own KV and R2 (apps/edge/local.ts), so that a page the pipeline
 // publishes is then served by the Worker at its address; or maps of a test's own (memoryStore).
@@ -108,14 +109,16 @@ export interface StandIns {
 /**
  * A query of the SQL API, answered from `points` as Analytics Engine's documentation says it would be
  * (its SQL reference's SELECT statement, read on 11 December 2026), in the JSON format; or, for SQL
- * beyond what the rollup sends, what this does not take. One table, `dataset`; columns `index1`,
- * `blob1` to `blob20` (a blob a point does not have is ""), compared in WHERE with `timestamp` (as
- * toDateTime('YYYY-MM-DD hh:mm:ss', 'Etc/UTC') gives it) and `index1 IN (...)`; SUM(_sample_interval)
- * and count(), with their meanings; each column AS one of the rollup's names (ALIASES); every other
- * column in GROUP BY; ORDER BY names, DESC or ASC; LIMIT; FORMAT JSON, the default.
+ * beyond what the rollup and the stats page send, what this does not take. One table, `dataset`;
+ * columns `index1`, `blob1` to `blob20` (a blob a point does not have is ""), compared in WHERE with
+ * `timestamp` (as toDateTime('YYYY-MM-DD hh:mm:ss', 'Etc/UTC') gives it), `IN (...)` and `= '...'`;
+ * SUM(_sample_interval) and count(), with their meanings, and a point's day in UTC
+ * (formatDateTime(timestamp, '%Y-%m-%d', 'Etc/UTC'), the documented function, in that format alone);
+ * each column AS one of their names (ALIASES); every other column in GROUP BY; ORDER BY names, DESC
+ * or ASC; LIMIT; FORMAT JSON, the default.
  */
-/** The names a column of an answer may be given (AS), the rollup's own. */
-const ALIASES = ["page", "kind", "slot", "referrer", "device", "total"] as const;
+/** The names a column of an answer may be given (AS): the rollup's own, and the stats page's (apps/web/stats/read.ts). */
+const ALIASES = ["page", "kind", "slot", "referrer", "device", "total", "day", "country"] as const;
 
 function answerQuery(sql: string, dataset: string, points: readonly Point[]): { meta: { name: string; type: string }[]; data: Record<string, string>[]; rows: number } | { refused: string } {
   // the words, a character at a time: names, numbers, quoted strings (no quote inside one), and the few signs SQL here uses
@@ -160,6 +163,13 @@ function answerQuery(sql: string, dataset: string, points: readonly Point[]): { 
       let item: Omit<Item, "as">;
       if (word() === "SUM") { at++; take("("); take("_SAMPLE_INTERVAL"); take(")"); item = { sum: true }; }
       else if (word() === "COUNT") { at++; take("("); take(")"); item = { count: true }; }
+      else if (word() === "FORMATDATETIME") {
+        // a point's day in UTC, as the stats page groups its days: formatDateTime(timestamp, '%Y-%m-%d', 'Etc/UTC'), that format and that zone alone
+        at++; take("("); take("TIMESTAMP"); take(",");
+        if (text() !== "%Y-%m-%d") throw new Error("a format but %Y-%m-%d");
+        take(","); if (text() !== "Etc/UTC") throw new Error("a time zone but UTC"); take(")");
+        item = { of: (p) => p.at.toISOString().slice(0, 10), column: "formatDateTime" };
+      }
       else { const n = name(); item = { of: column(n), column: n }; }
       take("AS");
       items.push({ ...item, as: alias() });
@@ -181,6 +191,11 @@ function answerQuery(sql: string, dataset: string, points: readonly Point[]): { 
           if (op === ">=") where.push((p) => p.at.getTime() >= ms);
           else if (op === "<") where.push((p) => p.at.getTime() < ms);
           else throw new Error("a comparison of a time but >= or <");
+        } else if (t[at] === "=") {
+          // a column equal to a string (the stats page's kind of point)
+          at++;
+          const of = column(n), value = text();
+          where.push((p) => of(p) === value);
         } else {
           const of = column(n), list: string[] = [];
           take("IN"); take("(");

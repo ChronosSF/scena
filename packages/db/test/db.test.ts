@@ -12,7 +12,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate as applyMigrations } from "drizzle-orm/postgres-js/migrator";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, allowPublishing, changeHandle, createPage, createUser, daysCounted, dismissReports, fileReport, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
+import { activationFunnel, allowPublishing, changeHandle, countsBy, countsByDay, createPage, createUser, daysCounted, dismissReports, hasCounts, fileReport, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
@@ -2102,6 +2102,21 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       await setDayCounts(db, { day: D1, pageIds: [a], rows: [view(a, "", 2)] });
       await refusal(setDayCounts(db, { day: D1, pageIds: [a], rows: [view(a, "x.example", 3), view(a, "", 0)] }));
       expect(await countsOf(a)).toEqual([{ day: D1, slot: "", device: "phone", referrer: "", count: 2 }]);
+    });
+
+    test("what the stats page reads: a page's views and clicks of each day of a span, both ends in; its clicks by link, or its views by referrer or by device, the largest first and no more than asked, the rest kept as it is; whether any count of it is kept; another page's never", async () => {
+      const a = await publishedPage("counts-read"), b = await publishedPage("counts-read-b");
+      await setDayCounts(db, { day: "2026-12-06", pageIds: [a, b], rows: [view(a, "l.instagram.com", 9), view(a, "", 2, "tablet"), click(a, "shop", 4), view(b, "t.co", 50)] });
+      await setDayCounts(db, { day: D1, pageIds: [a], rows: [view(a, "l.instagram.com", 3), view(a, OTHERS, 5, "wider"), click(a, "shop", 1), click(a, OTHERS, 2)] });
+      await setDayCounts(db, { day: D2, pageIds: [a], rows: [view(a, "t.co", 7)] });
+      expect(await countsByDay(db, a, "2026-12-06", D1)).toEqual([{ day: "2026-12-06", views: 11, clicks: 4 }, { day: D1, views: 8, clicks: 3 }]);
+      expect(await countsByDay(db, a, D2, D2)).toEqual([{ day: D2, views: 7, clicks: 0 }]);
+      expect(await countsBy(db, a, "2026-12-06", D2, "link", 10)).toEqual([{ key: "shop", count: 5 }, { key: OTHERS, count: 2 }]);
+      expect(await countsBy(db, a, "2026-12-06", D2, "referrer", 10)).toEqual([{ key: "l.instagram.com", count: 12 }, { key: "t.co", count: 7 }, { key: OTHERS, count: 5 }, { key: "", count: 2 }]);
+      expect(await countsBy(db, a, "2026-12-06", D2, "referrer", 2)).toEqual([{ key: "l.instagram.com", count: 12 }, { key: "t.co", count: 7 }]);
+      expect(await countsBy(db, a, D1, D1, "device", 10)).toEqual([{ key: "wider", count: 5 }, { key: "phone", count: 3 }]);
+      expect([await hasCounts(db, a), await hasCounts(db, (await pageFor("counts-none")).page.id)]).toEqual([true, false]);
+      expect(await countsByDay(db, b, "2026-12-06", D2)).toEqual([{ day: "2026-12-06", views: 50, clicks: 0 }]);
     });
 
     test("the pages that could have counts are every page ever published, unpublished or taken down since included, and no page never published; the days counted, noted once each", async () => {

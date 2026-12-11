@@ -50,9 +50,10 @@ function workspaceFile(spec: string): string | null {
 // What no module in the browser may import.
 const REFUSED_PACKAGES = [/^@scena\/db$/, /^@supabase\//, /^next\/headers$/, /^server-only$/, /^postgres$/, /^drizzle-orm/, /^aws4fetch$/, /^@resvg\//];
 // The server modules of sign-in, of publishing, of the account and of the counts: they hold the
-// keys, the tokens and the session.
+// keys, the tokens and the session; and the plan, which reads the server's environment.
 const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/auth/supabase.ts", "apps/web/auth/server.ts", "apps/web/auth/session.ts", "apps/web/auth/config.ts",
-  "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts", "apps/web/publishing/job.ts", "apps/web/account/queries.ts", "apps/web/stats/queries.ts"];
+  "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts", "apps/web/publishing/job.ts", "apps/web/account/queries.ts", "apps/web/stats/queries.ts",
+  "apps/web/account/plan.ts"];
 
 const onDisk = (file: string) => readFileSync(file, "utf8");
 

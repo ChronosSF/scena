@@ -60,7 +60,8 @@ tracked as [milestones and issues on GitHub](https://github.com/ChronosSF/scena/
   answered 204, a browser's each written to Analytics Engine as one data point of its checked
   values and the country Cloudflare gives, and a known bot's not at all (the web app's nightly job
   then keeps each day's totals in the database, `page_stats_daily`:
-  [ADR 0018](docs/adr/0018-nightly-rollup.md)); and two pages of its own, made by the
+  [ADR 0018](docs/adr/0018-nightly-rollup.md), and its stats page, `/stats`, shows a page's owner
+  those days and today's from Analytics Engine: [ADR 0019](docs/adr/0019-stats-page.md)); and two pages of its own, made by the
   renderer, "No page here" and "Nothing here yet". `src/contract.ts` is what the publish pipeline writes to. It runs and is
   checked locally in workerd, through Wrangler's Miniflare; nothing is deployed, and no
   Cloudflare account exists yet.

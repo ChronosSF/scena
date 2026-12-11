@@ -7,8 +7,9 @@
 // studio's pending autosave still runs on the way out: the draft is in this browser's storage when
 // the person comes back, by the code here or by the link in another tab or on this page again.
 import Link from "next/link";
-import { LogOut, UserRound } from "lucide-react";
+import { ChartColumn, LogOut, UserRound } from "lucide-react";
 import { ACCOUNT_PATH } from "../../account/answer.ts";
+import { STATS } from "../../stats/messages.ts";
 import { SignOutButton } from "../sign-in/SignOutButton.tsx";
 import styles from "./account-slot.module.css";
 
@@ -23,7 +24,12 @@ export const SIGN_IN = "/sign-in?next=%2Fstudio";
 // line of text on a wide window alone, which gives way to its control's icon, and a control's
 // words until they give way to its icon. Where the words are not shown, the control's name is its
 // title. The controls are the theme's ghost buttons, as the studio's own in the bar.
-const WIDE = "account-wide", WORDS = "account-words", BUTTON = "btn btn-ghost";
+const WIDE = "account-wide", WORDS = "account-words", AMPLE = "account-ample", BUTTON = "btn btn-ghost";
+
+/** The stats page (app/stats/page.tsx). */
+export const STATS_PATH = "/stats";
+/** Where the bar has no room for the way to the stats page: below this, it is an item of More (studio.css, account-ample). */
+export const STATS_IN_MORE = "(max-width: 1023.98px)";
 
 export function AccountSlot({ signedIn }: { signedIn: SignedIn | null }) {
   if (!signedIn) {
@@ -36,6 +42,14 @@ export function AccountSlot({ signedIn }: { signedIn: SignedIn | null }) {
   }
   return (
     <span className={styles.account} data-ui="account">
+      {/* the stats page (sheet AB), beside the account's address, for whoever is signed in, published
+          or not (the page says which): its words where Sign out has its own, its icon alone where
+          they give way, named by its words at every width; where the bar has no room for it (the
+          studio's account-ample), an item of More (MountedStudio.tsx) */}
+      <Link className={`${BUTTON} ${AMPLE}`} href={STATS_PATH} prefetch={false} data-ui="stats-link" title={STATS.bar} aria-label={STATS.bar}>
+        <ChartColumn aria-hidden="true" strokeWidth={1.75} />
+        <span className={WORDS}>{STATS.bar}</span>
+      </Link>
       {/* who is signed in, for a screen reader at every width */}
       <span className="sr-only">Signed in as {signedIn.email}</span>
       {/* the address on a wide window, the person icon where it gives way (sheet W): the account page, by its

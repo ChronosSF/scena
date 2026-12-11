@@ -195,7 +195,9 @@ page is `index1`, the point's one index, which Analytics Engine samples and filt
 
 **Nothing the dataset holds goes into a query's text**: the dataset's name and the columns are the
 contract's, the day is written by the app and held to `YYYY-MM-DD` and the calendar, and the ids are
-the database's, held to the UUID rule; anything else throws before a query is made. What comes back
+the database's, held to the UUID rule; anything else throws before a query is made. (Since item 18
+the WHERE, the days and a count's rule are `stats/analytics.ts`'s, which the stats page builds its
+queries with too; the rollup's queries are the same to the letter.) What comes back
 is held to the rules the Worker wrote it by before it is kept (a page asked for, a count a whole
 number, a view with no slot and a device of the three and a host or none, a click with a slot and
 neither); anything else fails the day, which waits, and nothing of that answer is kept.
@@ -300,9 +302,11 @@ first deploy with the token set, and once a day with views has been counted (the
 
 ## Not built
 
-The dashboard and its queries (items 18 and 19); a country split; a limit on how often beacons are
-taken (ADR 0013, What the founder has to provide, 9); counting the current day (the dashboard reads
-Analytics Engine for it); removing old rows of `page_stats_days` (one a day).
+The dashboard and its queries (items 18 and 19; the stats page, item 18, reads this table for the
+days it has noted and Analytics Engine for the rest and for the countries: [ADR 0019](0019-stats-page.md));
+a limit on how often beacons are taken (ADR 0013, What the founder has to provide, 9); counting the
+current day (the stats page reads Analytics Engine for it); removing old rows of `page_stats_days`
+(one a day).
 
 ## Checks
 

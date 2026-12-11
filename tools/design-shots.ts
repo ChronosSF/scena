@@ -13,19 +13,23 @@
 // address someone else has, and the inspector's address row once the page has one; then that page
 // published, with a change since: the unpublished-changes strip, the row's hint, the More menu and
 // Revert's confirmation; then a visitor's strip under the top bar, the question of which version
-// to keep as they sign in to that account, and /admin's activation funnel.
+// to keep as they sign in to that account, and /admin's activation funnel; then the stats page,
+// with the sheets' sample numbers: Pia's on Free in light, dark and on a phone, and an account on
+// Pro at 30 days, its counts from a stand-in for Analytics Engine's SQL API (tools/outside.ts).
 
 import { createHash, randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
-import { publishPage, unpublishPage } from "@scena/db";
+import { changeHandle, noteDayCounted, OTHERS, publishPage, setDayCounts, unpublishPage, type DayCount } from "@scena/db";
 import { renderPage } from "@scena/renderer";
 import { DESK_SCENE } from "@scena/scenes";
+import { BLOBS } from "../apps/edge/src/contract.ts";
 import { asPublished } from "../apps/web/publishing/rules.ts";
 import { fixture, launch, sleep } from "./cdp.ts";
 import { input, settled } from "./checks.ts";
 import { accountPeople } from "./autosave-checks.ts";
+import { memoryStore, startOutside, type Point } from "./outside.ts";
 import { appEnv, stackStatus } from "./stack.ts";
 import { serveWeb } from "./web-server.ts";
 
@@ -80,8 +84,12 @@ await shot("studio-picker.png");
 // ── the sign-in page ──────────────────────────────────────────────────────────────────────
 const found = stackStatus();
 const PORT = 3193;
+// the stats page's counts: a stand-in for Analytics Engine's SQL API (tools/outside.ts), and an account on Pro (account/plan.ts)
+const stand = "stack" in found ? await startOutside(memoryStore().store) : null;
+const COUNTING = ["SCENA_ANALYTICS_API_TOKEN", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL"].map((k) => [k, stand?.env[k] ?? ""]);
+const PRO = "shots-pro@example.com";
 const server = "stack" in found
-  ? await serveWeb(PORT, { ...appEnv(found.stack, `http://localhost:${PORT}`), SCENA_GOOGLE_SIGN_IN: "off" }).catch((e: Error) => { console.log(`skipped the sign-in shots: ${e.message}`); return null; })
+  ? await serveWeb(PORT, { ...appEnv(found.stack, `http://localhost:${PORT}`), SCENA_GOOGLE_SIGN_IN: "off", ...Object.fromEntries(COUNTING), SCENA_PRO_ACCOUNTS: PRO }).catch((e: Error) => { console.log(`skipped the sign-in shots: ${e.message}`); return null; })
   : (console.log(`skipped the sign-in shots: ${found.why}`), null);
 if (server) {
   const { pressEnter, typeInto } = input(page);
@@ -159,7 +167,7 @@ if (server) {
       // pipeline writes them, with the hash of the page rendered from the draft as the account
       // publishes it (the badge, publishing/rules.ts); these pictures need
       // no edge, so nothing is uploaded (docs/adr/0014-publish-pipeline.md).
-      const ownPage = async () => (await h.sql<{ id: string; user: string; revision: number; draft: Parameters<typeof renderPage>[1] }[]>`select p.id::text as id, p.user_id::text as user, p.draft_revision as revision, p.draft from pages p join users u on u.id = p.user_id where u.email = 'shots-pia@example.com'`)[0]!;
+      const ownPage = async (email = "shots-pia@example.com") => (await h.sql<{ id: string; user: string; revision: number; draft: Parameters<typeof renderPage>[1] }[]>`select p.id::text as id, p.user_id::text as user, p.draft_revision as revision, p.draft from pages p join users u on u.id = p.user_id where u.email = ${email}`)[0]!;
       const publishOwn = (p: Awaited<ReturnType<typeof ownPage>>) => {
         const page = asPublished(p.draft, p.draft.handle);
         return publishPage(h.db, { pageId: p.id, userId: p.user, revision: p.revision, made: { id: randomUUID(), htmlSha256: createHash("sha256").update(renderPage(DESK_SCENE, page, { fonts: "/fonts/" }).html).digest("hex") }, badge: page.badge });
@@ -230,11 +238,73 @@ if (server) {
       await settled(() => visitor.page.eval<boolean>(`!!document.querySelector('[data-ui="activation"]')`), (ok) => ok, 10_000);
       await visitor.page.eval(`document.fonts.ready`);
       await shot1280(visitor, "app-admin.png");
+
+      // ── the stats page (sheets Y and Z): Pia's on Free, a week; an account on Pro, 30 days ─────
+      // The sheets' sample numbers, the last of each today: the days before it are put into the
+      // database as the nightly rollup keeps them, and noted as counted; every day's points go to the
+      // stand-in for the SQL API, which gives today's numbers and, on Pro, the countries.
+      await h.sql`update users set is_admin = false where email = 'shots-pia@example.com'`;
+      await publishOwn(await ownPage());
+      const parts = (whole: number, shares: readonly number[]) => { const o = shares.slice(0, -1).map((s) => Math.round(whole * s)); return [...o, whole - o.reduce((a, b) => a + b, 0)]; };
+      const SITES = [["l.instagram.com", 0.44], ["", 0.23], ["www.tiktok.com", 0.15], ["t.co", 0.07], ["pinterest.com", 0.05], [OTHERS, 0.06]] as const;
+      const SCREENS = [["phone", 0.78], ["tablet", 0.04], ["wider", 0.18]] as const;
+      const COUNTRIES = [["IT", 0.31], ["US", 0.22], ["DE", 0.11], ["FR", 0.08], ["GB", 0.07], ["", 0.21]] as const;
+      const LINKS = [["shop", 0.406], ["commissions", 0.24], ["newsletter", 0.178], ["portfolio", 0.126], ["social", 0.05]] as const;
+      const DAY = 86_400_000, today = Math.floor(Date.now() / DAY) * DAY;
+      async function counts(pageId: string, views: readonly number[], clicks: readonly number[]) {
+        for (const [i, v] of views.entries()) {
+          const at = today - (views.length - 1 - i) * DAY, day = new Date(at).toISOString().slice(0, 10), isToday = i === views.length - 1;
+          const point = (blobs: Record<(typeof BLOBS)[number], string>, n: number): Point => ({ at: new Date(at), indexes: [pageId], blobs: BLOBS.map((b) => blobs[b]), sampleInterval: n });
+          const rows: DayCount[] = [];
+          parts(v, SITES.map(([, s]) => s)).forEach((sv, si) => parts(sv, SCREENS.map(([, s]) => s)).forEach((n, di) => {
+            // today's rest of the sites is pinterest.com's: a point names a host, and "*" is the database's alone
+            const referrer = SITES[si]![0] === OTHERS && isToday ? "pinterest.com" : SITES[si]![0], device = SCREENS[di]![0];
+            if (n > 0 && isToday) stand!.points.push(point({ page: pageId, kind: "view", slot: "", referrer, device, country: COUNTRIES[(si + di) % COUNTRIES.length]![0] }, n));
+            else if (n > 0) rows.push({ pageId, slotId: "", device, referrerHost: referrer, count: n });
+          }));
+          if (!isToday) parts(v, COUNTRIES.map(([, s]) => s)).forEach((n, ci) => { if (n > 0) stand!.points.push(point({ page: pageId, kind: "view", slot: "", referrer: "", device: "phone", country: COUNTRIES[ci]![0] }, n)); });
+          parts(clicks[i]!, LINKS.map(([, s]) => s)).forEach((n, li) => {
+            if (n > 0 && isToday) stand!.points.push(point({ page: pageId, kind: "click", slot: LINKS[li]![0], referrer: "", device: "", country: "IT" }, n));
+            else if (n > 0) rows.push({ pageId, slotId: LINKS[li]![0], device: "", referrerHost: "", count: n });
+          });
+          if (!isToday) { await setDayCounts(h.db, { day, pageIds: [pageId], rows }); await noteDayCounted(h.db, day); }
+        }
+      }
+      await counts((await ownPage()).id, [148, 171, 203, 236, 189, 241, 96], [38, 45, 57, 66, 49, 66, 21]);
+      // the account on Pro: signed in on the desk, its page given an address and published as Pia's is
+      const proPerson = await h.person();
+      await proPerson.page.goto(`${server.origin}/studio`);
+      await h.studioReady(proPerson);
+      await h.chooseDesk(proPerson);
+      await h.signIn(proPerson, PRO);
+      const proRow = await settled(() => h.pageOf(PRO), (row) => !!row, 10_000);
+      const named = await changeHandle(h.db, { pageId: proRow!.id, userId: proRow!.user, handle: "pia-studio" });
+      if (!named.ok) throw new Error(`the Pro account's page could not take its address: ${JSON.stringify(named)}`);
+      await publishOwn(await ownPage(PRO));
+      await counts(proRow!.id, [141, 152, 139, 128, 163, 171, 158, 149, 166, 181, 174, 143, 137, 169, 188, 214, 263, 381, 342, 251, 207, 196, 183, 148, 171, 203, 236, 189, 241, 96],
+        [37, 41, 35, 33, 44, 47, 43, 39, 45, 50, 48, 38, 36, 46, 52, 60, 76, 112, 97, 69, 56, 53, 49, 38, 45, 57, 66, 49, 66, 21]);
+      /** The stats page at `width`, light or dark, the whole of it. */
+      const statsShot = async (p: typeof pia, path: string, name: string, width: number, dark = false) => {
+        const phone = width < 600;
+        await p.page.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
+        await p.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+        await p.page.goto(`${server.origin}${path}`);
+        await settled(() => p.page.eval<boolean>(`!!document.querySelector('[data-ui="stats-chart"][tabindex="0"]')`), (ready) => ready, 10_000);
+        await p.page.eval(`document.fonts.ready`);
+        const height = await p.page.eval<number>(`document.documentElement.scrollHeight`);
+        await p.page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
+        await shot1280(p, name);
+      };
+      await statsShot(visitor, "/stats", "app-stats-light.png", 1024);
+      await statsShot(visitor, "/stats", "app-stats-dark.png", 1024, true);
+      await statsShot(visitor, "/stats", "app-stats-375.png", 375);
+      await statsShot(proPerson, "/stats?days=30", "app-stats-pro.png", 1024);
     } finally {
       await h.done();
     }
   }
   server.stop();
 }
+await stand?.close();
 
 await chrome.close();

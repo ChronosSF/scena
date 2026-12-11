@@ -11,13 +11,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Check, TriangleAlert } from "lucide-react";
 import { activationFunnel, openReports, pagesTakenDown, type Activation, type Reported } from "@scena/db";
-import { RANGES, WORDS, funnelView, rangeOf, type Fact } from "../../activation/funnel.ts";
+import { RANGES, WORDS, funnelView, rangeOf, type Fact as GateFact } from "../../activation/funnel.ts";
 import { database } from "../../auth/db.ts";
 import { currentAccount } from "../../auth/server.ts";
 import { whatFailed } from "../../drafts/save.ts";
 import type { Down } from "../../publishing/answer.ts";
 import { ADMIN } from "../../publishing/messages.ts";
-import { Message, PageAddress, Shell } from "../_ui/Shell.tsx";
+import { CountRows, Fact, Message, PageAddress, Shell } from "../_ui/Shell.tsx";
 import styles from "../_ui/shell.module.css";
 import { SignOutButton } from "../sign-in/SignOutButton.tsx";
 import own from "./admin.module.css";
@@ -36,7 +36,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 /** A fact's target, with an icon as well as colour where it is met or not (the theme's field messages), and quietly where there is nothing to go by. */
-function Target({ fact }: { fact: Fact }) {
+function Target({ fact }: { fact: GateFact }) {
   if (fact.met === null) return <p className="field-hint">{fact.target}</p>;
   return fact.met
     ? <p className="field-msg ok"><Check aria-hidden="true" strokeWidth={1.75} />{fact.target}</p>
@@ -55,7 +55,7 @@ async function read<T>(what: string, query: () => Promise<T>): Promise<T | null>
 
 /** A section's heading, with how many pages it lists when it lists any. */
 function Head({ id, title, count }: { id: string; title: string; count: number }) {
-  return <div className={own.head}><h2 className={styles.heading} id={id}>{title}</h2>{count ? <span className={own.tally} data-ui="tally">{ADMIN.pages(count)}</span> : null}</div>;
+  return <div className={styles.head}><h2 className={styles.heading} id={id}>{title}</h2>{count ? <span className={styles.tally} data-ui="tally">{ADMIN.pages(count)}</span> : null}</div>;
 }
 
 /** A page reported: its address, how many reports and when the latest came, what the latest said (as text, whoever wrote it), and the buttons. */
@@ -99,7 +99,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         <Head id="reports-h" title={ADMIN.reports} count={reported?.length ?? 0} />
         {!reported ? <Message text={ADMIN.unreadReports} />
           : reported.length ? <ul className={own.cases}>{reported.map((r) => <ReportedCase key={r.pageId} r={r} now={now} />)}</ul>
-          : <p className={own.tally} data-ui="none">{ADMIN.noReports}</p>}
+          : <p className={styles.tally} data-ui="none">{ADMIN.noReports}</p>}
       </section>
       <section className={styles.section} aria-labelledby="down-h" data-ui="taken-down">
         <Head id="down-h" title={ADMIN.takenDown} count={down?.length ?? 0} />
@@ -108,10 +108,10 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
             <ul className={own.cases}>
               {down.map((d) => <DownCase key={d.pageId} pageId={d.pageId} handle={d.handle} down={{ ...d.takenDown, at: d.takenDown.at.getTime() }} now={now} />)}
             </ul>
-          ) : <p className={own.tally} data-ui="none">{ADMIN.noneDown}</p>}
+          ) : <p className={styles.tally} data-ui="none">{ADMIN.noneDown}</p>}
       </section>
       <section className={styles.section} aria-labelledby="activation-h" data-ui="activation">
-        <div className={own.head}>
+        <div className={styles.head}>
           <h2 className={styles.heading} id="activation-h">{WORDS.title}</h2>
           <nav className="seg" aria-label={WORDS.rangeLabel}>
             {RANGES.map((d) => (
@@ -121,25 +121,9 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         </div>
         {view ? (
           <>
-            <ol className={own.funnel}>
-              {view.rows.map((row) => (
-                <li key={row.label} className={own.step} data-ui="step">
-                  <span className={own.label}>{row.label}</span>
-                  {/* neutral, never the accent: blue stays for focus and selection */}
-                  <span className={own.track} aria-hidden="true"><span className={own.bar} style={{ width: `${row.width}%` }} /></span>
-                  <span className={own.count}>{row.count}</span>
-                  <span className={own.of}>{row.share ?? ""}</span>
-                </li>
-              ))}
-            </ol>
-            <div className={own.facts}>
-              {view.facts.map((fact) => (
-                <div key={fact.title} className={own.fact} data-ui="fact">
-                  <p className={own.factTitle}>{fact.title}</p>
-                  <p className={own.value}>{fact.value}</p>
-                  <Target fact={fact} />
-                </div>
-              ))}
+            <CountRows rows={view.rows.map((row) => ({ ...row, count: String(row.count) }))} ui="step" ordered />
+            <div className={`${styles.facts} ${styles.stack}`}>
+              {view.facts.map((fact) => <Fact key={fact.title} title={fact.title} value={fact.value} ui="fact"><Target fact={fact} /></Fact>)}
             </div>
           </>
         ) : <Message text={WORDS.failed} />}

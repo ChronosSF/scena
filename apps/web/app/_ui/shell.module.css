@@ -1,5 +1,6 @@
 /* The app's own pages (the home placeholder, sign-in, the confirm page, /admin, the report page,
-   "Page not found", Privacy and Terms, the account page and the page after a deletion): the
+   "Page not found", Privacy and Terms, the account page and the page after a deletion, the stats
+   page): the
    product mark and one card on the workspace, at the page
    scale, and under it the way back and the footer. The tokens, the base and the controls are the
    theme's (@scena/studio/theme.css, loaded by the root layout; docs/design/app-pages.md): this file
@@ -49,6 +50,33 @@
    so, or its words alone. A long one wraps anywhere. */
 .addr { display: inline-flex; align-items: center; gap: var(--ui-1); min-width: 0; overflow-wrap: anywhere; font-weight: 500; color: var(--ui-text); text-decoration: underline; text-underline-offset: 2px; }
 .addr svg { width: 14px; height: 14px; color: var(--ui-text-3); }
+/* a section's heading with its tally on its line (/admin's sections, the stats page's lists): how
+   many it lists, or the one line it says when it lists none */
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-3); }
+.tally { color: var(--ui-text-3); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+/* Rows of counts (CountRows: /admin's Activation, the stats page's lists): a name, a bar on an 8 px
+   track in the field's colour, the bar in text-2 and never the accent (blue stays for focus and
+   selection), the count in tabular figures, and its share in text-3. A name the app gives a row
+   that is no one thing (the stats page's "Other sites") is quieter. A long name wraps anywhere. */
+.rows { display: grid; gap: var(--ui-3); margin: 0; padding: 0; list-style: none; font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+.countRow { display: grid; grid-template-columns: 150px minmax(0, 1fr) 56px 130px; align-items: center; gap: var(--ui-3); }
+.label { overflow-wrap: anywhere; }
+.quiet { color: var(--ui-text-2); }
+.track { height: 8px; border-radius: var(--ui-r-sm); background: var(--ui-field); overflow: hidden; }
+.bar { display: block; height: 100%; border-radius: var(--ui-r-sm); background: var(--ui-text-2); }
+.count { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
+.of { color: var(--ui-text-3); font-size: var(--ui-sm); line-height: var(--ui-sm-lh); font-variant-numeric: tabular-nums; }
+/* in forced colours a background is the window's: the bar is drawn in the text's colour instead */
+@media (forced-colors: active) {
+  .bar { background: CanvasText; }
+}
+/* Two facts side by side (Fact: /admin's Gate 1, the stats page's views and clicks), each in a box
+   with a hairline: its name in text-2, its value at the page's title size in tabular figures, and a
+   line under it. On a phone /admin's stand one above the other (.stack), their lines being sentences. */
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-3); }
+.fact { display: grid; align-content: start; gap: var(--ui-1); padding: var(--ui-3); border: 1px solid var(--ui-line); border-radius: var(--ui-r-lg); }
+.factTitle { color: var(--ui-text-2); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+.value { font-size: var(--ui-xl); line-height: var(--ui-xl-lh); font-weight: 600; font-variant-numeric: tabular-nums; }
 /* a section's buttons, side by side at their own width (the account page) */
 .acts { display: flex; flex-wrap: wrap; gap: var(--ui-2); }
 /* controls at the tool's own height and type, as the sheets draw a quiet one, where the pointer is
@@ -89,8 +117,12 @@
 .live:not(:has(:global(.message))) { position: absolute; }
 
 /* a phone: the card keeps 16 px gutters and gives its content more of the width, and a section's
-   buttons are each its width */
+   buttons are each its width; a row's name and numbers share a line, its bar under them */
 @media (max-width: 480px) {
   .card { gap: var(--ui-4); padding: var(--ui-5); }
   .acts > :global(.btn) { flex: 1 1 100%; }
+  .countRow { grid-template-columns: minmax(0, 1fr) auto auto; row-gap: 6px; }
+  .label { grid-column: 1; }
+  .track { grid-column: 1 / -1; grid-row: 2; }
+  .facts.stack { grid-template-columns: minmax(0, 1fr); }
 }

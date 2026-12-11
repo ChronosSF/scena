@@ -8,18 +8,21 @@
 // from storage reaches a header but a checked hash, nothing in a header comes from the request
 // unchecked, and no answer sets a cookie. Nothing is asked of anything but the bindings, so the
 // pages keep serving whatever state the app is in. A page's two beacons (plan §6.4) are taken on
-// every host, answered alike whatever they carry, and logged as their checked values alone.
+// every host and answered alike whatever they carry; a browser's is written to Analytics Engine,
+// one data point of its checked values and the country Cloudflare gives, and logged as that point.
 import { isHandle, isSafeId } from "@scena/scene";
-import { BEACON_BYTES, CLICK_PATH, HOST_MAX, VIEW_PATH, VIEWPORTS, type Click, type View } from "@scena/scene/beacon";
-import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, isId, pageKey, readPointer, type Pointer } from "./contract.ts";
+import { BEACON_BYTES, CLICK_PATH, HOST_MAX, VIEW_PATH, VIEWPORTS } from "@scena/scene/beacon";
+import { BLOBS, CARD_HEADERS, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, isId, pageKey, readPointer, type Pointer } from "./contract.ts";
 import { noticePage, type NoticeName } from "./pages.ts";
 
-/** What the Worker is given (wrangler.jsonc), and only what it uses of KV and R2. */
+/** What the Worker is given (wrangler.jsonc), and only what it uses of KV, R2 and Analytics Engine. */
 export interface Env {
   /** KV: the pointers, by handleKey and hostKey (contract.ts) */
   POINTERS: { get(key: string, type: "json"): Promise<unknown> };
   /** R2: the pages and the typefaces' files, by pageKey and fontKey */
   FILES: { get(key: string): Promise<{ body: ReadableStream; customMetadata?: Record<string, string> } | null> };
+  /** Analytics Engine: a data point for each beacon taken, its blobs in the order of BLOBS; the runtime writes it after the answer */
+  BEACONS: { writeDataPoint(point: { indexes: string[]; blobs: string[] }): void };
   /** The public host, where pages are at their handles: scena.example */
   PUBLIC_HOST: string;
   /** The web app's origin, where the landing page is: https://app.scena.example */
@@ -82,8 +85,60 @@ function appOrigin(env: Env): string {
 const notice = (env: Env, name: NoticeName, status = 404, cache = OWN_CACHE) =>
   new Response(noticePage(name, appOrigin(env)), { status, headers: { ...pageHeaders(null), "Cache-Control": cache } });
 
-/** A beacon as the Worker takes it: its kind, and the values of its body that passed their rules, and nothing else of the request. */
-type Beacon = ({ kind: "view" } & View) | ({ kind: "click" } & Click);
+type Kind = "view" | "click";
+/**
+ * A beacon as the Worker takes it, by the names of its data point's blobs (BLOBS): the values of its
+ * body that passed their rules, "" for those its kind has none of, and the country; nothing else of
+ * the request.
+ */
+type Beacon = Record<(typeof BLOBS)[number], string>;
+
+/**
+ * What the agent of a bot that wears a browser's says of it, in lowercase: crawlers' renderers,
+ * link previews, performance monitors, headless browsers. Ours, and short: plain words, not
+ * patterns, so that nothing can take long; and none that the fields an app's own browser adds could
+ * hold (Instagram's names the phone's brand, model, codename and chipset, and Facebook's its maker:
+ * "CUBOT/CUBOT; CUBOT X19;", "Xiaomi/Redmi; 22101316G; ruby;"), which is why there is no "bot/" or
+ * "curl" here. Every other client (curl, wget, Python, Go, Node, Java and the rest) is a bot by its
+ * agent's first word (isBot). A bot that says it is a browser is not caught here.
+ */
+const BOTS = [
+  // what crawlers and their renderers say of themselves: "(compatible; Googlebot/2.1;", a page about them ("+http://…/bot.html")
+  "compatible;", "+http",
+  // link previews in a browser's agent: iMessage's (Facebook's name), Skype's, Snapchat's ("Snap URL Preview Service")
+  "facebookexternalhit", "skypeuripreview", "url preview",
+  // performance and uptime monitors in a browser's agent: PageSpeed Insights ("Chrome-Lighthouse"), GTmetrix, WebPageTest, StatusCake
+  "chrome-lighthouse", "gtmetrix", "ptst/", "statuscake",
+  // headless browsers and automation
+  "headless", "phantomjs", "jsdom", "cypress/",
+];
+/** How much of a user agent is looked at: a browser's says what it is within a few hundred characters. */
+const AGENT_MAX = 512;
+
+/**
+ * Whether a request is a bot's: it has no user agent, or one that does not begin "Mozilla/", as every
+ * browser's does but Opera Mini's (a beacon is sent by a page's script alone), or one that says it
+ * is a bot (BOTS).
+ * Only its first AGENT_MAX characters are looked at, however long it is; it is read here and kept
+ * nowhere.
+ */
+function isBot(agent: string | null): boolean {
+  if (!agent?.startsWith("Mozilla/")) return true;
+  const said = agent.slice(0, AGENT_MAX).toLowerCase();
+  return BOTS.some((word) => said.includes(word));
+}
+
+/**
+ * The country Cloudflare gives a request (`request.cf.country`, which it works out from the
+ * connection's address; the Worker never reads the address), when it is a country: two capital
+ * letters, but "XX", Cloudflare's own for not known. Anything else is "": no `cf` at all, a `cf`
+ * without a country, and "T1", Cloudflare's mark for Tor, which is no country and would say how the
+ * visitor connects. Nothing else of `cf` is read.
+ */
+function countryOf(request: Request): string {
+  const country = (request as Request & { cf?: { country?: unknown } }).cf?.country;
+  return typeof country === "string" && /^[A-Z]{2}$/.test(country) && country !== "XX" ? country : "";
+}
 
 /**
  * A host, lowercased (beaconOf does that first): letters, digits, "-" and "_", in labels that "."
@@ -124,14 +179,17 @@ async function shortBody(request: Request): Promise<string | null> {
 
 /**
  * The beacon of `kind` a request to its path (VIEW_PATH or CLICK_PATH) carries, or null for
- * anything that is not one: a body longer than a beacon can be, one that is not JSON, or a value that
- * fails its rule (a page's or a revision's id is the database's UUID, a slot's id the scene package's
- * rule for one, the referrer a host once lowercased, the viewport one of VIEWPORTS). Only those
- * values are taken; nothing else of the request (its address, its headers, the rest of its body) is
- * in what this gives. It is the one place a request becomes a beacon: what the Worker adds to a
- * beacon (the plan's country and device), and any request it drops (a bot's), is added here.
+ * anything that is not one: a request from a bot (isBot), a body longer than a beacon can be, one
+ * that is not JSON, or a value that fails its rule (a page's or a revision's id is the database's
+ * UUID, a slot's id the scene package's rule for one, the referrer a host once lowercased, the
+ * viewport one of VIEWPORTS). Those values are taken, all but the revision, which is held to its
+ * rule and kept nowhere, since nothing reads it; with them the country (countryOf); the viewport's
+ * class is the plan's device. Nothing else of the request (its address, its user agent, its other
+ * headers, the rest of its body) is in what this gives. It is the one place a request becomes a
+ * beacon.
  */
-async function beaconOf(request: Request, kind: Beacon["kind"]): Promise<Beacon | null> {
+async function beaconOf(request: Request, kind: Kind): Promise<Beacon | null> {
+  if (isBot(request.headers.get("user-agent"))) return null;
   const text = await shortBody(request);
   if (text === null) return null;
   let body: unknown;
@@ -139,20 +197,31 @@ async function beaconOf(request: Request, kind: Beacon["kind"]): Promise<Beacon 
   if (typeof body !== "object" || body === null) return null;
   const { p, r, ref, w, s } = body as Record<string, unknown>;
   if (!isId(p)) return null;
-  if (kind === "click") return isSafeId(s) ? { kind, p, s } : null;
+  const country = countryOf(request);
+  if (kind === "click") return isSafeId(s) ? { page: p, kind, slot: s, referrer: "", device: "", country } : null;
   // the class as the list has it, not as the body spelt it; the host in lowercase, as a host is one name in any case
-  const viewport = VIEWPORTS.find(([name]) => name === w)?.[0], host = typeof ref === "string" ? ref.toLowerCase() : null;
-  return isId(r) && host !== null && isHost(host) && viewport ? { kind, p, r, ref: host, w: viewport } : null;
+  const device = VIEWPORTS.find(([name]) => name === w)?.[0], host = typeof ref === "string" ? ref.toLowerCase() : null;
+  return isId(r) && host !== null && isHost(host) && device ? { page: p, kind, slot: "", referrer: host, device, country } : null;
 }
 
 /**
  * The beacons' answer, the same whatever was sent, so that it says nothing to whoever sends it:
- * no body, kept by nothing. A beacon is logged, one line of its checked values, which hold no line
- * break; anything else logs nothing.
+ * no body, kept by nothing. A beacon is one data point, given to Analytics Engine and not waited
+ * for: where there is no binding, or it fails, the count is lost and the answer is the same. A
+ * point the binding took is logged, one line of the values it holds, which hold no line break: the
+ * one place the local checks can see it (Wrangler's local binding keeps nothing), and so a binding
+ * that is not there shows; in production a line seen only while someone tails the Worker, its logs
+ * being off. Anything else writes and logs nothing.
  */
-async function beacon(request: Request, kind: Beacon["kind"]): Promise<Response> {
+async function beacon(request: Request, env: Env, kind: Kind): Promise<Response> {
   const taken = await beaconOf(request, kind);
-  if (taken) console.log(JSON.stringify(taken));
+  if (taken) {
+    const point = { indexes: [taken.page], blobs: BLOBS.map((name) => taken[name]) };
+    try {
+      env.BEACONS.writeDataPoint(point);
+      console.log(JSON.stringify(point));
+    } catch { /* lost, as above */ }
+  }
   return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 }
 
@@ -263,7 +332,7 @@ export function makeHandler() {
     // a page's beacons, on every host it can be served on; any other POST, as any other method, is refused
     if (request.method === "POST") {
       const path = new URL(request.url).pathname;
-      if (path === VIEW_PATH || path === CLICK_PATH) return beacon(request, path === VIEW_PATH ? "view" : "click");
+      if (path === VIEW_PATH || path === CLICK_PATH) return beacon(request, env, path === VIEW_PATH ? "view" : "click");
     }
     if (request.method !== "GET" && request.method !== "HEAD") return plain(405, "Method not allowed", { Allow: "GET, HEAD" });
     const answer = await route(request, env, cache, ctx);

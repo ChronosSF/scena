@@ -1,7 +1,7 @@
 // The Worker's handler (src/worker.ts) against stand-ins for KV, R2 and the edge cache, which
-// count what is read and hold to what Cloudflare's own hold to; the contract (src/contract.ts);
-// and its two pages (src/pages.ts). tools/verify-edge.ts runs the Worker itself, in workerd, and
-// opens what it serves in Chrome.
+// count what is read and hold to what Cloudflare's own hold to, and for Analytics Engine, which
+// keeps what it is given; the contract (src/contract.ts); and its two pages (src/pages.ts).
+// tools/verify-edge.ts runs the Worker itself, in workerd, and opens what it serves in Chrome.
 import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,7 @@ import { RUNTIME_SHA256 } from "@scena/renderer";
 import { HANDLE_PATTERN, TYPEFACES, fontFile, isHandle } from "@scena/scene";
 import { BEACON_BYTES, CLICK_PATH, HOST_MAX, VIEW_PATH, VIEWPORTS } from "@scena/scene/beacon";
 import { cardFace, cardFile } from "@scena/scene/card";
-import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, pageKey, readPointer } from "../src/contract.ts";
+import { BLOBS, CARD_HEADERS, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, pageKey, readPointer } from "../src/contract.ts";
 import { noticePage } from "../src/pages.ts";
 import { POINTERS_KEPT, POINTER_MS, makeHandler, pageHeaders, type EdgeCache, type Env } from "../src/worker.ts";
 
@@ -26,9 +26,12 @@ function edge() {
   const kept = new Map<string, Response>(), put: { url: string; headers: Record<string, string> }[] = [];
   const reads = { kv: [] as string[], r2: [] as string[] };
   const waiting: Promise<unknown>[] = [];
+  // Analytics Engine's data points, as they were given
+  const points: unknown[] = [];
   const env: Env = {
     POINTERS: { get: async (key, type) => { expect(type).toBe("json"); reads.kv.push(key); const v = kv.get(key); return v === undefined ? null : JSON.parse(v); } },
     FILES: { get: async (key) => { reads.r2.push(key); const o = r2.get(key); return o ? { body: new Response(o.body).body!, ...(o.meta ? { customMetadata: o.meta } : {}) } : null; } },
+    BEACONS: { writeDataPoint: (point) => void points.push(structuredClone(point)) },
     PUBLIC_HOST: "scena.example",
     APP_ORIGIN: APP,
   };
@@ -44,10 +47,13 @@ function edge() {
     },
   };
   const handle = makeHandler();
-  async function ask(path: string, { host = "scena.example", method = "GET", body, headers }: { host?: string; method?: string; body?: string | ReadableStream<Uint8Array>; headers?: Record<string, string> } = {}): Promise<Response> {
+  /** `cf`: what Cloudflare puts beside a request it hands a Worker (request.cf), which a request here has none of unless given. */
+  async function ask(path: string, { host = "scena.example", method = "GET", body, headers, cf }: { host?: string; method?: string; body?: string | ReadableStream<Uint8Array>; headers?: Record<string, string>; cf?: unknown } = {}): Promise<Response> {
     // a stream is sent as it comes (Node asks for that to be said)
     const init = { method, body, headers, ...(body instanceof ReadableStream ? { duplex: "half" } : {}) } as RequestInit;
-    const answer = await handle(new Request(`https://${host}${path}`, init), env, { waitUntil: (p) => void waiting.push(p) }, cache);
+    const request = new Request(`https://${host}${path}`, init);
+    if (cf !== undefined) Object.defineProperty(request, "cf", { value: cf });
+    const answer = await handle(request, env, { waitUntil: (p) => void waiting.push(p) }, cache);
     await Promise.all(waiting.splice(0));
     // the cookie rule, held for every answer the tests see
     expect(answer.headers.has("set-cookie"), `${method} ${host}${path}`).toBe(false);
@@ -55,7 +61,7 @@ function edge() {
   }
   const point = (key: string, pointer: unknown) => kv.set(key, JSON.stringify(pointer));
   const publish = (page: string, rev: string, body: string, sha: string | null = RUNTIME_SHA256) => r2.set(pageKey(page, rev), { body, ...(sha ? { meta: { [SCRIPT_SHA256]: sha } } : {}) });
-  return { ask, env, kv, r2, kept, put, reads, point, publish };
+  return { ask, env, kv, r2, kept, put, reads, points, point, publish };
 }
 
 const policyOf = (r: Response) => r.headers.get("content-security-policy") ?? "";
@@ -386,8 +392,13 @@ describe("addresses that are not a page", () => {
 
 describe("a page's beacons (plan §6.4), POST /_/v and /_/c", () => {
   const VIEW = { p: PAGE, r: REV1, ref: "l.instagram.com", w: "phone" }, CLICK = { p: PAGE, s: "shop" };
-  /** A visitor's request as a browser sends it, with what it carries beside the body: none of it may reach the log. */
-  const VISITOR = { "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Instagram 360.0", Cookie: "seen=1", "CF-Connecting-IP": "203.0.113.7", "X-Forwarded-For": "203.0.113.7", "Content-Type": "text/plain;charset=UTF-8", Referer: "https://scena.example/pia" };
+  /** A browser's user agent: Instagram's own, on an iPhone. */
+  const INSTAGRAM = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 360.0.0.30.109 (iPhone15,3; iOS 18_1; en_GB; en-GB; scale=3.00; 1290x2796; 668144564)";
+  /** A visitor's request as a browser sends it, with what it carries beside the body: none of it may reach the data point or the log. */
+  const VISITOR = { "User-Agent": INSTAGRAM, Cookie: "seen=1", "CF-Connecting-IP": "203.0.113.7", "X-Forwarded-For": "203.0.113.7", "Content-Type": "text/plain;charset=UTF-8", Referer: "https://scena.example/pia" };
+  /** What Cloudflare gives a Worker beside a request from Milan (request.cf): the country, and the rest, which the Worker must not read. */
+  const MILAN = { country: "IT", city: "Milan", region: "Lombardy", regionCode: "25", postalCode: "20121", metroCode: "0", latitude: "45.46420", longitude: "9.18998", timezone: "Europe/Rome",
+    continent: "EU", isEUCountry: "1", asn: 3269, asOrganization: "Telecom Italia", colo: "MXP", clientTcpRtt: 23, httpProtocol: "HTTP/2", tlsVersion: "TLSv1.3", botManagement: { score: 99 }, clientIp: "203.0.113.7" };
   /** What the Worker logs while `fn` runs, a line for each call. */
   async function logged(fn: () => Promise<void>): Promise<string[]> {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -395,41 +406,48 @@ describe("a page's beacons (plan §6.4), POST /_/v and /_/c", () => {
   }
   const answered = async (r: Response) => [r.status, Object.fromEntries(r.headers), await r.text()];
   const NOTHING = [204, { "cache-control": "no-store" }, ""];
+  /** A view's data point and a click's, the plan's six blobs in its order: the page, the kind, the slot, the referrer's host, the device, the country. */
+  const asView = (v: { p: string; ref: string; w: string }, country = "") => ({ indexes: [v.p], blobs: [v.p, "view", "", v.ref, v.w, country] });
+  const asClick = (c: { p: string; s: string }, country = "") => ({ indexes: [c.p], blobs: [c.p, "click", c.s, "", "", country] });
 
-  test("a view and a click, on the public host and on a custom hostname, are answered 204 with no body and kept by nothing, and each is logged as one line of its checked values, the kind first; nothing of the request's address, headers or cookie is in it, and KV and R2 are not asked", async () => {
+  test("a view and a click from a browser, on the public host and on a custom hostname, are answered 204 with no body and kept by nothing; each is one data point, indexed by its page, its blobs the plan's six in the plan's order, a view's without a slot and a click's without a referrer or a device, the revision in neither; each is logged as that point, one line; nothing of the request's address, user agent, headers or cookie is in either, and KV and R2 are not asked", async () => {
     const e = edge(), answers: unknown[] = [];
     const lines = await logged(async () => {
       for (const host of ["scena.example", "links.piamorandi.it"]) {
-        answers.push(await answered(await e.ask(VIEW_PATH, { host, method: "POST", body: JSON.stringify(VIEW), headers: VISITOR })));
-        answers.push(await answered(await e.ask(CLICK_PATH, { host, method: "POST", body: JSON.stringify(CLICK), headers: VISITOR })));
+        answers.push(await answered(await e.ask(VIEW_PATH, { host, method: "POST", body: JSON.stringify(VIEW), headers: VISITOR, cf: MILAN })));
+        answers.push(await answered(await e.ask(CLICK_PATH, { host, method: "POST", body: JSON.stringify(CLICK), headers: VISITOR, cf: MILAN })));
       }
     });
     expect(answers).toEqual([NOTHING, NOTHING, NOTHING, NOTHING]);
-    const view = `{"kind":"view","p":"${PAGE}","r":"${REV1}","ref":"l.instagram.com","w":"phone"}`, click = `{"kind":"click","p":"${PAGE}","s":"shop"}`;
-    expect(lines).toEqual([view, click, view, click]);
-    for (const line of lines) for (const value of [...Object.values(VISITOR), "scena.example", "links.piamorandi.it", "/pia"]) expect(line, value).not.toContain(value);
+    const view = { indexes: [PAGE], blobs: [PAGE, "view", "", "l.instagram.com", "phone", "IT"] }, click = { indexes: [PAGE], blobs: [PAGE, "click", "shop", "", "", "IT"] };
+    expect(e.points).toEqual([view, click, view, click]);
+    expect(lines).toEqual(e.points.map((p) => JSON.stringify(p)));
+    // the names a reader of the dataset takes the places from
+    expect(BLOBS).toEqual(["page", "kind", "slot", "referrer", "device", "country"]);
+    for (const line of lines) for (const value of [...Object.values(VISITOR), "Instagram", "iPhone", REV1, "scena.example", "links.piamorandi.it", "/pia"]) expect(line, value).not.toContain(value);
     expect(e.reads).toEqual({ kv: [], r2: [] });
   });
 
-  test("only the values it knows are taken, the class as the list spells it, the host in lowercase: another key in the body is not in the line; no referrer, each class, a host as long as one may be, a host with capitals (an Android app's, as Chrome names it) or with \"_\"", async () => {
+  test("only the values it knows are taken, the class as the list spells it, the host in lowercase: another key in the body is not in the point; no referrer, each class, a host as long as one may be, a host with capitals (an Android app's, as Chrome names it) or with \"_\"", async () => {
     const e = edge();
     const longest = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(HOST_MAX - 3 * 64)}`;
     expect(longest).toHaveLength(HOST_MAX);
     // as a URL's hostname gives them: an app's keeps its capitals, a web host's may hold "_"
     expect([new URL("android-app://com.Slack/").hostname, new URL("https://My_Shop.Example.com/").hostname]).toEqual(["com.Slack", "my_shop.example.com"]);
     const hosts = [["L.Instagram.com", "l.instagram.com"], ["com.Slack", "com.slack"], ["com.UCMobile.intl", "com.ucmobile.intl"], ["my_shop.example.com", "my_shop.example.com"]];
-    const bodies = [{ ...VIEW, x: "extra", ip: "203.0.113.7", kind: "click" }, { ...VIEW, ref: "" }, ...VIEWPORTS.map(([w]) => ({ ...VIEW, w })), { ...VIEW, ref: longest }, ...hosts.map(([ref]) => ({ ...VIEW, ref })), { ...CLICK, p: PAGE, r: REV1, extra: [1] }];
-    const lines = await logged(async () => { for (const [i, b] of bodies.entries()) expect(await answered(await e.ask(i === bodies.length - 1 ? CLICK_PATH : VIEW_PATH, { method: "POST", body: JSON.stringify(b) }))).toEqual(NOTHING); });
-    expect(lines.map((l) => JSON.parse(l))).toEqual([
-      { kind: "view", ...VIEW }, { kind: "view", ...VIEW, ref: "" }, ...VIEWPORTS.map(([w]) => ({ kind: "view", ...VIEW, w })), { kind: "view", ...VIEW, ref: longest },
-      ...hosts.map(([, ref]) => ({ kind: "view", ...VIEW, ref })), { kind: "click", ...CLICK },
+    const bodies = [{ ...VIEW, x: "extra", ip: "203.0.113.7", kind: "click", country: "FR" }, { ...VIEW, ref: "" }, ...VIEWPORTS.map(([w]) => ({ ...VIEW, w })), { ...VIEW, ref: longest }, ...hosts.map(([ref]) => ({ ...VIEW, ref })), { ...CLICK, p: PAGE, r: REV1, ref: "l.instagram.com", w: "phone", extra: [1] }];
+    const lines = await logged(async () => { for (const [i, b] of bodies.entries()) expect(await answered(await e.ask(i === bodies.length - 1 ? CLICK_PATH : VIEW_PATH, { method: "POST", body: JSON.stringify(b), headers: VISITOR }))).toEqual(NOTHING); });
+    expect(e.points).toEqual([
+      asView(VIEW), asView({ ...VIEW, ref: "" }), ...VIEWPORTS.map(([w]) => asView({ ...VIEW, w })), asView({ ...VIEW, ref: longest }),
+      ...hosts.map(([, ref]) => asView({ ...VIEW, ref: ref! })), asClick(CLICK),
     ]);
+    expect(lines).toEqual(e.points.map((p) => JSON.stringify(p)));
     expect(VIEWPORTS.map(([w]) => w)).toEqual(["phone", "tablet", "wider"]);
     // the longest view there can be is under the most of a body that is read
     expect(JSON.stringify({ ...VIEW, ref: longest, w: "tablet" }).length).toBeLessThanOrEqual(BEACON_BYTES);
   });
 
-  test("anything that is not a beacon is answered the same, 204, and logs nothing: no body, not JSON, not an object, an id that is not the database's, a referrer that is not a host (a space, a line break, a port, a path, an empty label, a trailing \".\", an IPv6 address, too long), a class not in the list, a slot that is not one, a value missing or of another kind, a click's values at the view's path, or a body longer than a beacon can be", async () => {
+  test("anything that is not a beacon, from a browser, is answered the same, 204, and writes and logs nothing: no body, not JSON, not an object, an id that is not the database's, a referrer that is not a host (a space, a line break, a port, a path, an empty label, a trailing \".\", an IPv6 address, too long), a class not in the list, a slot that is not one, a value missing or of another kind, a click's values at the view's path, or a body longer than a beacon can be", async () => {
     const e = edge();
     const views: unknown[] = [
       { ...VIEW, p: PAGE.toUpperCase() }, { ...VIEW, p: "6f1d2a3b4c5d4e6f8a9b0c1d2e3f4a5b" }, { ...VIEW, p: `${PAGE}\n` }, { ...VIEW, r: "rev" }, { ...VIEW, r: undefined }, { ...VIEW, p: 1 },
@@ -441,12 +459,13 @@ describe("a page's beacons (plan §6.4), POST /_/v and /_/c", () => {
     const clicks: unknown[] = [{ ...CLICK, s: "a b" }, { ...CLICK, s: "-shop" }, { ...CLICK, s: "x".repeat(65) }, { ...CLICK, s: "../x" }, { ...CLICK, s: "shop\n" }, { ...CLICK, s: undefined }, { ...CLICK, p: "pia" }, { s: "shop" }];
     const raw = ["", "not json", "{", "null", "[]", "1", "\"view\"", JSON.stringify([VIEW]), JSON.stringify(VIEW) + " ".repeat(BEACON_BYTES)];
     const lines = await logged(async () => {
-      for (const b of views) expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: JSON.stringify(b) })), JSON.stringify(b)).toEqual(NOTHING);
-      for (const b of clicks) expect(await answered(await e.ask(CLICK_PATH, { method: "POST", body: JSON.stringify(b) })), JSON.stringify(b)).toEqual(NOTHING);
-      for (const body of raw) for (const path of [VIEW_PATH, CLICK_PATH]) expect(await answered(await e.ask(path, { method: "POST", body })), `${path} ${body.slice(0, 40)}`).toEqual(NOTHING);
-      expect(await answered(await e.ask(VIEW_PATH, { method: "POST" }))).toEqual(NOTHING);
+      const as = { method: "POST", headers: VISITOR, cf: MILAN };
+      for (const b of views) expect(await answered(await e.ask(VIEW_PATH, { ...as, body: JSON.stringify(b) })), JSON.stringify(b)).toEqual(NOTHING);
+      for (const b of clicks) expect(await answered(await e.ask(CLICK_PATH, { ...as, body: JSON.stringify(b) })), JSON.stringify(b)).toEqual(NOTHING);
+      for (const body of raw) for (const path of [VIEW_PATH, CLICK_PATH]) expect(await answered(await e.ask(path, { ...as, body })), `${path} ${body.slice(0, 40)}`).toEqual(NOTHING);
+      expect(await answered(await e.ask(VIEW_PATH, as))).toEqual(NOTHING);
     });
-    expect(lines).toEqual([]);
+    expect([lines, e.points]).toEqual([[], []]);
     expect(e.reads).toEqual({ kv: [], r2: [] });
   });
 
@@ -459,12 +478,191 @@ describe("a page's beacons (plan §6.4), POST /_/v and /_/c", () => {
     }, { highWaterMark: 0 });
     const json = JSON.stringify(VIEW), exactly = " ".repeat(BEACON_BYTES - json.length) + json;
     const lines = await logged(async () => {
-      expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: endless }))).toEqual(NOTHING);
-      expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: exactly }))).toEqual(NOTHING);
-      expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: ` ${exactly}` }))).toEqual(NOTHING);
+      expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: endless, headers: VISITOR }))).toEqual(NOTHING);
+      expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: exactly, headers: VISITOR }))).toEqual(NOTHING);
+      expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: ` ${exactly}`, headers: VISITOR }))).toEqual(NOTHING);
     });
     expect([cancelled, given <= BEACON_BYTES + 100]).toEqual([true, true]);
-    expect(lines).toEqual([JSON.stringify({ kind: "view", ...VIEW })]);
+    expect(e.points).toEqual([asView(VIEW)]);
+    expect(lines).toEqual([JSON.stringify(asView(VIEW))]);
+  });
+
+  // Each as it says what it is, one or more of each family that fetches a page and may run its
+  // script or post to its paths
+  const BOTS: Record<string, string[]> = {
+    "a search engine's crawler or renderer": [
+      "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.204 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0.1938.76 Safari/537.36",
+      "Mozilla/5.0 (compatible; GoogleOther)",
+      "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 (compatible; Google-InspectionTool/1.0;)",
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.1.1 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)",
+      "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)",
+      "Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)",
+      "DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)",
+      "Mozilla/5.0 (Linux; Android 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; Bytespider; spider-feedback@bytedance.com)",
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+      "Sogou web spider/4.0(+http://www.sogou.com/docs/help/webmasters.htm#07)",
+      "ia_archiver (+http://www.alexa.com/site/help/webmasters; crawler@alexa.com)",
+    ],
+    "a link preview, fetching a page for its card": [
+      "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0",
+      "Twitterbot/1.0",
+      "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)",
+      "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)",
+      "TelegramBot (like TwitterBot)",
+      "LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)",
+      "Pinterest/0.2 (+https://www.pinterest.com/bot.html)",
+      "Mozilla/5.0 (Windows NT 6.1; WOW64) SkypeUriPreview Preview/0.5 skype-url-preview@microsoft.com",
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/101.0.4951.54 Safari/537.36; Snap URL Preview Service; bot; snapchat; https://developers.snap.com/robots",
+      "Mozilla/5.0 (compatible; redditbot/1.0; +http://www.reddit.com/feedback)",
+    ],
+    "an uptime or performance monitor": [
+      "Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)",
+      "Pingdom.com_bot_version_1.4_(http://www.pingdom.com/)",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 StatusCake",
+      "Site24x7",
+      "Datadog/Synthetics",
+      "NewRelicPinger/1.0 (1234567)",
+      "Checkly/1.0 (https://www.checklyhq.com)",
+      "Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 Chrome-Lighthouse",
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 GTmetrix",
+      "Mozilla/5.0 (Linux; Android 8.1.0; Moto G (4)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 PTST/241205.142400",
+      "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/41.0.2272.96 Mobile Safari/537.36 (compatible; Google Page Speed Insights)",
+    ],
+    "a headless browser, or automation": [
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/143.0.0.0 Safari/537.36",
+      "Mozilla/5.0 (Unknown; Linux x86_64) AppleWebKit/538.1 (KHTML, like Gecko) PhantomJS/2.1.1 Safari/538.1",
+      "Mozilla/5.0 (win32) AppleWebKit/537.36 (KHTML, like Gecko) jsdom/24.0.0",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Cypress/13.6.0 Chrome/118.0.5993.159 Electron/27.1.3 Safari/537.36",
+      "HtmlUnit/4.4.0",
+    ],
+    "a command-line or library client": [
+      "curl/8.11.1", "Wget/1.24.5", "python-requests/2.32.3", "Python-urllib/3.12", "Go-http-client/2.0", "node", "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)", "undici",
+      "axios/1.7.9", "okhttp/4.12.0", "Java/21.0.5", "Apache-HttpClient/4.5.14 (Java/17.0.9)", "libwww-perl/6.77", "Ruby", "GuzzleHttp/7", "PostmanRuntime/7.43.0", "HTTPie/3.2.4", "Deno/2.1.4", "Bun/1.1.42",
+    ],
+    // a browser all the same, and a cost of the rule (ADR 0013, Costs and risks)
+    "Opera Mini, whose agent begins as no other browser's": ["Opera/9.80 (Android; Opera Mini/79.0.2254/191.320; U; en) Presto/2.12.423 Version/12.16"],
+  };
+
+  test("a request from a known bot, of each family, with an agent that does not begin Mozilla/ as a browser's does, or with no user agent at all, writes and logs nothing and is answered as any other: the same 204, a view and a click alike", async () => {
+    const e = edge();
+    const asked: [string, unknown][] = [];
+    const lines = await logged(async () => {
+      for (const [family, agents] of Object.entries(BOTS)) for (const agent of agents) for (const [path, body] of [[VIEW_PATH, VIEW], [CLICK_PATH, CLICK]] as const) {
+        asked.push([`${family}: ${agent}`, await answered(await e.ask(path, { method: "POST", body: JSON.stringify(body), headers: { ...VISITOR, "User-Agent": agent }, cf: MILAN }))]);
+      }
+      const { "User-Agent": _, ...noAgent } = VISITOR;
+      for (const [what, headers] of [["no user agent", noAgent], ["an empty one", { ...noAgent, "User-Agent": "" }]] as const) asked.push([what, await answered(await e.ask(VIEW_PATH, { method: "POST", body: JSON.stringify(VIEW), headers, cf: MILAN }))]);
+    });
+    for (const [what, answer] of asked) expect(answer, what).toEqual(NOTHING);
+    expect([lines, e.points]).toEqual([[], []]);
+    // and the same view from a browser, after them all, is written
+    await logged(async () => { await e.ask(VIEW_PATH, { method: "POST", body: JSON.stringify(VIEW), headers: VISITOR, cf: MILAN }); });
+    expect(e.points).toEqual([asView(VIEW, "IT")]);
+  });
+
+  test("a browser's own user agent is counted, an app's own browser's among them (Instagram's, Facebook's, TikTok's, Snapchat's, LinkedIn's, Pinterest's, WeChat's, Telegram's), whatever its fields name of the phone (a maker whose name ends in \"bot\", a codename \"ruby\"); so is Lighthouse's phone, which says nothing of what it is (pnpm budget's loads); and the user agent is in no data point and no line", async () => {
+    const browsers = [
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 OPR/115.0.0.0",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 YaBrowser/24.10.0.0 Safari/537.36",
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+      "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.103 Mobile/15E148 Safari/604.1",
+      "Mozilla/5.0 (Android 15; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0",
+      "Mozilla/5.0 (Linux; Android 14; SAMSUNG SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36",
+      "Mozilla/5.0 (Linux; Android 11; CUBOT P50) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+      "Mozilla/5.0 (Linux; Android 9; CUBOT X19 Build/PPR1.180610.011; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36",
+      INSTAGRAM,
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.6613.127 Mobile Safari/537.36 Instagram 350.0.0.40.92 Android (34/14; 420dpi; 1080x2400; Google/google; Pixel 8; shiba; shiba; en_GB; 645313126)",
+      // Instagram's own browser on Android names the phone: its maker and brand, model, codename, chipset
+      "Mozilla/5.0 (Linux; Android 9; X19 Build/PPR1.180610.011; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36 Instagram 360.0.0.52.192 Android (28/9; 480dpi; 1080x2160; CUBOT/CUBOT; CUBOT X19; X19; mt6763; en_GB; 677436157)",
+      "Mozilla/5.0 (Linux; Android 14; 22101316G Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36 Instagram 360.0.0.52.192 Android (34/14; 440dpi; 1080x2400; Xiaomi/Redmi; 22101316G; ruby; mt6877; en_GB; 677436157)",
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.6613.127 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/481.0.0.48.109;]",
+      // Facebook's, in its older form, which names the phone's maker and brand
+      "Mozilla/5.0 (Linux; Android 9; X19 Build/PPR1.180610.011; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/440.0.0.31.105;FBBV/593946734;FBDM/{density=3.0,width=1080,height=2160};FBLC/en_GB;FBRV/0;FBCR/;FBMF/CUBOT;FBBD/CUBOT;FBPN/com.facebook.katana;FBDV/X19;FBSV/9;FBOP/1;FBCA/arm64-v8a:;]",
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/470.0.0.37.108;FBBV/635014543;FBDV/iPhone14,5;FBMD/iPhone;FBSN/iOS;FBSV/17.5;FBSS/3;FBID/phone;FBLC/en_GB;FBOP/5;FBRV/0;IABMV/1]",
+      "Mozilla/5.0 (Linux; Android 13; SM-A536B Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/127.0.6533.103 Mobile Safari/537.36 trill_360104 JsSdk/1.0 NetType/WIFI Channel/googleplay AppName/musical_ly app_version/36.1.4 ByteLocale/en ByteFullLocale/en Region/GB isDarkMode/0 Spark/1.5.9.2-bugfix AppVersion/36.1.4 BytedanceWebview/d8a21c6",
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Snapchat/13.3.0.39 (like Safari/8618.2.12.10.7, panda)",
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [LinkedInApp]/9.30.1",
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [Pinterest/iOS]",
+      "Mozilla/5.0 (Linux; Android 12; SM-G991B Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/119.0.6045.193 Mobile Safari/537.36 XWEB/1190079 MMWEBSDK/20240301 MMWEBID/1234 MicroMessenger/8.0.47.2560(0x28002F35) WeChat/arm64 Weixin NetType/WIFI Language/zh_CN ABI/arm64",
+      "Mozilla/5.0 (Linux; Android 13; SM-A515F Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.81 Mobile Safari/537.36 Telegram-Android/11.2.3 (Samsung SM-A515F; Android 13; SDK 33; AVERAGE)",
+      // Lighthouse's own, as pnpm budget's loads send it (lighthouse/core/config/constants.js, its milestone this Chrome's)
+      "Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36",
+    ];
+    for (const agent of browsers) {
+      const e = edge();
+      const lines = await logged(async () => {
+        expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: JSON.stringify(VIEW), headers: { ...VISITOR, "User-Agent": agent } })), agent).toEqual(NOTHING);
+        expect(await answered(await e.ask(CLICK_PATH, { method: "POST", body: JSON.stringify(CLICK), headers: { ...VISITOR, "User-Agent": agent } })), agent).toEqual(NOTHING);
+      });
+      // the points to the letter, and the lines the points: nothing of the agent is in either
+      expect(e.points, agent).toEqual([asView(VIEW), asClick(CLICK)]);
+      expect(lines, agent).toEqual(e.points.map((p) => JSON.stringify(p)));
+    }
+  });
+
+  test("a user agent is looked at in its first 512 characters alone, however long it is: one of a million characters is answered and counted as any other, and a bot's word past them is not seen (a bot that hides what it is, as one that says it is a browser, is not caught here)", async () => {
+    const start = "Mozilla/5.0 (X11; Linux x86_64) ", e = edge(), long = `${start}${"a".repeat(1_000_000)}`;
+    const lines = await logged(async () => {
+      expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: JSON.stringify(VIEW), headers: { ...VISITOR, "User-Agent": long } }))).toEqual(NOTHING);
+      // "Headless" as the 505th to the 512th character, and then one further on
+      for (const pad of [504 - start.length, 505 - start.length]) {
+        expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: JSON.stringify(VIEW), headers: { ...VISITOR, "User-Agent": `${start}${"a".repeat(pad)}HeadlessChrome/143.0.0.0` } }))).toEqual(NOTHING);
+      }
+    });
+    // the first, and the last, whose "headless" ends past the 512th character
+    expect(e.points).toEqual([asView(VIEW), asView(VIEW)]);
+    expect(lines).toEqual(e.points.map((p) => JSON.stringify(p)));
+  });
+
+  test("the country is Cloudflare's (request.cf.country), when it is one: two capital letters, but XX, Cloudflare's for not known; no cf at all, a cf without one, T1 (Tor), lowercase, three letters, one, a number, a list, a line break or a space beside it, all write the point with none, and are answered the same", async () => {
+    const e = edge();
+    const given: [unknown, string][] = [
+      [undefined, ""], [{}, ""], [{ country: null }, ""], [{ country: "" }, ""], [{ country: "XX" }, ""], [{ country: "T1" }, ""], [{ country: "A1" }, ""], [{ country: "it" }, ""], [{ country: "It" }, ""],
+      [{ country: "ITA" }, ""], [{ country: "I" }, ""], [{ country: 39 }, ""], [{ country: ["IT"] }, ""], [{ country: "IT\n" }, ""], [{ country: " IT" }, ""], [{ country: "ÎT" }, ""],
+      [{ country: "IT" }, "IT"], [{ country: "BG" }, "BG"], [{ country: "XK" }, "XK"], [{ ...MILAN, country: "GB" }, "GB"],
+    ];
+    await logged(async () => {
+      for (const [cf] of given) for (const [path, body] of [[VIEW_PATH, VIEW], [CLICK_PATH, CLICK]] as const) {
+        expect(await answered(await e.ask(path, { method: "POST", body: JSON.stringify(body), headers: VISITOR, cf })), JSON.stringify(cf)).toEqual(NOTHING);
+      }
+    });
+    expect(e.points).toEqual(given.flatMap(([, country]) => [asView(VIEW, country), asClick(CLICK, country)]));
+  });
+
+  test("of request.cf, the country alone is read: a request carrying all else Cloudflare gives (the city, the region, the postcode, the coordinates, the network, the data centre, an address) writes a data point with the country alone, and logs nothing more", async () => {
+    const e = edge(), read: string[] = [];
+    // what is asked of it, each time
+    const cf = new Proxy(MILAN, { get: (target, key) => { read.push(String(key)); return Reflect.get(target, key); } });
+    const lines = await logged(async () => {
+      await e.ask(VIEW_PATH, { method: "POST", body: JSON.stringify(VIEW), headers: VISITOR, cf });
+      await e.ask(CLICK_PATH, { method: "POST", body: JSON.stringify(CLICK), headers: VISITOR, cf });
+    });
+    expect(read).toEqual(["country", "country"]);
+    // the points to the letter, and the lines the points: nothing else is in either
+    expect(e.points).toEqual([asView(VIEW, "IT"), asClick(CLICK, "IT")]);
+    expect(lines).toEqual(e.points.map((p) => JSON.stringify(p)));
+  });
+
+  test("the answer does not wait for the write, and a write that throws, or no binding at all, changes nothing of it: the same 204; a point the binding did not take is not logged", async () => {
+    const e = edge();
+    // a write that never ends: the answer is there all the same
+    e.env.BEACONS = { writeDataPoint: () => new Promise<never>(() => {}) as unknown as void };
+    const waited = new Promise((done) => setTimeout(() => done("waited a second"), 1000));
+    const lines = await logged(async () => {
+      expect(await Promise.race([e.ask(VIEW_PATH, { method: "POST", body: JSON.stringify(VIEW), headers: VISITOR }).then(answered), waited])).toEqual(NOTHING);
+      e.env.BEACONS = { writeDataPoint: () => { throw new Error("Analytics Engine is not there"); } };
+      expect(await answered(await e.ask(VIEW_PATH, { method: "POST", body: JSON.stringify(VIEW), headers: VISITOR }))).toEqual(NOTHING);
+      delete (e.env as Partial<Env>).BEACONS;
+      expect(await answered(await e.ask(CLICK_PATH, { method: "POST", body: JSON.stringify(CLICK), headers: VISITOR }))).toEqual(NOTHING);
+    });
+    // the first alone, which the binding took
+    expect(lines).toEqual([JSON.stringify(asView(VIEW))]);
   });
 });
 

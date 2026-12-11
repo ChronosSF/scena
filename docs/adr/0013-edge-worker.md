@@ -11,8 +11,8 @@
   redirect, and the checks, all local. Not part of it: the publish pipeline and anything that
   writes R2 or KV (item 10), the link preview image (item 8, which adds its route here:
   [ADR 0015](0015-link-preview-image.md)), the badge (item 7), the analytics beacons (item 15,
-  which adds their route here: Decision 13), custom-domain provisioning, abuse controls, a real
-  deploy.
+  which adds their route here: Decision 13; and item 16, which writes them to Analytics Engine:
+  Decision 14), custom-domain provisioning, abuse controls, a real deploy.
 
 ## Context
 
@@ -39,6 +39,7 @@ pipeline will write. A package of its own was the other way: one more package fo
 | R2 | `p/{pageId}/{revisionId}.html` (`pageKey`) | the page as `renderPage(scene, page, { fonts: "/fonts/" })` writes it (since items 8 and 15 with `card` and `ids`, the same two ids for its beacons), never replaced; custom metadata `script-sha256` (`SCRIPT_SHA256`): the page's script's SHA-256 in base64, as `RUNTIME_SHA256` was when it was rendered |
 | R2 | `fonts/{name}` (`fontKey`) | the bytes of `fonts/{name}`, for each name of `FONT_FILES` (`fontFile` over `TYPEFACES`, sixteen today), never replaced |
 | R2 | `p/{pageId}/{revisionId}.png` (`cardKey`, item 8) | the page's link preview image of that revision, a PNG of 1200 x 630 drawn at publish, beside its page, never replaced ([ADR 0015](0015-link-preview-image.md)) |
+| Analytics Engine, the dataset `scena_beacons` (item 16) | the index: the page's id | written by the Worker, read by the web app (items 17 and 18): a data point for each beacon, its blobs in the order of `BLOBS` (Decision 14) |
 
 `readPointer` is the one statement of the pointer's shape: ids are the database's UUIDs (they go
 into an R2 key), `movedTo` follows the handle rule, `until` parses as a time, and anything else
@@ -70,7 +71,7 @@ mend one it wrote for an operation that was then undone.
 | the public host's `/report/{handle}` (item 11b: "Report this page", [ADR 0016](0016-abuse-controls.md)), the handle to the letter | 302 to the app's `/report/{handle}`, built from the checked handle, five minutes; anything else under `/report/` (no handle, one in capitals, a path below it) is "No page here". Whether a page is live there is the app's to say | none |
 | the public host's `/privacy` (item 12a: "Privacy" at a published page's foot, [ADR 0017](0017-legal-and-privacy.md)), the path to the letter | 302 to the app's `/privacy`, five minutes. `/Privacy` and `/privacy/` are sent to `/privacy` first, as any handle-shaped word is; anything below it (`/privacy/more`) is "No page here"; `/terms`, which no page links to, is an address like any other (a reserved handle, so "No page here") | none (`/terms`: `h:terms`) |
 | any path but `/` on a custom hostname | "No page here" | none |
-| `POST /_/v` and `POST /_/c`, any host (a page's two beacons, item 15: Decision 13) | 204, no body, `Cache-Control: no-store`, whatever was sent; logged when it is a beacon | none |
+| `POST /_/v` and `POST /_/c`, any host (a page's two beacons, item 15: Decision 13) | 204, no body, `Cache-Control: no-store`, whatever was sent, a bot's included; a beacon from a browser written to Analytics Engine as one data point, and logged as it (item 16: Decision 14) | none |
 | any other method, or a `POST` to any other path | 405 with `Allow: GET, HEAD` | none |
 
 A `HEAD` is the `GET` without its body. The robots file is not served: its 404 means every
@@ -193,7 +194,8 @@ not have is the same 404.
 ## Decision 9: the handler takes its bindings
 
 `makeHandler()` (`worker.ts`) returns the handler of one isolate, with its own memory of pointers,
-given the request, `Env` (only the calls it makes of KV and R2, and the two settings), the
+given the request, `Env` (only the calls it makes of KV, R2 and, since item 16, Analytics Engine,
+and the two settings), the
 `waitUntil` of its context and the cache. `index.ts` is the entry, with nothing but the default
 export: workerd takes every export of the entry for a handler. The types are the web platform's
 (`lib: WebWorker`) and these few interfaces, so `@cloudflare/workers-types` is not needed.
@@ -209,6 +211,28 @@ app's origin set to `https://app.scena.invalid`, an address that cannot resolve.
 reports are off (`send_metrics: false`), and nothing here needs an account: no login, no deploy,
 nothing `--remote`. `pnpm --filter @scena/edge dev` runs `wrangler dev` with the same local
 bindings, empty.
+
+**`request.cf`, locally (item 16).** Miniflare gives each request a `cf` like Cloudflare's, and
+fills it from Cloudflare's own description of the machine's connection
+(`https://workers.cloudflare.com/cf.json`: its country, city, postcode, coordinates and network),
+which it fetches, with a fetch of its own that the watch above does not see, whenever its copy
+(`node_modules/.mf/cf.json`) is missing or older than 30 days: on CI's fresh install, once in every
+run of the job that drives Chrome (its first local Worker, in `pnpm verify:web`'s publishing
+checks), and on the machine this was built on, on 1 December 2026, a copy every local Worker there
+read since. `local.ts` switches it off
+(`CLOUDFLARE_CF_FETCH_ENABLED=false`), so `cf` is Miniflare's fixed stand-in: country `US`, and a
+city, a postcode, coordinates, a network and the rest beside it, which shows the Worker reading
+the country alone. A check gives a request a country of its own in Miniflare's `MF-CF-Blob` header,
+which becomes that request's `cf`, without the network. And while a Worker runs there, `local.ts`
+hears of every look-up of a name that is not this machine's, in the whole process, and refuses it
+before anything leaves: the name goes to the same `outbound` as a Worker's own requests, so the
+checks that say the Worker asked nothing of the network (`pnpm verify:edge`, `pnpm budget`, the
+publishing checks of `pnpm verify:web`) fail wherever Miniflare's fetch comes back, and it cannot
+reach Cloudflare meanwhile. Shown with the switch taken out and both cached copies moved aside: two
+look-ups of `workers.cloudflare.com` at each start, refused, Miniflare falling back to its stand-in,
+and the control and the last check of `pnpm verify:edge` failing with them. `wrangler dev` by hand
+still fetches it unless the same variable is set in its shell. The local Analytics Engine binding takes a data point
+and keeps none (Decision 14, "The log line").
 
 **Dependencies.** `wrangler` 4.167.0, exactly, a dev dependency of `apps/edge` (released 23
 November 2026). It brings Miniflare 5.20261123.0-beta, workerd 1.20261123.1 (its platform binary
@@ -259,23 +283,123 @@ take the contract, which would also bring it the typefaces' table.
   `android-app://com.Slack/`, whose `hostname` keeps its capitals), looked at a character at a time,
   and logged lowercased; and the class one of `VIEWPORTS`, taken from the list. A referrer that still
   fails (a port, a path, a space, a trailing `.`, an IPv6 address) drops the view whole. Another key
-  in the body is not taken. Item 16 adds to this function: the bot list, the country, the device.
-- **What is logged**: one line, `console.log`, of the beacon as taken, the kind first:
-  `{"kind":"view","p":"…","r":"…","ref":"l.instagram.com","w":"phone"}` or
-  `{"kind":"click","p":"…","s":"shop"}`. Never the address the request came from, its headers (the
+  in the body is not taken. Item 16 added to this function the bot list, the country and the device
+  (Decision 14).
+- **What is logged**: one line, `console.log`, of the beacon as taken; since item 16, of the data
+  point it is written as (Decision 14). Never the address the request came from, its headers (the
   user agent, a cookie, Cloudflare's), or its body as it came; a value with a line break fails its
   rule. Anything that is not a beacon logs nothing. Deployed with the Worker's logs off (ADR 0017,
-  What the deploy has to set up, 4), the lines are seen only while someone tails the Worker; item 16
-  writes them to Analytics Engine instead.
+  What the deploy has to set up, 4), the lines are seen only while someone tails the Worker.
 - **Not held to the page that sent it**: a view's ids are not checked against the address it came
-  to, so anyone can post a beacon for any page's ids. Holding them would take the pointer of the
-  host and path the `Referer` names (a read of KV, kept a minute as a page's is), or the beacon's
-  path carrying the handle; it is item 16's to decide, with the bot list and a limit on how often.
-  Until a limit exists, a flood of beacons costs a Worker request each (plan §6.5: about $0.30 a
-  million beyond the plan's), a log line each, and nothing else.
+  to, so anyone can post a beacon for any page's ids. Item 16 weighed holding them and built nothing
+  (Decision 14). Until a limit exists, a flood of beacons costs a Worker request each (plan §6.5:
+  about $0.30 a million beyond the plan's), a data point and a log line each, and nothing else.
 
 A page published before item 15 is not rendered again (issue 121): it carries no ids, its policy
 allows no request, and it sends nothing until its page is published again.
+
+## Decision 14: a beacon from a browser is one data point in Analytics Engine; a bot's is nothing (item 16)
+
+[Issue 31](https://github.com/ChronosSF/scena/issues/31), plan §6.4's second bullet. `beaconOf` stays
+the one place a request becomes a beacon, and the bot, the country and the device join there;
+`beacon` writes what it gives.
+
+- **The data point.** One for each beacon taken, given to the binding's `writeDataPoint`
+  (`BEACONS`, the dataset `scena_beacons` in `wrangler.jsonc`, a plain SQL name so that a query
+  needs no quotes): its one index the page's id, and its blobs the plan's six in the plan's order,
+  each a string, `""` where the beacon has none: the page's id; `view` or `click`; the link's slot (a
+  click's); the referrer's host and the device (a view's); the country. A view is
+  `{"indexes":["<page>"],"blobs":["<page>","view","","l.instagram.com","phone","IT"]}`, a click
+  `{"indexes":["<page>"],"blobs":["<page>","click","shop","","","IT"]}`.
+- **The order and the names are `BLOBS`, in the contract** (`@scena/edge/contract`), which the
+  Worker writes by and the web app, the counts' reader (items 17 and 18), imports already: a column
+  is named by its place there (`blob1` the page's id, to `blob6` the country), never from memory, and
+  the order never changes, as the points written keep theirs. Not in `@scena/scene/beacon`, beside
+  the beacon's own names, where it was first put: the page's runtime is bundled from that module, and
+  the declaration, which the runtime does not use, still changed the runtime's minified bytes (the
+  names esbuild gives its variables), its hash and so its four stored snapshots and the alerts
+  dismissed on them.
+- **The revision is left out.** It is still held to its rule, as the runtime sends it, and then kept
+  nowhere: nothing reads it (`page_stats_daily` has no column for it, the dashboard shows none), and
+  the one use it could have had, a check that a beacon is a live page's, is not built (below).
+- **The device is a view's viewport class** (`phone`, `tablet`, `wider`), as item 15 chose it, not
+  the user agent: the plan's `page_stats_daily` said `phone` / `desktop` and says the three now. A
+  click carries none, so its device is `""`, and clicks cannot be split by device unless the page
+  sends its class with them too, which is the runtime's to change.
+- **The country** is Cloudflare's `request.cf.country`, which it works out from the connection: the
+  Worker never reads the address. Taken when it is two capital letters, but `XX`, Cloudflare's for
+  not known; `""` for that, for `T1`, its mark for Tor (no country, and it would say how a visitor
+  connects), for anything else, a `cf` without a country, and no `cf` at all. Nothing else of
+  `request.cf` is read: not the city, the region, the postcode, the coordinates, the network or the
+  data centre (the test hands it all and watches what is asked).
+- **Bots.** A request with no user agent, or one that does not begin `Mozilla/`, is a bot's: a
+  beacon is sent by a page's script alone, and every browser's script sends an agent that begins
+  so. That takes every command-line and library client (curl, wget, Python, Go, Node, undici, axios,
+  OkHttp, Java, libwww, Ruby, Guzzle, Postman, HTTPie, Deno, Bun) and most previews and monitors
+  (`facebookexternalhit/1.1`, `Twitterbot/1.0`, `Slackbot-LinkExpanding`, `TelegramBot`,
+  `LinkedInBot`, `Pingdom.com_bot`, `Datadog/Synthetics`, `HtmlUnit`) without a word for any of them.
+  An agent that begins `Mozilla/` and is a bot all the same holds one of `BOTS` (`worker.ts`),
+  thirteen plain words in lowercase, no dependency: what crawlers and their renderers say of
+  themselves, `compatible;` (Googlebot's, Bingbot's, GPTBot's, UptimeRobot's, PageSpeed Insights'
+  older one) and `+http` (Applebot's page about itself); the link previews in a browser's agent,
+  `facebookexternalhit` (iMessage's), `skypeuripreview`, `url preview` (Snapchat's); the monitors,
+  `chrome-lighthouse`, `gtmetrix`, `ptst/` (WebPageTest), `statuscake`; and `headless`, `phantomjs`,
+  `jsdom`, `cypress/`. None of them is a word the fields an app's own browser adds could hold:
+  Instagram's on Android names the phone's maker and brand, model, codename and chipset
+  (`CUBOT/CUBOT; CUBOT X19; X19; mt6763;`, `Xiaomi/Redmi; 22101316G; ruby; mt6877;`), and
+  Facebook's older form its maker and brand (`FBMF/CUBOT;FBBD/CUBOT;`), so words such as `bot/`,
+  `bot;`, `spider`, `crawl`, `curl`, `node`, `python` or `ruby`, which the list's first draft
+  matched anywhere in the agent, would drop real visitors; the test holds those three, and the app's own
+  browsers of Facebook, TikTok, Snapchat, LinkedIn, Pinterest, WeChat and Telegram, counted. Every
+  bot in the test's table is caught; none needed a word that could also catch a phone. Only the
+  first 512 characters of the agent are looked at, each word by `includes`: no pattern, and a bounded
+  time however long the header. The user agent is read for this alone and kept nowhere. A bot that
+  says it is a browser is counted: a limit (below) is what holds back a request, not this list.
+- **Our own checks drive headless Chrome**, whose agent says `HeadlessChrome`, which the list
+  drops: `pnpm verify:edge` gives the pages whose beacons it expects counted this Chrome's agent as
+  it says it with a window, and shows the headless one dropped, and curl's, which does not begin
+  `Mozilla/`. `pnpm budget`'s Lighthouse
+  sends its phone's agent (`moto g power (2022)`, at this Chrome's version), which says nothing of
+  Lighthouse: its twenty loads' views are counted, written to the local binding and logged; the
+  page it opens first itself, headless, is dropped. PageSpeed Insights, whose agent says
+  `Chrome-Lighthouse`, is dropped while it says so.
+- **The answer does not change** (Decision 13): 204, no body, `no-store`, a bot's included.
+  `writeDataPoint` returns nothing and is not waited for: the runtime writes the point after the
+  answer. A binding that is missing or throws loses the count and changes nothing of the answer.
+- **The log line is the data point**, once the binding has taken it. Wrangler's local binding takes
+  a point and keeps none, and its harness can put a Worker of the checks' own only in a service
+  binding's place, whose calls the Worker would have to wait for; so the line is how `pnpm
+  verify:edge` sees in workerd what Analytics Engine was given, and a binding misnamed in
+  `wrangler.jsonc`, which would lose every count unseen, fails it. Deployed, with the Worker's logs off,
+  it is seen only while someone tails the Worker, where it shows a beacon arriving as the dataset
+  has it and no more (the founder's fifty clicks of milestone M3, for one).
+- **What Analytics Engine allows** (Cloudflare's documentation, 10 December 2026): one index a
+  point, of 96 bytes at most (a page's id is 36); twenty blobs, 16 KB together (these six are under
+  400 bytes with the longest host); 250 points for a request (one here); points kept three months;
+  written in the background, not awaited. A dataset is made by its first point. Points are sampled
+  when many come quickly for one index, an index at a time, so a busy page's are sampled without
+  touching a quiet page's; a count is therefore `SUM(_sample_interval)`, never `count()`. Workers
+  Paid includes 10 million points a month, then $0.25 a million (not billed yet): the plan's 40
+  million (§6.5) are about $8.
+- **A beacon for a page that is not there: nothing built.** A page's ids are in its HTML, so anyone
+  who has seen a page can post beacons for it, and nothing here stops that; only a limit can slow it.
+  What a check could stop is a beacon whose ids name no live page. The cheapest found is the pointer
+  of the address the beacon came from: its `Referer` is the page's own address (the page's policy
+  sends it whole to its own origin), whose pointer the isolate keeps a minute for the page's own
+  request (Decision 3), so most beacons would cost no read, and at worst one read of KV an address
+  an isolate a minute; at the plan's scale (§6.5: a million views and 300,000 clicks a day, about 40
+  million beacons a month), from nothing to some $20 a month if every one were read. It would wrongly
+  drop the beacons of a browser that sends no `Referer` (some settings, extensions and proxies strip
+  it), of a page whose address changed, or that was unpublished or taken down, while a visitor had it
+  open (a browser keeps a page up to eleven minutes: Decision 5), and every beacon while KV fails; and
+  curl with the right `Referer` passes. The other candidate, the revision's file in R2 kept in the
+  isolate as pointers are, holds a view alone (a click carries no revision) and costs a read of R2.
+  What either saves is the data point of a beacon whose ids name nothing, $0.25 a million beside the
+  Worker's request it costs anyway, $0.30; and such points reach no one: Analytics Engine samples by
+  index, so made-up ids thin no real page's counts; the dashboard asks for a page's own id; and the
+  nightly rollup (item 17) has the database at hand to keep the pages that exist, once a day, at no
+  cost a beacon. Not worth it.
+- **A limit on how often: not built.** It needs Cloudflare's own (What the founder has to provide).
 
 ## What the founder has to provide to deploy
 
@@ -296,11 +420,33 @@ allows no request, and it sends nothing until its page is published again.
    Cloudflare for SaaS's custom hostnames: [ADR 0014](0014-publish-pipeline.md) lists them.
 7. For custom domains: Cloudflare for SaaS on the public zone, its fallback origin, and the Worker
    route for custom hostnames (`*/*` on that zone); creating the hostnames is not part of this.
+8. **Analytics Engine** (item 16, Decision 14): nothing to create, as far as Cloudflare's
+   documentation says: the dataset `scena_beacons` is made by the Worker's first data point. Whether
+   the token of 6 needs more for a Worker with this binding is not said there, and was not tried.
+   After the first deploy, open a published page in a browser and follow one of its links, then ask
+   the SQL API, with a token that has *Account Analytics: Read* (the dashboard, item 18, needs one
+   too): `curl "https://api.cloudflare.com/client/v4/accounts/<account id>/analytics_engine/sql"
+   --header "Authorization: Bearer <token>" --data "SELECT timestamp, blob2 AS kind, blob3 AS slot,
+   blob4 AS referrer, blob5 AS device, blob6 AS country, _sample_interval FROM scena_beacons WHERE
+   index1 = '<page id>' AND timestamp > NOW() - INTERVAL '1' HOUR ORDER BY timestamp DESC"`. Two
+   rows, the view and the click, show within a minute or so; a view posted then with curl
+   (`curl --data '{"p":"<page id>","r":"<revision id>","ref":"","w":"phone"}'
+   https://scena.example/_/v`) adds none.
+9. **A limit on how often beacons are taken** (not built; Decision 14): a rate limiting rule on the
+   public zone (Security, WAF, rate limiting rules) for `POST` to `/_/v` and `/_/c`, counted by
+   Cloudflare by the visitor's address (its own count; the Worker still reads no address), over
+   its shortest period, blocking the rest for a while. A blocked beacon never reaches the Worker:
+   no request to pay for, no data point. How many rules and which periods depend on the zone's
+   plan. The Workers rate-limiting binding was the other way: counts kept by each data centre, by a
+   key the Worker chooses; by page, a flood would block a page's real visitors with it, and by
+   address, the Worker would have to read the address.
 
 ## Not built
 
-Analytics Engine, the bot list, the country and the device (item 16; the beacons themselves since
-item 15, Decision 13), and the nightly rollup; the pipeline's
+The nightly rollup and reading the counts back (items 17 and 18; the beacons since item 15,
+Decision 13, and Analytics Engine, the bot list, the country and the device since item 16, Decision
+14); a limit on how often beacons are taken, and a check that a beacon is a live page's (Decision
+14); the pipeline's
 writes (since built: ADR 0014); deleting a pointer whose hold has ended (it answers "No page here" and is harmless);
 revalidation by `ETag` (a browser fetches the page again after its minute); a favicon (each first
 visit to a page asks `/favicon.ico` of the Worker and is answered by "No page here": a page could
@@ -309,7 +455,7 @@ request fails instead); HSTS, which the zone's settings give.
 
 ## Checks
 
-- `pnpm test`: `apps/edge/test/worker.test.ts`, 33 tests of the handler against stand-ins for KV,
+- `pnpm test`: `apps/edge/test/worker.test.ts`, 43 tests of the handler against stand-ins for KV,
   R2 and the cache that count what is read and refuse what Cloudflare's cache refuses (a request
   other than `GET`, a partial answer, a cookie): each header, a page whose script is not today's,
   hashes that are not one, a `HEAD`, the cache keyed by the object and keeping a year, stored
@@ -323,7 +469,15 @@ request fails instead); HSTS, which the zone's settings give.
   (item 11b), `/privacy` sent on to the app's Privacy page and nothing below it, `/terms` no page
   (item 12a), and the two pages; the beacons (item 15): a view and a click on either host, 204 and
   one line each of the checked values, none of the visitor's headers in it; every body that is not
-  one, logged not at all; a body that goes on read no further than `BEACON_BYTES`.
+  one, logged not at all; a body that goes on read no further than `BEACON_BYTES`; and since item
+  16, against a stand-in for Analytics Engine that keeps what it is given: a view's data point and a
+  click's, value by value, in the plan's order, and the line the same; the agents of each family of
+  bot, one that does not begin `Mozilla/` (Opera Mini's too), and none at all, writing nothing;
+  browsers' own and apps' own browsers' counted, Instagram's on a Cubot phone and on one whose
+  codename is `ruby`, and Facebook's older form, among them; the agent's
+  first 512 characters alone looked at; the country taken or not, case by case; a `cf` full of
+  everything else, of which the country alone is asked for; and the answer the same when the write
+  never ends, throws, or has no binding, the point logged only when the binding took it.
   `packages/renderer/test/render.test.ts`: `renderNotice` (escaping, the button's address, the
   typeface, the drawing as decoration, the face's size); a publish's ids, and no other render's.
 - `pnpm verify:edge` (`tools/verify-edge.ts`), in CI's headless job: the control; then the Worker
@@ -339,9 +493,11 @@ request fails instead); HSTS, which the zone's settings give.
   no error, no cookie), the control of an older page sent with today's hash (its script refused),
   both of the edge's pages light and dark at 375 and 1280 px (pictures in `tools/out/edge-*.png`),
   and the 404's layout shift with its typeface held back; the beacons (item 15), as curl sends them
-  and as Chrome sends them from a published page under both policies, in the Worker's log as their
-  checked values alone, and what is not one logged not at all; and no request of the Worker's own,
-  and no error in its log.
+  and as Chrome sends them from a published page under both policies, and what is not one written
+  not at all; since item 16 each a data point, seen in the Worker's log: a view and a click with a
+  country of their own (`MF-CF-Blob`) and Chrome's with Miniflare's, the country alone of what `cf`
+  holds; the same view and click from curl itself and with no user agent, and the page in headless
+  Chrome as it is, written not at all; and no request of the Worker's own, and no error in its log.
 
 ## Costs and risks
 
@@ -355,6 +511,13 @@ request fails instead); HSTS, which the zone's settings give.
 - **The two pages are made per isolate** from the renderer: a change to the renderer's CSS changes
   them at the Worker's next deploy, not at a publish.
 - **`/favicon.ico` costs a Worker request** on most first visits (Not built).
+- **The bot list is short and takes an agent at its word** (Decision 14): a bot that says it is a
+  browser is counted, and one in a browser's agent that the list does not name is too, until a word
+  is added for it, which must be one no phone's name could hold.
+- **Opera Mini is dropped**: its agent begins `Opera/`, not `Mozilla/`, so its visitors' views and
+  clicks are not counted.
+- **A click has no device**, and a deleted page's counts stay in Analytics Engine until they are
+  three months old: it has no way to remove a point (Decision 14; ADR 0017).
 - Wrangler's harness is a new API (`createTestHarness`); the check depends on it as it is in 4.167.
 
 ## Open questions

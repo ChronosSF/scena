@@ -25,7 +25,11 @@
 // page's owner told (the strip, Publish off and pressing it doing nothing, a tab that had not heard
 // refused by the server, after a reload and after Back and Forward); another page reported for
 // phishing, its reason chosen already, the choice as it was sent after each answer, and dismissed
-// without JavaScript; "Allow publishing again", and the page published; and no error logged.
+// without JavaScript; "Allow publishing again", and the page published; the nightly job's counts
+// (item 17, docs/adr/0018-nightly-rollup.md): a published page's view and a followed link in a
+// visitor's phone, the Worker's data points given to the stand-in for the SQL API, the job with the
+// day named counting them into the database, refused without the secret, and run again, by the day
+// and as the night's run, leaving the rows as they were; and no error logged.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,7 +39,8 @@ import type { Down } from "../apps/web/publishing/answer.ts";
 import { ADMIN, DOWN, EMAIL, HINT, LIVE, REASONS, REPORT, REPORTED, STOPPED } from "../apps/web/publishing/messages.ts";
 import { FIELD } from "./address-checks.ts";
 import { accountPeople, HEAR } from "./autosave-checks.ts";
-import { input, settled } from "./checks.ts";
+import { countable } from "../apps/web/stats/rollup.ts";
+import { input, pointsLogged, settled } from "./checks.ts";
 import { LEGAL_LINKS_NOW, footerAsDrawn, type LegalLinks } from "./legal-checks.ts";
 import { publishingPeople, type Answer, type PipelineRun } from "./pipeline-checks.ts";
 import { moreMenu } from "./publish-checks.ts";
@@ -240,17 +245,18 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     const mails = here.stand.mail.length;
     const started = Date.now();
     const answer = await job();
-    const took = Date.now() - started, { deletions, ...numbers } = await answer.json() as Record<string, number> & { deletions: Record<string, number> };
+    const took = Date.now() - started, { deletions, counts, ...numbers } = await answer.json() as Record<string, number> & { deletions: Record<string, number>; counts: Record<string, number> };
     const s2 = await stored(piaAddress), down = await downOf(s2.id);
     const links = [{ slot: "shop", name: s1.draft.links.shop!.title.trim() || "shop", url: shopUrl }];
-    // and, since item 12b, the deletions it finished (account/delete.ts, finishDeletions): numbers too
+    // and, since item 12b, the deletions it finished (account/delete.ts, finishDeletions), and since item 17 the days it counted (stats/rollup.ts): numbers too
     check("one run of the nightly job, asked with its secret, answers its numbers and nothing else, and takes the page down in the database: not live, the address and the draft kept, taken down by the check for the shop link",
       untouched === "published" && answer.status === 200 && JSON.stringify(Object.keys(numbers)) === JSON.stringify(["checked", "takenDown", "unchecked", "followed", "waiting"]) && Object.values(numbers).every(Number.isInteger)
       && JSON.stringify(Object.keys(deletions ?? {})) === JSON.stringify(["finished", "waiting", "holdsEnded"]) && Object.values(deletions).every(Number.isInteger)
+      && JSON.stringify(Object.keys(counts ?? {})) === JSON.stringify(["days", "waiting"]) && Object.values(counts).every(Number.isInteger)
       && numbers.takenDown! >= 1 && s2.status === "unpublished" && s2.live === null && s2.handle === handle && down?.by === "check"
       && JSON.stringify(down.links.map(({ slot, name, url }) => ({ slot, name, url }))) === JSON.stringify(links),
-      { numbers, status: s2.status, down });
-    console.log(`NOTE  one run of the nightly job over the stack's ${numbers.checked! + numbers.unchecked!} live pages due (these checks' and every earlier run's not asked about in the last day): ${took} ms, ${JSON.stringify(numbers)}`);
+      { numbers, counts, status: s2.status, down });
+    console.log(`NOTE  one run of the nightly job over the stack's ${numbers.checked! + numbers.unchecked!} live pages due (these checks' and every earlier run's not asked about in the last day), and its days to count: ${took} ms, ${JSON.stringify({ ...numbers, counts })}`);
     const sent = here.stand.mail.slice(mails).filter((m) => m.to === piaAddress);
     const email1 = EMAIL.checked(handle, links);
     check("its owner's email is at the stand-in, once, with the words of sheet T's email 1, from Scena, replies to the address set up",
@@ -621,6 +627,49 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     check("/admin's sections list every page with open reports and every page taken down that the database has, and a section with none says so in one line",
       a8!.reports.rows.length === open!.n && a8!.down.rows.length === held!.n && (a8!.reports.none === (open!.n === 0 ? ADMIN.noReports : "")) && (a8!.down.none === (held!.n === 0 ? ADMIN.noneDown : "")),
       { reports: a8!.reports.rows.length, open: open!.n, down: a8!.down.rows.length, held: held!.n, none: [a8!.reports.none, a8!.down.none] });
+
+    // ── the counts (item 17): a page's view and click, from Chrome through the Worker to the database ─
+    // A visitor's phone opens a published page and follows one of its links. The Worker logs each data
+    // point it writes, which is how a check sees what Analytics Engine was given (Wrangler's local
+    // binding keeps none); the stand-in for the SQL API is given those points as written on the last
+    // day a run may count, and the job, that day named, counts them into the database; run again, by
+    // the day named and as the night's run, it leaves the rows as they were.
+    const countHandle = `tc-${run}`;
+    const { address: countAddress } = await publisher("td-count", countHandle);
+    const countPage = (await stored(countAddress)).id;
+    const logFrom = here.edge.logs().length;
+    const linesOfPage = () => Promise.resolve(pointsLogged(here.edge.logs().slice(logFrom)).filter((l) => (JSON.parse(l) as { indexes: string[] }).indexes[0] === countPage));
+    const visitor = await visit(publicUrl(countHandle), { asBrowser: true });
+    await settled(linesOfPage, (l) => l.length > 0, 10_000);
+    // a drawing tapped, and its panel's link followed
+    const drawing = await visitor.page.call<[number, number] | null>(`(slot) => { const o = [...document.querySelectorAll(".obj")].find((x) => x.getAttribute("data-k") === slot); if (!o) return null; o.scrollIntoView({ block: "center" }); const r = o.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }`, "newsletter");
+    if (drawing) await visitor.page.click(drawing[0], drawing[1]);
+    await settled(() => visitor.page.call<boolean>(`() => !document.getElementById("tb").hidden`), (open) => open, 5000);
+    const followed = await visitor.page.call<{ at: [number, number]; href: string }>(`() => { const b = document.getElementById("tbtn"); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return { at: [r.x + r.width / 2, r.y + r.height / 2], href: b.href }; }`);
+    await visitor.page.click(followed.at[0], followed.at[1]);
+    const arrivedAt = await settled(() => visitor.page.call<string>(`() => location.href`).catch(() => ""), (u) => u === followed.href, 10_000);
+    const lines = await settled(linesOfPage, (l) => l.length > 1, 10_000);
+    const ua = await visitor.page.call<string>(`() => navigator.userAgent`);
+    await visitor.close();
+    const point = (kind: string, slot: string, device: string) => JSON.stringify({ indexes: [countPage], blobs: [countPage, kind, slot, "", device, "US"] });
+    check("a published page opened by a visitor's phone, and one of its links followed: the Worker writes its view and its click, each one data point of the page, as the plan's six blobs (Miniflare's country, \"US\")",
+      !!drawing && arrivedAt === followed.href && !ua.includes("Headless") && JSON.stringify(lines) === JSON.stringify([point("view", "", "phone"), point("click", "newsletter", "")]), { lines, arrivedAt, href: followed.href });
+    const day = countable(Date.now()).last, written = new Date(`${day}T12:00:00Z`);
+    here.stand.points.push(...lines.map((l) => ({ at: written, ...(JSON.parse(l) as { indexes: string[]; blobs: string[] }) })));
+    const countsOf = async () => [...await sql<{ day: string; slot: string; device: string; referrer: string; count: number }[]>`
+      select day::text, slot_id as slot, device, referrer_host as referrer, count::int from page_stats_daily where page_id = ${countPage} order by day, slot_id, device, referrer_host`];
+    const countDay = (authorization?: string) => fetch(`${origin}/nightly?day=${day}`, { headers: { ...CRON, ...(authorization ? { authorization } : {}) } });
+    const unasked = await countDay(), unaskedPage = await unasked.text(), noneYet = await countsOf();
+    const countStarted = Date.now(), byDay = await countDay(`Bearer ${secret}`), byDaySaid = await byDay.json() as unknown, countTook = Date.now() - countStarted;
+    const rows = await countsOf(), expected = [{ day, slot: "", device: "phone", referrer: "", count: 1 }, { day, slot: "newsletter", device: "", referrer: "", count: 1 }];
+    check("the job with the day named and no secret answers as an address with nothing at it, and counts nothing; with it, the day's counts are in the database: the view by its device, the click by its link, one each, and its answer names no page",
+      unasked.status === 404 && /<h1[^>]*>Page not found<\/h1>/.test(unaskedPage) && noneYet.length === 0 && byDay.status === 200
+      && JSON.stringify(byDaySaid) === JSON.stringify({ counts: { days: 1, waiting: 0 } }) && JSON.stringify(rows) === JSON.stringify(expected), { unasked: unasked.status, noneYet, byDay: byDay.status, byDaySaid, rows });
+    console.log(`NOTE  the job counting one day over the stack's pages ever published: ${countTook} ms`);
+    const recounted = await countDay(`Bearer ${secret}`), night = await job(), nightSaid = await night.json() as { counts?: unknown };
+    const after = await countsOf();
+    check("run again, the day named and then as the night's run: each answers 200 with its numbers, and the day's counts are as they were",
+      recounted.status === 200 && night.status === 200 && !!nightSaid.counts && JSON.stringify(after) === JSON.stringify(expected), { recounted: recounted.status, night: night.status, counts: nightSaid.counts, after });
 
     // the five 404s these checks ask for themselves: two report pages with no live page, and three
     // buttons pressed by someone who is not the admin; anything else is an error

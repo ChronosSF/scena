@@ -113,14 +113,25 @@ export function idsIn(html: string): [string | null, string | null] {
  * opened.
  */
 export async function answerAway(page: Page): Promise<void> {
-  page.on("Fetch.requestPaused", (e: { requestId: string; request: { url: string } }) => {
-    const css = ["fonts.googleapis.com", "fonts.gstatic.com"].includes(new URL(e.request.url).hostname);
-    // not waited for: the page may have gone by the time it is answered
-    void page.send("Fetch.fulfillRequest", { requestId: e.requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: css ? "text/css" : "text/html; charset=utf-8" }],
-      body: Buffer.from(css ? "" : "<!DOCTYPE html><title>Arrived</title>").toString("base64") }).catch(() => {});
-  });
+  page.on("Fetch.requestPaused", (e: { requestId: string; request: { url: string } }) => answerHere(page, e));
   await page.send("Fetch.enable", { patterns: [{ urlPattern: "https://*", requestStage: "Request" }] });
 }
+
+/** Answers one request a page's Fetch paused, here, as answerAway answers each: a page of one word, or Google Fonts' stylesheet as an empty one. */
+export function answerHere(page: Page, e: { requestId: string; request: { url: string } }): void {
+  const css = ["fonts.googleapis.com", "fonts.gstatic.com"].includes(new URL(e.request.url).hostname);
+  // not waited for: the page may have gone by the time it is answered
+  void page.send("Fetch.fulfillRequest", { requestId: e.requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: css ? "text/css" : "text/html; charset=utf-8" }],
+    body: Buffer.from(css ? "" : "<!DOCTYPE html><title>Arrived</title>").toString("base64") }).catch(() => {});
+}
+
+/**
+ * The data points a local Worker wrote, as the lines it logged of them (apps/edge/local.ts, logs):
+ * the Worker logs each point its binding took (apps/edge/src/worker.ts), which is how a check sees
+ * what Analytics Engine was given, since the local binding keeps none.
+ */
+export const pointsLogged = (logs: readonly { message: string }[]): string[] =>
+  logs.map((l) => l.message).filter((m) => { try { return "blobs" in JSON.parse(m); } catch { return false; } });
 
 /** Whether a face the browser names is the family's own, or one of its instances. */
 export const isFace = (name: string, family: string) => name === family || name.startsWith(`${family} `);

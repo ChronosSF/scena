@@ -13,9 +13,10 @@
 //   a live page whose render at its new address could not be done when it changed address is
 //   rendered there now (decide.ts, followAddressFor, as it is), with a publish turn; with none left
 //   it waits for the next night. The pages whose links were asked about longest ago go first, and a
-//   run stops starting pages when its time is nearly up, so that every page is reached however many
-//   there are; once the day's pages are asked about, a run's time is the addresses'. It answers what
-//   it did in numbers, and names no page, link or address.
+//   run stops starting pages when its share of the run is up (NIGHTLY.linksMs, the rest kept for the
+//   deletions and the counts that follow), so that every page is reached however many there are;
+//   once the day's pages are asked about, the share is the addresses'. It answers what it did in
+//   numbers, and names no page, link or address.
 // - **The admin** (`takeDownFor`), which /admin's button will call (item 11b): the page taken down
 //   for one of four reasons, held until the admin allows it again (packages/db, allowPublishing,
 //   which needs nothing more of the app), and its owner sent email 2.
@@ -33,13 +34,19 @@ import type { Mailer, Outside } from "./outside.ts";
 import { addressesToCheck, sceneOf, unsafeStops } from "./rules.ts";
 
 /**
- * How long a run may go on starting a page's work, from its start: the route's limit
- * (app/nightly/route.ts, maxDuration, `seconds`), which Vercel allows on every plan, less the
- * longest one page can take (its Web Risk lookups, 4 s; a take-down's KV write, and the mend of one
- * that failed, 5 s each; the email, 5 s; or a render's drawing, its two uploads and its KV write),
- * so that the run answers before it is cut off.
+ * The run's time. `startMs`: how long a run may go on starting a piece of work, from its start: the
+ * route's limit (app/nightly/route.ts, maxDuration, `seconds`), which Vercel allows on every plan,
+ * less the longest one piece can take (a page's Web Risk lookups, 4 s; a take-down's KV write, and
+ * the mend of one that failed, 5 s each; the email, 5 s; or a render's drawing, its two uploads and
+ * its KV write; a day's batch of counts, two SQL API queries of 10 s at most and a write), so that
+ * the run answers before it is cut off. `linksMs`: how long the links' part (the links, then the
+ * addresses) may go on starting a page's work: every live page is due each night and the part would
+ * use the whole run once there are more than it can reach, so the last 120 s of starts are kept for
+ * what follows it, the deletions that stopped and the counts (docs/adr/0018-nightly-rollup.md), which
+ * otherwise would get none, night after night. A steady night's counts at the plan's scale are some
+ * 100 queries; a deletion to finish is rare.
  */
-export const NIGHTLY = { seconds: 300, startMs: 270_000 } as const;
+export const NIGHTLY = { seconds: 300, startMs: 270_000, linksMs: 150_000 } as const;
 
 /** What the take-downs need: the publishing queries the pipeline has, the database's take-down and the job's lists, and a mailer. */
 export interface TakeDownQueries extends Pick<PublishingQueries, "pageOf" | "published" | "turn" | "outside" | "card" | "follow"> {
@@ -55,8 +62,6 @@ export interface TakeDownQueries extends Pick<PublishingQueries, "pageOf" | "pub
   /** The email address of the account, or null when it has none any more (packages/db, getUser). */
   emailOf(userId: string): Promise<string | null>;
   mail: Mailer;
-  /** The clock the run's time is kept by, in milliseconds. */
-  now(): number;
 }
 
 /**
@@ -115,13 +120,13 @@ async function checkLinks(q: TakeDownQueries, outside: Outside, id: string, run:
 }
 
 /**
- * One run of the nightly job, in its order: the links, then the addresses, starting a page's work
- * only while there is time (NIGHTLY). A failure for one page is logged, and the run goes on. Two
- * runs at once take nothing down twice and email nobody twice: the second take-down of a page finds
- * the revision it checked no longer live, and changes nothing.
+ * One run of the nightly job's links' part, in its order: the links, then the addresses, starting a
+ * page's work only while `inTime` says so (the route's clock, to NIGHTLY.linksMs). A failure for one
+ * page is logged, and the run goes on. Two runs at once take nothing down twice and email nobody
+ * twice: the second take-down of a page finds the revision it checked no longer live, and changes
+ * nothing.
  */
-export async function nightly(q: TakeDownQueries, outside: Outside): Promise<NightlyRun> {
-  const started = q.now(), inTime = () => q.now() - started < NIGHTLY.startMs;
+export async function nightly(q: TakeDownQueries, outside: Outside, inTime: () => boolean): Promise<NightlyRun> {
   const run: NightlyRun = { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0 };
   const due = await q.toCheck();
   for (const [i, id] of due.entries()) {

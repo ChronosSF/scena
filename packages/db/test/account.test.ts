@@ -10,9 +10,9 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eq, inArray, or, sql } from "drizzle-orm";
 import { HANDLE_HOLD_DAYS, type PageDocument } from "@scena/scene";
 import { PIA_PAGE } from "@scena/scenes";
-import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, changeHandle, createPage, createUser, deleteAccount, endHolds, fileReport, forgetAccount, getPageByUser, getUser, handleAvailability, notePublished, noteSeen, noteStep, pagesTakenDown, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, unpublishPage, writeAudit, type AtTheEdge, type Database, type Made } from "../src/index.ts";
+import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, changeHandle, createPage, createUser, deleteAccount, endHolds, fileReport, forgetAccount, getPageByUser, getUser, handleAvailability, notePublished, noteSeen, noteStep, OTHERS, pagesTakenDown, publicationOf, publishPage, publishVersionBefore, saveDraft, setDayCounts, takePageDown, unpublishPage, writeAudit, type AtTheEdge, type Database, type Made } from "../src/index.ts";
 import { migrate } from "../src/migrate.ts";
-import { activationSteps, auditLog, handlesHeld, pageRevisions, pages, publishAttempts, reports, users } from "../src/schema.ts";
+import { activationSteps, auditLog, handlesHeld, pageRevisions, pageStatsDaily, pages, publishAttempts, reports, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
@@ -47,7 +47,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     draft.links.newsletter!.title = title;
     ok(await saveDraft(db, { pageId: now.id, userId, draft }));
   }
-  /** Everything the database holds of a person's own: their row, their page, its revisions and reports, their entries and the entries about the page, their steps and their attempts. */
+  /** Everything the database holds of a person's own: their row, their page, its revisions, reports and counts, their entries and the entries about the page, their steps and their attempts. */
   async function everythingOf(userId: string, pageId: string) {
     const target = `page:${pageId}`;
     return {
@@ -55,6 +55,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
       page: await db.select().from(pages).where(eq(pages.id, pageId)),
       revisions: await db.select().from(pageRevisions).where(eq(pageRevisions.pageId, pageId)).orderBy(pageRevisions.number),
       reports: await db.select().from(reports).where(eq(reports.pageId, pageId)).orderBy(reports.id),
+      counts: await db.select().from(pageStatsDaily).where(eq(pageStatsDaily.pageId, pageId)).orderBy(pageStatsDaily.day, pageStatsDaily.slotId, pageStatsDaily.device, pageStatsDaily.referrerHost),
       entries: await db.select().from(auditLog).where(or(eq(auditLog.userId, userId), eq(auditLog.target, target))).orderBy(auditLog.id),
       steps: await db.select().from(activationSteps).where(eq(activationSteps.userId, userId)).orderBy(activationSteps.step),
       attempts: await db.select().from(publishAttempts).where(eq(publishAttempts.userId, userId)),
@@ -93,6 +94,12 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     ok(await noteStep(db, { visitor: his, step: "signed-in", userId: bob.user.id }));
     await notePublished(db, bob.user.id);
     ok(await noteStep(db, { visitor: anyone, step: "opened" }));
+    // the two pages' counts of two days, as the nightly rollup sets them: Pia's, in the order of the day, the link, the device and the referrer, and Bob's
+    await setDayCounts(db, { day: "2026-12-08", pageIds: [pia.pageId], rows: [{ pageId: pia.pageId, slotId: "shop", device: "", referrerHost: "", count: 2 }] });
+    await setDayCounts(db, { day: "2026-12-07", pageIds: [pia.pageId, bob.pageId], rows: [
+      { pageId: pia.pageId, slotId: "", device: "wider", referrerHost: OTHERS, count: 3 }, { pageId: pia.pageId, slotId: "", device: "phone", referrerHost: "l.instagram.com", count: 12 },
+      { pageId: bob.pageId, slotId: "", device: "phone", referrerHost: "bob-referrer.example", count: 9 },
+    ] });
 
     const data = (await accountExport(db, pia.user.id))!;
     const profile = (await getUser(db, pia.user.id))!;
@@ -102,6 +109,10 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     expect(data.page).toEqual({ handle: "ex-pia", status: "unpublished", draft: page.draft, revisions: [
       { number: 1, publishedAt: first.publishedAt, document: first.document },
       { number: 2, publishedAt: second.publishedAt, document: second.document },
+    ], counts: [
+      { day: "2026-12-07", slotId: "", device: "phone", referrerHost: "l.instagram.com", count: 12 },
+      { day: "2026-12-07", slotId: "", device: "wider", referrerHost: OTHERS, count: 3 },
+      { day: "2026-12-08", slotId: "shop", device: "", referrerHost: "", count: 2 },
     ] });
     expect(data.page!.draft.links.newsletter!.title).toBe("Draft after");
     expect(data.activity.map((a) => a.action)).toEqual(["handle.choose", "handle.change", "page.publish", "page.publish", "page.take-down", "page.allow-publishing"]);
@@ -111,7 +122,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     expect(data.steps.every((s, i) => i === 0 || s.at >= data.steps[i - 1]!.at)).toBe(true);
     // nobody else's: the reporter, the admin and Bob are nowhere in it, nor whether the admin or the check took the page down, nor any browser's number
     const text = JSON.stringify(data);
-    for (const other of ["reporter@example.com", "a reporter's words", "page.dismiss-reports", admin.user.id, admin.user.email, bob.user.email, "ex-bob", bob.pageId, "phishing", "\"by\"", hers, his, anyone]) expect(text, other).not.toContain(other);
+    for (const other of ["reporter@example.com", "a reporter's words", "page.dismiss-reports", admin.user.id, admin.user.email, bob.user.email, "ex-bob", bob.pageId, "bob-referrer.example", "phishing", "\"by\"", hers, his, anyone]) expect(text, other).not.toContain(other);
     // an account with no page; none; one marked deleted
     const bare = ok(await createUser(db, { id: randomUUID(), email: "bare@example.com" })).user;
     expect(await accountExport(db, bare.id)).toEqual({ account: { email: "bare@example.com", displayName: null, createdAt: bare.createdAt, lastSeenAt: null }, page: null, activity: [], steps: [] });
@@ -121,7 +132,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     expect(await accountExport(db, bare.id)).toBeNull();
   });
 
-  test("the deletion's transaction: the page goes with its drafts, revisions and reports; its address held 30 days and the one it left until that one's end; the entries keep what was done, with no address or link; the account marked; nobody else's touched; the edge told inside, once", async () => {
+  test("the deletion's transaction: the page goes with its drafts, revisions, reports and counts of each day; its address held 30 days and the one it left until that one's end; the entries keep what was done, with no address or link; the account marked; nobody else's touched; the edge told inside, once", async () => {
     const pia = await someone("del-pia", "del-pia-old");
     await publish(pia);
     await save(pia.user.id, "Second");
@@ -139,7 +150,13 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     const bob = await someone("del-bob");
     await publish(bob);
     ok(await fileReport(db, { handle: "del-bob", reason: "other", text: "about Bob's page", email: "visitor@example.com" }));
+    // both pages' counts of a day
+    await setDayCounts(db, { day: "2026-12-07", pageIds: [pia.pageId, bob.pageId], rows: [
+      { pageId: pia.pageId, slotId: "", device: "phone", referrerHost: "", count: 4 }, { pageId: pia.pageId, slotId: OTHERS, device: "", referrerHost: "", count: 1 },
+      { pageId: bob.pageId, slotId: "", device: "tablet", referrerHost: "", count: 6 },
+    ] });
     const bobBefore = await everythingOf(bob.user.id, bob.pageId);
+    expect(bobBefore.counts).toHaveLength(1);
     const adminBefore = await db.select().from(auditLog).where(eq(auditLog.userId, admin.user.id)).orderBy(auditLog.id);
 
     const told: AtTheEdge[] = [];
@@ -156,7 +173,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     expect(told).toEqual([{ id: pia.pageId, handle: "del-pia", previousHandle: "del-pia-old", handleChangedAt: expect.any(Date), status: "unpublished", publishedRevisionId: null }]);
 
     const after = await everythingOf(pia.user.id, pia.pageId);
-    expect([after.page, after.revisions, after.reports]).toEqual([[], [], []]);
+    expect([after.page, after.revisions, after.reports, after.counts]).toEqual([[], [], [], []]);
     expect(after.user).toEqual([expect.objectContaining({ id: pia.user.id, deletedAt: r.at })]);
     expect(await getUser(db, pia.user.id)).toBeNull();
     // the addresses held: the page's for 30 days from now, the one it left until that one's end

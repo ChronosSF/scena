@@ -9,7 +9,7 @@
 // the browser's in tools/account-checks.ts.
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, changeHandle, createPage, createUser, deleteAccount, endHolds, fileReport, followAddress, forgetAccount, getPageByUser, getUser, notePublished, noteSeen, noteStep, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, type AccountExport, type Database, type Deleted, type TellEdge, type ToDelete } from "@scena/db";
+import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, changeHandle, createPage, createUser, deleteAccount, endHolds, fileReport, followAddress, forgetAccount, getPageByUser, getUser, notePublished, noteSeen, noteStep, OTHERS, publicationOf, publishPage, publishVersionBefore, saveDraft, setDayCounts, takePageDown, takePublishTurn, unpublishPage, writeAudit, type AccountExport, type Database, type Deleted, type TellEdge, type ToDelete } from "@scena/db";
 import { cardKey, handleKey, pageFiles, pageKey } from "@scena/edge/contract";
 import { HANDLE_HOLD_DAYS } from "@scena/scene";
 import { PIA_PAGE } from "@scena/scenes";
@@ -43,7 +43,8 @@ describe("what is said (account/messages.ts), to the letter of sheets U and X", 
   test("the account page, as it opens", () => {
     expect(ACCOUNT).toMatchObject({
       title: "Your account", signedIn: "Signed in as", page: "Your page", studio: "Open the studio", data: "Your data",
-      dataText: "One file with what Scena keeps about you: your account, your page as you last saved it, each version you published, and what you did when.",
+      // "your page's counts for each day" added for item 17, approved by the founder on 11 December 2026 ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 16)
+      dataText: "One file with what Scena keeps about you: your account, your page as you last saved it, each version you published, your page's counts for each day, and what you did when.",
       download: "Download my data", remove: "Delete your account", removeOpen: "Delete my account…", back: "Back to the studio",
       // the sheet's note
       noAddress: "Your page has no address yet.", notPublished: "Not published.",
@@ -101,6 +102,14 @@ const piaData = (): AccountExport => ({
   page: {
     handle: "pia", status: "published", draft: clone(PIA_PAGE),
     revisions: [{ number: 1, publishedAt: new Date("2026-12-01T10:00:00Z"), document: clone(PIA_PAGE) }, { number: 3, publishedAt: new Date("2026-12-07T09:30:00Z"), document: clone(PIA_PAGE) }],
+    // a day's counts as the table has them (packages/db, stats.ts): views by device and referrer, the day's other sites together, a click, the day's other links together
+    counts: [
+      { day: "2026-12-07", slotId: "", device: "phone", referrerHost: "", count: 4 },
+      { day: "2026-12-07", slotId: "", device: "phone", referrerHost: "l.instagram.com", count: 12 },
+      { day: "2026-12-07", slotId: "", device: "wider", referrerHost: "*", count: 3 },
+      { day: "2026-12-07", slotId: "*", device: "", referrerHost: "", count: 2 },
+      { day: "2026-12-07", slotId: "shop", device: "", referrerHost: "", count: 5 },
+    ],
   },
   activity: [
     { at: new Date("2026-11-20T08:05:00Z"), action: "handle.choose", meta: { to: "pia" } },
@@ -120,13 +129,21 @@ const piaData = (): AccountExport => ({
 describe("the export (account/export.ts)", () => {
   const made = new Date("2026-12-08T10:15:00.456Z");
 
-  test("holds what sheet X draws: when it was made; the account, with Google's name when there is one; the page, its draft as last saved and every version; what the account did when, a take-down of its page and its lifting among it; and the steps counted as the account's", () => {
+  test("holds what sheet X draws: when it was made; the account, with Google's name when there is one; the page, its draft as last saved, every version and (since item 17) its counts of each day; what the account did when, a take-down of its page and its lifting among it; and the steps counted as the account's", () => {
     expect(exportOf(piaData(), made)).toEqual({
       exported: "2026-12-08T10:15:00Z",
       account: { email: "pia@example.com", created: "2026-11-20T08:00:00Z", lastSeen: "2026-12-08T09:00:00Z", name: "Pia Morandi" },
       page: {
         address: "scena.example/pia", status: "published", draft: PIA_PAGE,
         published: [{ number: 1, at: "2026-12-01T10:00:00Z", document: PIA_PAGE }, { number: 3, at: "2026-12-07T09:30:00Z", document: PIA_PAGE }],
+        // the keys and the two words for the rest, approved by the founder on 11 December 2026 ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 16)
+        counts: [
+          { day: "2026-12-07", views: 4, device: "phone", from: null },
+          { day: "2026-12-07", views: 12, device: "phone", from: "l.instagram.com" },
+          { day: "2026-12-07", views: 3, device: "wider", from: "other sites" },
+          { day: "2026-12-07", clicks: 2, link: "other links" },
+          { day: "2026-12-07", clicks: 5, link: "shop" },
+        ],
       },
       activity: [
         { at: "2026-11-20T08:05:00Z", what: "handle.choose", details: { to: "pia" } },
@@ -146,7 +163,7 @@ describe("the export (account/export.ts)", () => {
     const bare: AccountExport = { account: { email: "bo@example.com", displayName: null, createdAt: made, lastSeenAt: null }, page: null, activity: [], steps: [] };
     expect(exportOf(bare, made)).toEqual({ exported: "2026-12-08T10:15:00Z", account: { email: "bo@example.com", created: "2026-12-08T10:15:00Z", lastSeen: null }, page: null, activity: [], steps: [] });
     // a page with no address
-    expect(exportOf({ ...piaData(), page: { ...piaData().page!, handle: null, status: "draft", revisions: [] } }, made).page).toMatchObject({ address: null, status: "draft", published: [] });
+    expect(exportOf({ ...piaData(), page: { ...piaData().page!, handle: null, status: "draft", revisions: [], counts: [] } }, made).page).toMatchObject({ address: null, status: "draft", published: [], counts: [] });
   });
 
   test("its file is named by the account's own address and the day it was made, in UTC as its time is; with no address, by the day alone; nothing that is not a handle reaches the name", () => {
@@ -516,6 +533,8 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
       "page_revisions.number": "page.published[].number", "page_revisions.published_at": "page.published[].at", "page_revisions.document": "page.published[].document",
       "audit_log.action": "activity[].what", "audit_log.created_at": "activity[].at", "audit_log.meta": "activity[].details",
       "activation_steps.step": "steps[].step", "activation_steps.created_at": "steps[].at",
+      "page_stats_daily.day": "page.counts[].day", "page_stats_daily.slot_id": "page.counts[].link (a click's)", "page_stats_daily.device": "page.counts[].device (a view's)",
+      "page_stats_daily.referrer_host": "page.counts[].from (a view's)", "page_stats_daily.count": "page.counts[].views or .clicks",
     };
     /** What the file leaves out, and why (docs/adr/0017-legal-and-privacy.md says the same). */
     const LEFT_OUT: Record<string, string> = {
@@ -552,6 +571,8 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
       "audit_log.id": "an entry's number", "audit_log.user_id": "the account's id, as users.id", "audit_log.target": "the page's id, as pages.id",
       "handles_reserved.handle": "nobody's: the words no page may take",
       "handles_held.handle": "nobody's: an address a deleted account's page had, with nothing of whose it was", "handles_held.held_until": "as handles_held.handle",
+      "page_stats_daily.page_id": "the page's id, as pages.id",
+      "page_stats_days.day": "nobody's: the days the nightly rollup has counted for every page", "page_stats_days.counted_at": "as page_stats_days.day",
     };
     const columns = (await db.$client<{ c: string }[]>`select table_name || '.' || column_name as c from information_schema.columns where table_schema = 'public' order by 1`).map((r) => r.c);
     expect(columns.filter((c) => !(c in IN_THE_FILE) && !(c in LEFT_OUT)), "neither in the file nor named as left out").toEqual([]);
@@ -580,6 +601,11 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     await writeAudit(db, { userId: admin.id, action: "page.dismiss-reports", target: `page:${pia.pageId}`, meta: { reports: 1 } });
     // and Bob's page taken down by the check: his
     ok(await takePageDown(db, { pageId: bob.pageId, by: "check", revision: (await getPageByUser(db, bob.userId))!.publishedRevisionId!, links: [{ slot: "shop", name: "Bob's shop", url: "https://bob.example/" }] }));
+    // the two pages' counts of a day, as the nightly rollup sets them
+    await setDayCounts(db, { day: "2026-12-07", pageIds: [pia.pageId, bob.pageId], rows: [
+      { pageId: pia.pageId, slotId: "", device: "phone", referrerHost: "l.instagram.com", count: 12 }, { pageId: pia.pageId, slotId: "", device: "wider", referrerHost: OTHERS, count: 3 },
+      { pageId: pia.pageId, slotId: "shop", device: "", referrerHost: "", count: 5 }, { pageId: bob.pageId, slotId: "", device: "tablet", referrerHost: "bob-referrer.example", count: 9 },
+    ] });
     const data = (await accountExport(db, pia.userId))!;
     const file = JSON.parse(JSON.stringify(exportOf(data, new Date())));
     const second = (d: Date | string) => new Date(d).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -589,6 +615,10 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     expect([file.page.address, file.page.status, file.page.draft]).toEqual([`scena.example/${p!.handle}`, p!.status, p!.draft]);
     const revisions = await db.$client<{ number: number; published_at: Date; document: unknown }[]>`select number, published_at, document from page_revisions where page_id = ${pia.pageId} order by number`;
     expect(file.page.published).toEqual(revisions.map((r) => ({ number: r.number, at: second(r.published_at), document: r.document })));
+    // her page's counts, a view's by its device and where it came from, a click's by its link; Bob's not among them
+    const counts = await db.$client<{ day: string; slot_id: string; device: string; referrer_host: string; count: string }[]>`select day::text, slot_id, device, referrer_host, count::text from page_stats_daily where page_id = ${pia.pageId} order by day, slot_id, device, referrer_host`;
+    expect(file.page.counts).toEqual(counts.map((c) => (c.slot_id === "" ? { day: c.day, views: Number(c.count), device: c.device, from: c.referrer_host === OTHERS ? "other sites" : c.referrer_host || null } : { day: c.day, clicks: Number(c.count), link: c.slot_id })));
+    expect(file.page.counts).toHaveLength(3);
     // the account's own entries, and the take-downs of its page and their lifting, whoever wrote them, by when they were written; nothing of who did it
     const entries = await db.$client<{ action: string; created_at: Date; meta: Record<string, unknown> }[]>`select action, created_at, meta from audit_log
       where user_id = ${pia.userId} or (target = ${`page:${pia.pageId}`} and action in ('page.take-down', 'page.allow-publishing')) order by created_at, id`;
@@ -601,12 +631,16 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     expect(file.steps.map((s: { step: string }) => s.step)).toEqual(["opened", "changed", "signed-in", "published"]);
     // nothing of anyone else's: a reporter, the admin, Bob's page, steps and browser, the visitor's, and no browser's random number
     const text = JSON.stringify(file);
-    for (const other of ["reporter@example.com", "a reporter's words", bob.email, bob.handle, bob.userId, "Bob's shop", admin.id, admin.email, "page.dismiss-reports", "\"by\"", piaBrowser, bobBrowser, visitor]) expect(text, other).not.toContain(other);
+    for (const other of ["reporter@example.com", "a reporter's words", bob.email, bob.handle, bob.userId, "Bob's shop", "bob-referrer.example", admin.id, admin.email, "page.dismiss-reports", "\"by\"", piaBrowser, bobBrowser, visitor]) expect(text, other).not.toContain(other);
   }, 30_000);
 
-  test("deleting a test account leaves no page, file or pointer: the address with no pointer, no file under the page (one no row names and more than one listing holds too), no row; held 30 days, the entries with no address; email 4 at the stand-in; the sign-in removed; another account untouched", async () => {
+  test("deleting a test account leaves no page, file or pointer: the address with no pointer, no file under the page (one no row names and more than one listing holds too), no row, its counts of each day among them; held 30 days, the entries with no address; email 4 at the stand-in; the sign-in removed; another account untouched", async () => {
     const pia = await published(`del-${Date.now().toString(36)}`), bob = await published(`keep-${Date.now().toString(36)}`);
     ok(await fileReport(db, { handle: bob.handle, reason: "other", text: "", email: null }));
+    await setDayCounts(db, { day: "2026-12-07", pageIds: [pia.pageId, bob.pageId], rows: [
+      { pageId: pia.pageId, slotId: "", device: "phone", referrerHost: "", count: 2 }, { pageId: pia.pageId, slotId: "shop", device: "", referrerHost: "", count: 1 },
+      { pageId: bob.pageId, slotId: "", device: "phone", referrerHost: "", count: 7 },
+    ] });
     expect(filesOf(pia.pageId)).toHaveLength(4);
     // files no row names: an upload whose publish failed, and more of them than one listing holds
     for (let i = 0; i < 1001; i++) mem.files.set(pageKey(pia.pageId, randomUUID()), { body: Buffer.from("stray"), customMetadata: {}, httpMetadata: {} });
@@ -626,7 +660,8 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     expect([r2.filter((a) => a === "r2 GET scena-files").length, r2.filter((a) => a.startsWith("r2 DELETE")).length, r2[0], r2.at(-1)]).toEqual([3, 1005, "r2 GET scena-files", "r2 GET scena-files"]);
     expect(stand.seen.slice(seen).filter((s) => s.method === "GET").map((s) => new URLSearchParams(s.query).get("prefix"))).toEqual(Array(3).fill(pageFiles(pia.pageId)));
     // no row of the account's left, its sign-in removed, the address held
-    expect(await db.$client`select 1 from users where id = ${pia.userId} union all select 1 from pages where id = ${pia.pageId} union all select 1 from page_revisions where page_id = ${pia.pageId}`).toHaveLength(0);
+    expect(await db.$client`select 1 from users where id = ${pia.userId} union all select 1 from pages where id = ${pia.pageId} union all select 1 from page_revisions where page_id = ${pia.pageId}
+      union all select 1 from page_stats_daily where page_id = ${pia.pageId}`).toHaveLength(0);
     expect(auth.removed).toContain(pia.userId);
     // (the client under Drizzle hands a moment over as text)
     const [hold] = (await db.$client<{ until: string }[]>`select held_until as until from handles_held where handle = ${pia.handle}`).map((h) => ({ until: new Date(h.until) }));
@@ -640,6 +675,7 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     // Bob's page, files, pointers and report, as they were
     expect({ files: filesOf(bob.pageId), pointers: [pointerAt(bob.handle), pointerAt(`${bob.handle}-old`)], page: await getPageByUser(db, bob.userId) }).toEqual(bobBefore);
     expect(await db.$client`select 1 from reports where page_id = ${bob.pageId}`).toHaveLength(1);
+    expect(await db.$client`select count::int from page_stats_daily where page_id = ${bob.pageId}`).toEqual([{ count: 7 }]);
     // asked for again from another tab: the session is gone
     expect(await deleteAccountFor(queries(pia.userId), form({ email: pia.email }))).toBe("signed-out");
   }, 30_000);

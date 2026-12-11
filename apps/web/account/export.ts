@@ -2,7 +2,7 @@
 // steps added by the founder's answer that day, "Add two, say the third"): one JSON file with what
 // the database keeps of the signed-in account (packages/db, accountExport), in the shape the sheet
 // draws: when it was made; the account; its page, with the draft as last saved and every version
-// published; what the account did when, with the take-downs of its page; and the steps the app
+// published, and, since item 17, its counts of each day; what the account did when, with the take-downs of its page; and the steps the app
 // counted as the account's. What the sign-in service notes at each sign-in is not in it, as the
 // Privacy page says. What it leaves out, and why, is held by a test that walks the schema
 // (test/account.test.ts) and said in docs/adr/0017-legal-and-privacy.md. This file is given who is
@@ -14,8 +14,9 @@
 // only from the app's own pages (SameSite=Lax, auth/cookie.ts).
 
 import { isHandle } from "@scena/scene";
-import type { AccountExport } from "@scena/db";
+import { OTHERS, type AccountExport } from "@scena/db";
 import { at } from "../address/messages.ts";
+import { COUNTS } from "./messages.ts";
 import { whatFailed, type Asking } from "../drafts/save.ts";
 
 /** A moment as the export writes it: ISO 8601, in UTC, to the second, as sheet X draws it. */
@@ -38,6 +39,13 @@ export function exportOf(data: AccountExport, made: Date) {
       status: page.status,
       draft: page.draft,
       published: page.revisions.map((r) => ({ number: r.number, at: moment(r.publishedAt), document: r.document })),
+      // Each day's counts (since item 17; the keys and the words for the rest approved by the founder
+      // on 11 December 2026, docs/adr/0017-legal-and-privacy.md, Decision 16): a view's by its device and the site
+      // it came from (none, or the day's other sites together), a click's by its link (or the day's
+      // other links together); the day in UTC.
+      counts: page.counts.map((c) => (c.slotId === ""
+        ? { day: c.day, views: c.count, device: c.device, from: c.referrerHost === OTHERS ? COUNTS.otherSites : c.referrerHost || null }
+        : { day: c.day, clicks: c.count, link: c.slotId === OTHERS ? COUNTS.otherLinks : c.slotId })),
     },
     // each entry's details (the addresses of a change, a publish's version, a take-down's reason or links) when it has any
     activity: data.activity.map((a) => ({ at: moment(a.at), what: a.action, ...(Object.keys(a.meta).length ? { details: a.meta } : {}) })),

@@ -55,7 +55,7 @@ import { asPublished } from "../apps/web/publishing/rules.ts";
 import { repoRoot, sleep, type Browser, type Page } from "./cdp.ts";
 import { FIELD } from "./address-checks.ts";
 import { accountPeople, type Stored } from "./autosave-checks.ts";
-import { facesOf, idsIn, input, isFace, originOf, settled } from "./checks.ts";
+import { answerHere, facesOf, idsIn, input, isFace, originOf, settled } from "./checks.ts";
 import { startOutside, workerStore, type StandIns } from "./outside.ts";
 import type { Stack } from "./stack.ts";
 import { FONTS_DIR } from "./typefaces.ts";
@@ -80,8 +80,8 @@ export interface PublishingHere {
   fonts: { written: string[]; there: string[] }[];
   /** What the Worker asked of anything but its bindings. */
   outbound: string[];
-  /** A request of the Worker, as curl sends one, to the public host by default. */
-  ask(path: string, options?: { method?: string; host?: string }): Promise<Answer>;
+  /** A request of the Worker, as curl sends one, to the public host by default, with the headers and the body given and nothing else. */
+  ask(path: string, options?: { method?: string; host?: string; headers?: Record<string, string>; body?: string }): Promise<Answer>;
   close(): Promise<void>;
 }
 
@@ -95,14 +95,14 @@ export async function startPublishing(app: string): Promise<PublishingHere> {
   const outside = outsideOf(setup.config);
   const fonts = [await uploadFonts(outside), await uploadFonts(outside)];
   const port = Number(new URL(edge.origin).port);
-  const ask = (path: string, { method = "GET", host = PUBLIC_HOST } = {}) => new Promise<Answer>((done, fail) => {
-    const req = request({ host: "127.0.0.1", port, path, method, headers: { host } }, (res) => {
+  const ask: PublishingHere["ask"] = (path, { method = "GET", host = PUBLIC_HOST, headers = {}, body } = {}) => new Promise<Answer>((done, fail) => {
+    const req = request({ host: "127.0.0.1", port, path, method, headers: { ...headers, host } }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (c: Buffer) => chunks.push(c));
       res.on("end", () => done({ status: res.statusCode!, headers: Object.fromEntries(Object.entries(res.headers).map(([k, v]) => [k, String(v)])), body: Buffer.concat(chunks) }));
     });
     req.on("error", fail);
-    req.end();
+    req.end(body);
   });
   return { env: stand.env, stand, edge, outside, fonts, outbound, ask, close: async () => { await stand.close(); await edge.close(); } };
 }
@@ -240,22 +240,32 @@ export function publishingPeople(h: ReturnType<typeof accountPeople>, here: Publ
   const fillLinks = (p: Person) => p.page.call(`() => { document.activeElement?.blur(); sceneStudio.store.change(({ page }) => { for (const [id, l] of Object.entries(page.links)) l.url = "https://example.com/" + id; }); }`);
   /** The page the Worker serves at `handle`, once `done` holds of it (a pointer is kept a minute, so this waits at most that, and half a minute more). */
   const atAddress = (handle: string, done: (a: Answer) => boolean) => settled(() => here.ask(`/${handle}`), done, WATCHED);
-  /** A page of the public host opened in Chrome, in a browser of its own, at 375 px: every request to that host answered by the Worker, as it answers curl. */
-  async function visit(url: string) {
+  /**
+   * A page of the public host opened in Chrome, in a browser of its own, at 375 px: every request to
+   * that host answered by the Worker, as it answers curl, with the browser's user agent and the
+   * request's body (a beacon's). `asBrowser`: this Chrome's user agent as it says it with a window, a
+   * visitor's, where headless it names itself HeadlessChrome, which the Worker does not count; and a
+   * link followed from the page arrives at a page of one word here (answerHere), nothing gone out.
+   */
+  async function visit(url: string, { asBrowser = false } = {}) {
     const context = await chrome.newContext();
     const page: Page = await chrome.newPage(context);
     await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+    if (asBrowser) await page.send("Emulation.setUserAgentOverride", { userAgent: (await page.call<string>(`() => navigator.userAgent`)).replace("HeadlessChrome/", "Chrome/") });
     await page.send("Network.enable");
-    const off = page.on("Fetch.requestPaused", (p: { requestId: string; request: { url: string; method: string } }) => {
+    type Paused = { requestId: string; request: { url: string; method: string; headers: Record<string, string>; postData?: string } };
+    const off = page.on("Fetch.requestPaused", (p: Paused) => {
       const u = new URL(p.request.url);
+      if (u.host !== PUBLIC_HOST) return answerHere(page, p);
+      const headers = Object.fromEntries(Object.entries(p.request.headers).filter(([k]) => /^(user-agent|content-type)$/i.test(k)).map(([k, v]) => [k.toLowerCase(), v]));
       // not waited for: the page may have gone by the time the Worker answers; a request left
       // unanswered shows as a page that does not load, which the check waiting for it sees
-      void here.ask(u.pathname + u.search, { method: p.request.method }).then((a) => page.send("Fetch.fulfillRequest", {
+      void here.ask(u.pathname + u.search, { method: p.request.method, headers, body: p.request.postData }).then((a) => page.send("Fetch.fulfillRequest", {
         requestId: p.requestId, responseCode: a.status, body: a.body.toString("base64"),
         responseHeaders: Object.entries(a.headers).filter(([k]) => !/^(content-length|transfer-encoding|connection|keep-alive)$/.test(k)).map(([name, value]) => ({ name, value })),
       })).catch(() => {});
     });
-    await page.send("Fetch.enable", { patterns: [{ urlPattern: `https://${PUBLIC_HOST}/*`, requestStage: "Request" }] });
+    await page.send("Fetch.enable", { patterns: [{ urlPattern: asBrowser ? "https://*" : `https://${PUBLIC_HOST}/*`, requestStage: "Request" }] });
     await page.send("Page.navigate", { url });
     await settled(() => page.call<boolean>(`(href) => location.href === href && document.readyState === "complete" && !!document.documentElement.dataset.boil`, url).catch(() => false), (ready) => ready, 15_000);
     await page.call(`() => document.fonts.ready`);

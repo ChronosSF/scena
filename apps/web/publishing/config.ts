@@ -15,6 +15,9 @@
 // the one replies go to, the founder's, which reports go to as well. Without it nothing is
 // sent, and the server's log says what would have been. The nightly job's secret (nightlySecret)
 // is read here too: without it the job's route answers no one. docs/adr/0016-abuse-controls.md
+//
+// Counting, the nightly job's counts of each day from Analytics Engine, is set up on its own too
+// (readCountingConfig): its token, on publishing's account. docs/adr/0018-nightly-rollup.md
 
 import { isLoopback, type Env } from "../auth/config.ts";
 
@@ -100,6 +103,31 @@ export function readEmailConfig(env: Env): { ok: true; config: EmailConfig } | {
   const url = address("SCENA_RESEND_URL", value("SCENA_RESEND_URL") || "https://api.resend.com", problems);
   if (problems.length) return { ok: false, problems };
   return { ok: true, config: { url, key: value("SCENA_RESEND_API_KEY"), from: value("SCENA_EMAIL_FROM"), replyTo: value("SCENA_EMAIL_REPLY_TO") } };
+}
+
+/** Analytics Engine's SQL API: https://api.cloudflare.com/client/v4/accounts/<account>/analytics_engine/sql, with a token that may read the account's analytics. */
+export interface CountingConfig {
+  url: string;
+  token: string;
+}
+
+/**
+ * Counting as the environment sets it up: the nightly job's counts of each day (stats/rollup.ts),
+ * read from Analytics Engine's SQL API with a token of its own (Account Analytics: Read), on the
+ * account publishing names (SCENA_CLOUDFLARE_ACCOUNT_ID), at Cloudflare's API where publishing has
+ * it (SCENA_CLOUDFLARE_API_URL, which the stand-in takes). Null when the token is not set: a server
+ * that does not count; with the token and no account, or a wrong address, what is wrong by name.
+ */
+export function readCountingConfig(env: Env): { ok: true; config: CountingConfig } | { ok: false; problems: string[] } | null {
+  const value = (name: string) => env[name]?.trim() ?? "";
+  if (value("SCENA_ANALYTICS_API_TOKEN") === "") return null;
+  const problems: string[] = [];
+  const account = value("SCENA_CLOUDFLARE_ACCOUNT_ID");
+  if (!account) problems.push("SCENA_CLOUDFLARE_ACCOUNT_ID is not set");
+  else if (!PART.test(account)) problems.push("SCENA_CLOUDFLARE_ACCOUNT_ID has characters an id or a bucket name does not");
+  const api = address("SCENA_CLOUDFLARE_API_URL", value("SCENA_CLOUDFLARE_API_URL") || "https://api.cloudflare.com/client/v4", problems);
+  if (problems.length) return { ok: false, problems };
+  return { ok: true, config: { url: `${api}/accounts/${account}/analytics_engine/sql`, token: value("SCENA_ANALYTICS_API_TOKEN") } };
 }
 
 /**

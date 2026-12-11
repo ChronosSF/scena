@@ -52,10 +52,11 @@ async function given(operator: { name: string; postalAddress: string; privacyEma
 // the data left out until the accounts exist; with the sentence on what a published page counts added on 9 December 2026 (item 15)
 // and approved by the founder on 10 December 2026 ("Approve"); and, for item 16 on 10 December 2026, that sentence and the one on
 // the servers that deliver the page changed for the country, Cloudflare's line changed for the counts it keeps, and the line on how
-// long they are kept added, approved by the founder the same day ("Approve")
+// long they are kept added, approved by the founder the same day ("Approve"); and, for item 17 on 11 December 2026, that line
+// changed for each day's totals kept after the counts, with the date, approved by the founder the same day ("Approve")
 const PRIVACY_DRAFT = `# Privacy
 
-Last updated on 10 December 2026.
+Last updated on 11 December 2026.
 
 **In short**
 
@@ -101,7 +102,7 @@ These companies work for us, under contract, and may not use your data for anyth
 
 - Your account and your page: until you delete your account.
 - After you delete it: your page's address is held for 30 days, so that nobody else can take it at once. The record of what was done stays, without saying who did it.
-- A published page's counts: three months.
+- A published page's counts: three months; its totals for each day, without the country, until its owner deletes their account.
 - A reporter's email address: until the report is settled.
 
 ## Your rights
@@ -186,9 +187,9 @@ describe("the two pages' words (legal/texts.ts), as LegalPage.tsx draws them", (
     expect(await page("TERMS")).toBe(TERMS_DRAFT);
   });
 
-  test("each says when it was last changed: the Privacy page on 10 December 2026, with the country a published page counts by, and the Terms on 8 December 2026", async () => {
+  test("each says when it was last changed: the Privacy page on 11 December 2026, with each day's totals kept after the counts (approved by the founder that day), and the Terms on 8 December 2026", async () => {
     const { PRIVACY, TERMS } = await import("../legal/texts.ts");
-    expect([PRIVACY.updated, TERMS.updated]).toEqual(["10 December 2026", "8 December 2026"]);
+    expect([PRIVACY.updated, TERMS.updated]).toEqual(["11 December 2026", "8 December 2026"]);
   });
 });
 

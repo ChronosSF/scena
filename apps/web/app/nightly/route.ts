@@ -8,9 +8,21 @@
 // stopped after their transaction are finished, and the holds of deleted accounts' addresses that
 // are over are removed (account/delete.ts, finishDeletions; docs/adr/0017-legal-and-privacy.md),
 // whatever came of the links: on a server with no publishing too, and after a links' part that
-// stopped, since neither needs publishing. Its answer is the run's numbers, which go to the server's
-// log too; it names no page, link, address or account. A part that could not run or stopped makes it
-// answer an error (503 for no publishing, 500 for a stop), after the other part has run.
+// stopped, since neither needs publishing. Third, with the time left and whatever came of the other
+// two, each day's counts not yet kept are read from Analytics Engine into the database
+// (stats/rollup.ts, countDays; docs/adr/0018-nightly-rollup.md), which a day counted again leaves as
+// they were. The links' part starts pages only during its share of the run (NIGHTLY.linksMs, 150 s),
+// since every live page is due each night and it would otherwise take the whole run once there are
+// more than one run reaches; the deletions and the counts start work until the run's own mark
+// (NIGHTLY.startMs, 270 s). What any part could not reach waits, said as `waiting` in the answer and
+// the log. Its answer is the run's numbers, which go to the server's log too; it names no page,
+// link, address or account. A part that could not run or stopped makes it answer an error (503 for
+// no publishing or no counting, 500 for a stop), after the others have run.
+//
+// With `?day=YYYY-MM-DD`, from the same scheduler with the same secret (the founder by hand, say),
+// it counts that day alone, again whether or not it was, and answers its numbers: a day that has
+// been over for two hours and is among those a run may count (stats/rollup.ts, dayNamed); any other
+// is a 400.
 
 import { notFound } from "next/navigation";
 import { finishDeletions, type Finished } from "../../account/delete.ts";
@@ -19,38 +31,72 @@ import { whatFailed } from "../../drafts/save.ts";
 import { mayRun } from "../../publishing/job.ts";
 import { takeDownQueries } from "../../publishing/queries.ts";
 import { NIGHTLY, nightly, type NightlyRun } from "../../publishing/takedown.ts";
+import { countQueries } from "../../stats/queries.ts";
+import { countDays, dayNamed, type Counted } from "../../stats/rollup.ts";
 
 /** The run's limit, in seconds: takedown.ts, NIGHTLY.seconds, which a test holds this to (Next.js reads it as written). */
 export const maxDuration = 300;
 
+const NO_COUNTING = "nightly: counting is not set up on this server, so no day was counted";
+const countsSaid = (c: Counted) => `days counted ${c.days}, still waiting ${c.waiting}`;
+
 export async function GET(request: Request): Promise<Response> {
   // first, and before anything else is read or asked
   if (!mayRun(request)) notFound();
-  const started = Date.now();
+  // one clock for the run: the links' part starts pages until its share is up, the others until the run's time is
+  const started = Date.now(), inTime = () => Date.now() - started < NIGHTLY.startMs, linksInTime = () => Date.now() - started < NIGHTLY.linksMs;
+  const took = () => `in ${((Date.now() - started) / 1000).toFixed(1)} s`;
+  const asked = new URL(request.url).searchParams.get("day");
+  const c = countQueries();
+  if (asked !== null) {
+    if (!c.ask) { console.error(NO_COUNTING); return new Response(null, { status: 503 }); }
+    // the run's own string for the day, never the request's, in the query and the log
+    const day = dayNamed(asked, c.now());
+    if (day === null) { console.error("nightly: the day named is not one that can be counted"); return new Response(null, { status: 400 }); }
+    try {
+      const counts = await countDays(c, c.ask, inTime, day);
+      console.log(`nightly: the day named, ${day}: ${countsSaid(counts)}; ${took()}`);
+      return Response.json({ counts });
+    } catch (e) {
+      console.error(`nightly: the counts could not be made: ${whatFailed(e)}`);
+      return new Response(null, { status: 500 });
+    }
+  }
+
   const q = takeDownQueries();
   let run: NightlyRun | null = null;
   if (!q.outside) console.error("nightly: publishing is not set up on this server, so no link was checked and no page followed");
   else {
     try {
-      run = await nightly(q, q.outside);
+      run = await nightly(q, q.outside, linksInTime);
     } catch (e) {
       console.error(`nightly: the run stopped: ${whatFailed(e)}`);
     }
   }
   let deletions: Finished | null = null;
   try {
-    deletions = await finishDeletions(finishingQueries(), () => Date.now() - started < NIGHTLY.startMs);
+    deletions = await finishDeletions(finishingQueries(), inTime);
   } catch (e) {
     console.error(`nightly: the deletions could not be finished: ${whatFailed(e)}`);
+  }
+  let counts: Counted | null = null;
+  if (!c.ask) console.error(NO_COUNTING);
+  else {
+    try {
+      counts = await countDays(c, c.ask, inTime);
+    } catch (e) {
+      console.error(`nightly: the counts could not be made: ${whatFailed(e)}`);
+    }
   }
   const said = [
     run && `checked ${run.checked}, taken down ${run.takenDown}, could not be checked ${run.unchecked}, followed ${run.followed}, still waiting ${run.waiting}`,
     deletions && `deletions finished ${deletions.finished}, still waiting ${deletions.waiting}, holds ended ${deletions.holdsEnded}`,
+    counts && countsSaid(counts),
   ].filter(Boolean);
-  if (said.length) console.log(`nightly: ${said.join("; ")}; in ${((Date.now() - started) / 1000).toFixed(1)} s`);
-  if (!q.outside) return new Response(null, { status: 503 });
-  if (!run || !deletions) return new Response(null, { status: 500 });
-  return Response.json({ ...run, deletions });
+  if (said.length) console.log(`nightly: ${said.join("; ")}; ${took()}`);
+  if (!q.outside || !c.ask) return new Response(null, { status: 503 });
+  if (!run || !deletions || !counts) return new Response(null, { status: 500 });
+  return Response.json({ ...run, deletions, counts });
 }
 
 /** Every other method: nothing here. */

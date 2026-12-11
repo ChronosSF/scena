@@ -1,11 +1,11 @@
-// Publishing as this server process has it set up. Server code only: the server actions of
-// publishing, of the address picker, of a report and of /admin, and the nightly job's route.
-// Nothing a browser loads may import this file, or anything that does (test/boundary.test.ts holds
-// the app to that): the keys, the token and email's key are here.
+// Publishing as this server process has it set up, with email and counting. Server code only: the
+// server actions of publishing, of the address picker, of a report and of /admin, and the nightly
+// job's route. Nothing a browser loads may import this file, or anything that does
+// (test/boundary.test.ts holds the app to that): the keys, the tokens and email's key are here.
 
 import "server-only";
-import { readEmailConfig, readPublishConfig } from "./config.ts";
-import { mailerOf, outsideOf, type Mailer, type Outside } from "./outside.ts";
+import { readCountingConfig, readEmailConfig, readPublishConfig } from "./config.ts";
+import { analyticsOf, mailerOf, outsideOf, type AskAnalytics, type Mailer, type Outside } from "./outside.ts";
 
 let outside: Outside | null | undefined;
 let email: { mailer: Mailer; founder: string | null } | undefined;
@@ -42,3 +42,19 @@ function emailSetup(): { mailer: Mailer; founder: string | null } {
 
 export const emailing = (): Mailer => emailSetup().mailer;
 export const founder = (): string | null => emailSetup().founder;
+
+let analytics: AskAnalytics | null | undefined;
+
+/**
+ * Analytics Engine's SQL API as the environment sets it up, for the nightly job's counts
+ * (stats/rollup.ts), or null when it does not: a server that does not count. A configuration that is
+ * wrong is said once in the server's log, by the variables' names, and counts nothing.
+ */
+export function counting(): AskAnalytics | null {
+  if (analytics === undefined) {
+    const setup = readCountingConfig(process.env);
+    if (setup && !setup.ok) console.error(`counting: not set up on this server: ${setup.problems.join("; ")}`);
+    analytics = setup?.ok ? analyticsOf(setup.config) : null;
+  }
+  return analytics;
+}

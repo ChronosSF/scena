@@ -3,7 +3,7 @@
 // keeps what it is given; the contract (src/contract.ts); and its two pages (src/pages.ts).
 // tools/verify-edge.ts runs the Worker itself, in workerd, and opens what it serves in Chrome.
 import { createHash } from "node:crypto";
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { RESERVED_HANDLES } from "@scena/db";
@@ -11,7 +11,7 @@ import { RUNTIME_SHA256 } from "@scena/renderer";
 import { HANDLE_PATTERN, TYPEFACES, fontFile, isHandle } from "@scena/scene";
 import { BEACON_BYTES, CLICK_PATH, HOST_MAX, VIEW_PATH, VIEWPORTS } from "@scena/scene/beacon";
 import { cardFace, cardFile } from "@scena/scene/card";
-import { BLOBS, CARD_HEADERS, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, pageKey, readPointer } from "../src/contract.ts";
+import { BLOBS, CARD_HEADERS, DATASET, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, blobColumn, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, pageKey, readPointer } from "../src/contract.ts";
 import { noticePage } from "../src/pages.ts";
 import { POINTERS_KEPT, POINTER_MS, makeHandler, pageHeaders, type EdgeCache, type Env } from "../src/worker.ts";
 
@@ -422,10 +422,19 @@ describe("a page's beacons (plan §6.4), POST /_/v and /_/c", () => {
     const view = { indexes: [PAGE], blobs: [PAGE, "view", "", "l.instagram.com", "phone", "IT"] }, click = { indexes: [PAGE], blobs: [PAGE, "click", "shop", "", "", "IT"] };
     expect(e.points).toEqual([view, click, view, click]);
     expect(lines).toEqual(e.points.map((p) => JSON.stringify(p)));
-    // the names a reader of the dataset takes the places from
+    // the names a reader of the dataset takes the places from, and the columns they are in
     expect(BLOBS).toEqual(["page", "kind", "slot", "referrer", "device", "country"]);
+    expect(BLOBS.map(blobColumn)).toEqual(["blob1", "blob2", "blob3", "blob4", "blob5", "blob6"]);
     for (const line of lines) for (const value of [...Object.values(VISITOR), "Instagram", "iPhone", REV1, "scena.example", "links.piamorandi.it", "/pia"]) expect(line, value).not.toContain(value);
     expect(e.reads).toEqual({ kv: [], r2: [] });
+  });
+
+  test("the dataset the binding writes to is the one the reader asks for: wrangler.jsonc's one Analytics Engine dataset is DATASET, the contract's, a plain SQL name", () => {
+    // wrangler.jsonc: JSON with comments on lines of their own
+    const text = readFileSync(fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)), "utf8");
+    const worker = JSON.parse(text.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n")) as { analytics_engine_datasets: { binding: string; dataset: string }[] };
+    expect(worker.analytics_engine_datasets).toEqual([{ binding: "BEACONS", dataset: DATASET }]);
+    expect(DATASET).toMatch(/^[a-z_]+$/);
   });
 
   test("only the values it knows are taken, the class as the list spells it, the host in lowercase: another key in the body is not in the point; no referrer, each class, a host as long as one may be, a host with capitals (an Android app's, as Chrome names it) or with \"_\"", async () => {

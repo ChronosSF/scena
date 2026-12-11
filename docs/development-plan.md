@@ -384,7 +384,7 @@ Why not all-in Cloudflare: Next.js on Workers via OpenNext works but adds fricti
 ```
 Visitors ──► Cloudflare edge Worker ──► KV: handle/hostname → { pageId, revisionId }
                      │                   R2: p/{pageId}/{revisionId}.html, og.png, fonts/
-                     └──► /_/v, /_/c beacons ──► Analytics Engine ──(nightly cron)──► Postgres rollups
+                     └──► /_/v, /_/c beacons ──► Analytics Engine ──(app's nightly job)──► Postgres rollups
 
 Users ──► app.scena.example (Next.js on Vercel)
            ├── Supabase Auth (magic link, Google)
@@ -399,7 +399,7 @@ Users ──► app.scena.example (Next.js on Vercel)
 
 ```
 apps/web          Next.js app: editor, dashboard, billing, publish API, webhooks
-apps/edge         Cloudflare Worker: page serving, beacons, nightly rollup cron
+apps/edge         Cloudflare Worker: page serving, beacons
 packages/scene    SceneDocument and PageDocument types, zod schemas, migrations, lint
 packages/renderer renderPage(), runtime script, snapshot tests, OG template
 packages/scenes   Built-in scenes (desk, pinboard, shop-window) as JSON + source SVGs
@@ -422,7 +422,7 @@ Postgres. Documents that the renderer consumes are stored as JSONB and validated
 | `assets` | `id`, `owner_user_id`, `scene_id` (nullable), `kind`, `r2_key`, `mime`, `bytes`, `width`, `height`, `sha256`, `sanitized` bool, `node_count`, `created_at` | Phase 2. Dedupe on `(owner_user_id, sha256)`. |
 | `domains` | `id`, `page_id`, `hostname` (unique), `cf_custom_hostname_id`, `status` (`pending` / `verifying` / `active` / `failed` / `detached`), `ssl_status`, `verification_txt`, `detach_after` (for downgrades), `created_at` | |
 | `subscriptions` | `id`, `user_id`, `stripe_customer_id`, `stripe_subscription_id`, `plan` (`free` / `pro`), `status` (Stripe status), `current_period_end`, `cancel_at_period_end`, `grace_until` | Entitlements are derived in code from `plan` + `status` + `grace_until`. |
-| `page_stats_daily` | `page_id`, `day`, `slot_id` (null for page views), `device` (a view's viewport class, `phone` / `tablet` / `wider`; none for a click, which does not send it), `referrer_host`, `count` | Nightly rollup from Analytics Engine. Primary key on the five dimensions. |
+| `page_stats_daily` | `page_id`, `day`, `slot_id` (`""` for page views), `device` (a view's viewport class, `phone` / `tablet` / `wider`; `""` for a click, which does not send it), `referrer_host` (`""` for none), `count` | Nightly rollup from Analytics Engine, a day's counts set whole each time it is counted; no country. Primary key on the five dimensions, so `""` where a dimension has none; a page's day keeps its 100 largest groups of views and of clicks, the rest counted together (`*`). Rows go with their page. Built in item 17 (ADR 0018). |
 | `handles_reserved` | `handle` | Brand words, routes (`app`, `api`, `_`, `admin`, `help`), offensive terms. |
 | `audit_log` | `id`, `user_id`, `action`, `target`, `meta` JSONB, `created_at` | Publishes, domain changes, plan changes. |
 
@@ -474,7 +474,7 @@ Pointer propagation through KV takes a few seconds; the 60-second in-isolate cac
 
 - Once for a load, when the page is first shown, the runtime of a published page (its ids given at publish) sends `navigator.sendBeacon('/_/v', {p, r, ref, w})`, a string of JSON sent as plain text, with page id, revision, document referrer host (no path or query) and viewport class (`phone` under 600 px, `tablet` under 1024, `wider`). On link click (panel button or fallback list, by pointer or keyboard, the middle button and modifier keys included), `sendBeacon('/_/c', {p, s})` with the slot id, then lets the navigation proceed. Names, paths, classes and limits live in `@scena/scene/beacon`; the studio's preview, exports and demo pages send nothing. No redirect hop: destination links stay direct, which users and destinations prefer; the trade-off is a 5 to 10 percent undercount, stated in the dashboard. Built in item 15, with a Worker that answers 204 whatever was sent (ADR 0013, Decision 13).
 - The Worker drops known bot user agents (a request with none, or with one that does not begin `Mozilla/` as a browser's does, and a short list of words for the bots that wear a browser's, none a phone's name could hold), drops requests without the JSON body, attaches the country from Cloudflare's request data (`request.cf.country`, nothing else of it), and writes one data point to Analytics Engine: blobs `[pageId, kind, slotId, referrerHost, device, country]`, index `pageId`, the device being a view's viewport class and the order declared once (`BLOBS`, `@scena/edge/contract`). Built in item 16 (ADR 0013, Decision 14); a limit on how often is a rule on the zone, not built.
-- The dashboard queries Analytics Engine's SQL API from a Next.js server action, cached for five minutes. A Worker cron at 03:00 UTC rolls up the previous day into `page_stats_daily`.
+- The dashboard queries Analytics Engine's SQL API from a Next.js server action, cached for five minutes. The app's nightly job (`GET /nightly`, Vercel's Cron at 03:00 UTC) rolls up each day not yet counted, the previous day on an ordinary night, into `page_stats_daily`, the grouping done by the SQL API; the same route with `?day=` counts one day again by hand. Built in item 17 (ADR 0018).
 - No cookies, no IP storage, no fingerprinting. This is what makes the pages banner-free in the EU.
 
 ### 6.5 Cost at scale
@@ -507,7 +507,7 @@ Link-in-bio services attract phishing. Minimum set: Safe Browsing check at publi
 
 - Supabase Auth with email magic link (OTP code shown as well, for people who open the email on another device) and Google. No passwords to store or reset.
 - Sessions via `@supabase/ssr` cookies on `app.scena.example` only.
-- Account deletion: unpublish, delete R2 objects and KV pointers, delete Stripe customer, anonymise rollups, remove the user. Export: a JSON of the page document and daily stats.
+- Account deletion: unpublish, delete R2 objects and KV pointers, delete Stripe customer, delete the page's rollups with the page, remove the user. Export: a JSON of the page document and daily stats.
 - Admin: a single `is_admin` flag on Vittoria's user, gating an `/admin` route for unpublishing reported pages and reviewing scenes in phase 3.
 
 ### 7.2 Payments

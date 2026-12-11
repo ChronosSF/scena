@@ -3,12 +3,14 @@
 // DeleteObject, for the files of a revision that was not written and a deleted account's, and
 // ListObjectsV2, for the files under a deleted account's page), Cloudflare KV through Cloudflare's REST API (Write
 // key-value pair; Delete key-value pair, to mend an edge told something its operation then undid,
-// and for a deleted account's page), and Google Web Risk's Lookup API (uris.search); and, to tell a
-// page's owner it was taken down, or an account's owner it was deleted, Resend's API (Send email).
+// and for a deleted account's page), and Google Web Risk's Lookup API (uris.search); to tell a
+// page's owner it was taken down, or an account's owner it was deleted, Resend's API (Send email);
+// and, for the nightly job's counts, Cloudflare's Analytics Engine SQL API (analyticsOf).
 // Nothing else is sent anywhere. What the requests are, and the pages of the services'
 // documentation they follow, are in docs/adr/0014-publish-pipeline.md,
-// docs/adr/0016-abuse-controls.md and docs/adr/0017-legal-and-privacy.md; the checks send them to
-// local stand-ins that answer as the services are documented to (tools/outside.ts).
+// docs/adr/0016-abuse-controls.md, docs/adr/0017-legal-and-privacy.md and
+// docs/adr/0018-nightly-rollup.md; the checks send them to local stand-ins that answer as the
+// services are documented to (tools/outside.ts).
 //
 // An error says which service failed and how (its status, or that it did not answer), and never
 // the address asked, which for Web Risk carries the person's link, nor anything sent. No key or
@@ -17,11 +19,11 @@
 
 import { AwsClient } from "aws4fetch";
 import { OBJECT_CACHE, type Pointer } from "@scena/edge/contract";
-import type { EmailConfig, PublishConfig } from "./config.ts";
+import type { CountingConfig, EmailConfig, PublishConfig } from "./config.ts";
 import { oneLine } from "./messages.ts";
 
 /** How long each service is given. Together they stay well inside the function's own limit (app/studio/page.tsx, maxDuration). */
-export const WAIT_MS = { r2: 5000, kv: 5000, webRisk: 4000, email: 5000 } as const;
+export const WAIT_MS = { r2: 5000, kv: 5000, webRisk: 4000, email: 5000, analytics: 10_000 } as const;
 
 /** One email, plain text, to one address. */
 export interface Email {
@@ -102,6 +104,31 @@ export function mailerOf(config: EmailConfig | null): Mailer {
       await res.body?.cancel();
       if (!res.ok) throw new Error(`Resend answered ${res.status}`);
     },
+  };
+}
+
+/** A query of Analytics Engine's SQL API, and the rows it answers, each by the names the query gave its columns. Throws when the API does not answer with rows. */
+export type AskAnalytics = (query: string) => Promise<Record<string, unknown>[]>;
+
+/**
+ * Analytics Engine's SQL API, as Cloudflare's pages on it say (read on 11 December 2026): one POST
+ * to the account's analytics_engine/sql, the query itself as the body, the token as a bearer token;
+ * the answer, in the JSON format the query asks for, an object whose `data` is the rows (beside
+ * `meta`, the columns' names and types, and `rows`, how many). Any status but 200, or an answer
+ * without rows, is a failure said by its status alone; the query is in no error, as it names pages.
+ */
+export function analyticsOf(config: CountingConfig): AskAnalytics {
+  return async (query) => {
+    const res = await asked("Analytics Engine", () => fetch(config.url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "text/plain; charset=utf-8" },
+      body: query,
+      signal: AbortSignal.timeout(WAIT_MS.analytics),
+    }));
+    if (res.status !== 200) { await res.body?.cancel(); throw new Error(`Analytics Engine answered ${res.status}`); }
+    const answer = (await res.json().catch(() => null)) as { data?: unknown } | null;
+    if (!Array.isArray(answer?.data) || !answer.data.every((r) => typeof r === "object" && r !== null && !Array.isArray(r))) throw new Error("Analytics Engine answered with something that is not rows");
+    return answer.data as Record<string, unknown>[];
   };
 }
 

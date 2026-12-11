@@ -49,10 +49,10 @@ function workspaceFile(spec: string): string | null {
 
 // What no module in the browser may import.
 const REFUSED_PACKAGES = [/^@scena\/db$/, /^@supabase\//, /^next\/headers$/, /^server-only$/, /^postgres$/, /^drizzle-orm/, /^aws4fetch$/, /^@resvg\//];
-// The server modules of sign-in, of publishing and of the account: they hold the keys, the token
-// and the session.
+// The server modules of sign-in, of publishing, of the account and of the counts: they hold the
+// keys, the tokens and the session.
 const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/auth/supabase.ts", "apps/web/auth/server.ts", "apps/web/auth/session.ts", "apps/web/auth/config.ts",
-  "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts", "apps/web/publishing/job.ts", "apps/web/account/queries.ts"];
+  "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts", "apps/web/publishing/job.ts", "apps/web/account/queries.ts", "apps/web/stats/queries.ts"];
 
 const onDisk = (file: string) => readFileSync(file, "utf8");
 
@@ -83,7 +83,7 @@ function browserGraph(entries: string[], read = onDisk, exists: (file: string) =
   return { modules: [...seen].map(rel), problems };
 }
 
-const all = [...sources(join(WEB, "app")), ...sources(join(WEB, "auth")), ...sources(join(WEB, "drafts")), ...sources(join(WEB, "address")), ...sources(join(WEB, "activation")), ...sources(join(WEB, "publishing")), ...sources(join(WEB, "account"))];
+const all = [...sources(join(WEB, "app")), ...sources(join(WEB, "auth")), ...sources(join(WEB, "drafts")), ...sources(join(WEB, "address")), ...sources(join(WEB, "activation")), ...sources(join(WEB, "publishing")), ...sources(join(WEB, "account")), ...sources(join(WEB, "stats"))];
 const clientEntries = all.filter((f) => directive(readFileSync(f, "utf8")) === "use client");
 
 describe("what the browser gets of the web app", () => {
@@ -131,7 +131,7 @@ describe("what the browser gets of the web app", () => {
     expect(directive(readFileSync(join(WEB, "publishing", "actions.ts"), "utf8"))).toBe("use server");
     expect(directive(readFileSync(join(WEB, "account", "actions.ts"), "utf8"))).toBe("use server");
     // Next.js fails a build in which a client module imports one of these
-    for (const f of ["auth/server.ts", "auth/db.ts", "publishing/env.ts", "account/queries.ts"]) expect(readFileSync(join(WEB, f), "utf8"), f).toMatch(/^import "server-only";$/m);
+    for (const f of ["auth/server.ts", "auth/db.ts", "publishing/env.ts", "account/queries.ts", "stats/queries.ts"]) expect(readFileSync(join(WEB, f), "utf8"), f).toMatch(/^import "server-only";$/m);
   });
 
   test("the publishable key is the Supabase key every request's client is made with; the secret key is read by the configuration alone, only on the server, for removing a deleted account's sign-in", () => {
@@ -146,16 +146,16 @@ describe("what the browser gets of the web app", () => {
     expect(all.filter((f) => /\bsecretKey\(\)/.test(readFileSync(f, "utf8"))).map(rel).sort()).toEqual(["apps/web/account/queries.ts", "apps/web/auth/env.ts"]);
   });
 
-  test("publishing's keys and token, email's key and the nightly job's secret are read by its configuration alone, from the environment the server gives it (publishing/env.ts)", () => {
+  test("publishing's keys and token, email's key, counting's token and the nightly job's secret are read by its configuration alone, from the environment the server gives it (publishing/env.ts)", () => {
     const config = readFileSync(join(WEB, "publishing", "config.ts"), "utf8");
     const named = new Set([...config.matchAll(/"(SCENA_[A-Z0-9_]+)"/g)].map((m) => m[1]));
-    expect([...named].sort()).toEqual(["SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_EMAIL_FROM", "SCENA_EMAIL_REPLY_TO", "SCENA_KV_API_TOKEN", "SCENA_KV_NAMESPACE_ID", "SCENA_R2_ACCESS_KEY_ID", "SCENA_R2_BUCKET",
+    expect([...named].sort()).toEqual(["SCENA_ANALYTICS_API_TOKEN", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_EMAIL_FROM", "SCENA_EMAIL_REPLY_TO", "SCENA_KV_API_TOKEN", "SCENA_KV_NAMESPACE_ID", "SCENA_R2_ACCESS_KEY_ID", "SCENA_R2_BUCKET",
       "SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_URL", "SCENA_RESEND_API_KEY", "SCENA_RESEND_URL", "SCENA_WEB_RISK_KEY", "SCENA_WEB_RISK_URL"]);
     expect(config).toMatch(/env\.CRON_SECRET\b/);
     // no other module of the app names one of them
-    expect(all.filter((f) => rel(f) !== "apps/web/publishing/config.ts" && /SCENA_(R2|KV|WEB_RISK|CLOUDFLARE|RESEND|EMAIL)_|CRON_SECRET/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
+    expect(all.filter((f) => rel(f) !== "apps/web/publishing/config.ts" && /SCENA_(R2|KV|WEB_RISK|CLOUDFLARE|RESEND|EMAIL|ANALYTICS)_|CRON_SECRET/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
     const env = readFileSync(join(WEB, "publishing", "env.ts"), "utf8");
-    for (const read of [/readPublishConfig\(process\.env\)/, /readEmailConfig\(process\.env\)/]) expect(env).toMatch(read);
+    for (const read of [/readPublishConfig\(process\.env\)/, /readEmailConfig\(process\.env\)/, /readCountingConfig\(process\.env\)/]) expect(env).toMatch(read);
     expect(readFileSync(join(WEB, "publishing", "job.ts"), "utf8")).toMatch(/nightlySecret\(process\.env\)/);
   });
 });

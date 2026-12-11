@@ -34,7 +34,7 @@ import { renderPublished } from "../apps/web/publishing/decide.ts";
 import { asPublished } from "../apps/web/publishing/rules.ts";
 import { LOOKS, axe, look, type AxeFinding } from "./a11y.ts";
 import { launch, repoRoot, type Browser, type Page } from "./cdp.ts";
-import { BUDGET, answerAway, checks, facesOf, isFace, originOf, settled } from "./checks.ts";
+import { BUDGET, answerAway, checks, facesOf, isFace, originOf, pointsLogged, settled } from "./checks.ts";
 import { SHIFTS, TWO_FRAMES, facesHere } from "./typeface-checks.ts";
 import { FONTS_DIR } from "./typefaces.ts";
 
@@ -78,7 +78,7 @@ function ask(path: string, { host = `localhost:${port}`, method = "GET", headers
   });
 }
 /** The data points the Worker has written since its `from`th line of log: the lines that are one, as they were written. */
-const pointLines = (from: number) => edge.logs().slice(from).map((l) => l.message).filter((m) => { try { return "blobs" in JSON.parse(m); } catch { return false; } });
+const pointLines = (from: number) => pointsLogged(edge.logs().slice(from));
 /** A data point's line, as the plan has it: index the page, then the six blobs in the plan's order. */
 const pointLine = (page: string, kind: string, slot: string, referrer: string, device: string, country: string) => JSON.stringify({ indexes: [page], blobs: [page, kind, slot, referrer, device, country] });
 /** An answer's own headers: without those that only carry it (length, chunks, the connection, the date). */

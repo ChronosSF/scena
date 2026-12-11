@@ -306,7 +306,9 @@ the one place a request becomes a beacon, and the bot, the country and the devic
 
 - **The data point.** One for each beacon taken, given to the binding's `writeDataPoint`
   (`BEACONS`, the dataset `scena_beacons` in `wrangler.jsonc`, a plain SQL name so that a query
-  needs no quotes): its one index the page's id, and its blobs the plan's six in the plan's order,
+  needs no quotes; since item 17 the name is `DATASET` in the contract too, which the nightly
+  rollup asks for and a test holds `wrangler.jsonc` to, and the referrer's rule, `isHost`, is the
+  contract's, which the rollup holds the dataset's answers to: [ADR 0018](0018-nightly-rollup.md)): its one index the page's id, and its blobs the plan's six in the plan's order,
   each a string, `""` where the beacon has none: the page's id; `view` or `click`; the link's slot (a
   click's); the referrer's host and the device (a view's); the country. A view is
   `{"indexes":["<page>"],"blobs":["<page>","view","","l.instagram.com","phone","IT"]}`, a click
@@ -398,7 +400,8 @@ the one place a request becomes a beacon, and the bot, the country and the devic
   Worker's request it costs anyway, $0.30; and such points reach no one: Analytics Engine samples by
   index, so made-up ids thin no real page's counts; the dashboard asks for a page's own id; and the
   nightly rollup (item 17) has the database at hand to keep the pages that exist, once a day, at no
-  cost a beacon. Not worth it.
+  cost a beacon (it names the pages that exist in its query: [ADR 0018](0018-nightly-rollup.md),
+  Decision 4). Not worth it.
 - **A limit on how often: not built.** It needs Cloudflare's own (What the founder has to provide).
 
 ## What the founder has to provide to deploy
@@ -431,7 +434,9 @@ the one place a request becomes a beacon, and the bot, the country and the devic
    index1 = '<page id>' AND timestamp > NOW() - INTERVAL '1' HOUR ORDER BY timestamp DESC"`. Two
    rows, the view and the click, show within a minute or so; a view posted then with curl
    (`curl --data '{"p":"<page id>","r":"<revision id>","ref":"","w":"phone"}'
-   https://scena.example/_/v`) adds none.
+   https://scena.example/_/v`) adds none. The web app's nightly job reads the dataset with such a
+   token of its own (`SCENA_ANALYTICS_API_TOKEN`), and how to check that a day's totals match the
+   SQL API is in [ADR 0018](0018-nightly-rollup.md), What waits for the Cloudflare account.
 9. **A limit on how often beacons are taken** (not built; Decision 14): a rate limiting rule on the
    public zone (Security, WAF, rate limiting rules) for `POST` to `/_/v` and `/_/c`, counted by
    Cloudflare by the visitor's address (its own count; the Worker still reads no address), over
@@ -443,9 +448,9 @@ the one place a request becomes a beacon, and the bot, the country and the devic
 
 ## Not built
 
-The nightly rollup and reading the counts back (items 17 and 18; the beacons since item 15,
-Decision 13, and Analytics Engine, the bot list, the country and the device since item 16, Decision
-14); a limit on how often beacons are taken, and a check that a beacon is a live page's (Decision
+Reading the counts back, the dashboard (item 18; the beacons since item 15, Decision 13, Analytics
+Engine, the bot list, the country and the device since item 16, Decision 14, and the nightly rollup
+since item 17, [ADR 0018](0018-nightly-rollup.md)); a limit on how often beacons are taken, and a check that a beacon is a live page's (Decision
 14); the pipeline's
 writes (since built: ADR 0014); deleting a pointer whose hold has ended (it answers "No page here" and is harmless);
 revalidation by `ETag` (a browser fetches the page again after its minute); a favicon (each first
@@ -471,7 +476,8 @@ request fails instead); HSTS, which the zone's settings give.
   one line each of the checked values, none of the visitor's headers in it; every body that is not
   one, logged not at all; a body that goes on read no further than `BEACON_BYTES`; and since item
   16, against a stand-in for Analytics Engine that keeps what it is given: a view's data point and a
-  click's, value by value, in the plan's order, and the line the same; the agents of each family of
+  click's, value by value, in the plan's order, and the line the same; since item 17 the dataset in
+  `wrangler.jsonc` held to the contract's `DATASET`, and each blob's column (`blobColumn`); the agents of each family of
   bot, one that does not begin `Mozilla/` (Opera Mini's too), and none at all, writing nothing;
   browsers' own and apps' own browsers' counted, Instagram's on a Cubot phone and on one whose
   codename is `ruby`, and Facebook's older form, among them; the agent's

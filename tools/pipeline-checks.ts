@@ -89,7 +89,8 @@ export interface PublishingHere {
 export async function startPublishing(app: string): Promise<PublishingHere> {
   const outbound: string[] = [];
   const edge = await startEdge({ PUBLIC_HOST, APP_ORIGIN: app }, (u) => outbound.push(u));
-  const stand = await startOutside(workerStore(edge.bindings));
+  // the app's origin too: where the stand-in for Stripe sends a browser back to
+  const stand = await startOutside(workerStore(edge.bindings), app);
   const setup = readPublishConfig(stand.env);
   if (!setup?.ok) throw new Error("the stand-ins' configuration is not one");
   const outside = outsideOf(setup.config);

@@ -36,6 +36,22 @@
 //   of indexes, a column equal to a string and a double above a number, GROUP BY, ORDER BY and LIMIT;
 //   anything else it refuses, saying what, so that a query built otherwise fails rather than being
 //   answered as it was hoped to mean.
+// - Stripe's API (apps/web/billing/stripe.ts), under /stripe, as its reference says it (read on 12
+//   December 2026), with what the app sends and nothing more: the secret key as a bearer token, the
+//   pinned Stripe-Version, a POST's body form-encoded with an Idempotency-Key (the same key and body:
+//   the first answer again; the same key and another body: an idempotency_error), each parameter
+//   checked and any other refused, errors in Stripe's shape ({ error: { type, code, message, param } }).
+//   POST /v1/checkout/sessions (a subscription, one of its two prices once, the app's ways back, the
+//   account's id as the reference, a customer or an address and not both, automatic_tax[enabled]=true),
+//   whose `url` is its own payment page; GET /v1/checkout/sessions/{id} (expand[]=subscription),
+//   /v1/subscriptions/{id} and /v1/prices/{id}; POST /v1/billing_portal/sessions, whose `url` is its own
+//   billing page; DELETE /v1/customers/{id}, which cancels the customer's subscriptions at once.
+//   Its two pages are plain HTML that say what they are, with buttons and no field to type into: the
+//   payment page's pay (a customer and an active subscription whose first item ends a month or a year
+//   on), pay with the payment not yet confirmed, and leave; the billing page's cancel at the period's
+//   end, take that back, and go back. A browser is sent back only to the app's own ways back, made
+//   from `app` (the app's origin, given at the start) and never from what a request carried. What it
+//   was sent is kept in `seen` without the key; the key is made up at each start, as the others are.
 //
 // `store` is the local Worker's own KV and R2 (apps/edge/local.ts), so that a page the pipeline
 // publishes is then served by the Worker at its address; or maps of a test's own (memoryStore).
@@ -48,6 +64,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import type { LocalBindings } from "../apps/edge/local.ts";
 import { DATASET, SPEED_DATASET } from "../apps/edge/src/contract.ts";
+import { BACK, PRICES, proPath, type Every } from "../apps/web/billing/messages.ts";
+
+/** The version of Stripe's API the stand-in answers as (its reference's current one on 12 December 2026): a request that pins another is refused, and the stand-in taught the new one's shapes first. */
+const STRIPE_VERSION = "2026-11-18.endive";
 
 export interface Store {
   files: {
@@ -85,7 +105,8 @@ export function memoryStore() {
 
 /** How a service fails, when a check asks it to: a status in place of its answer, no answer until the server closes, or (KV) the write done and then a 500. */
 export type Failing = number | "hang" | "after";
-export interface Seen { service: "r2" | "kv" | "web-risk" | "email" | "analytics"; method: string; path: string; query: string; headers: Record<string, string>; body: string }
+/** A request as it came (Stripe's without its Authorization header: the key is kept nowhere here). */
+export interface Seen { service: "r2" | "kv" | "web-risk" | "email" | "analytics" | "stripe"; method: string; path: string; query: string; headers: Record<string, string>; body: string }
 /** An email the Resend stand-in took. */
 export interface Mail { from: string; to: string; replyTo: string; subject: string; text: string }
 /**
@@ -98,13 +119,29 @@ export interface Point { at: Date; indexes: string[]; blobs: string[]; sampleInt
 export interface Timing { at: Date; indexes: string[]; doubles: number[]; sampleInterval?: number }
 type Stored = Point | Timing;
 
+/** A Stripe object as the stand-in keeps it and answers it: the reference's fields, as JSON. */
+type StripeObject = Record<string, unknown> & { id: string };
+
+/** What the stand-in for Stripe holds, by id, for the checks to read and (a price, to try the price's rule) to change. */
+export interface StripeHere {
+  prices: Map<string, StripeObject>;
+  customers: Map<string, StripeObject>;
+  subscriptions: Map<string, StripeObject>;
+  sessions: Map<string, StripeObject>;
+  /** What the payment page's buttons do: paid (`pay`), paid with the payment not yet confirmed (`later`), or left (`leave`). */
+  settle(session: string, how: "pay" | "later" | "leave"): void;
+  /** What the billing page's buttons do to the customer's subscription: cancelled at its period's end, or that taken back. */
+  bill(portal: string, how: "cancel" | "resume"): void;
+}
+
 export interface StandIns {
   origin: string;
-  /** The pipeline's configuration, email's and counting's, for these stand-ins (apps/web/publishing/config.ts). */
+  /** The pipeline's configuration, email's, counting's and billing's, for these stand-ins (apps/web/publishing/config.ts, apps/web/billing/config.ts). */
   env: Record<string, string>;
   /** The addresses Web Risk lists, each with the list it is on (a ThreatType). */
   unsafe: Map<string, string>;
-  fail: { r2?: Failing; kv?: Failing; webRisk?: Failing; email?: Failing; analytics?: Failing };
+  fail: { r2?: Failing; kv?: Failing; webRisk?: Failing; email?: Failing; analytics?: Failing; stripe?: Failing };
+  stripe: StripeHere;
   seen: Seen[];
   /** The emails sent, in order. */
   mail: Mail[];
@@ -348,11 +385,218 @@ const xml = (res: ServerResponse, status: number, code: string) => {
 };
 const json = (res: ServerResponse, status: number, value: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value)); };
 
-export async function startOutside(store: Store): Promise<StandIns> {
+/** An answer of Stripe's: a status, and its object or its error, as the reference shapes one. Its words are the stand-in's own; nothing a request carried is written into one. */
+type StripeAnswer = { status: number; value: unknown };
+const stripeError = (status: number, type: string, message: string, more: { code?: string; param?: string } = {}): StripeAnswer => ({ status, value: { error: { type, message, ...more } } });
+const refusedParam = (param: string, message: string, code?: string) => stripeError(400, "invalid_request_error", message, { param, ...(code ? { code } : {}) });
+const missing = (param?: string) => stripeError(404, "invalid_request_error", "No such object.", { code: "resource_missing", ...(param ? { param } : {}) });
+
+/** A page of the stand-in's own, for a browser: what it is, a line or two, and buttons that post `do` back to it. Every word and id in it is the stand-in's. */
+const standInPage = (title: string, lines: readonly string[], action: string, buttons: readonly [string, string][]) =>
+  `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>${title}</title></head><body><main><h1>${title}</h1>`
+  + `${lines.map((l) => `<p>${l}</p>`).join("")}<form method="post" action="${action}">${buttons.map(([value, words]) => `<button type="submit" name="do" value="${value}">${words}</button>`).join(" ")}</form></main></body></html>`;
+
+/**
+ * The stand-in for Stripe (the header has what it answers): its objects, the API's answers and its
+ * two pages. `app`, the app's origin, is where a browser is sent back to, by the app's own ways back
+ * (BACK, proPath) made from it; without one, the ways back are still held to those paths, and its
+ * pages send nobody anywhere.
+ */
+function stripeStandIn(made: (bytes: number) => string, origin: () => string, app: string | undefined) {
+  const id = (prefix: string) => `${prefix}${made(12)}`;
+  const seconds = (d: Date) => Math.floor(d.getTime() / 1000);
+  const price = (every: Every): StripeObject => ({ id: id("price_"), object: "price", active: true, currency: "eur", unit_amount: PRICES[every], tax_behavior: "inclusive", type: "recurring", recurring: { interval: every, interval_count: 1 } });
+  const byEvery: Record<Every, StripeObject> = { year: price("year"), month: price("month") };
+  const prices = new Map(Object.values(byEvery).map((p) => [p.id, p]));
+  const customers = new Map<string, StripeObject>(), subscriptions = new Map<string, StripeObject>(), sessions = new Map<string, StripeObject>(), portals = new Map<string, StripeObject>();
+  /** Idempotency-Key: the request it came with and the answer it was given. */
+  const kept = new Map<string, { request: string; answer: StripeAnswer }>();
+
+  /** The app's ways back on `base`, by equality: the account page with the placeholder, /pro as it was, the account page from the billing page. */
+  const ways = (base: string) => ({ paid: [`${base}${BACK.paid}`], cancel: [proPath("year"), proPath("month")].map((p) => `${base}${p}`), billing: [`${base}${BACK.billing}`] });
+  /** Which of the app's ways back was sent (on `app`, or on its own origin without one), or -1 for none: kept by its place, never as it was sent. */
+  const wayBack = (sent: string | null, which: keyof ReturnType<typeof ways>): number => {
+    let u: URL;
+    try { u = new URL(sent ?? ""); } catch { return -1; }
+    return ways(app ?? u.origin)[which].indexOf(sent!);
+  };
+  /** What a payment page keeps beside what it answers: the address it was made for, and which way back /pro was (Yearly's or Monthly's). */
+  const beside = new Map<string, { email: string | null; cancel: number }>();
+  const live = (customer: string | null) => !!customer && customers.has(customer) && customers.get(customer)!.deleted !== true;
+  const end = (sub: StripeObject) => ((sub.items as { data: { current_period_end: number }[] }).data[0]!.current_period_end);
+
+  /** Form-encoded parameters, each once, every one of `allowed`; or the refusal. */
+  function params(body: string, allowed: readonly string[]): URLSearchParams | StripeAnswer {
+    const p = new URLSearchParams(body);
+    for (const k of p.keys()) {
+      if (!allowed.includes(k)) return stripeError(400, "invalid_request_error", "Received an unknown parameter.", { code: "parameter_unknown" });
+      if (p.getAll(k).length > 1) return stripeError(400, "invalid_request_error", "Received a parameter more than once.");
+    }
+    return p;
+  }
+
+  function checkout(body: string): StripeAnswer {
+    const p = params(body, ["mode", "line_items[0][price]", "line_items[0][quantity]", "success_url", "cancel_url", "client_reference_id", "customer", "customer_email", "customer_update[address]", "automatic_tax[enabled]"]);
+    if (!(p instanceof URLSearchParams)) return p;
+    if (p.get("mode") !== "subscription") return refusedParam("mode", "The stand-in makes payment pages for a subscription alone.");
+    const priced = prices.get(p.get("line_items[0][price]") ?? "");
+    if (!priced || priced.active !== true) return missing("line_items[0][price]");
+    if (p.get("line_items[0][quantity]") !== "1") return refusedParam("line_items[0][quantity]", "One of the price, once.");
+    if (wayBack(p.get("success_url"), "paid") < 0) return refusedParam("success_url", "The app's way back, with {CHECKOUT_SESSION_ID} in it.");
+    const cancel = wayBack(p.get("cancel_url"), "cancel");
+    if (cancel < 0) return refusedParam("cancel_url", "The app's way back to /pro as it was.");
+    if (!/^[A-Za-z0-9_-]{1,200}$/.test(p.get("client_reference_id") ?? "")) return refusedParam("client_reference_id", "The caller's reference, 200 characters at most.");
+    const customer = p.get("customer"), email = p.get("customer_email");
+    if ((customer === null) === (email === null)) return refusedParam(customer === null ? "customer" : "customer_email", "A customer or an email address, and not both.");
+    if (customer !== null && !live(customer)) return missing("customer");
+    // automatic tax needs the customer's address, which the page saves to an existing customer only when asked
+    if ((customer !== null) !== (p.get("customer_update[address]") === "auto")) return refusedParam("customer_update[address]", "An existing customer's address saved from the page (auto), and only for one.");
+    if (email !== null && !/^[^\s@]+@[^\s@]+$/.test(email)) return refusedParam("customer_email", "An email address.");
+    if (p.get("automatic_tax[enabled]") !== "true") return refusedParam("automatic_tax[enabled]", "The stand-in, as Pro's prices, asks for Stripe Tax: automatic_tax[enabled]=true.");
+    // Answered as the reference shapes a session, with what the app reads of one: its reference, which
+    // the way back holds to the account's, is the one thing of the request in it; the ways back and
+    // the address are kept beside it, and the customer is the stand-in's own record's id.
+    const s: StripeObject = {
+      id: id("cs_test_"), object: "checkout.session", mode: "subscription", status: "open", payment_status: "unpaid", client_reference_id: p.get("client_reference_id"),
+      customer: customer === null ? null : customers.get(customer)!.id, subscription: null, automatic_tax: { enabled: true },
+      expires_at: seconds(new Date(Date.now() + 86_400_000)), price: priced.id,
+    };
+    s.url = `${origin()}/stripe/pay/${s.id}`;
+    sessions.set(s.id, s);
+    beside.set(s.id, { email, cancel });
+    return { status: 200, value: s };
+  }
+
+  function portal(body: string): StripeAnswer {
+    const p = params(body, ["customer", "return_url"]);
+    if (!(p instanceof URLSearchParams)) return p;
+    if (!live(p.get("customer"))) return missing("customer");
+    if (wayBack(p.get("return_url"), "billing") < 0) return refusedParam("return_url", "The app's way back from the billing page.");
+    const b: StripeObject = { id: id("bps_"), object: "billing_portal.session", customer: customers.get(p.get("customer")!)!.id };
+    b.url = `${origin()}/stripe/billing/${b.id}`;
+    portals.set(b.id, b);
+    return { status: 200, value: b };
+  }
+
+  /** An API request (path under /stripe/v1), its key and version checked by the caller. */
+  function api(method: string, path: string, query: URLSearchParams, body: string): StripeAnswer {
+    const one = (pattern: RegExp) => pattern.exec(path)?.[1];
+    if (method === "POST" && path === "/stripe/v1/checkout/sessions") return checkout(body);
+    if (method === "POST" && path === "/stripe/v1/billing_portal/sessions") return portal(body);
+    if (body) return stripeError(400, "invalid_request_error", "A GET or a DELETE has no body.");
+    const sessionId = one(/^\/stripe\/v1\/checkout\/sessions\/([^/]+)$/);
+    if (method === "GET" && sessionId !== undefined) {
+      const expand = [...query];
+      if (expand.length > 1 || (expand.length === 1 && (expand[0]![0] !== "expand[]" || expand[0]![1] !== "subscription"))) return stripeError(400, "invalid_request_error", "Received an unknown parameter.", { code: "parameter_unknown" });
+      const s = sessions.get(sessionId);
+      if (!s) return missing();
+      const sub = typeof s.subscription === "string" && expand.length ? subscriptions.get(s.subscription) ?? null : s.subscription;
+      const { price: _, ...shown } = s;
+      return { status: 200, value: { ...shown, subscription: sub } };
+    }
+    if (query.size) return stripeError(400, "invalid_request_error", "Received an unknown parameter.", { code: "parameter_unknown" });
+    const subId = one(/^\/stripe\/v1\/subscriptions\/([^/]+)$/), priceId = one(/^\/stripe\/v1\/prices\/([^/]+)$/), customerId = one(/^\/stripe\/v1\/customers\/([^/]+)$/);
+    if (method === "GET" && subId !== undefined) return subscriptions.has(subId) ? { status: 200, value: subscriptions.get(subId) } : missing();
+    if (method === "GET" && priceId !== undefined) return prices.has(priceId) ? { status: 200, value: prices.get(priceId) } : missing();
+    if (method === "DELETE" && customerId !== undefined) {
+      if (!live(customerId)) return missing();
+      const c = customers.get(customerId)!;
+      // cancels the customer's subscriptions at once (the reference)
+      for (const sub of subscriptions.values()) if (sub.customer === c.id && sub.status !== "canceled") Object.assign(sub, { status: "canceled", canceled_at: seconds(new Date()), cancel_at_period_end: false });
+      c.deleted = true;
+      return { status: 200, value: { id: c.id, object: "customer", deleted: true } };
+    }
+    return stripeError(404, "invalid_request_error", "Unrecognized request URL.");
+  }
+
+  const here: StripeHere = {
+    prices, customers, subscriptions, sessions,
+    settle(sessionId, how) {
+      const s = sessions.get(sessionId);
+      if (!s || s.status !== "open") throw new Error("the stand-in has no open payment page by that id");
+      if (how === "leave") return;
+      const customer = typeof s.customer === "string" ? s.customer : id("cus_");
+      if (!customers.has(customer)) customers.set(customer, { id: customer, object: "customer", email: beside.get(s.id)?.email ?? null });
+      const priced = prices.get(s.price as string)!, every = (priced.recurring as { interval: Every }).interval;
+      const start = new Date(), ends = new Date(start);
+      if (every === "year") ends.setUTCFullYear(ends.getUTCFullYear() + 1); else ends.setUTCMonth(ends.getUTCMonth() + 1);
+      const sub: StripeObject = {
+        id: id("sub_"), object: "subscription", customer, status: how === "pay" ? "active" : "incomplete", cancel_at_period_end: false, cancel_at: null, canceled_at: null,
+        items: { object: "list", data: [{ id: id("si_"), object: "subscription_item", quantity: 1, current_period_start: seconds(start), current_period_end: seconds(ends), price: priced }] },
+      };
+      subscriptions.set(sub.id, sub);
+      Object.assign(s, { status: "complete", payment_status: how === "pay" ? "paid" : "unpaid", customer, subscription: sub.id, url: null });
+    },
+    bill(portalId, how) {
+      const b = portals.get(portalId);
+      if (!b) throw new Error("the stand-in has no billing page by that id");
+      for (const sub of subscriptions.values()) {
+        if (sub.customer !== b.customer || sub.status === "canceled") continue;
+        Object.assign(sub, how === "cancel" ? { cancel_at_period_end: true, cancel_at: end(sub) } : { cancel_at_period_end: false, cancel_at: null });
+      }
+    },
+  };
+
+  /** A request of a browser to one of the two pages; false for any other path. */
+  function page(req: IncomingMessage, res: ServerResponse, path: string, body: string): boolean {
+    const pay = /^\/stripe\/pay\/([^/]+)$/.exec(path)?.[1], bill = /^\/stripe\/billing\/([^/]+)$/.exec(path)?.[1];
+    const s = pay === undefined ? undefined : sessions.get(pay), b = bill === undefined ? undefined : portals.get(bill);
+    if (!s && !b) return false;
+    const html = (text: string) => res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(text);
+    // back to the app by one of its own ways back, made from `app`; without an app, nowhere
+    const back = (to: string | undefined) => (app && to ? res.writeHead(303, { Location: to }).end() : html(standInPage("Done", [], "", [])));
+    const asked = new URLSearchParams(body).get("do");
+    if (s) {
+      if (req.method === "POST" && s.status === "open" && (asked === "pay" || asked === "later" || asked === "leave")) {
+        here.settle(s.id, asked);
+        const to = app ? ways(app) : null;
+        return back(asked === "leave" ? to?.cancel[beside.get(s.id)!.cancel] : to?.paid[0]!.replace("{CHECKOUT_SESSION_ID}", s.id)), true;
+      }
+      html(s.status === "open"
+        ? standInPage("A stand-in for Stripe's payment page, for local checks", [`Pro, ${(prices.get(s.price as string)!.recurring as { interval: string }).interval === "year" ? "yearly" : "monthly"}. Nothing is charged: no Stripe account is asked.`],
+          `/stripe/pay/${s.id}`, [["pay", "Pay"], ["later", "Pay, the payment not yet confirmed"], ["leave", "Leave without paying"]])
+        : standInPage("A stand-in for Stripe's payment page, for local checks", ["This payment page is closed."], `/stripe/pay/${s.id}`, []));
+      return true;
+    }
+    const subs = [...subscriptions.values()].filter((x) => x.customer === b!.customer && x.status !== "canceled");
+    if (req.method === "POST" && (asked === "cancel" || asked === "resume" || asked === "back")) {
+      if (asked !== "back") { here.bill(b!.id, asked); res.writeHead(303, { Location: `/stripe/billing/${b!.id}` }).end(); return true; }
+      return back(app ? ways(app).billing[0] : undefined), true;
+    }
+    const cancelling = subs.some((x) => x.cancel_at_period_end === true);
+    html(standInPage("A stand-in for Stripe's billing page, for local checks", [subs.length ? (cancelling ? "Pro is cancelled at the end of its period." : "Pro renews at the end of its period.") : "No subscription."],
+      `/stripe/billing/${b!.id}`, [...(subs.length && !cancelling ? [["cancel", "Cancel at the end of the period"]] as [string, string][] : []), ...(cancelling ? [["resume", "Take the cancellation back"]] as [string, string][] : []), ["back", "Back to the app"]]));
+    return true;
+  }
+
+  /** The API's answer to one request, the key, the version and the Idempotency-Key held first; a POST's answer kept by its key. */
+  function answerApi(req: IncomingMessage, url: URL, body: string, key: string): StripeAnswer {
+    if (req.headers.authorization !== `Bearer ${key}`) return stripeError(401, "invalid_request_error", "Invalid API Key provided.");
+    if (req.headers["stripe-version"] !== STRIPE_VERSION) return stripeError(400, "invalid_request_error", "The stand-in answers as Stripe's API of 2026-11-18.endive alone.");
+    const idempotency = req.headers["idempotency-key"];
+    if (req.method !== "POST") return idempotency === undefined ? api(req.method ?? "", url.pathname, url.searchParams, body) : stripeError(400, "invalid_request_error", "An Idempotency-Key is for a POST.");
+    if (typeof idempotency !== "string" || !idempotency) return stripeError(400, "invalid_request_error", "The stand-in asks for an Idempotency-Key on every POST.");
+    if (!String(req.headers["content-type"]).startsWith("application/x-www-form-urlencoded")) return stripeError(400, "invalid_request_error", "A POST's body is form-encoded.");
+    const request = `${url.pathname} ${body}`, before = kept.get(idempotency);
+    if (before) return before.request === request ? before.answer : stripeError(400, "idempotency_error", "Keys for idempotent requests can only be used with the same parameters they were first used with.");
+    const answer = api("POST", url.pathname, url.searchParams, body);
+    kept.set(idempotency, { request, answer });
+    return answer;
+  }
+
+  return { here, byEvery, page, answerApi };
+}
+
+export async function startOutside(store: Store, app?: string): Promise<StandIns> {
   const made = (bytes: number) => randomBytes(bytes).toString("hex");
-  const secrets = { account: made(16), bucket: "scena-files", keyId: made(16), secret: made(32), namespace: made(16), token: made(20), webRiskKey: `AIza${made(16)}`, resendKey: `re_${made(16)}`, analyticsToken: made(20) };
+  const secrets = {
+    account: made(16), bucket: "scena-files", keyId: made(16), secret: made(32), namespace: made(16), token: made(20), webRiskKey: `AIza${made(16)}`, resendKey: `re_${made(16)}`, analyticsToken: made(20),
+    stripeKey: `sk_test_${made(16)}`,
+  };
   const unsafe = new Map<string, string>(), seen: Seen[] = [], fail: StandIns["fail"] = {}, mail: Mail[] = [], points: Point[] = [], speed: Timing[] = [];
   const hanging = new Set<ServerResponse>();
+  let origin = "";
+  const stripe = stripeStandIn(made, () => origin, app);
 
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -365,11 +609,23 @@ export async function startOutside(store: Store): Promise<StandIns> {
   async function answer(req: IncomingMessage, res: ServerResponse, body: Buffer) {
     const url = new URL(req.url ?? "/", "http://stand-in");
     const service = url.pathname.startsWith("/r2/") ? "r2" : url.pathname.endsWith("/analytics_engine/sql") ? "analytics" : url.pathname.startsWith("/client/v4/") ? "kv"
-      : url.pathname === "/v1/uris:search" ? "web-risk" : url.pathname === "/emails" ? "email" : null;
+      : url.pathname === "/v1/uris:search" ? "web-risk" : url.pathname === "/emails" ? "email" : url.pathname.startsWith("/stripe/") ? "stripe" : null;
     if (!service) return json(res, 404, { error: "no such service here" });
-    seen.push({ service, method: req.method ?? "", path: url.pathname, query: url.search, headers: Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, String(v)])), body: body.toString("utf8") });
+    // Stripe's key is kept nowhere here: its header is left out of what was seen
+    seen.push({ service, method: req.method ?? "", path: url.pathname, query: url.search, body: body.toString("utf8"),
+      headers: Object.fromEntries(Object.entries(req.headers).filter(([k]) => service !== "stripe" || k !== "authorization").map(([k, v]) => [k, String(v)])) });
+    // a browser on one of Stripe's two pages; anything else under /stripe is its API
+    if (service === "stripe" && !url.pathname.startsWith("/stripe/v1/")) {
+      if (!stripe.page(req, res, url.pathname, body.toString("utf8"))) res.writeHead(404, { "Content-Type": "text/plain" }).end("No such page here.");
+      return;
+    }
     const failing = fail[service === "web-risk" ? "webRisk" : service];
     if (failing === "hang") { hanging.add(res); return; }
+    if (service === "stripe") {
+      if (typeof failing === "number") return json(res, failing, { error: { type: "api_error", message: "The stand-in was asked to fail." } });
+      const { status, value } = stripe.answerApi(req, url, body.toString("utf8"), secrets.stripeKey);
+      return json(res, status, value);
+    }
     if (typeof failing === "number") {
       return service === "r2" ? xml(res, failing, "InternalError") : service === "kv" || service === "analytics" ? json(res, failing, { success: false, errors: [{ code: 10000 + failing }] })
         : service === "email" ? json(res, failing, { statusCode: failing, name: "application_error", message: "the stand-in was asked to fail" }) : json(res, failing, { error: { code: failing } });
@@ -465,7 +721,7 @@ export async function startOutside(store: Store): Promise<StandIns> {
   }
 
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     origin,
     env: {
@@ -476,8 +732,9 @@ export async function startOutside(store: Store): Promise<StandIns> {
       SCENA_R2_URL: `${origin}/r2`, SCENA_CLOUDFLARE_API_URL: `${origin}/client/v4`, SCENA_WEB_RISK_URL: origin,
       SCENA_RESEND_API_KEY: secrets.resendKey, SCENA_EMAIL_FROM: "Scena <scena@stand-in.example>", SCENA_EMAIL_REPLY_TO: "replies@stand-in.example", SCENA_RESEND_URL: origin,
       SCENA_ANALYTICS_API_TOKEN: secrets.analyticsToken,
+      SCENA_STRIPE_SECRET_KEY: secrets.stripeKey, SCENA_STRIPE_PRICE_YEAR: stripe.byEvery.year.id, SCENA_STRIPE_PRICE_MONTH: stripe.byEvery.month.id, SCENA_STRIPE_URL: `${origin}/stripe`,
     },
-    unsafe, fail, seen, mail, points, speed,
+    unsafe, fail, seen, mail, points, speed, stripe: stripe.here,
     close: async () => {
       for (const res of hanging) res.destroy();
       server.closeAllConnections();

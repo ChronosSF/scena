@@ -41,8 +41,8 @@ export const PUBLISH_VARIABLES = [
 /** Set up; or not, with what is missing or wrong (by name), or nothing when none of it is set. */
 export type PublishSetup = { ok: true; config: PublishConfig } | { ok: false; problems: string[] };
 
-/** The address of a service: https, or plain http on this machine alone. */
-function address(name: string, value: string, problems: string[]): string {
+/** The address of a service: https, or plain http on this machine alone (billing/config.ts's too). */
+export function address(name: string, value: string, problems: string[]): string {
   let url: URL;
   try { url = new URL(value); } catch { problems.push(`${name} is not an address`); return ""; }
   if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url))) problems.push(`${name} must use https (plain http is accepted for this machine alone)`);

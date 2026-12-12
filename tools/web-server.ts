@@ -14,6 +14,8 @@ export const NO_SIGN_IN: Record<string, string> = { SUPABASE_URL: "", SUPABASE_P
 export interface WebServer {
   origin: string;
   stop: () => void;
+  /** Everything the server has written to its log, its errors among them: what a check holds to say nothing it should not (Stripe's key). */
+  said: () => string;
 }
 
 /** Whether the app answers at `origin`. */
@@ -33,9 +35,10 @@ export async function serveWeb(port: number, env: Record<string, string>): Promi
   const server = spawn(process.execPath, [join(web, "node_modules", "next", "dist", "bin", "next"), "start", "--port", String(port)],
     { cwd: web, env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
   let said = "", ended = "";
+  const everything: string[] = [];
   for (const stream of [server.stdout!, server.stderr!]) {
     stream.setEncoding("utf8");
-    stream.on("data", (text: string) => { said = (said + text).slice(-4000); });
+    stream.on("data", (text: string) => { said = (said + text).slice(-4000); everything.push(text); });
   }
   server.on("error", (e) => { ended = `could not be started (${e.message})`; });
   server.on("close", (code, signal) => { ended = signal ? `was stopped by ${signal}` : `exited with code ${code}`; });
@@ -59,5 +62,5 @@ export async function serveWeb(port: number, env: Record<string, string>): Promi
     const why = ended ? `its server ${ended}` : `its server ${itSaysReady() ? "said it was ready and did not answer" : "had not said it was ready"} after 30 s`;
     throw new Error([`The web app is not being served at ${origin}: ${why}.`, ...(lines.length ? ["  It said:", ...lines.map((l) => `    ${l}`)] : [])].join("\n"));
   }
-  return { origin, stop };
+  return { origin, stop, said: () => everything.join("") };
 }

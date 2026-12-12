@@ -29,6 +29,7 @@
 .title { font-size: var(--ui-xl); line-height: var(--ui-xl-lh); font-weight: 600; letter-spacing: -0.01em; }
 .lead { color: var(--ui-text-2); }
 .title + .lead { margin-top: calc(-1 * var(--ui-2)); }
+/* who is signed in, and (the account page's "Your plan") what the plan costs: in the text's colour, at 500 */
 .who { overflow-wrap: anywhere; font-weight: 500; color: var(--ui-text); }
 .note { color: var(--ui-text-3); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
 /* a note that says when the page was written (a legal page's "Last updated on …"), close under its title */
@@ -89,6 +90,15 @@
 /* a row's own cell names its row, in the row's type */
 .days tbody th { color: var(--ui-text); font-weight: 400; }
 .days tbody tr:last-child :is(th, td) { border-bottom: 0; color: var(--ui-text-2); }
+/* The same table with words in its cells (/pro's two plans, sheet AD): set left and from the top,
+   the columns apart, a row's name in the second text colour, and no row quieter than another. */
+.days.words { font-variant-numeric: normal; }
+.days.words :is(th, td) { padding: var(--ui-2) var(--ui-4) var(--ui-2) 0; text-align: left; vertical-align: top; }
+.days.words :is(th, td):last-child { padding-right: 0; }
+.days.words tbody th { width: 32%; color: var(--ui-text-2); }
+.days.words tbody tr:last-child td { color: var(--ui-text); }
+/* a price (/pro's): a fact's value, with its line under it */
+.price { display: grid; gap: var(--ui-1); }
 /* a section's buttons, side by side at their own width (the account page) */
 .acts { display: flex; flex-wrap: wrap; gap: var(--ui-2); }
 /* controls at the tool's own height and type, as the sheets draw a quiet one, where the pointer is
@@ -137,4 +147,8 @@
   .label { grid-column: 1; }
   .track { grid-column: 1 / -1; grid-row: 2; }
   .facts.stack { grid-template-columns: minmax(0, 1fr); }
+  /* the plans' table: the rows' names take less of the width, the cells stand closer */
+  .days.words :is(th, td) { padding-right: 10px; }
+  .days.words tbody th { width: 24%; }
+  .days.words thead :nth-child(2) { width: 31%; }
 }

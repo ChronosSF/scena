@@ -394,8 +394,10 @@ On purpose, for the pitch: analytics, billing and custom domains (see the plan).
 The web app has sign-in, saves a signed-in person's draft to their account, gives their page its
 address and publishes it, with the "Made with Scena" badge, which every page carries while every
 account is Free, and counts the browsers its link brings to the app (ADR 0014, Decision 12); has
-an account page from which a person downloads their data and deletes their account (ADR 0017); and
-has no hosting, no Supabase project, no Cloudflare account and no
+an account page from which a person downloads their data and deletes their account (ADR 0017);
+sells Pro, paid for on Stripe's hosted page and managed on Stripe's billing page, built and checked
+against a local stand-in for Stripe, with no Stripe account yet (ADR 0021; its webhooks are item
+21); and has no hosting, no Supabase project, no Cloudflare account and no
 Google key yet: publishing is built and checked against local stand-ins and the Worker run
 locally, and has never reached Cloudflare or Google (what a first real publish needs is in
 [ADR 0014](docs/adr/0014-publish-pipeline.md)). Next come

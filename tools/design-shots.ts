@@ -14,8 +14,10 @@
 // published, with a change since: the unpublished-changes strip, the row's hint, the More menu and
 // Revert's confirmation; then a visitor's strip under the top bar, the question of which version
 // to keep as they sign in to that account, and /admin's activation funnel, and its speed for visitors
-// with sheet AC's sample weeks, light, dark and on a phone; then the stats page,
-// with the sheets' sample numbers: Pia's on Free in light, dark and on a phone, and an account on
+// with sheet AC's sample weeks, light, dark and on a phone; then Pro (sheet AD): Pia's account page
+// on Free with "Your plan", /pro in light, dark and on a phone, and an account paying at a stand-in
+// for Stripe (tools/outside.ts), back at its account page on Pro; then the stats page,
+// with the sheets' sample numbers: Pia's on Free in light, dark and on a phone, and that account on
 // Pro at 30 days, its counts from a stand-in for Analytics Engine's SQL API (tools/outside.ts).
 
 import { createHash, randomUUID } from "node:crypto";
@@ -87,12 +89,12 @@ await shot("studio-picker.png");
 // ── the sign-in page ──────────────────────────────────────────────────────────────────────
 const found = stackStatus();
 const PORT = 3193;
-// the stats page's counts: a stand-in for Analytics Engine's SQL API (tools/outside.ts), and an account on Pro (account/plan.ts)
-const stand = "stack" in found ? await startOutside(memoryStore().store) : null;
-const COUNTING = ["SCENA_ANALYTICS_API_TOKEN", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL"].map((k) => [k, stand?.env[k] ?? ""]);
+// the stats page's counts: a stand-in for Analytics Engine's SQL API (tools/outside.ts); and /pro's payment, a stand-in for Stripe
+const stand = "stack" in found ? await startOutside(memoryStore().store, `http://localhost:${PORT}`) : null;
+const OUTSIDE = ["SCENA_ANALYTICS_API_TOKEN", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_STRIPE_SECRET_KEY", "SCENA_STRIPE_PRICE_YEAR", "SCENA_STRIPE_PRICE_MONTH", "SCENA_STRIPE_URL"].map((k) => [k, stand?.env[k] ?? ""]);
 const PRO = "shots-pro@example.com";
 const server = "stack" in found
-  ? await serveWeb(PORT, { ...appEnv(found.stack, `http://localhost:${PORT}`), SCENA_GOOGLE_SIGN_IN: "off", ...Object.fromEntries(COUNTING), SCENA_PRO_ACCOUNTS: PRO }).catch((e: Error) => { console.log(`skipped the sign-in shots: ${e.message}`); return null; })
+  ? await serveWeb(PORT, { ...appEnv(found.stack, `http://localhost:${PORT}`), SCENA_GOOGLE_SIGN_IN: "off", ...Object.fromEntries(OUTSIDE) }).catch((e: Error) => { console.log(`skipped the sign-in shots: ${e.message}`); return null; })
   : (console.log(`skipped the sign-in shots: ${found.why}`), null);
 if (server) {
   const { pressEnter, typeInto } = input(page);
@@ -306,24 +308,37 @@ if (server) {
       const named = await changeHandle(h.db, { pageId: proRow!.id, userId: proRow!.user, handle: "pia-studio" });
       if (!named.ok) throw new Error(`the Pro account's page could not take its address: ${JSON.stringify(named)}`);
       await publishOwn(await ownPage(PRO));
-      await counts(proRow!.id, [141, 152, 139, 128, 163, 171, 158, 149, 166, 181, 174, 143, 137, 169, 188, 214, 263, 381, 342, 251, 207, 196, 183, 148, 171, 203, 236, 189, 241, 96],
-        [37, 41, 35, 33, 44, 47, 43, 39, 45, 50, 48, 38, 36, 46, 52, 60, 76, 112, 97, 69, 56, 53, 49, 38, 45, 57, 66, 49, 66, 21]);
-      /** The stats page at `width`, light or dark, the whole of it. */
-      const statsShot = async (p: typeof pia, path: string, name: string, width: number, dark = false) => {
+      /** A page whole, at `width`, light or dark, once `ready` holds. */
+      const pageShot = async (p: typeof pia, path: string, name: string, width: number, ready: string, dark = false) => {
         const phone = width < 600;
         await p.page.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
         await p.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
-        await p.page.goto(`${server.origin}${path}`);
-        await settled(() => p.page.eval<boolean>(`!!document.querySelector('[data-ui="stats-chart"][tabindex="0"]')`), (ready) => ready, 10_000);
+        if (path) await p.page.goto(`${server.origin}${path}`);
+        await settled(() => p.page.call<boolean>(`(ready) => !!document.querySelector(ready)`, ready), (ok) => ok, 10_000);
         await p.page.eval(`document.fonts.ready`);
         const height = await p.page.eval<number>(`document.documentElement.scrollHeight`);
         await p.page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
         await shot1280(p, name);
       };
-      await statsShot(visitor, "/stats", "app-stats-light.png", 1024);
-      await statsShot(visitor, "/stats", "app-stats-dark.png", 1024, true);
-      await statsShot(visitor, "/stats", "app-stats-375.png", 375);
-      await statsShot(proPerson, "/stats?days=30", "app-stats-pro.png", 1024);
+      // ── Pro (sheet AD): Pia's account page on Free, with "Your plan"; /pro; and the account on Pro, paid at the stand-in for Stripe ─
+      await pageShot(visitor, "/account", "app-account-plan.png", 1024, '[data-ui="account-plan"]');
+      await pageShot(visitor, "/pro", "app-pro-light.png", 1024, '[data-ui="pro-go"]');
+      await pageShot(visitor, "/pro", "app-pro-dark.png", 1024, '[data-ui="pro-go"]', true);
+      await pageShot(visitor, "/pro", "app-pro-375.png", 375, '[data-ui="pro-go"]');
+      await proPerson.page.goto(`${server.origin}/pro`);
+      await settled(() => proPerson.page.eval<boolean>(`!!document.querySelector('[data-ui="pro-go"]')`), (ok) => ok, 10_000);
+      await proPerson.keys.clickOn('[data-ui="pro-go"]');
+      await settled(() => proPerson.page.eval<boolean>(`!!document.querySelector('button[value="pay"]')`).catch(() => false), (ok) => ok, 15_000);
+      await proPerson.keys.clickOn('button[value="pay"]');
+      await pageShot(proPerson, "", "app-account-plan-pro.png", 1024, '[data-ui="plan-billing"]');
+      await counts(proRow!.id, [141, 152, 139, 128, 163, 171, 158, 149, 166, 181, 174, 143, 137, 169, 188, 214, 263, 381, 342, 251, 207, 196, 183, 148, 171, 203, 236, 189, 241, 96],
+        [37, 41, 35, 33, 44, 47, 43, 39, 45, 50, 48, 38, 36, 46, 52, 60, 76, 112, 97, 69, 56, 53, 49, 38, 45, 57, 66, 49, 66, 21]);
+      // the stats page, once its chart's script has run (it takes the focus then)
+      const chart = '[data-ui="stats-chart"][tabindex="0"]';
+      await pageShot(visitor, "/stats", "app-stats-light.png", 1024, chart);
+      await pageShot(visitor, "/stats", "app-stats-dark.png", 1024, chart, true);
+      await pageShot(visitor, "/stats", "app-stats-375.png", 375, chart);
+      await pageShot(proPerson, "/stats?days=30", "app-stats-pro.png", 1024, chart);
     } finally {
       await h.done();
     }

@@ -26,15 +26,22 @@ export const ACCOUNT = {
   studio: "Open the studio",
   data: "Your data",
   // "your page's counts for each day" added for item 17 on 11 December 2026, the file holding them now,
-  // approved by the founder the same day ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 16)
-  dataText: "One file with what Scena keeps about you: your account, your page as you last saved it, each version you published, your page's counts for each day, and what you did when.",
+  // approved by the founder the same day ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 16);
+  // "and its plan" added for item 20, the file holding the account's subscription, approved by the
+  // founder with sheet AD on 12 December 2026 ("Approve")
+  dataText: "One file with what Scena keeps about you: your account and its plan, your page as you last saved it, each version you published, your page's counts for each day, and what you did when.",
   download: "Download my data",
   /** The export could not be made just now (the database did not answer): the studio's sentence for it, for the file. */
   exportFailed: "Your data could not be gathered just now, so nothing was downloaded. Try again in a moment.",
   remove: "Delete your account",
-  /** What a deletion does; the address and its hold only for a page that has an address. */
-  removeText: (address: string | null) => [
-    "Your page goes offline at once. Your work, every version you published and your account are removed from our servers, and you are signed out.",
+  /**
+   * What a deletion does; the address and its hold only for a page that has an address; and, for an
+   * account on Pro, that Pro ends with it (sheet AD, approved by the founder on 12 December 2026).
+   */
+  removeText: (address: string | null, pro = false) => [
+    "Your page goes offline at once.",
+    ...(pro ? ["Pro ends at once, and nothing more is charged."] : []),
+    "Your work, every version you published and your account are removed from our servers, and you are signed out.",
     ...(address ? [`Your address, ${at(address)}, is held for ${HANDLE_HOLD_DAYS} days; after that anyone can take it.`] : []),
     "This cannot be undone.",
   ].join(" "),

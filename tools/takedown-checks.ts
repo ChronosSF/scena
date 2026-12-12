@@ -36,7 +36,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { REPORT_LIMIT } from "@scena/db";
+import { noteSubscription, REPORT_LIMIT } from "@scena/db";
 import { ADDRESS_PREFIX, publicUrl } from "@scena/scene";
 import type { Down } from "../apps/web/publishing/answer.ts";
 import { ADMIN, DOWN, EMAIL, HINT, LIVE, REASONS, REPORT, REPORTED, STOPPED } from "../apps/web/publishing/messages.ts";
@@ -53,8 +53,6 @@ import { statsChecks } from "./stats-checks.ts";
 export interface TakeDownRun extends PipelineRun {
   /** The job's secret, as the server was given it. */
   secret: string;
-  /** The address of the account the server takes as Pro (SCENA_PRO_ACCOUNTS), for the stats page's checks. */
-  pro: string;
 }
 
 /**
@@ -136,7 +134,7 @@ const ADMIN_NOW = `(() => { const sec = (ui) => document.querySelector('[data-ui
     && [...document.querySelectorAll("main *")].every((e) => { const b = e.getBoundingClientRect(); return b.width === 0 || (b.left >= -0.5 && b.right <= innerWidth + 0.5); }) }; })()`;
 const TITLE_NOW = `(document.querySelector("h1") || {}).textContent || ""`;
 
-export async function takeDownChecks({ chrome, origin, stack, check, out, here, secret, pro }: TakeDownRun): Promise<void> {
+export async function takeDownChecks({ chrome, origin, stack, check, out, here, secret }: TakeDownRun): Promise<void> {
   const h = accountPeople({ chrome, origin, stack });
   const { sql, person, counted, toStudio, chooseDesk, newAddress, stored, signIn, viaHome, backAndForward, sameDocument, pressBeside, heard, errors, done } = h;
   type Person = Awaited<ReturnType<typeof person>>;
@@ -701,7 +699,13 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     await statsChecks({
       origin, check, out, h, stand: here.stand, countDay: (d) => fetch(`${origin}/nightly?day=${d}`, { headers: { ...CRON, authorization: `Bearer ${secret}` } }),
       free: { person: countOwner, pageId: countPage }, day, quiet: { person: kim, handle: kimHandle },
-      publishPro: async (handle, before) => { const { p, address } = await publisher("td-pro", handle, undefined, { address: pro, before }); return { person: p, pageId: (await stored(address)).id }; },
+      // an account on Pro by its subscription's row, as the way back from Stripe writes it (item 20; tools/pro-checks.ts pays at the stand-in)
+      publishPro: async (handle, before) => {
+        const { p, address } = await publisher("td-pro", handle, undefined, { before });
+        const s = await stored(address);
+        await noteSubscription(h.db, s.user, { customer: `cus_td${run}`, subscription: `sub_td${run}`, plan: "pro", every: "year", status: "active", paidUntil: new Date(Date.now() + 365 * 86_400_000), cancelling: false });
+        return { person: p, pageId: s.id };
+      },
     });
     console.log(`NOTE  the stats page's checks took ${Math.round((Date.now() - statsStarted) / 1000)} s`);
 

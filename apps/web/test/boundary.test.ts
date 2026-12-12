@@ -49,11 +49,12 @@ function workspaceFile(spec: string): string | null {
 
 // What no module in the browser may import.
 const REFUSED_PACKAGES = [/^@scena\/db$/, /^@supabase\//, /^next\/headers$/, /^server-only$/, /^postgres$/, /^drizzle-orm/, /^aws4fetch$/, /^@resvg\//];
-// The server modules of sign-in, of publishing, of the account and of the counts: they hold the
-// keys, the tokens and the session; and the plan, which reads the server's environment.
+// The server modules of sign-in, of publishing, of the account, of the counts and of billing: they
+// hold the keys, the tokens and the session (Stripe's secret key is read by billing/config.ts, from
+// billing/queries.ts, and sent by billing/stripe.ts); and the plan, which is the server's to say.
 const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/auth/supabase.ts", "apps/web/auth/server.ts", "apps/web/auth/session.ts", "apps/web/auth/config.ts",
   "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts", "apps/web/publishing/job.ts", "apps/web/account/queries.ts", "apps/web/stats/queries.ts",
-  "apps/web/account/plan.ts"];
+  "apps/web/account/plan.ts", "apps/web/billing/config.ts", "apps/web/billing/queries.ts", "apps/web/billing/stripe.ts", "apps/web/billing/pro.ts"];
 
 const onDisk = (file: string) => readFileSync(file, "utf8");
 
@@ -84,7 +85,8 @@ function browserGraph(entries: string[], read = onDisk, exists: (file: string) =
   return { modules: [...seen].map(rel), problems };
 }
 
-const all = [...sources(join(WEB, "app")), ...sources(join(WEB, "auth")), ...sources(join(WEB, "drafts")), ...sources(join(WEB, "address")), ...sources(join(WEB, "activation")), ...sources(join(WEB, "publishing")), ...sources(join(WEB, "account")), ...sources(join(WEB, "stats"))];
+const all = [...sources(join(WEB, "app")), ...sources(join(WEB, "auth")), ...sources(join(WEB, "drafts")), ...sources(join(WEB, "address")), ...sources(join(WEB, "activation")), ...sources(join(WEB, "publishing")), ...sources(join(WEB, "account")), ...sources(join(WEB, "stats")),
+  ...sources(join(WEB, "billing"))];
 const clientEntries = all.filter((f) => directive(readFileSync(f, "utf8")) === "use client");
 
 describe("what the browser gets of the web app", () => {
@@ -131,8 +133,9 @@ describe("what the browser gets of the web app", () => {
     expect(directive(readFileSync(join(WEB, "activation", "actions.ts"), "utf8"))).toBe("use server");
     expect(directive(readFileSync(join(WEB, "publishing", "actions.ts"), "utf8"))).toBe("use server");
     expect(directive(readFileSync(join(WEB, "account", "actions.ts"), "utf8"))).toBe("use server");
+    expect(directive(readFileSync(join(WEB, "billing", "actions.ts"), "utf8"))).toBe("use server");
     // Next.js fails a build in which a client module imports one of these
-    for (const f of ["auth/server.ts", "auth/db.ts", "publishing/env.ts", "account/queries.ts", "stats/queries.ts"]) expect(readFileSync(join(WEB, f), "utf8"), f).toMatch(/^import "server-only";$/m);
+    for (const f of ["auth/server.ts", "auth/db.ts", "publishing/env.ts", "account/queries.ts", "stats/queries.ts", "billing/queries.ts"]) expect(readFileSync(join(WEB, f), "utf8"), f).toMatch(/^import "server-only";$/m);
   });
 
   test("the publishable key is the Supabase key every request's client is made with; the secret key is read by the configuration alone, only on the server, for removing a deleted account's sign-in", () => {
@@ -158,5 +161,18 @@ describe("what the browser gets of the web app", () => {
     const env = readFileSync(join(WEB, "publishing", "env.ts"), "utf8");
     for (const read of [/readPublishConfig\(process\.env\)/, /readEmailConfig\(process\.env\)/, /readCountingConfig\(process\.env\)/]) expect(env).toMatch(read);
     expect(readFileSync(join(WEB, "publishing", "job.ts"), "utf8")).toMatch(/nightlySecret\(process\.env\)/);
+  });
+
+  test("Stripe's secret key is read by billing's configuration alone, from the environment its server module gives it, and sent by its client alone; the proxy reads where Stripe's pages are, and nothing a browser loads reaches any of them", () => {
+    const config = readFileSync(join(WEB, "billing", "config.ts"), "utf8");
+    expect([...new Set([...config.matchAll(/"(SCENA_STRIPE_[A-Z_]+)"/g)].map((m) => m[1]))].sort()).toEqual(["SCENA_STRIPE_PRICE_MONTH", "SCENA_STRIPE_PRICE_YEAR", "SCENA_STRIPE_SECRET_KEY", "SCENA_STRIPE_URL"]);
+    expect(all.filter((f) => rel(f) !== "apps/web/billing/config.ts" && /SCENA_STRIPE_|sk_(?:test|live)_[A-Za-z0-9]/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
+    expect(all.filter((f) => /readBillingConfig\(process\.env\)/.test(readFileSync(f, "utf8"))).map(rel)).toEqual(["apps/web/billing/queries.ts"]);
+    expect(readFileSync(join(WEB, "proxy.ts"), "utf8")).toMatch(/paymentPages\(process\.env\)/);
+    // the key goes into a request's Authorization header, in the client alone
+    expect(all.filter((f) => rel(f).startsWith("apps/web/billing/") && /\.key\b/.test(readFileSync(f, "utf8").replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, ""))).map(rel)).toEqual(["apps/web/billing/stripe.ts"]);
+    // and the walk refuses each of billing's server modules to a client component
+    const { problems } = browserGraph([join(WEB, "app", "probe", "Pay.tsx")], (f) => (f.endsWith("Pay.tsx") ? `"use client";\nimport { billingQueries } from "../../billing/queries.ts";\nimport { stripeOf } from "../../billing/stripe.ts";\n` : onDisk(f)), (f) => f.endsWith("Pay.tsx") || existsSync(f));
+    expect(problems.sort()).toEqual(["apps/web/app/probe/Pay.tsx -> apps/web/billing/queries.ts", "apps/web/app/probe/Pay.tsx -> apps/web/billing/stripe.ts"]);
   });
 });

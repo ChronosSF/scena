@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { countsBy, countsByDay, daysCounted, getPageByUser, hasCounts, noteDayCounted, OTHERS, pagesCounted, setDayCounts, type CountedBy, type Database } from "@scena/db";
+import { countsBy, countsByDay, daysCounted, getPageByUser, hasCounts, noteDayCounted, OTHERS, pagesCounted, setDayCounts, SUBSCRIPTION_STATUSES, type CountedBy, type Database, type Subscription, type SubscriptionStatus } from "@scena/db";
 import { PIA_PAGE } from "@scena/scenes";
 import { migrate } from "../../../packages/db/src/migrate.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "../../../packages/db/test/database.ts";
@@ -114,14 +114,23 @@ describe("what is said (stats/messages.ts), to the letter of sheets Y, Z, AA and
 });
 
 describe("the plan (account/plan.ts)", () => {
-  test("every account is on Free; Pro is an address the server's SCENA_PRO_ACCOUNTS names, whatever its case, and nothing else", () => {
-    expect(planOf({ email: "pia@example.com" })).toBe("free");
-    expect(planOf({ email: "pia@example.com" }, {})).toBe("free");
-    const env = { SCENA_PRO_ACCOUNTS: " checks-pro@example.com, Shots-Pro@Example.com " };
-    expect(["checks-pro@example.com", "CHECKS-PRO@example.com", "shots-pro@example.com", "pia@example.com", "checks-pro@example.co", "", "@example.com"].map((email) => planOf({ email }, env)))
-      .toEqual(["pro", "pro", "pro", "free", "free", "free", "free"]);
-    expect(planOf({ email: "" }, { SCENA_PRO_ACCOUNTS: "" })).toBe("free");
-    expect(planOf({ email: "" }, { SCENA_PRO_ACCOUNTS: " , " })).toBe("free");
+  // since item 20 the account's subscription, as the server last read it from Stripe (docs/adr/0021-pro.md, Decision 2)
+  const NOW = Date.UTC(2026, 11, 12, 10, 0), DAY = 86_400_000;
+  const row = (status: SubscriptionStatus, over: Partial<Pick<Subscription, "paidUntil" | "graceUntil">> = {}) => ({ plan: "pro" as const, status, paidUntil: new Date(NOW + 365 * DAY), graceUntil: null, ...over });
+
+  test("an account with no row is on Free; with one, on Pro while Stripe says it is active or trialing, until the end of the time paid for; every other status is Free", () => {
+    expect(planOf(null, NOW)).toBe("free");
+    expect(Object.fromEntries(SUBSCRIPTION_STATUSES.map((s) => [s, planOf(row(s), NOW)]))).toEqual({
+      incomplete: "free", incomplete_expired: "free", trialing: "pro", active: "pro", past_due: "free", unpaid: "free", canceled: "free", paused: "free",
+    });
+    // a row nothing read again since its period ended says nothing of now: Free from that end, to the millisecond
+    expect([planOf(row("active", { paidUntil: new Date(NOW + 1) }), NOW), planOf(row("active", { paidUntil: new Date(NOW) }), NOW), planOf(row("trialing", { paidUntil: new Date(NOW - DAY) }), NOW)]).toEqual(["pro", "free", "free"]);
+  });
+
+  test("a failed payment's grace (item 21) keeps Pro until it ends, whatever the status says", () => {
+    for (const s of SUBSCRIPTION_STATUSES) expect(planOf(row(s, { paidUntil: new Date(NOW - DAY), graceUntil: new Date(NOW + DAY) }), NOW), s).toBe("pro");
+    expect(planOf(row("past_due", { graceUntil: new Date(NOW) }), NOW)).toBe("free");
+    expect(planOf(row("past_due", { graceUntil: new Date(NOW - 1) }), NOW)).toBe("free");
   });
 });
 

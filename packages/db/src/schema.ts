@@ -3,8 +3,9 @@
 // published revisions (docs/adr/0011-page-revisions.md), an account's recent publishes for the
 // rate limit (docs/adr/0014-publish-pipeline.md), the reports of published pages
 // (docs/adr/0016-abuse-controls.md), the addresses a deleted account's page held
-// (docs/adr/0017-legal-and-privacy.md), and each day's counts of a page
-// (docs/adr/0018-nightly-rollup.md), in plain Postgres. drizzle-kit writes
+// (docs/adr/0017-legal-and-privacy.md), each day's counts of a page
+// (docs/adr/0018-nightly-rollup.md), and an account's subscription at Stripe
+// (docs/adr/0021-pro.md), in plain Postgres. drizzle-kit writes
 // migrations/ from this file (`pnpm db:generate`), and `pnpm db:check` fails when the two
 // disagree. Why each column is the way it is: docs/adr/0005-database-package.md.
 //
@@ -285,6 +286,41 @@ export const pageStatsDays = pgTable("page_stats_days", {
   day: date("day", { mode: "string" }).primaryKey(),
   countedAt: at("counted_at").notNull().defaultNow(),
 }).enableRLS();
+
+export const plan = pgEnum("plan", ["pro"]);
+export const planEvery = pgEnum("plan_every", ["month", "year"]);
+/** A subscription's status, Stripe's word for it: every value its API reference names. */
+export const subscriptionStatus = pgEnum("subscription_status", ["incomplete", "incomplete_expired", "trialing", "active", "past_due", "unpaid", "canceled", "paused"]);
+
+/**
+ * An account's subscription at Stripe, one row an account (plan §5 and §7.2): Stripe's references
+ * for the account and for its subscription, the plan it is for and how often it is paid, Stripe's
+ * status for it, the end of the time paid for, whether it ends then, and (item 21) a failed
+ * payment's grace. Written from what Stripe answered (billing.ts), never from what a browser sent;
+ * which plan the account is on is worked out from it in code (apps/web/account/plan.ts). Free is no
+ * row, or a row that is not Pro: an account that has paid once keeps its row, and its Stripe
+ * customer, for the next time. The row goes with the account, and before it, with the account's
+ * Stripe customer, when the account is deleted (apps/web/account/delete.ts). docs/adr/0021-pro.md
+ */
+export const subscriptions = pgTable("subscriptions", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  // cus_…: the account's customer at Stripe, reused by every payment the account starts
+  stripeCustomerId: text("stripe_customer_id").notNull(),
+  // sub_…: its subscription, the one the account page reads again on the way back from Stripe
+  stripeSubscriptionId: text("stripe_subscription_id").notNull(),
+  plan: plan("plan").notNull(),
+  every: planEvery("every").notNull(),
+  status: subscriptionStatus("status").notNull(),
+  // the end of the time paid for: the subscription's first item's current_period_end at Stripe
+  currentPeriodEnd: at("current_period_end").notNull(),
+  // cancelled at that end, and nothing more charged; taken back, false again
+  cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+  // until when a subscription whose payment failed stays Pro (item 21); null until then
+  graceUntil: at("grace_until"),
+}, (t) => [
+  unique("subscriptions_customer_unique").on(t.stripeCustomerId),
+  unique("subscriptions_subscription_unique").on(t.stripeSubscriptionId),
+]).enableRLS();
 
 /** What was done, by whom, to what: publishes, domain changes, plan changes (plan §5). */
 export const auditLog = pgTable("audit_log", {

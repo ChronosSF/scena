@@ -16,18 +16,22 @@
 //   2. every file under the page in storage, listed until none is left: each revision's page and
 //      link preview image, and any no row names (an upload whose publish failed), each batch of
 //      removals waited for whole, so that nothing goes on behind the answer;
-//   3. the database, one transaction (packages/db, deleteAccount): the page goes with its drafts,
+//   3. the account's customer at Stripe, for an account that ever paid: deleted there, which
+//      cancels its subscription at once, so that nothing is charged for an account that no longer
+//      exists; then its row in the database (packages/db, forgetSubscription). Stripe not answering
+//      stops the deletion here, as storage not answering does (docs/adr/0021-pro.md, Decision 8);
+//   4. the database, one transaction (packages/db, deleteAccount): the page goes with its drafts,
 //      revisions and reports, its addresses are held, the audit entries lose its addresses and
 //      links, and the account is marked deleted; the pointers are taken away inside it, in the
 //      order the page's operations take turns on its row, so that the address says "No page here".
 //      A publish that came in between (from another tab) sends it round again from 1;
-//   4. the sign-in at Supabase Auth: the user, its identities and its sessions;
-//   5. the account's row (packages/db, forgetAccount);
-//   6. the browser's session, and email 4, best effort.
-// - A stop before 3 has gone through leaves the account as it was, its page unpublished at an
-//   address that says so, or as it was: the person is told, and asks again. A stop at 4 or 5 leaves
-//   an account marked deleted, gone to the app, which the nightly job finishes (finishDeletions):
-//   the person is told it is deleted.
+//   5. the sign-in at Supabase Auth: the user, its identities and its sessions;
+//   6. the account's row (packages/db, forgetAccount);
+//   7. the browser's session, and email 4, best effort.
+// - A stop before 4 has gone through leaves the account as it was, its page unpublished at an
+//   address that says so, or as it was, and on Free once 3 is past: the person is told, and asks
+//   again. A stop at 5 or 6 leaves an account marked deleted, gone to the app, which the nightly job
+//   finishes (finishDeletions): the person is told it is deleted.
 
 import type { AtTheEdge, Deleted, Published, TellEdge, ToDelete } from "@scena/db";
 import { pageFiles } from "@scena/edge/contract";
@@ -58,6 +62,8 @@ export interface DeleteQueries extends FinishQueries {
   remove(input: { userId: string; seen: readonly string[] }, forget?: (page: AtTheEdge) => Promise<void>): Promise<Deleted>;
   /** Storage and the pointers (publishing/outside.ts), or null where publishing is not set up (publishing/config.ts). */
   outside: Pick<Outside, "point" | "forget" | "list" | "remove"> | null;
+  /** Deletes the account's customer at Stripe (billing/stripe.ts), then its row (packages/db, forgetSubscription); null where billing is not set up (billing/config.ts). */
+  endBilling: ((userId: string, customer: string) => Promise<void>) | null;
   /** Ends this browser's session (auth/server.ts, endSession). */
   signOut(): Promise<void>;
   mail: Mailer;
@@ -142,9 +148,10 @@ export async function deleteAccountFor(q: DeleteQueries, form: FormData): Promis
   if (!toDelete || toDelete.marked) return "signed-out";
   if (!sameAddress(typed, toDelete.email)) return again(DELETE.wrong, "email");
   // A page once published has files and pointers, which only publishing's settings reach; a sign-in
-  // goes only with the secret key. Without either nothing is begun.
+  // goes only with the secret key; a customer at Stripe only with billing's. Without any of them
+  // nothing is begun.
   const outside = q.outside;
-  if (!q.removeSignIn || (!outside && toDelete.page !== null && toDelete.page.status !== "draft")) return again(DELETE.notSetUp);
+  if (!q.removeSignIn || (!outside && toDelete.page !== null && toDelete.page.status !== "draft") || (toDelete.customer !== null && !q.endBilling)) return again(DELETE.notSetUp);
 
   // the page as the database has it now, for the edge to be told again when the unpublish fails (told)
   const pageNow = async (id: string) => (await q.toDelete(id))?.page ?? null;
@@ -160,6 +167,9 @@ export async function deleteAccountFor(q: DeleteQueries, form: FormData): Promis
         }
         await removeFiles(outside, page.id);
       }
+      // the customer at Stripe, and then its row: read again when the transaction sends this round
+      // again, so asked once (and a customer Stripe has deleted already is done)
+      if (toDelete.customer !== null) await q.endBilling!(userId, toDelete.customer);
       const r = await q.remove({ userId, seen: page?.revisions ?? [] }, outside ? (p) => forgetAll(outside, p) : undefined);
       if (r.ok) done = r;
       else if (r.reason !== "moved") throw new Error(`the deletion was refused (${r.reason}): ${r.problems.join("; ")}`);

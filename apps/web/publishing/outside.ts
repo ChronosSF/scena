@@ -22,8 +22,13 @@ import { OBJECT_CACHE, type Pointer } from "@scena/edge/contract";
 import type { CountingConfig, EmailConfig, PublishConfig } from "./config.ts";
 import { oneLine } from "./messages.ts";
 
-/** How long each service is given. Together they stay well inside the function's own limit (app/studio/page.tsx, maxDuration). */
-export const WAIT_MS = { r2: 5000, kv: 5000, webRisk: 4000, email: 5000, analytics: 10_000 } as const;
+/**
+ * How long each service is given. Together they stay well inside the function's own limit
+ * (app/studio/page.tsx, maxDuration). Stripe's (billing/stripe.ts) is given to each request: a page
+ * that reads Stripe as it renders (the account page, on the way back from Stripe) is never held
+ * longer than that, and is drawn as it would be without the answer.
+ */
+export const WAIT_MS = { r2: 5000, kv: 5000, webRisk: 4000, email: 5000, analytics: 10_000, stripe: 5000 } as const;
 
 /** One email, plain text, to one address. */
 export interface Email {
@@ -76,8 +81,8 @@ const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((b) => b.toSt
 export const sha256Hex = async (body: string | Uint8Array<ArrayBuffer>): Promise<string> =>
   hex(await crypto.subtle.digest("SHA-256", typeof body === "string" ? new TextEncoder().encode(body) : body));
 
-/** A request that got no answer, as an error that names the service and the error's kind alone. */
-async function asked(what: string, request: () => Promise<Response>): Promise<Response> {
+/** A request that got no answer, as an error that names the service and the error's kind alone (billing/stripe.ts asks Stripe through it too). */
+export async function asked(what: string, request: () => Promise<Response>): Promise<Response> {
   try {
     return await request();
   } catch (e) {

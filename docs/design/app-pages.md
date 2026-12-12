@@ -2,7 +2,7 @@
 
 The web app's own pages (sign-in at both of its steps, the confirm page behind the email's link,
 `/admin`, the report page, the home placeholder, "Page not found", the Privacy and Terms pages,
-the account page with the page after a deletion, and the stats page) are drawn with the studio's design system
+the account page with the page after a deletion, the stats page, and `/pro`) are drawn with the studio's design system
 ([studio-ui.md](studio-ui.md)): its tokens, its type and its controls, at a roomier scale for pages
 a person reads and fills in. The pages to come (the dashboard, billing) start from here. [ADR 0009](../adr/0009-one-theme.md) records why there is one theme and no
 second styling system.
@@ -28,7 +28,8 @@ Principles:
 The screenshots come from `pnpm shots`, from the web app's build with the local stack's sign-in:
 the email step in light, the code step as it arrives in dark, and a code of the wrong shape on
 a phone; and `/admin`, with whatever the local stack has recorded, and its speed for visitors with
-sheet AC's sample weeks.
+sheet AC's sample weeks; the account page with "Your plan", `/pro` light, dark and on a phone, and
+the account page on Pro after paying at the stand-in for Stripe's page (sheet AD).
 
 ## The page scale
 
@@ -279,6 +280,46 @@ section under a hairline (`.section`) with its heading (`.heading`), a page's ad
   be left; email 4 writes its moments in UTC and says so ("…at 10:15 UTC."). The sheet as corrected
   on 8 December 2026 draws both, and the file's `details` and `steps`; the founder approved the
   words the sheets do not draw the same day ([ADR 0017](../adr/0017-legal-and-privacy.md), Decision 16).
+
+## Pro: "Your plan" and /pro
+
+Sheet AD, approved by the founder on 12 December 2026 ([ADR 0021](../adr/0021-pro.md)): the account
+page's **"Your plan"**, between "Your page" and "Your data", and **`/pro`**, one of the app's pages in
+the shell's wide card, "← Back to your account" under it. Stripe's own pages (the payment page, the
+billing page) are Stripe's to draw; the checks press a local stand-in's, buttons and no field.
+
+<img src="app-account-plan.png" alt="The account page on Free, with Your plan: Free, its sentence and See Pro" width="560">
+<img src="app-account-plan-pro.png" alt="The account page back from paying: You are on Pro. Thank you., and Your plan on Pro, its price, the day it renews, Billing and cancelling and its note" width="560">
+
+- **"Your plan"**: a section's heading with its tally (`.head`, `.tally`). On Free, "Free", one
+  sentence and "See Pro" (outline), a link to `/pro`; the sentence names what is built (with item 20
+  the stats alone) and grows as items 21 and 22 land, as the sheet's table does. On Pro, "Pro", the
+  price at 500 in the text's colour (`.who`) with "Renews on 12 December 2027" on its line in
+  `--ui-text-3` (`.apart`, `.note`), "Billing and cancelling" (outline, a form that posts) and its
+  note. Cancelled, the tally "Pro until 12 December 2027", the drawn sentence and the button. Back
+  from Stripe's page, "You are on Pro. Thank you." (once) or "Your payment is being confirmed.
+  Reload this page in a moment." as news, under the signed-in line, where the page says its news.
+  For an account on Pro, the deletion's sentence adds "Pro ends at once, and nothing more is
+  charged."
+
+<img src="app-pro-light.png" alt="/pro: the table of the two plans, what is free for everyone, Get Pro with Yearly chosen, €60 a year and its line, Continue to payment and the note" width="560">
+<img src="app-pro-dark.png" alt="The same, dark" width="560">
+<img src="app-pro-375.png" alt="/pro on a phone" width="280">
+
+- **`/pro`**: "Pro" and its lead; **the table of the two plans**, the shell's table of numbers with
+  words in its cells (`NumbersTable` with `words`: `.days.words`, set left and from the top, the
+  rows' names in `--ui-text-2` at a third of the width, no row quieter; on a phone the names at a
+  quarter and the cells closer), a row only once what it names is built (with item 20, Stats); what
+  is free for everyone in the sentence's rule (`.about`). Under a hairline, "Get Pro" with **the
+  choice** on its line, the theme's segmented control as links (Yearly at `/pro`, first; Monthly at
+  `/pro?monthly`), named "How often you pay"; **the price**, a fact's number at the title's size
+  (`.value`) with its line under it (`.about`, the two in `.price`); "Continue to payment", the page's
+  one dark button (each the card's width on a phone); the note (`.note`). Stripe not reached: the
+  drawn sentence as a problem under the lead.
+- **The stats page's line on Free** gains "See Pro", a link to `/pro` in the accent at 500 after
+  its sentence, as drawn, and underlined, as the app's other links in a line of text are (the sheet
+  draws it without; the founder approved it so on 12 December 2026, "Approve", with the words the
+  sheet does not draw, ADR 0021).
 
 ## The stats page
 

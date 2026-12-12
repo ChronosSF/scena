@@ -23,8 +23,16 @@
 // date staying that day, and approved by the founder the same day ("Approve"). For item 19b (a
 // published page's two times, for Gate 1's speed), one sentence was added and three lines changed on
 // 11 December 2026, the date staying that day, approved by the founder the same day with sheet AC
-// ("Approve", to "Approve item 19b's design (sheet AC) and its Privacy wording?"). A sentence
-// that changes here changes its test (test/legal.test.ts) and its date, and every sentence of the
+// ("Approve", to "Approve item 19b's design (sheet AC) and its Privacy wording?"). For item 20 (Pro,
+// paid for on Stripe's page), the founder approved with sheet AD on 12 December 2026 ("Approve") the
+// words of both texts in the sheet's table: on the Privacy page, a paragraph added on paying and what
+// is kept, Stripe's paragraph under the list of companies, and the plan and Stripe's records in how
+// long things are kept; in the Terms, "Free and Pro" for "The free plan" (without its sentence on a
+// failed payment, which item 21 adds with the code that makes it true) and Pro's end with the
+// account; each text's date the day of the approval. In item 20's review the same day one sentence
+// was added on the Privacy page, that Stripe is given the email address to open its page, approved by
+// the founder the same day ("Approve", to "Approve item 20's undrawn words and the added Privacy
+// sentence?"), the date staying that day. A sentence that changes here changes its test (test/legal.test.ts) and its date, and every sentence of the
 // Privacy text is to be true of the code: docs/adr/0017-legal-and-privacy.md has the table.
 
 import { OPERATOR, type Operator } from "./operator.ts";
@@ -50,8 +58,9 @@ const RUN_BY: Detail = { detail: "runBy" }, WRITE_TO: Detail = { detail: "writeT
 
 export const PRIVACY: LegalText = {
   title: "Privacy",
-  // changed for item 17 from "10 December 2026", with the line on the counts below, approved by the founder on 11 December 2026 ("Approve")
-  updated: "11 December 2026",
+  // changed for item 17 from "10 December 2026", with the line on the counts below, approved by the founder on 11 December 2026 ("Approve");
+  // for item 20 (Pro) from "11 December 2026", with the three places below, approved by the founder with sheet AD on 12 December 2026 ("Approve")
+  updated: "12 December 2026",
   short: [
     "A published page sets no cookies and keeps nothing about who visits it.",
     "For an account we keep your email address, your page, and the few things signing in needs.",
@@ -71,7 +80,10 @@ export const PRIVACY: LegalText = {
       "We keep your email address, the page you make, each version you publish, and a record of what you did when (published, unpublished, changed your page's address).",
       "You sign in with a link or a code sent to your address, or with Google, which then tells us your email address and the name on your Google account. Cookies on app.scena.example sign you in and keep you signed in. They are the only cookies we set. Each time you sign in, our sign-in service notes the IP address and the browser you signed in from.",
       "When you publish, and once a day while your page is published, we send the web addresses of your links to Google's Web Risk service, to check that they are safe. Nothing else about you or your page goes with them.",
-      "If your page is taken down, we email you to say why.",
+      // "If you buy Pro, …" added for item 20 on 12 December 2026, approved by the founder with sheet AD the same day ("Approve");
+      // "To open that page we give Stripe your email address." added in item 20's review the same day, approved by the founder the
+      // same day ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 5's table)
+      "If your page is taken down, we email you to say why. If you buy Pro, you pay on Stripe's page: we never see your card's number. To open that page we give Stripe your email address. We keep which plan you are on, until when it is paid, and Stripe's reference for you.",
     ] },
     { heading: "What the app counts", body: [
       `To see whether Scena is easy to start with, the app counts how many browsers arrive from a page's "Made with Scena" link, open the app, start a page, sign up and publish. For that it keeps a random number in your browser's storage on app.scena.example. It is not a cookie, it is never sent to a published page, and by itself it says nothing about you. Once you sign up, these steps are linked to your account until you delete it.`,
@@ -86,10 +98,13 @@ export const PRIVACY: LegalText = {
         "Resend: sends our emails.",
         `Google: checks links (Web Risk), and signs you in if you choose "Continue with Google".`,
       ] },
+      // under the list, Stripe not among the companies that may use nothing for their own: added for item 20 on 12 December 2026, approved by the founder with sheet AD the same day ("Approve")
+      "Stripe takes the payments for Pro and works out the VAT. To prevent fraud and to keep the records the law asks of it, Stripe also uses what you give it as its own privacy policy says.",
     ] },
     { heading: "How long we keep it", body: [
       { list: [
-        "Your account and your page: until you delete your account.",
+        // ", your plan" and the sentence on Stripe's records added for item 20 on 12 December 2026, approved by the founder with sheet AD the same day ("Approve")
+        "Your account, your plan and your page: until you delete your account. Stripe keeps the records of what you paid for as long as tax law requires.",
         "After you delete it: your page's address is held for 30 days, so that nobody else can take it at once. The record of what was done stays, without saying who did it.",
         // changed for item 17 from "A published page's counts: three months.", approved by the founder on 11 December 2026 ("Approve");
         // for item 19b the same day, "and times" and "the counts' totals" (from "its totals"), approved by the founder the same day ("Approve", sheet AC)
@@ -110,7 +125,8 @@ export const PRIVACY: LegalText = {
 
 export const TERMS: LegalText = {
   title: "Terms",
-  updated: "8 December 2026",
+  // for item 20 (Pro) from "8 December 2026", with "Free and Pro" and "Ending your account", approved by the founder with sheet AD on 12 December 2026 ("Approve")
+  updated: "12 December 2026",
   short: [
     "Your page and what you put on it are yours.",
     "Do not use a page to deceive or harm anyone.",
@@ -143,14 +159,19 @@ export const TERMS: LegalText = {
     { heading: "Your page's address", body: [
       "Addresses go to whoever asks first. You may not take an address to pass for someone else, and some words are kept back. When you change your address, the old one is held for 30 days. An address that was never published and has not been used for 90 days may go to someone else.",
     ] },
-    { heading: "The free plan", body: [
-      `Scena is free today, and a free page carries "Made with Scena" at its foot. If paid plans come, nothing will cost money before you agree to it.`,
+    // "Free and Pro", for "The free plan", for item 20 on 12 December 2026, approved by the founder with sheet AD the same day ("Approve"). The
+    // prices are PRICES' (billing/messages.ts), in words dated with the text; test/legal.test.ts holds the two the same. The sheet's
+    // sentence on a failed payment ("If a payment fails, we email you and try again; after 7 days without payment your account goes
+    // back to Free.") comes with item 21, which makes it true, after "…we return what you paid."
+    { heading: "Free and Pro", body: [
+      `A free page carries "Made with Scena" at its foot, and stays free. Pro costs €7 a month or €60 a year, VAT included. You pay in advance on Stripe's page, and Pro renews for the same time until you cancel. You can cancel at any time from your account page: Pro then stays until the end of the time you paid for, and nothing more is charged. If you bought Pro less than 14 days ago and have changed your mind, write to us and we return what you paid. When Pro ends, your page stays online with everything a free page has. If the price changes, we email you at least 30 days before your next payment.`,
     ] },
     { heading: "If something goes wrong", body: [
       "We work to keep pages online and your work safe, but we cannot promise that the service never stops or never loses anything; keep your own copy of what matters (you can export your page and download your data). As far as the law allows, we are not liable for losses that follow from using Scena. Nothing here takes away rights the law gives you as a consumer.",
     ] },
     { heading: "Ending your account", body: [
-      "You can delete your account at any time from your account page. We may close an account that keeps breaking these rules, after telling you.",
+      // "; if you are on Pro, it ends then" added for item 20 on 12 December 2026, approved by the founder with sheet AD the same day ("Approve")
+      "You can delete your account at any time from your account page; if you are on Pro, it ends then. We may close an account that keeps breaking these rules, after telling you.",
     ] },
     { heading: "The law that applies", body: [
       "Italian law applies to these terms. If you are a consumer, you keep the protection of the law of the country where you live.",

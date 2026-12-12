@@ -11,7 +11,8 @@ import { emailVerified } from "../auth/verified.ts";
 
 describe("the return address", () => {
   test("is one of the known paths, taken as it is", () => {
-    expect(RETURN_PATHS).toEqual(["/studio", "/admin", "/account", "/stats"]);
+    // /pro since item 20: signed out, it asks for sign-in and comes back (sheet AD)
+    expect(RETURN_PATHS).toEqual(["/studio", "/admin", "/account", "/stats", "/pro"]);
     for (const path of RETURN_PATHS) expect(returnPath(path)).toBe(path);
     expect(DEFAULT_RETURN).toBe("/studio");
   });

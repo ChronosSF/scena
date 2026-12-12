@@ -1,20 +1,31 @@
-// The account page (sheet U, approved by the founder on 8 December 2026): /account, one of the app's
-// own pages in the shell's wide card, for whoever is signed in; anyone else is sent to sign in and
-// back here (auth/return-to.ts). Who is signed in, with Sign out; their page's address, a link to it
-// while it is published and since when, and the way to the studio; "Download my data", a form that
-// posts to the export's route; and "Delete your account", whose "Delete my account…" opens, in the
-// section's place, the form that asks once more (DeleteForm.tsx; ?delete in the address, so that it
-// opens without JavaScript too). The sections are /admin's own pieces, from the shell. Its moments
-// are written on the server, in its time zone, as /admin's are. docs/adr/0017-legal-and-privacy.md
+// The account page (sheet U, approved by the founder on 8 December 2026; "Your plan", sheet AD, on
+// 12 December 2026): /account, one of the app's own pages in the shell's wide card, for whoever is
+// signed in; anyone else is sent to sign in and back here (auth/return-to.ts). Who is signed in,
+// with Sign out; their page's address, a link to it while it is published and since when, and the
+// way to the studio; their plan: Free with the way to /pro, Pro with its price, when it renews and
+// the way to Stripe's billing page, or Pro until the day a cancellation takes effect; "Download my
+// data", a form that posts to the export's route; and "Delete your account", whose "Delete my
+// account…" opens, in the section's place, the form that asks once more (DeleteForm.tsx; ?delete in
+// the address, so that it opens without JavaScript too). Back from Stripe's pages it reads Stripe
+// first (?checkout, ?billing; billing/pro.ts), each request given a few seconds at most, and is
+// drawn as it would be without the answer when Stripe does not give one. The sections are /admin's
+// own pieces, from the shell. Its moments are written on the server, in its time zone, as /admin's
+// are. docs/adr/0017-legal-and-privacy.md, docs/adr/0021-pro.md
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getPageByUser } from "@scena/db";
 import { ACCOUNT_PATH, ACCOUNT_SIGN_IN } from "../../account/answer.ts";
 import { ACCOUNT } from "../../account/messages.ts";
+import { planOf } from "../../account/plan.ts";
+import { day } from "../../address/messages.ts";
 import { firstOf } from "../../auth/return-to.ts";
 import { database } from "../../auth/db.ts";
 import { currentAccount } from "../../auth/server.ts";
+import { openBilling } from "../../billing/actions.ts";
+import { PLAN, PRO } from "../../billing/messages.ts";
+import { readAgain, returnFrom } from "../../billing/pro.ts";
+import { billingQueries } from "../../billing/queries.ts";
 import { publishedPage } from "../../publishing/decide.ts";
 import { Message, PageAddress, Shell } from "../_ui/Shell.tsx";
 import styles from "../_ui/shell.module.css";
@@ -25,14 +36,18 @@ export const metadata: Metadata = { title: `${ACCOUNT.title} · Scena`, robots: 
 
 /**
  * How long a request to this route may run where it is hosted, in seconds: its server action is the
- * deletion, which asks KV, R2 (a page's files eight at a time), the database and Supabase Auth in
- * turn, each given a few seconds at most (publishing/outside.ts, WAIT_MS; auth/supabase.ts), as the
- * studio's route gives its publish (app/studio/page.tsx). A deletion cut off is one stopped, which is
- * asked for again (account/delete.ts).
+ * deletion, which asks KV, R2 (a page's files eight at a time), Stripe, the database and Supabase
+ * Auth in turn, each given a few seconds at most (publishing/outside.ts, WAIT_MS; auth/supabase.ts),
+ * as the studio's route gives its publish (app/studio/page.tsx). A deletion cut off is one stopped,
+ * which is asked for again (account/delete.ts).
  */
 export const maxDuration = 60;
 
-/** What the page asks after a press: the deletion's form open (?delete), or the export that could not be made (?notice=export). */
+/**
+ * What the page asks: the deletion's form open (?delete), the export that could not be made
+ * (?notice=export) or Stripe's billing page that could not be opened (?notice=billing), and the
+ * ways back from Stripe's payment page (?checkout=<its id>) and its billing page (?billing).
+ */
 type Search = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function AccountPage({ searchParams }: { searchParams: Search }) {
@@ -40,9 +55,19 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
   if (!account) redirect(ACCOUNT_SIGN_IN);
   const search = await searchParams;
   const asking = search.delete !== undefined;
-  const page = await getPageByUser(database(), account.id);
+  const billing = billingQueries();
+  // back from Stripe: read before the plan is, so that what was done there shows at once
+  const returned = search.checkout !== undefined ? await returnFrom(billing, account, firstOf(search.checkout)) : null;
+  if (search.billing !== undefined) await readAgain(billing, account);
+  const [page, sub] = await Promise.all([getPageByUser(database(), account.id), billing.plan(account.id)]);
   const published = page ? await publishedPage(database(), page) : null;
-  const now = Date.now();
+  const now = Date.now(), pro = planOf(sub, now) === "pro";
+  const notice = firstOf(search.notice);
+  const message = returned === "pro" ? { text: PLAN.thanks, kind: "news" as const } : returned === "confirming" ? { text: PLAN.confirming, kind: "news" as const }
+    : notice === "export" ? { text: ACCOUNT.exportFailed, kind: "problem" as const } : notice === "billing" ? { text: PLAN.billingUnreached, kind: "problem" as const } : null;
+  const until = sub ? day(sub.paidUntil) : "";
+  // a form that posts: Stripe's billing page, with JavaScript or without
+  const toBilling = <form action={openBilling} className={styles.acts}><button type="submit" className="btn" data-ui="plan-billing">{PLAN.billing}</button></form>;
   return (
     <Shell wide back={{ href: "/studio", words: ACCOUNT.back }}>
       <h1 className={styles.title} data-ui="account-title">{ACCOUNT.title}</h1>
@@ -50,7 +75,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
         <p className={styles.lead}>{ACCOUNT.signedIn} <span className={styles.who} data-ui="account-email">{account.email}</span>.</p>
         <div className={styles.tool}><SignOutButton from={ACCOUNT_PATH} className="btn btn-ghost" /></div>
       </div>
-      <Message text={firstOf(search.notice) === "export" ? ACCOUNT.exportFailed : null} />
+      <Message text={message?.text ?? null} kind={message?.kind} />
       <section className={styles.section} aria-labelledby="page-h" data-ui="account-page">
         <h2 className={styles.heading} id="page-h">{ACCOUNT.page}</h2>
         {page?.handle ? (
@@ -60,6 +85,32 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
           </div>
         ) : <p className={styles.lead} data-ui="page-state">{ACCOUNT.noAddress}</p>}
         <div className={styles.acts}><Link className="btn" href="/studio" prefetch={false} data-ui="open-studio">{ACCOUNT.studio}</Link></div>
+      </section>
+      <section className={styles.section} aria-labelledby="plan-h" data-ui="account-plan">
+        <div className={styles.head}>
+          <h2 className={styles.heading} id="plan-h">{PLAN.title}</h2>
+          <span className={styles.tally} data-ui="plan-tally">{!pro ? PLAN.free : sub?.cancelling ? PLAN.until(until) : PLAN.pro}</span>
+        </div>
+        {!pro ? (
+          <>
+            <p className={styles.lead}>{PLAN.freeText}</p>
+            <div className={styles.acts}><Link className="btn" href="/pro" prefetch={false} data-ui="plan-see">{PLAN.see}</Link></div>
+          </>
+        ) : sub?.cancelling ? (
+          <>
+            <p className={styles.lead}>{PLAN.cancelled(until)}</p>
+            {toBilling}
+          </>
+        ) : (
+          <>
+            <div className={styles.apart}>
+              <span className={styles.who} data-ui="plan-price">{sub ? PRO.price[sub.every] : ""}</span>
+              <span className={styles.note} data-ui="plan-renews">{PLAN.renews(until)}</span>
+            </div>
+            {toBilling}
+            <p className={styles.note}>{PLAN.billingNote}</p>
+          </>
+        )}
       </section>
       <section className={styles.section} aria-labelledby="data-h" data-ui="account-data">
         <h2 className={styles.heading} id="data-h">{ACCOUNT.data}</h2>
@@ -71,7 +122,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
       </section>
       <section className={styles.section} aria-labelledby="delete-h" data-ui="account-delete">
         <h2 className={styles.heading} id="delete-h">{ACCOUNT.remove}</h2>
-        <p className={styles.lead}>{ACCOUNT.removeText(page?.handle ?? null)}</p>
+        <p className={styles.lead}>{ACCOUNT.removeText(page?.handle ?? null, pro)}</p>
         {asking
           ? <DeleteForm />
           : <div className={styles.acts}><Link className="btn btn-danger" href={`${ACCOUNT_PATH}?delete`} prefetch={false} scroll={false} data-ui="delete-open">{ACCOUNT.removeOpen}</Link></div>}

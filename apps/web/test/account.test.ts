@@ -3,13 +3,13 @@
 // do not draw; the export (account/export.ts) and the deletion's order and every place it can stop
 // (account/delete.ts) with stand-ins, and the work kept in this browser (account/here.ts); and, with
 // DATABASE_URL, the export walked against the schema, and the deletion with @scena/db's own
-// operations on Postgres and the local stand-ins for R2, KV and Resend (tools/outside.ts): every
+// operations on Postgres and the local stand-ins for R2, KV, Resend and Stripe (tools/outside.ts): every
 // removal and every keeping, another account untouched, a stop at each step and the deletion asked
 // for again, and the nightly job's part. The database's own rules are in packages/db/test/account.test.ts;
 // the browser's in tools/account-checks.ts.
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, changeHandle, createPage, createUser, deleteAccount, endHolds, fileReport, followAddress, forgetAccount, getPageByUser, getUser, notePublished, noteSeen, noteStep, OTHERS, publicationOf, publishPage, publishVersionBefore, saveDraft, setDayCounts, takePageDown, takePublishTurn, unpublishPage, writeAudit, type AccountExport, type Database, type Deleted, type TellEdge, type ToDelete } from "@scena/db";
+import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, changeHandle, createPage, createUser, deleteAccount, endHolds, fileReport, followAddress, forgetAccount, forgetSubscription, getPageByUser, getUser, notePublished, noteSeen, noteStep, noteSubscription, OTHERS, subscriptionOf, publicationOf, publishPage, publishVersionBefore, saveDraft, setDayCounts, takePageDown, takePublishTurn, unpublishPage, writeAudit, type AccountExport, type Database, type Deleted, type TellEdge, type ToDelete } from "@scena/db";
 import { cardKey, handleKey, pageFiles, pageKey } from "@scena/edge/contract";
 import { HANDLE_HOLD_DAYS } from "@scena/scene";
 import { PIA_PAGE } from "@scena/scenes";
@@ -28,6 +28,9 @@ import { LATER_KEY } from "../address/messages.ts";
 import { RECORD_KEY } from "../drafts/autosave.ts";
 import { publishedOf } from "../publishing/answer.ts";
 import { drawCard } from "../publishing/card.ts";
+import { readBillingConfig } from "../billing/config.ts";
+import { BACK, proPath } from "../billing/messages.ts";
+import { stripeOf } from "../billing/stripe.ts";
 import { readEmailConfig, readPublishConfig } from "../publishing/config.ts";
 import { publishFor, type PublishingQueries } from "../publishing/decide.ts";
 import { ADMIN } from "../publishing/messages.ts";
@@ -43,8 +46,9 @@ describe("what is said (account/messages.ts), to the letter of sheets U and X", 
   test("the account page, as it opens", () => {
     expect(ACCOUNT).toMatchObject({
       title: "Your account", signedIn: "Signed in as", page: "Your page", studio: "Open the studio", data: "Your data",
-      // "your page's counts for each day" added for item 17, approved by the founder on 11 December 2026 ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 16)
-      dataText: "One file with what Scena keeps about you: your account, your page as you last saved it, each version you published, your page's counts for each day, and what you did when.",
+      // "your page's counts for each day" added for item 17, approved by the founder on 11 December 2026 ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 16);
+      // "and its plan" for item 20, approved by the founder with sheet AD on 12 December 2026 ("Approve")
+      dataText: "One file with what Scena keeps about you: your account and its plan, your page as you last saved it, each version you published, your page's counts for each day, and what you did when.",
       download: "Download my data", remove: "Delete your account", removeOpen: "Delete my account…", back: "Back to the studio",
       // the sheet's note
       noAddress: "Your page has no address yet.", notPublished: "Not published.",
@@ -56,6 +60,8 @@ describe("what is said (account/messages.ts), to the letter of sheets U and X", 
     expect(HANDLE_HOLD_DAYS).toBe(30);
     // the words the sheet does not draw: with no address, the sentence about it left out; the export that failed, the studio's sentence for the file
     expect(ACCOUNT.removeText(null)).toBe("Your page goes offline at once. Your work, every version you published and your account are removed from our servers, and you are signed out. This cannot be undone.");
+    // for an account on Pro (sheet AD, approved by the founder on 12 December 2026)
+    expect(ACCOUNT.removeText("pia", true)).toBe("Your page goes offline at once. Pro ends at once, and nothing more is charged. Your work, every version you published and your account are removed from our servers, and you are signed out. Your address, scena.example/pia, is held for 30 days; after that anyone can take it. This cannot be undone.");
     expect(ACCOUNT.exportFailed).toBe("Your data could not be gathered just now, so nothing was downloaded. Try again in a moment.");
   });
 
@@ -98,7 +104,11 @@ describe("what is said (account/messages.ts), to the letter of sheets U and X", 
 
 /** What the database keeps of Pia's account, as the export reads it. */
 const piaData = (): AccountExport => ({
-  account: { email: "pia@example.com", displayName: "Pia Morandi", createdAt: new Date("2026-11-20T08:00:00.123Z"), lastSeenAt: new Date("2026-12-08T09:00:00Z") },
+  account: {
+    email: "pia@example.com", displayName: "Pia Morandi", createdAt: new Date("2026-11-20T08:00:00.123Z"), lastSeenAt: new Date("2026-12-08T09:00:00Z"),
+    // on Pro since item 20: the subscription as last read from Stripe (packages/db, billing.ts)
+    plan: { customer: "cus_Pia1", subscription: "sub_Pia1", plan: "pro", every: "year", status: "active", paidUntil: new Date("2027-12-01T10:00:00.789Z"), cancelling: false, graceUntil: null },
+  },
   page: {
     handle: "pia", status: "published", draft: clone(PIA_PAGE),
     revisions: [{ number: 1, publishedAt: new Date("2026-12-01T10:00:00Z"), document: clone(PIA_PAGE) }, { number: 3, publishedAt: new Date("2026-12-07T09:30:00Z"), document: clone(PIA_PAGE) }],
@@ -117,6 +127,7 @@ const piaData = (): AccountExport => ({
     { at: new Date("2026-12-07T10:00:00Z"), action: "page.take-down", meta: { reason: "phishing", revision: REV1 } },
     { at: new Date("2026-12-07T11:00:00Z"), action: "page.allow-publishing", meta: { reason: "phishing" } },
     { at: new Date("2026-12-07T12:00:00Z"), action: "page.unpublish", meta: {} },
+    { at: new Date("2026-12-07T12:05:00Z"), action: "plan.start", meta: { every: "year" } },
   ],
   steps: [
     { at: new Date("2026-11-20T07:58:00Z"), step: "opened" },
@@ -129,10 +140,14 @@ const piaData = (): AccountExport => ({
 describe("the export (account/export.ts)", () => {
   const made = new Date("2026-12-08T10:15:00.456Z");
 
-  test("holds what sheet X draws: when it was made; the account, with Google's name when there is one; the page, its draft as last saved, every version and (since item 17) its counts of each day; what the account did when, a take-down of its page and its lifting among it; and the steps counted as the account's", () => {
+  test("holds what sheet X draws: when it was made; the account, with Google's name when there is one, and (since item 20) its plan; the page, its draft as last saved, every version and (since item 17) its counts of each day; what the account did when, a take-down of its page and its lifting among it; and the steps counted as the account's", () => {
     expect(exportOf(piaData(), made)).toEqual({
       exported: "2026-12-08T10:15:00Z",
-      account: { email: "pia@example.com", created: "2026-11-20T08:00:00Z", lastSeen: "2026-12-08T09:00:00Z", name: "Pia Morandi" },
+      account: {
+        email: "pia@example.com", created: "2026-11-20T08:00:00Z", lastSeen: "2026-12-08T09:00:00Z", name: "Pia Morandi",
+        // "your account and its plan" (sheet AD); the keys are not drawn, and were approved by the founder on 12 December 2026 ("Approve"; docs/adr/0021-pro.md)
+        plan: { name: "pro", every: "year", status: "active", paidUntil: "2027-12-01T10:00:00Z", renews: true, stripeCustomer: "cus_Pia1", stripeSubscription: "sub_Pia1" },
+      },
       page: {
         address: "scena.example/pia", status: "published", draft: PIA_PAGE,
         published: [{ number: 1, at: "2026-12-01T10:00:00Z", document: PIA_PAGE }, { number: 3, at: "2026-12-07T09:30:00Z", document: PIA_PAGE }],
@@ -151,6 +166,7 @@ describe("the export (account/export.ts)", () => {
         { at: "2026-12-07T10:00:00Z", what: "page.take-down", details: { reason: "phishing", revision: REV1 } },
         { at: "2026-12-07T11:00:00Z", what: "page.allow-publishing", details: { reason: "phishing" } },
         { at: "2026-12-07T12:00:00Z", what: "page.unpublish" },
+        { at: "2026-12-07T12:05:00Z", what: "plan.start", details: { every: "year" } },
       ],
       steps: [
         { at: "2026-11-20T07:58:00Z", step: "opened" }, { at: "2026-11-20T07:59:00Z", step: "changed" },
@@ -159,9 +175,13 @@ describe("the export (account/export.ts)", () => {
     });
     // the steps after the activity, as sheet X draws them
     expect(Object.keys(exportOf(piaData(), made))).toEqual(["exported", "account", "page", "activity", "steps"]);
-    // no name, never seen, no page, nothing done or counted
-    const bare: AccountExport = { account: { email: "bo@example.com", displayName: null, createdAt: made, lastSeenAt: null }, page: null, activity: [], steps: [] };
-    expect(exportOf(bare, made)).toEqual({ exported: "2026-12-08T10:15:00Z", account: { email: "bo@example.com", created: "2026-12-08T10:15:00Z", lastSeen: null }, page: null, activity: [], steps: [] });
+    // no name, never seen, never paid, no page, nothing done or counted
+    const bare: AccountExport = { account: { email: "bo@example.com", displayName: null, createdAt: made, lastSeenAt: null, plan: null }, page: null, activity: [], steps: [] };
+    expect(exportOf(bare, made)).toEqual({ exported: "2026-12-08T10:15:00Z", account: { email: "bo@example.com", created: "2026-12-08T10:15:00Z", lastSeen: null, plan: null }, page: null, activity: [], steps: [] });
+    // cancelled, a payment that failed (item 21's grace): it does not renew, and the grace is said
+    const cancelled = piaData();
+    cancelled.account.plan = { ...cancelled.account.plan!, status: "past_due", cancelling: true, graceUntil: new Date("2027-12-08T10:00:00Z") };
+    expect(exportOf(cancelled, made).account.plan).toEqual({ name: "pro", every: "year", status: "past_due", paidUntil: "2027-12-01T10:00:00Z", renews: false, graceUntil: "2027-12-08T10:00:00Z", stripeCustomer: "cus_Pia1", stripeSubscription: "sub_Pia1" });
     // a page with no address
     expect(exportOf({ ...piaData(), page: { ...piaData().page!, handle: null, status: "draft", revisions: [], counts: [] } }, made).page).toMatchObject({ address: null, status: "draft", published: [], counts: [] });
   });
@@ -234,13 +254,16 @@ const PIA_TO_DELETE: ToDelete["page"] = { id: PAGE, handle: "pia", previousHandl
  * Storage holds the page's files, each revision's two and one no row names, and lists them as R2
  * does, `perList` at a time; the unpublish tells the edge the page is there and not published.
  */
-function deletion(over: Partial<DeleteQueries> = {}, page: ToDelete["page"] = PIA_TO_DELETE, perList = 1000) {
+function deletion(over: Partial<DeleteQueries> = {}, page: ToDelete["page"] = PIA_TO_DELETE, perList = 1000, paid: string | null = null) {
   const calls: string[] = [], mails: unknown[] = [];
   const stored = new Set(page ? [...page.revisions.flatMap((r) => [pageKey(page.id, r), cardKey(page.id, r)]), STRAY] : []);
   const done = (changed = true): Deleted => ({ ok: true, changed, at: new Date(2026, 11, 8, 10, 15), held: page?.handle ? { handle: page.handle, until: new Date(2027, 0, 7, 10, 15) } : null });
+  // the account's customer at Stripe (`paid`) until it is deleted there and its row with it
+  let customer = paid;
   const q: DeleteQueries = {
     who: async () => { calls.push("who"); return { ok: true, account: { id: USER } }; },
-    toDelete: async (id) => { calls.push(`read ${id}`); return { email: "Pia@Example.com", marked: false, page }; },
+    toDelete: async (id) => { calls.push(`read ${id}`); return { email: "Pia@Example.com", marked: false, page, customer }; },
+    endBilling: async (id, c) => { calls.push(`stripe ${c} ${id}`); customer = null; },
     unpublish: async (input, tell) => {
       calls.push(`unpublish ${input.pageId}${input.closing ? " closing" : ""}`);
       if (page) await tell({ ...page, status: "unpublished", publishedRevisionId: null });
@@ -323,7 +346,7 @@ describe("the deletion's order and each place it can stop (account/delete.ts), w
     const none = deletion();
     expect(await deleteAccountFor(none.q, new FormData())).toEqual({ problem: DELETE.wrong, field: "email", typed: "" });
     // the account marked deleted since the session was read (another tab's deletion): as signed out
-    const marked = deletion({ toDelete: async () => ({ email: "pia@example.com", marked: true, page: null }) });
+    const marked = deletion({ toDelete: async () => ({ email: "pia@example.com", marked: true, page: null, customer: null }) });
     expect(await deleteAccountFor(marked.q, right)).toBe("signed-out");
   });
 
@@ -356,6 +379,30 @@ describe("the deletion's order and each place it can stop (account/delete.ts), w
     const none = deletion({}, null);
     expect(await deleteAccountFor(none.q, right)).toEqual({ deletedPage: null });
     expect(none.calls).toEqual(["who", `read ${USER}`, `transaction ${USER} `, `sign-in ${USER}`, `row ${USER}`, "sign out", "email"]);
+  });
+
+  test("an account that paid (item 20): its customer deleted at Stripe, and its row, after its page's files and before the transaction; once, a publish in between sending the rest round again; Stripe not answering stops it there, nothing after done; no billing on this server: nothing begun", async () => {
+    const { q, calls } = deletion({}, PIA_TO_DELETE, 1000, "cus_Pia1");
+    expect(await deleteAccountFor(q, right)).toEqual(GONE);
+    const at = ORDER.indexOf(`transaction ${USER} ${REV1},${REV2}`);
+    expect(calls).toEqual([...ORDER.slice(0, at), `stripe cus_Pia1 ${USER}`, ...ORDER.slice(at)]);
+    // a publish from another tab in between: round again from the unpublish, the customer gone already
+    let tries = 0;
+    const again = deletion({}, PIA_TO_DELETE, 1000, "cus_Pia1"), remove = again.q.remove;
+    again.q.remove = async (input, forget) => (++tries === 1 ? { ok: false, reason: "moved", problems: [] } : remove(input, forget));
+    expect(await deleteAccountFor(again.q, right)).toEqual(GONE);
+    expect(again.calls.filter((c) => c.startsWith("stripe") || c.startsWith("unpublish"))).toEqual([`unpublish ${PAGE} closing`, `stripe cus_Pia1 ${USER}`, `unpublish ${PAGE} closing`]);
+    // Stripe not answering: the deletion stops unfinished, as storage's does, and nothing after it is done
+    const log = quiet();
+    const down = deletion({ endBilling: async () => { throw new Error("Stripe did not answer (TimeoutError)"); } }, PIA_TO_DELETE, 1000, "cus_Pia1");
+    expect(await deleteAccountFor(down.q, right)).toEqual({ ...UNASKED, problem: DELETE.unfinished, typed: right.get("email") });
+    expect(down.calls.filter((c) => /transaction|sign-in|row|sign out|email/.test(c))).toEqual([]);
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["account: the deletion stopped before it was done, and can be asked for again: Stripe did not answer (TimeoutError)"]);
+    // a customer, and no billing on this server: nothing begun; no customer, and none needed
+    const unset = deletion({ endBilling: null }, PIA_TO_DELETE, 1000, "cus_Pia1");
+    expect(await deleteAccountFor(unset.q, right)).toEqual({ ...UNASKED, problem: DELETE.notSetUp, typed: right.get("email") });
+    expect(unset.calls).toEqual(["who", `read ${USER}`]);
+    expect(await deleteAccountFor(deletion({ endBilling: null }).q, right)).toEqual(GONE);
   });
 
   test("a stop before the transaction has gone through (the unpublish, KV inside it, R2's listing or a removal, the database): said, nothing after it done, and asked for again it finishes", async () => {
@@ -401,7 +448,7 @@ describe("the deletion's order and each place it can stop (account/delete.ts), w
         stored.add(pageKey(PAGE, REV3)); stored.add(cardKey(PAGE, REV3));
         return { ok: false, reason: "moved", problems: [] };
       },
-      toDelete: async () => { calls.push("read"); return { email: "pia@example.com", marked: false, page: tries === 0 ? { ...later!, publishedRevisionId: REV2, revisions: [REV1, REV2] } : later }; },
+      toDelete: async () => { calls.push("read"); return { email: "pia@example.com", marked: false, page: tries === 0 ? { ...later!, publishedRevisionId: REV2, revisions: [REV1, REV2] } : later, customer: null }; },
     });
     expect(await deleteAccountFor(q, right)).toEqual(GONE);
     expect(calls.filter((c) => c.startsWith("transaction") || c === "read" || c.startsWith("unpublish") || c.includes(REV3)))
@@ -478,7 +525,7 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     mail = mailerOf(email.config);
   }, 60_000);
   afterAll(async () => { await stand?.close(); await t?.drop(); }, 60_000);
-  afterEach(() => { Object.assign(stand.fail, { r2: undefined, kv: undefined, email: undefined }); });
+  afterEach(() => { Object.assign(stand.fail, { r2: undefined, kv: undefined, email: undefined, stripe: undefined }); });
 
   const publishing = (userId: string): PublishingQueries => ({
     who: async () => ({ ok: true, account: { id: userId, emailVerified: true } }),
@@ -496,7 +543,7 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     remove: (input, forget) => deleteAccount(db, input, forget),
     removeSignIn: async (id) => { if (auth.fail) throw new Error("Supabase Auth answered 503"); auth.removed.push(id); },
     forgetAccount: (id) => forgetAccount(db, id),
-    outside, signOut: async () => {}, mail,
+    outside, endBilling: null, signOut: async () => {}, mail,
     ...over,
   });
 
@@ -535,6 +582,11 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
       "activation_steps.step": "steps[].step", "activation_steps.created_at": "steps[].at",
       "page_stats_daily.day": "page.counts[].day", "page_stats_daily.slot_id": "page.counts[].link (a click's)", "page_stats_daily.device": "page.counts[].device (a view's)",
       "page_stats_daily.referrer_host": "page.counts[].from (a view's)", "page_stats_daily.count": "page.counts[].views or .clicks",
+      // since item 20: the account's plan, its subscription as last read from Stripe
+      "subscriptions.plan": "account.plan.name", "subscriptions.every": "account.plan.every", "subscriptions.status": "account.plan.status",
+      "subscriptions.current_period_end": "account.plan.paidUntil", "subscriptions.cancel_at_period_end": "account.plan.renews (its opposite)",
+      "subscriptions.grace_until": "account.plan.graceUntil (when there is one)", "subscriptions.stripe_customer_id": "account.plan.stripeCustomer",
+      "subscriptions.stripe_subscription_id": "account.plan.stripeSubscription",
     };
     /** What the file leaves out, and why (docs/adr/0017-legal-and-privacy.md says the same). */
     const LEFT_OUT: Record<string, string> = {
@@ -568,7 +620,8 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
       "reports.email": "a reporter's address, which is not the owner's", "reports.reported_at": "as reports.id", "reports.closed_at": "as reports.id", "reports.closed_as": "as reports.id",
       "activation_steps.visitor": "the browser's random number, which the browser keeps itself: it names a browser and says nothing of the person; the steps say what was done when",
       "activation_steps.user_id": "the account's id, as users.id",
-      "audit_log.id": "an entry's number", "audit_log.user_id": "the account's id, as users.id", "audit_log.target": "the page's id, as pages.id",
+      "audit_log.id": "an entry's number", "audit_log.user_id": "the account's id, as users.id", "audit_log.target": "what an entry is about: the page's id, as pages.id, or the plan, which the entry's action names",
+      "subscriptions.user_id": "the account's id, as users.id",
       "handles_reserved.handle": "nobody's: the words no page may take",
       "handles_held.handle": "nobody's: an address a deleted account's page had, with nothing of whose it was", "handles_held.held_until": "as handles_held.handle",
       "page_stats_daily.page_id": "the page's id, as pages.id",
@@ -606,11 +659,18 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
       { pageId: pia.pageId, slotId: "", device: "phone", referrerHost: "l.instagram.com", count: 12 }, { pageId: pia.pageId, slotId: "", device: "wider", referrerHost: OTHERS, count: 3 },
       { pageId: pia.pageId, slotId: "shop", device: "", referrerHost: "", count: 5 }, { pageId: bob.pageId, slotId: "", device: "tablet", referrerHost: "bob-referrer.example", count: 9 },
     ] });
+    // both on Pro, as the way back from Stripe writes it (item 20); Pia's cancelled, Bob's not
+    const paidUntil = new Date(Date.now() + 365 * 86_400_000);
+    await noteSubscription(db, pia.userId, { customer: `cus_P${Date.now().toString(36)}`, subscription: `sub_P${Date.now().toString(36)}`, plan: "pro", every: "year", status: "active", paidUntil, cancelling: true });
+    await noteSubscription(db, bob.userId, { customer: `cus_B${Date.now().toString(36)}`, subscription: `sub_B${Date.now().toString(36)}`, plan: "pro", every: "month", status: "active", paidUntil, cancelling: false });
     const data = (await accountExport(db, pia.userId))!;
     const file = JSON.parse(JSON.stringify(exportOf(data, new Date())));
     const second = (d: Date | string) => new Date(d).toISOString().replace(/\.\d{3}Z$/, "Z");
     const [u] = await db.$client<{ email: string; display_name: string; created_at: Date; last_seen_at: Date }[]>`select email, display_name, created_at, last_seen_at from users where id = ${pia.userId}`;
-    expect(file.account).toEqual({ email: u!.email, name: u!.display_name, created: second(u!.created_at), lastSeen: second(u!.last_seen_at) });
+    const [s] = await db.$client<{ plan: string; every: string; status: string; current_period_end: Date; cancel_at_period_end: boolean; stripe_customer_id: string; stripe_subscription_id: string }[]>`
+      select plan::text, every::text, status::text, current_period_end, cancel_at_period_end, stripe_customer_id, stripe_subscription_id from subscriptions where user_id = ${pia.userId}`;
+    expect(file.account).toEqual({ email: u!.email, name: u!.display_name, created: second(u!.created_at), lastSeen: second(u!.last_seen_at),
+      plan: { name: s!.plan, every: s!.every, status: s!.status, paidUntil: second(s!.current_period_end), renews: !s!.cancel_at_period_end, stripeCustomer: s!.stripe_customer_id, stripeSubscription: s!.stripe_subscription_id } });
     const [p] = await db.$client<{ handle: string; status: string; draft: unknown }[]>`select handle, status::text, draft from pages where id = ${pia.pageId}`;
     expect([file.page.address, file.page.status, file.page.draft]).toEqual([`scena.example/${p!.handle}`, p!.status, p!.draft]);
     const revisions = await db.$client<{ number: number; published_at: Date; document: unknown }[]>`select number, published_at, document from page_revisions where page_id = ${pia.pageId} order by number`;
@@ -623,15 +683,15 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     const entries = await db.$client<{ action: string; created_at: Date; meta: Record<string, unknown> }[]>`select action, created_at, meta from audit_log
       where user_id = ${pia.userId} or (target = ${`page:${pia.pageId}`} and action in ('page.take-down', 'page.allow-publishing')) order by created_at, id`;
     expect(file.activity).toEqual(entries.map((e) => { const { by: _, ...meta } = e.meta; return { at: second(e.created_at), what: e.action, ...(Object.keys(meta).length ? { details: meta } : {}) }; }));
-    expect(file.activity.map((a: { what: string }) => a.what)).toEqual(["handle.choose", "handle.change", "page.publish", "page.publish", "page.take-down", "page.take-down", "page.allow-publishing"]);
-    expect(file.activity.slice(4).map((a: { details: unknown }) => a.details)).toEqual([{ links, revision: live }, { reason: "phishing", revision: null }, { reason: "phishing" }]);
+    expect(file.activity.map((a: { what: string }) => a.what)).toEqual(["handle.choose", "handle.change", "page.publish", "page.publish", "page.take-down", "page.take-down", "page.allow-publishing", "plan.start"]);
+    expect(file.activity.slice(4).map((a: { details: unknown }) => a.details)).toEqual([{ links, revision: live }, { reason: "phishing", revision: null }, { reason: "phishing" }, { every: "year" }]);
     // the steps counted as hers: her browser's, before its sign-in and after, the first first
     const steps = await db.$client<{ step: string; created_at: Date }[]>`select step::text, created_at from activation_steps where visitor = ${piaBrowser} order by created_at, step`;
     expect(file.steps).toEqual(steps.map((s) => ({ at: second(s.created_at), step: s.step })));
     expect(file.steps.map((s: { step: string }) => s.step)).toEqual(["opened", "changed", "signed-in", "published"]);
     // nothing of anyone else's: a reporter, the admin, Bob's page, steps and browser, the visitor's, and no browser's random number
     const text = JSON.stringify(file);
-    for (const other of ["reporter@example.com", "a reporter's words", bob.email, bob.handle, bob.userId, "Bob's shop", "bob-referrer.example", admin.id, admin.email, "page.dismiss-reports", "\"by\"", piaBrowser, bobBrowser, visitor]) expect(text, other).not.toContain(other);
+    for (const other of ["reporter@example.com", "a reporter's words", bob.email, bob.handle, bob.userId, "Bob's shop", "bob-referrer.example", admin.id, admin.email, "page.dismiss-reports", "\"by\"", piaBrowser, bobBrowser, visitor, "cus_B", "sub_B"]) expect(text, other).not.toContain(other);
   }, 30_000);
 
   test("deleting a test account leaves no page, file or pointer: the address with no pointer, no file under the page (one no row names and more than one listing holds too), no row, its counts of each day among them; held 30 days, the entries with no address; email 4 at the stand-in; the sign-in removed; another account untouched", async () => {
@@ -678,6 +738,29 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     expect(await db.$client`select count::int from page_stats_daily where page_id = ${bob.pageId}`).toEqual([{ count: 7 }]);
     // asked for again from another tab: the session is gone
     expect(await deleteAccountFor(queries(pia.userId), form({ email: pia.email }))).toBe("signed-out");
+  }, 30_000);
+
+  test("an account on Pro deleted (item 20): its customer deleted at the stand-in for Stripe, which cancels its subscription at once, and its row gone, before the account is; Stripe not answering stops the deletion with the account, its row and the customer as they were, and asked again it finishes", async () => {
+    const pia = await published(`pro-${Date.now().toString(36)}`);
+    const setup = readBillingConfig(stand.env);
+    if (!setup?.ok) throw new Error("the stand-in's billing is not one");
+    const api = stripeOf(setup.config);
+    // paid at the stand-in, as its payment page's button pays, and written as the way back writes it
+    const { id } = await api.checkout({ price: setup.config.prices.year, reference: pia.userId, customer: null, email: pia.email, success: `http://app.test${BACK.paid}`, cancel: `http://app.test${proPath("year")}` }, `checkout-${randomUUID()}`);
+    stand.stripe.settle(id, "pay");
+    const s = (await api.session(id)).subscription!;
+    await noteSubscription(db, pia.userId, { customer: s.customer, subscription: s.id, plan: "pro", every: "year", status: s.status, paidUntil: s.paidUntil, cancelling: s.cancelling });
+    const endBilling = async (userId: string, customer: string) => { await api.deleteCustomer(customer); await forgetSubscription(db, userId); };
+    const row = () => subscriptionOf(db, pia.userId);
+    quiet();
+    stand.fail.stripe = 503;
+    expect(await deleteAccountFor(queries(pia.userId, { endBilling }), form({ email: pia.email }))).toMatchObject({ problem: DELETE.unfinished });
+    stand.fail.stripe = undefined;
+    expect([(await getUser(db, pia.userId)) !== null, (await row())?.customer, stand.stripe.customers.get(s.customer)?.deleted, stand.stripe.subscriptions.get(s.id)?.status]).toEqual([true, s.customer, undefined, "active"]);
+    // asked again: the customer deleted at the stand-in, its subscription cancelled at once, the row gone, and then the account
+    expect(await deleteAccountFor(queries(pia.userId, { endBilling }), form({ email: pia.email }))).toEqual({ deletedPage: pia.pageId });
+    expect([stand.stripe.customers.get(s.customer)?.deleted, stand.stripe.subscriptions.get(s.id)?.status, await row(), await getUser(db, pia.userId)]).toEqual([true, "canceled", null, null]);
+    expect(stand.seen.filter((x) => x.service === "stripe" && x.method === "DELETE").map((x) => x.path).slice(-2)).toEqual([`/stripe/v1/customers/${s.customer}`, `/stripe/v1/customers/${s.customer}`]);
   }, 30_000);
 
   test("a stop at each step, against the stand-ins, and the deletion asked for again: it finishes, and nothing is left that nothing will remove", async () => {

@@ -65,17 +65,17 @@ no page, account or address is in it. "No views yet" is never said then: it cann
 
 ## Decision 3: the plan, and the gate
 
-- **One function says an account's plan:** `planOf` (`apps/web/account/plan.ts`). Today it says
-  Free for everyone; billing changes that function, and nothing else, to read the subscription.
-- **Pro is reachable by the checks alone:** the server's `SCENA_PRO_ACCOUNTS`, email addresses,
-  names the accounts on Pro. `tools/verify-web.ts` makes one for its run (`st-pro-…@example.com`) and
-  starts its server with it; `pnpm shots` names `shots-pro@example.com`; the unit tests pass the plan
-  to the page's function. Nothing a browser or a signed-in person sends is read for it: no query
-  parameter, no cookie, no header; the environment is the server's, the module is refused in the
-  browser's bundle (`test/boundary.test.ts`), and a deploy leaves the variable unset (`.env.example`
-  says so). Considered: a column for the plan (billing's, with its migration); a flag read from the
-  database by hand, as `is_admin` is (the same, sooner); a route or a parameter for the checks (one a
-  browser could reach).
+- **One function says an account's plan:** `planOf` (`apps/web/account/plan.ts`). It said Free for
+  everyone until billing; since item 20 it reads the account's subscription, as the server last read
+  it from Stripe ([ADR 0021](0021-pro.md), Decision 2), and nothing else of it changed.
+- **Pro was reachable by the checks alone, until item 20:** the server's `SCENA_PRO_ACCOUNTS`, email
+  addresses, named the accounts on Pro, for `tools/verify-web.ts` and `pnpm shots`. **The variable
+  went with item 20** (12 December 2026): an account is on Pro because of its subscription, and the
+  checks give theirs one, a row as the way back from Stripe writes it (`tools/takedown-checks.ts`,
+  for the stats page's checks) or a payment at the stand-in for Stripe (`tools/pro-checks.ts`,
+  `pnpm shots`). Nothing a browser or a signed-in person sends is read for the plan: no query
+  parameter, no cookie, no header; the module is refused in the browser's bundle
+  (`test/boundary.test.ts`).
 - **The gate** (`rangeFor`, `listsOf` in `stats/read.ts`): the range comes from the address
   (`?days=`), first held to its three values by equality (`rangeOf`, `/admin`'s, with seven as the
   default), never used as it came; **Free gets seven days whatever it asks for**, and its lists are
@@ -276,8 +276,8 @@ two differences from sheet AB (Decision 11: Stats an item of More below 1024 px,
 at 900 px and 24 px on a phone; its icon alone in Preview), and, named as smaller, the share column at
 `/admin`'s 130 px where the mock had 112, the day table spanning the card, and the readout as a box
 left of the hairline in the chart's right half. Told, not asked: a page that is not live shows no
-counts, even one that was live before; Pro is the server's `SCENA_PRO_ACCOUNTS` for the checks alone,
-unset on a deploy; until the Cloudflare account and its token exist every owner sees the warning
+counts, even one that was live before; Pro was then the server's `SCENA_PRO_ACCOUNTS` for the checks
+alone, unset on a deploy (the variable went with item 20, Decision 3); until the Cloudflare account and its token exist every owner sees the warning
 line; the screen readers, Safari, Firefox and Cloudflare's real SQL API are not verified. With it,
 five pictures: the page on Free, on Pro and at 375 px, and the studio's top bar at 1440 and 375 px.
 
@@ -291,8 +291,8 @@ five pictures: the page on Free, on Pro and at 375 px, and the studio's top bar 
   may then read a coarser sample (ADR 0018, read-time sampling), and the sums of sample intervals
   stand for it.
 - **A deleted page's counts**: none shown, the page being gone with the account.
-- **Pro by a variable** is a door for the checks: a deploy that set it would give those addresses
-  Pro's lists of their own pages, and nothing of anyone else's.
+- ~~**Pro by a variable** is a door for the checks~~: gone with item 20; Pro is a subscription
+  ([ADR 0021](0021-pro.md)).
 - **A page that is not live shows no counts**, even one that was live before (unpublished, taken
   down): "Your page is not published yet." The sheet draws that one state; an owner who unpublished
   sees their counts again once they publish.
@@ -318,6 +318,7 @@ at 375 px, and on Pro.
 
 ## Not built
 
-Billing and the "With Pro" line's button (items 20 to 23); counts of a page that is not live;
+Billing (items 20 to 23; since item 20 the "With Pro" line has its "See Pro", to `/pro`, sheet AD,
+[ADR 0021](0021-pro.md)); counts of a page that is not live;
 clicks by device (a click carries none, ADR 0013, Decision 14); an export of the stats as a file
 (the account's download has the daily counts already).

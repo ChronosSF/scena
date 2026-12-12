@@ -15,7 +15,10 @@ export const word = (v: number, kind: "view" | "click"): string => (v === 1 ? ki
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-const date = (day: string) => new Date(`${day}T00:00:00Z`);
+/** A day, YYYY-MM-DD, as its midnight in UTC. */
+export const date = (day: string) => new Date(`${day}T00:00:00Z`);
+/** A day as the sheets write it under a month's chart and in /admin's weeks (stats/speed.ts): "12 Nov". */
+export const shortDay = (day: string): string => `${date(day).getUTCDate()} ${MONTHS[date(day).getUTCMonth()]}`;
 
 export const STATS = {
   title: "Stats",
@@ -90,7 +93,7 @@ export const shareOf = (part: number, whole: number, of: "clicks" | "views"): st
 export function tickLabel(day: string, today: string, range: Range): string {
   if (day === today) return "Today";
   const d = date(day);
-  return range === 7 ? `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()}` : `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+  return range === 7 ? `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()}` : shortDay(day);
 }
 
 /** A day in the table: "Sat 5 Dec", and today "Today, so far". */

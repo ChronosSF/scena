@@ -22,16 +22,20 @@
 // - Resend's API, Send email: a POST to /emails with the key as a bearer token and a JSON body of
 //   `from`, `to` (one address), `reply_to`, `subject` and `text`, each checked, and no HTML; what it
 //   was sent goes into `mail`, and it answers with the email's id.
-// - Cloudflare's Analytics Engine SQL API, for the nightly rollup (apps/web/stats/rollup.ts) and the
-//   stats page (apps/web/stats/read.ts): a POST to the account's analytics_engine/sql with its own
-//   token as a bearer token and the query as the body, answered from `points` (the data points a check
-//   gives it, as the local Worker logged them, each with when it was written and how many beacons it
-//   stands for) in the API's JSON format: `meta`, `data` and `rows`, a sum as its digits, as a 64-bit
-//   count is written there. It reads the query itself, and only as much SQL as those queries are made
-//   of (answerQuery): columns by their names, SUM(_sample_interval) and count() with their meanings, a
-//   point's day as formatDateTime(timestamp, '%Y-%m-%d', 'Etc/UTC') gives it, a span of days, a list
-//   of indexes and a column equal to a string, GROUP BY, ORDER BY and LIMIT; anything else it refuses,
-//   saying what, so that a query built otherwise fails rather than being answered as it was hoped to mean.
+// - Cloudflare's Analytics Engine SQL API, for the nightly rollup (apps/web/stats/rollup.ts), the
+//   stats page (apps/web/stats/read.ts) and /admin's speed for visitors (apps/web/stats/speed.ts): a
+//   POST to the account's analytics_engine/sql with its own token as a bearer token and the query as
+//   the body, answered from `points` (the data points a check gives it, as the local Worker logged
+//   them, each with when it was written and how many beacons it stands for), or from `speed` (a load's
+//   times, in their own dataset), in the API's JSON format: `meta`, `data` and `rows`, a sum as its
+//   digits, as a 64-bit count is written there, a percentile as a number. It reads the query itself,
+//   and only as much SQL as those queries are made of (answerQuery): columns by their names,
+//   SUM(_sample_interval) and count() with their meanings, a point's day as formatDateTime(timestamp,
+//   '%Y-%m-%d', 'Etc/UTC') gives it and its week as toStartOfWeek(timestamp) does, a double's
+//   percentile weighted by _sample_interval as quantileExactWeighted gives it, a span of days, a list
+//   of indexes, a column equal to a string and a double above a number, GROUP BY, ORDER BY and LIMIT;
+//   anything else it refuses, saying what, so that a query built otherwise fails rather than being
+//   answered as it was hoped to mean.
 //
 // `store` is the local Worker's own KV and R2 (apps/edge/local.ts), so that a page the pipeline
 // publishes is then served by the Worker at its address; or maps of a test's own (memoryStore).
@@ -43,7 +47,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { LocalBindings } from "../apps/edge/local.ts";
-import { DATASET } from "../apps/edge/src/contract.ts";
+import { DATASET, SPEED_DATASET } from "../apps/edge/src/contract.ts";
 
 export interface Store {
   files: {
@@ -90,6 +94,9 @@ export interface Mail { from: string; to: string; replyTo: string; subject: stri
  * a check says otherwise, as Analytics Engine's sampling keeps one point for many.
  */
 export interface Point { at: Date; indexes: string[]; blobs: string[]; sampleInterval?: number }
+/** A load's times as the stand-in keeps them, in their own dataset: as a Point, with the doubles the Worker wrote in place of blobs. */
+export interface Timing { at: Date; indexes: string[]; doubles: number[]; sampleInterval?: number }
+type Stored = Point | Timing;
 
 export interface StandIns {
   origin: string;
@@ -101,27 +108,45 @@ export interface StandIns {
   seen: Seen[];
   /** The emails sent, in order. */
   mail: Mail[];
-  /** The data points Analytics Engine has, which its SQL API answers from. */
+  /** The data points Analytics Engine has, which its SQL API answers from: the beacons' dataset's (DATASET), and the times' own (SPEED_DATASET). */
   points: Point[];
+  speed: Timing[];
   close(): Promise<void>;
 }
 
 /**
- * A query of the SQL API, answered from `points` as Analytics Engine's documentation says it would be
- * (its SQL reference's SELECT statement, read on 11 December 2026), in the JSON format; or, for SQL
- * beyond what the rollup and the stats page send, what this does not take. One table, `dataset`;
- * columns `index1`, `blob1` to `blob20` (a blob a point does not have is ""), compared in WHERE with
- * `timestamp` (as toDateTime('YYYY-MM-DD hh:mm:ss', 'Etc/UTC') gives it), `IN (...)` and `= '...'`;
- * SUM(_sample_interval) and count(), with their meanings, and a point's day in UTC
+ * A query of the SQL API, answered from a dataset's points as Analytics Engine's documentation says
+ * it would be (its SQL reference's SELECT statement, aggregate and date-time functions, read on 11
+ * December 2026), in the JSON format; or, for SQL beyond what the rollup, the stats page and /admin
+ * send, what this does not take. One table, one of `datasets` by its name; columns `index1`, `blob1`
+ * to `blob20` (a blob a point does not have is ""), compared in WHERE with `timestamp` (as
+ * toDateTime('YYYY-MM-DD hh:mm:ss', 'Etc/UTC') gives it), `IN (...)` and `= '...'`, and `double1`
+ * to `double20` compared with `> <number>` (a double the point does not have is refused, its value
+ * not being said); SUM(_sample_interval) and count(), with their meanings; a point's day in UTC
  * (formatDateTime(timestamp, '%Y-%m-%d', 'Etc/UTC'), the documented function, in that format alone);
- * each column AS one of their names (ALIASES); every other column in GROUP BY; ORDER BY names, DESC
- * or ASC; LIMIT; FORMAT JSON, the default.
+ * its week (toStartOfWeek(timestamp): the Monday it falls in, in UTC, written as the reference's
+ * examples write its time, "2025-10-27 00:00:00"); a double's percentile, each point weighted by its
+ * sample interval (quantileExactWeighted(q)(doubleN, _sample_interval), as ClickHouse, which the
+ * reference names, works it out: the values in order, the first whose weights so far reach q of
+ * them all, rounded up), and no other quantile; each column AS one of their names (ALIASES); every
+ * other column in GROUP BY; ORDER BY names, DESC or ASC; LIMIT; FORMAT JSON, the default.
  */
-/** The names a column of an answer may be given (AS): the rollup's own, and the stats page's (apps/web/stats/read.ts). */
-const ALIASES = ["page", "kind", "slot", "referrer", "device", "total", "day", "country"] as const;
+/** The names a column of an answer may be given (AS): the rollup's own, the stats page's (apps/web/stats/read.ts), and /admin's speed for visitors' (apps/web/stats/speed.ts). */
+const ALIASES = ["page", "kind", "slot", "referrer", "device", "total", "day", "country", "week", "loads", "lcp", "inp"] as const;
 
-function answerQuery(sql: string, dataset: string, points: readonly Point[]): { meta: { name: string; type: string }[]; data: Record<string, string>[]; rows: number } | { refused: string } {
-  // the words, a character at a time: names, numbers, quoted strings (no quote inside one), and the few signs SQL here uses
+/** A day's Monday in UTC, as toStartOfWeek writes it. */
+const weekOf = (at: Date) => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate() - ((at.getUTCDay() + 6) % 7))).toISOString().slice(0, 10) + " 00:00:00";
+
+/** quantileExactWeighted(q)(value, weight): the values in order, the first at which the weights so far reach q of their whole, rounded up (ClickHouse's QuantileExactWeighted). */
+function quantileWeighted(q: number, values: readonly { value: number; weight: number }[]): number {
+  const sorted = [...values].sort((a, b) => a.value - b.value), whole = sorted.reduce((s, v) => s + v.weight, 0), threshold = Math.ceil(whole * q);
+  let reached = 0;
+  for (const v of sorted) if ((reached += v.weight) >= threshold) return v.value;
+  return sorted.at(-1)!.value;
+}
+
+function answerQuery(sql: string, datasets: ReadonlyMap<string, readonly Stored[]>): { meta: { name: string; type: string }[]; data: Record<string, string | number>[]; rows: number } | { refused: string } {
+  // the words, a character at a time: names, numbers (a fraction too), quoted strings (no quote inside one), and the few signs SQL here uses
   const t: string[] = [];
   for (let i = 0; i < sql.length;) {
     const c = sql[i]!;
@@ -135,7 +160,8 @@ function answerQuery(sql: string, dataset: string, points: readonly Point[]): { 
     else if ("(),=<>*".includes(c)) { t.push(c); i++; }
     else {
       let j = i;
-      while (j < sql.length && /[A-Za-z0-9_]/.test(sql[j]!)) j++;
+      const number = c >= "0" && c <= "9";
+      while (j < sql.length && (/[A-Za-z0-9_]/.test(sql[j]!) || (number && sql[j] === "."))) j++;
       if (j === i) return { refused: "a sign SQL here does not use" };
       t.push(sql.slice(i, j));
       i = j;
@@ -149,13 +175,20 @@ function answerQuery(sql: string, dataset: string, points: readonly Point[]): { 
   const name = () => { const n = t[at++]; if (!n || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) throw new Error("a name expected"); return n; };
   const alias = () => { const n = t[at++], own = ALIASES.find((a) => a === n); if (!own) throw new Error(`a name for a column, one of ${ALIASES.join(", ")}`); return own; };
   const text = () => { const s = t[at++]; if (!s?.startsWith("'")) throw new Error("a string expected"); return s.slice(1, -1); };
-  const column = (n: string): ((p: Point) => string) => {
+  const column = (n: string): ((p: Stored) => string) => {
     if (n === "index1") return (p) => p.indexes[0] ?? "";
     const blob = /^blob([1-9][0-9]?)$/.exec(n);
-    if (blob && Number(blob[1]) <= 20) return (p) => p.blobs[Number(blob[1]) - 1] ?? "";
+    if (blob && Number(blob[1]) <= 20) return (p) => ("blobs" in p ? p.blobs[Number(blob[1]) - 1] : undefined) ?? "";
     throw new Error("a column that is not index1 or blob1 to blob20");
   };
-  type Item = { as: string; sum?: true; count?: true; of?: (p: Point) => string; column?: string };
+  /** A double's column: double1 to double20, its value as the point has it, or a refusal where it has none. */
+  const double = (n: string): ((p: Stored) => number) => {
+    const d = /^double([1-9][0-9]?)$/.exec(n);
+    if (!d || Number(d[1]) > 20) throw new Error("a column that is not double1 to double20");
+    return (p) => { const v = "doubles" in p ? p.doubles[Number(d[1]) - 1] : undefined; if (v === undefined) throw new Error("a double the point does not have"); return v; };
+  };
+  const number = () => { const s = t[at++] ?? ""; if (!/^[0-9]+(\.[0-9]+)?$/.test(s)) throw new Error("a number expected"); return Number(s); };
+  type Item = { as: string; sum?: true; count?: true; quantile?: { q: number; of: (p: Stored) => number }; of?: (p: Stored) => string; column?: string };
   try {
     take("SELECT");
     const items: Item[] = [];
@@ -163,6 +196,18 @@ function answerQuery(sql: string, dataset: string, points: readonly Point[]): { 
       let item: Omit<Item, "as">;
       if (word() === "SUM") { at++; take("("); take("_SAMPLE_INTERVAL"); take(")"); item = { sum: true }; }
       else if (word() === "COUNT") { at++; take("("); take(")"); item = { count: true }; }
+      else if (word() === "QUANTILEEXACTWEIGHTED") {
+        // a double's percentile, each point weighted by its sample interval: no other weight, and no quantile unweighted
+        at++; take("("); const q = number(); take(")");
+        if (!(q > 0 && q < 1)) throw new Error("a quantile between 0 and 1");
+        take("("); const of = double(name()); take(","); take("_SAMPLE_INTERVAL"); take(")");
+        item = { quantile: { q, of } };
+      }
+      else if (word() === "TOSTARTOFWEEK") {
+        // a point's week, its Monday in UTC: toStartOfWeek(timestamp), as the reference writes it
+        at++; take("("); take("TIMESTAMP"); take(")");
+        item = { of: (p) => weekOf(p.at), column: "toStartOfWeek" };
+      }
       else if (word() === "FORMATDATETIME") {
         // a point's day in UTC, as the stats page groups its days: formatDateTime(timestamp, '%Y-%m-%d', 'Etc/UTC'), that format and that zone alone
         at++; take("("); take("TIMESTAMP"); take(",");
@@ -175,8 +220,9 @@ function answerQuery(sql: string, dataset: string, points: readonly Point[]): { 
       items.push({ ...item, as: alias() });
     } while (t[at] === "," && ++at);
     take("FROM");
-    if (name() !== dataset) throw new Error("a table that is not the dataset");
-    const where: ((p: Point) => boolean)[] = [];
+    const points = datasets.get(name());
+    if (!points) throw new Error("a table that is not a dataset");
+    const where: ((p: Stored) => boolean)[] = [];
     if (word() === "WHERE") {
       at++;
       do {
@@ -196,6 +242,11 @@ function answerQuery(sql: string, dataset: string, points: readonly Point[]): { 
           at++;
           const of = column(n), value = text();
           where.push((p) => of(p) === value);
+        } else if (t[at] === ">") {
+          // a double above a number (/admin's loads that had a tap or a key: an INP above nothing)
+          at++;
+          const of = double(n), value = number();
+          where.push((p) => of(p) > value);
         } else {
           const of = column(n), list: string[] = [];
           take("IN"); take("(");
@@ -227,13 +278,14 @@ function answerQuery(sql: string, dataset: string, points: readonly Point[]): { 
     if (word() === "FORMAT") { at++; if (name() !== "JSON") throw new Error("a format but JSON"); }
     if (at !== t.length) throw new Error("more after the query");
 
-    const groups = new Map<string, Point[]>();
+    const groups = new Map<string, Stored[]>();
     for (const p of points.filter((p) => where.every((w) => w(p)))) {
       const key = JSON.stringify(groupBy.map((n) => itemOf(n)!.of!(p)));
       groups.set(key, [...(groups.get(key) ?? []), p]);
     }
-    const data = [...groups.values()].map((ps) => Object.fromEntries(items.map((i) => [i.as,
-      i.sum ? String(ps.reduce((n, p) => n + (p.sampleInterval ?? 1), 0)) : i.count ? String(ps.length) : i.of!(ps[0]!)])));
+    const data = [...groups.values()].map((ps) => Object.fromEntries(items.map((i): [string, string | number] => [i.as,
+      i.sum ? String(ps.reduce((n, p) => n + (p.sampleInterval ?? 1), 0)) : i.count ? String(ps.length)
+        : i.quantile ? quantileWeighted(i.quantile.q, ps.map((p) => ({ value: i.quantile!.of(p), weight: p.sampleInterval ?? 1 }))) : i.of!(ps[0]!)])));
     data.sort((a, b) => {
       for (const { item, down } of order) {
         const [x, y] = [a[item.as]!, b[item.as]!];
@@ -243,7 +295,7 @@ function answerQuery(sql: string, dataset: string, points: readonly Point[]): { 
       return 0;
     });
     const rows = data.slice(0, limit);
-    return { meta: items.map((i) => ({ name: i.as, type: i.of ? "String" : "UInt64" })), data: rows, rows: rows.length };
+    return { meta: items.map((i) => ({ name: i.as, type: i.column === "toStartOfWeek" ? "DateTime" : i.of ? "String" : i.quantile ? "Float64" : "UInt64" })), data: rows, rows: rows.length };
   } catch (e) {
     return { refused: (e as Error).message };
   }
@@ -299,7 +351,7 @@ const json = (res: ServerResponse, status: number, value: unknown) => { res.writ
 export async function startOutside(store: Store): Promise<StandIns> {
   const made = (bytes: number) => randomBytes(bytes).toString("hex");
   const secrets = { account: made(16), bucket: "scena-files", keyId: made(16), secret: made(32), namespace: made(16), token: made(20), webRiskKey: `AIza${made(16)}`, resendKey: `re_${made(16)}`, analyticsToken: made(20) };
-  const unsafe = new Map<string, string>(), seen: Seen[] = [], fail: StandIns["fail"] = {}, mail: Mail[] = [], points: Point[] = [];
+  const unsafe = new Map<string, string>(), seen: Seen[] = [], fail: StandIns["fail"] = {}, mail: Mail[] = [], points: Point[] = [], speed: Timing[] = [];
   const hanging = new Set<ServerResponse>();
 
   const server = createServer((req, res) => {
@@ -328,7 +380,7 @@ export async function startOutside(store: Store): Promise<StandIns> {
       if (url.pathname !== `/client/v4/accounts/${secrets.account}/analytics_engine/sql`) return json(res, 404, { success: false, errors: [{ code: 7003, message: "Could not route to the path" }] });
       if (req.method !== "POST") return json(res, 405, { success: false, errors: [{ code: 10405, message: "Method not allowed" }] });
       if (req.headers.authorization !== `Bearer ${secrets.analyticsToken}`) return json(res, 403, { success: false, errors: [{ code: 10000, message: "Authentication error" }] });
-      const answer = answerQuery(body.toString("utf8"), DATASET, points);
+      const answer = answerQuery(body.toString("utf8"), new Map<string, readonly Stored[]>([[DATASET, points], [SPEED_DATASET, speed]]));
       if ("refused" in answer) { res.writeHead(400, { "Content-Type": "text/plain" }).end(`the stand-in does not take this query: ${answer.refused}`); return; }
       return json(res, 200, answer);
     }
@@ -425,7 +477,7 @@ export async function startOutside(store: Store): Promise<StandIns> {
       SCENA_RESEND_API_KEY: secrets.resendKey, SCENA_EMAIL_FROM: "Scena <scena@stand-in.example>", SCENA_EMAIL_REPLY_TO: "replies@stand-in.example", SCENA_RESEND_URL: origin,
       SCENA_ANALYTICS_API_TOKEN: secrets.analyticsToken,
     },
-    unsafe, fail, seen, mail, points,
+    unsafe, fail, seen, mail, points, speed,
     close: async () => {
       for (const res of hanging) res.destroy();
       server.closeAllConnections();

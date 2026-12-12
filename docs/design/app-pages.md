@@ -27,7 +27,8 @@ Principles:
 
 The screenshots come from `pnpm shots`, from the web app's build with the local stack's sign-in:
 the email step in light, the code step as it arrives in dark, and a code of the wrong shape on
-a phone; and `/admin`, with whatever the local stack has recorded.
+a phone; and `/admin`, with whatever the local stack has recorded, and its speed for visitors with
+sheet AC's sample weeks.
 
 ## The page scale
 
@@ -94,6 +95,38 @@ For whoever has the admin flag, the four steps from a visit to a publish, for Ga
   visit to publish" (under 15 minutes).
 - On a phone a row's name and numbers share a line and its bar goes under them, and the facts
   stand one above the other. The numbers could not be read: the news block says so.
+
+## /admin: Speed for visitors
+
+Sheet AC, approved by the founder on 11 December 2026 ([ADR 0020](../adr/0020-speed-for-visitors.md)):
+a fourth section, last, under Activation: how fast published pages were for the people who opened
+them, by the week (Gate 1: p75 LCP under 2.5 s, p75 INP under 200 ms). Nothing new in the theme but
+one rule: the shell's section, heading and tally, `Fact` with Activation's target, and the stats
+page's table of days, which now lives in the shell for both (`.days`).
+
+<img src="app-admin-speed-light.png" alt="/admin's Speed for visitors with sheet AC's sample weeks" width="560">
+<img src="app-admin-speed-dark.png" alt="The same, dark" width="560">
+<img src="app-admin-speed-375.png" alt="The same on a phone, 375 px" width="300">
+
+- "Speed for visitors" and, beside it in the tally's style, the last full week ("Week of 30
+  November"); under the heading one sentence of what the numbers are, the section's one new rule
+  (`.about`: the lead's `--ui-text-2` at the tally's 13 / 20).
+- Two facts, the last full week's: "LCP, 75th percentile" in seconds with one decimal ("1.8 s"),
+  "INP, 75th percentile" in milliseconds to the nearest ten ("120 ms"), each with Gate 1's target
+  ("Gate 1 asks for under 2.5 s", "… under 200 ms") as Activation's facts have theirs: the check in
+  `--ui-ok` with the words in `--ui-text-2` (the sheet drew the words green too; the founder approved
+  Activation's way on 11 December 2026), the triangle and the words in `--ui-warn`, a quiet hint and
+  "–" with nothing to go by. A mark is the number's as shown: "2.5 s" is not under 2.5 s. On a phone
+  they stand one above the other.
+- The eight latest weeks as the stats page's table, the oldest first: "Week of", "Loads", "LCP",
+  "INP", each week's Monday ("19 Oct"), "This week, so far" last in `--ui-text-2`; "–" in each cell
+  of a week with no load, and for the INP of a week whose loads had no tap or key. The table keeps
+  its four columns on a phone.
+- "A week runs from Monday to Sunday, UTC. …" under it, at 13 / 20 in `--ui-text-3`.
+- Nothing measured in any of the weeks: "No page loads measured yet." in the tally's style, and
+  nothing else. The numbers could not be read (the SQL API failing, or no token for it, as on every
+  server until the Cloudflare account exists): Activation's own news block.
+- Only the admin sees it; a page's owner does not.
 
 ## /admin: Reports and Taken down
 

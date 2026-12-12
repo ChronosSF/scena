@@ -3,7 +3,7 @@
 // Budget: 5 KB minified. It reads its data from <script type="application/json" id="sd">,
 // the element renderPage writes just before this script (see RuntimeData in src/render.ts).
 
-import { CLICK_PATH, VIEW_PATH, VIEWPORTS, type Click, type View } from "@scena/scene/beacon";
+import { CLICK_PATH, TIMES_PATH, VIEW_PATH, VIEWPORTS, type Click, type Times, type View } from "@scena/scene/beacon";
 
 interface Link { t: string; d: string; c: string; u: string; s?: string; sc?: string; m?: string }
 interface Data {
@@ -220,7 +220,7 @@ type Nav = Navigator & { deviceMemory?: number; connection?: { saveData?: boolea
   // tells one visitor from another. A page opened from a file has no origin to send to, and a browser
   // with beacons switched off (Firefox's beacon.enabled) has no sendBeacon: neither sends anything.
   if (D.p && !D.demo && location.protocol.startsWith("http") && N.sendBeacon) {
-    const p = D.p, send = (path: string, body: View | Click) => N.sendBeacon(path, JSON.stringify(body));
+    const p = D.p, send = (path: string, body: View | Click | Times) => N.sendBeacon(path, JSON.stringify(body));
     // A view, once for a load, when the page is first shown: one loaded hidden (a tab opened
     // behind another, a page prerendered) sends it when it is first looked at. A page Back restores
     // from the browser's cache runs no script again: its view was sent when it loaded (one Back
@@ -245,5 +245,39 @@ type Nav = Navigator & { deviceMemory?: number; connection?: { saveData?: boolea
     };
     d.addEventListener("click", follow);
     d.addEventListener("auxclick", follow);
+    // The load's two times (plan §9.2, Gate 1), sent once, when the page is first hidden: how long
+    // its largest part took to draw, the last largest-contentful-paint before then (the browser
+    // gives none after the first tap or key); and its slowest response to a tap or a key, the
+    // longest event of any interaction (interactionId), the first input among them, which the
+    // browser gives however quick (the others only from 16 ms, the least durationThreshold may
+    // ask). The slowest is INP itself for a load of under fifty interactions; past that it is above
+    // INP, by the one in fifty INP leaves out. Nothing is sent by a page that loaded hidden (a tab
+    // opened behind another, a page prerendered), whose times would not be a visitor's wait; by a
+    // browser that measures no LCP; nor again: a page Back restores from the browser's cache runs
+    // no script, so it was sent as the page was left, and the restore sends none. No work is done
+    // on a frame: the browser hands the entries over when it has them.
+    if (!d.hidden && W.PerformanceObserver) {
+      let l = 0, i = 0;
+      const take = (es: PerformanceEntryList) => es.forEach((e) => {
+        if (e.entryType[0] == "l") l = e.startTime;
+        else if ((e as PerformanceEventTiming).interactionId || e.entryType[0] == "f") i = Math.max(i, e.duration);
+      });
+      const o = new PerformanceObserver((list) => take(list.getEntries()));
+      // a type the browser does not know is let go; one that throws (an older observe) ends the list
+      try {
+        for (const type of ["largest-contentful-paint", "event", "first-input"]) o.observe({ type, buffered: true, durationThreshold: 16 } as PerformanceObserverInit);
+      } catch {}
+      // once: the observer let go, a later time to hide finds no LCP left to send
+      d.addEventListener("visibilitychange", () => {
+        if (!d.hidden) return;
+        take(o.takeRecords());
+        o.disconnect();
+        // whole milliseconds; no INP for no interaction, nor for one the browser timed at 0
+        const t: Times = { p, l: Math.round(l) };
+        if ((i = Math.round(i))) t.i = i;
+        if (l) send(TIMES_PATH, t);
+        l = 0;
+      });
+    }
   }
 })();

@@ -247,7 +247,9 @@ founder was shown, below):
   moved, at any width. These two differences from sheet AB (More below 1024 px, the icon alone in
   Preview) were approved by the founder on 11 December 2026 ("Approve").
 - **The pieces `/admin` and this page share have one home**, the shell (`app/_ui/shell.module.css`,
-  `Shell.tsx`): a section's head and tally, the rows of counts (`CountRows`), the facts (`Fact`); on a
+  `Shell.tsx`): a section's head and tally, the rows of counts (`CountRows`), the facts (`Fact`), and
+  since item 19b the days as a table (`.days`), which `/admin`'s weeks of speed draw too
+  ([ADR 0020](0020-speed-for-visitors.md)); on a
   phone `/admin`'s facts still stand one above the other (`.stack`), their lines being sentences,
   while the stats page's stand side by side, as sheet Y draws them. In forced colours a row's bar is
   drawn in the text's colour (`CanvasText`), where the window's colour would leave it unseen.

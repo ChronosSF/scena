@@ -14,7 +14,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { renderPage } from "@scena/renderer";
 import { DEFAULT_TYPEFACE, TYPEFACES, faceFont, faceSlug, fontFile, type PageDocument, type Subset, type Typeface } from "@scena/scene";
-import { CLICK_PATH, VIEW_PATH } from "@scena/scene/beacon";
+import { CLICK_PATH, TIMES_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import type { Browser } from "./cdp.ts";
 import { BUDGET, facesOf, isFace, originOf, settled } from "./checks.ts";
@@ -44,7 +44,7 @@ export interface Arrived { path: string; type: string; body: string; at: number 
 /**
  * The server: the pages at /p/<name>, and the table's files at /fonts/<name>, each of which can
  * be held back until it is let go. Nothing it is asked for is written into a path: the files are
- * read once, by the names the table gives them. The beacons a page sends (plan §6.4) are taken at
+ * read once, by the names the table gives them. The beacons a page sends (plan §6.4, and its times) are taken at
  * their paths, as the Worker takes them, and kept as they came, in `beacons`. The link preview
  * image's look check (card-checks.ts) serves its compositions of sheet K by it too.
  */
@@ -57,7 +57,7 @@ export async function serve(pages: Map<string, string>) {
     const path = new URL(req.url || "/", "http://localhost").pathname;
     const page = /^\/p\/([a-z-]+)$/.exec(path)?.[1];
     const font = /^\/fonts\/([^/]+)$/.exec(path)?.[1];
-    if (req.method === "POST" && (path === VIEW_PATH || path === CLICK_PATH)) {
+    if (req.method === "POST" && (path === VIEW_PATH || path === CLICK_PATH || path === TIMES_PATH)) {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk as Buffer);
       beacons.push({ path, type: req.headers["content-type"] ?? "", body: Buffer.concat(chunks).toString(), at: Date.now() });

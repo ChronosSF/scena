@@ -14,7 +14,8 @@
 // answered 204: a browser's written as one data point of its checked values and its country, which
 // the check sees in the Worker's log, where the Worker logs each point it writes, since the local
 // Analytics Engine keeps none; what is not one, and a bot's (curl itself, Chrome headless as it
-// is), written not at all. axe runs on a published page as the Worker serves it and on the two pages
+// is), written not at all. A load's two times (plan §9.2) the same way, each one data point of the
+// page and the two times in a dataset of their own, with nothing of the request. axe runs on a published page as the Worker serves it and on the two pages
 // (docs/research/a11y-m2.md).
 //   pnpm verify:edge
 import { execFileSync } from "node:child_process";
@@ -24,7 +25,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RUNTIME_JS, RUNTIME_SHA256 } from "@scena/renderer";
 import { DEFAULT_TYPEFACE, TYPEFACES, fontFile } from "@scena/scene";
-import { BEACON_BYTES, CLICK_PATH, VIEW_PATH } from "@scena/scene/beacon";
+import { BEACON_BYTES, CLICK_PATH, TIMES_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, cardKey, cardPath, fontKey, handleKey, hostKey, pageKey, type Pointer } from "../apps/edge/src/contract.ts";
 import { POINTERS_KEPT } from "../apps/edge/src/worker.ts";
@@ -34,7 +35,7 @@ import { renderPublished } from "../apps/web/publishing/decide.ts";
 import { asPublished } from "../apps/web/publishing/rules.ts";
 import { LOOKS, axe, look, type AxeFinding } from "./a11y.ts";
 import { launch, repoRoot, type Browser, type Page } from "./cdp.ts";
-import { BUDGET, answerAway, checks, facesOf, isFace, originOf, pointsLogged, settled } from "./checks.ts";
+import { BUDGET, answerAway, checks, facesOf, hide, isFace, originOf, pointsLogged, settled } from "./checks.ts";
 import { SHIFTS, TWO_FRAMES, facesHere } from "./typeface-checks.ts";
 import { FONTS_DIR } from "./typefaces.ts";
 
@@ -209,6 +210,36 @@ try {
     && JSON.stringify(botLines) === JSON.stringify([pointLine(PIA.id, "view", "", "l.instagram.com", "tablet", "US")]),
     { curl: curlVersion, answers: { curl: curled, none: unnamed.map((r) => r.status) }, lines: botLines });
 
+  // ── a load's two times (plan §9.2), as curl sends them: docs/adr/0020-speed-for-visitors.md ─
+  // From a browser in Milan, with keys the body should not have: one data point in the times' own
+  // dataset, the page and the two times, nothing of the request, not even the country it gives.
+  const timesFrom = edge.logs().length, timesLines = (from: number) => pointsLogged(edge.logs().slice(from), "doubles");
+  const timed = [
+    await ask(TIMES_PATH, { method: "POST", headers: fromMilan, body: JSON.stringify({ p: PIA.id, l: 1790, i: 120, r: PIA.rev, ref: "l.instagram.com", w: "phone", s: "shop", x: "from the body" }) }),
+    await ask(TIMES_PATH, { method: "POST", host: `127.0.0.1:${port}`, headers: fromMilan, body: JSON.stringify({ p: PIA.id, l: 2460 }) }),
+  ];
+  const timedLines = await settled(() => Promise.resolve(timesLines(timesFrom)), (l) => l.length >= 2, 5000);
+  check("a load's times on the public host and on a custom hostname, from a browser in Milan: each a 204 with no body, kept by nothing; each one data point of the times' own, indexed by its page, its doubles the LCP and the INP (0 for a load with none), and nothing else: no country, no referrer, no device, no user agent, no address, nothing else of the body; and no view or click written",
+    timed.every((r) => r.status === 204 && r.body.length === 0 && same(own(r), { "cache-control": "no-store" }))
+    && JSON.stringify(timedLines) === JSON.stringify([JSON.stringify({ indexes: [PIA.id], doubles: [1790, 120] }), JSON.stringify({ indexes: [PIA.id], doubles: [2460, 0] })])
+    && pointLines(timesFrom).length === 0 && timedLines.every((l) => ![...Object.values(VISITOR), "IT", "Milan", "l.instagram.com", "phone", "shop", "from the body", "127.0.0.1", PIA.rev, "blobs"].some((v) => l.includes(v))),
+    { answers: timed.map((r) => `${r.status} ${JSON.stringify(own(r))}`), lines: timedLines });
+  // what is not a load's times, from a browser, and the times of what is no browser: answered the same, and nothing written
+  const badTimes: Record<string, string> = {
+    "an LCP of nothing": JSON.stringify({ p: PIA.id, l: 0 }), "an LCP of a minute": JSON.stringify({ p: PIA.id, l: 60_000 }), "an LCP not whole": JSON.stringify({ p: PIA.id, l: 1790.5 }),
+    "an LCP as text": JSON.stringify({ p: PIA.id, l: "1790" }), "no LCP": JSON.stringify({ p: PIA.id, i: 120 }), "an INP of nothing": JSON.stringify({ p: PIA.id, l: 1790, i: 0 }),
+    "an INP of a minute": JSON.stringify({ p: PIA.id, l: 1790, i: 60_000 }), "a wrong id": JSON.stringify({ p: PIA.id.toUpperCase(), l: 1790 }), "too long": JSON.stringify({ p: PIA.id, l: 1790 }) + " ".repeat(BEACON_BYTES),
+  };
+  const badTimesFrom = edge.logs().length;
+  const badTimesAnswers = Object.fromEntries(await Promise.all(Object.entries(badTimes).map(async ([what, body]) => [what, (await ask(TIMES_PATH, { method: "POST", headers: VISITOR, body })).status] as const)));
+  const curledTimes = curl(TIMES_PATH, JSON.stringify({ p: PIA.id, l: 1790, i: 120 }));
+  const unnamedTimes = (await ask(TIMES_PATH, { method: "POST", headers: noAgent, body: JSON.stringify({ p: PIA.id, l: 1790, i: 120 }) })).status;
+  await ask(TIMES_PATH, { method: "POST", headers: VISITOR, body: JSON.stringify({ p: PIA.id, l: 999 }) });
+  const badTimesLines = await settled(() => Promise.resolve(timesLines(badTimesFrom)), (l) => l.length >= 1, 5000);
+  check("a load's times that are not times (an LCP of nothing, of a minute, not whole, as text, or none; an INP of nothing or of a minute; a wrong id; a body too long), and the same times from curl itself and with no user agent: each answered the same 204, and none written; the next point logged is a browser's sent after them",
+    [...Object.values(badTimesAnswers), Number(curledTimes), unnamedTimes].every((s) => s === 204) && JSON.stringify(badTimesLines) === JSON.stringify([JSON.stringify({ indexes: [PIA.id], doubles: [999, 0] })]),
+    { answers: { ...badTimesAnswers, curl: curledTimes, none: unnamedTimes }, lines: badTimesLines });
+
   // "Report this page", at the foot of a published page (docs/adr/0016-abuse-controls.md)
   const reportsAsked = await Promise.all(["/report/pia", "/report/Pia", "/report/pia/more", "/report/"].map(async (path) => ({ path, r: await ask(path) })));
   const [toReport, ...noReport] = reportsAsked;
@@ -328,7 +359,8 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
    * A page opened cold in a browser of its own, at a phone's width or a laptop's, light or dark; `hold` keeps /fonts/ back until it
    * has painted; `referrer`, the address it was opened from, given whole; `away`, a link followed from it arriving with nothing
    * gone out (answerAway); `asBrowser`, sending this Chrome's user agent as it says it with a window, a visitor's, where headless
-   * it names itself HeadlessChrome, which the Worker does not count. `viewAnswers` are the statuses its views were answered with.
+   * it names itself HeadlessChrome, which the Worker does not count. `viewAnswers` are the statuses its views were answered with,
+   * `timesAnswers` its load's times'.
    */
   async function open(url: string, { width = 375, dark = false, hold = false, referrer = "", away = false, asBrowser = false } = {}) {
     const context = await chrome.newContext();
@@ -338,8 +370,11 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
     await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
     if (asBrowser) await page.send("Emulation.setUserAgentOverride", { userAgent: (await page.call<string>(`() => navigator.userAgent`)).replace("HeadlessChrome/", "Chrome/") });
     await page.send("Network.enable");
-    const viewAnswers: number[] = [];
-    page.on("Network.responseReceived", (r: { response: { url: string; status: number } }) => { if (new URL(r.response.url).pathname === VIEW_PATH) viewAnswers.push(r.response.status); });
+    const viewAnswers: number[] = [], timesAnswers: number[] = [];
+    page.on("Network.responseReceived", (r: { response: { url: string; status: number } }) => {
+      const path = new URL(r.response.url).pathname;
+      if (path === VIEW_PATH) viewAnswers.push(r.response.status); else if (path === TIMES_PATH) timesAnswers.push(r.response.status);
+    });
     const held: string[] = [];
     let release = async () => {};
     if (hold) {
@@ -359,7 +394,7 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
     await page.call(TWO_FRAMES);
     const origin = originOf(url);
     const result = {
-      page, context, heldFaces, from, viewAnswers,
+      page, context, heldFaces, from, viewAnswers, timesAnswers,
       faces: await facesOf(page.send, "h1"),
       elsewhere: () => page.requests.filter((u) => new URL(u).protocol !== "data:" && originOf(u) !== origin),
       fonts: () => [...new Set(page.requests.filter((u) => originOf(u) === origin && new URL(u).pathname.startsWith("/fonts/")).map((u) => new URL(u).pathname.slice(7)))],
@@ -407,33 +442,52 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
   const ua = await visitor.page.call<string>(`() => navigator.userAgent`);
   await settled(() => Promise.resolve(pointLines(beaconsFrom)), (l) => l.length > 0, 10_000);
   const panel = await tap(visitor.page, "portfolio");
+  // hidden and shown again, as a tab put behind another and brought back: its load's times go then,
+  // while the page is there to send them with the visitor's agent, and not again as it is left. (Sent
+  // as the page goes, they would carry headless Chrome's own agent, DevTools' being the page's, and be
+  // dropped as a bot's: docs/adr/0020-speed-for-visitors.md; pnpm verify:runtime sees that case.)
+  for (const hidden of [true, false]) await hide(visitor.page, hidden);
+  const timedHere = await settled(() => Promise.resolve(pointsLogged(edge.logs().slice(beaconsFrom), "doubles")), (l) => l.length > 0, 10_000);
   const to = await visitor.page.call<{ at: [number, number]; href: string }>(`() => { const b = document.getElementById("tbtn"); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return { at: [r.x + r.width / 2, r.y + r.height / 2], href: b.href }; }`);
   await visitor.page.click(to.at[0], to.at[1]);
   const arrived = await settled(() => visitor.page.call<string>(`() => location.href`).catch(() => ""), (u) => u === to.href, 10_000);
   const sentHere = await settled(() => Promise.resolve(pointLines(beaconsFrom)), (l) => l.length > 1, 10_000);
-  const visitorErrors = visitor.errors();
+  const timesSent = [...visitor.timesAnswers], timedLeft = pointsLogged(edge.logs().slice(beaconsFrom), "doubles"), visitorErrors = visitor.errors();
   await visitor.close();
   const customFrom = edge.logs().length;
   const onCustom = await open(`${CUSTOM}/`, { width: 1440, away: true, asBrowser: true });
   const sentThere = await settled(() => Promise.resolve(pointLines(customFrom)), (l) => l.length > 0, 10_000);
+  // hidden before it is closed, and its times answered, so that nothing of it comes after
+  await hide(onCustom.page, true);
+  await settled(() => Promise.resolve([...onCustom.timesAnswers]), (a) => a.length > 0, 10_000);
   await onCustom.close();
   check("a published page in Chrome, with a visitor's user agent, sends its view and its click to the Worker under both policies, and each is one data point, the plan's six blobs and the country alone of what Cloudflare gives: from another site at a phone's width, the referrer's host alone and \"phone\"; its panel's button followed, the link's slot, the browser arriving where the link leads; a custom hostname's page at a laptop's width, opened from nowhere, \"wider\" and no host; no line has the user agent or the address the request came from; no error",
     JSON.stringify(sentHere) === JSON.stringify([pointLine(pia.page, "view", "", "l.instagram.com", "phone", "US"), pointLine(pia.page, "click", "portfolio", "", "", "US")])
     && JSON.stringify(sentThere) === JSON.stringify([pointLine(pia.page, "view", "", "", "wider", "US")]) && panel?.open === true && arrived === to.href && new URL(to.href).protocol === "https:"
     && !ua.includes("Headless") && [...sentHere, ...sentThere].every((l) => !l.includes(ua) && !l.includes("127.0.0.1")) && visitorErrors.length === 0,
     { ua, sentHere, sentThere, arrived, errors: visitorErrors });
+  const visitorTimes = timedHere.map((l) => JSON.parse(l) as { indexes: string[]; doubles: number[] });
+  check("that page, hidden after its drawing was tapped, sends its load's times once, under both policies, answered 204, and not again as it is left; the Worker writes them as one data point of the times' own: the page its index, the LCP and the INP its two doubles, whole milliseconds, and nothing else",
+    timedHere.length === 1 && timedLeft.length === 1 && timesSent.join() === "204" && Object.keys(visitorTimes[0]!).join() === "indexes,doubles" && JSON.stringify(visitorTimes[0]!.indexes) === JSON.stringify([pia.page]) && visitorTimes[0]!.doubles.length === 2
+    && Number.isInteger(visitorTimes[0]!.doubles[0]) && visitorTimes[0]!.doubles[0]! > 0 && Number.isInteger(visitorTimes[0]!.doubles[1]) && visitorTimes[0]!.doubles[1]! >= 0, { lines: timedHere, answers: timesSent });
   // the same page in this Chrome as it is, headless and saying so: its view is sent and answered as
   // any other, and nothing is written; a browser's view after it is the next point
   const headlessFrom = edge.logs().length;
   const headless = await open(`${PUBLIC}/pia`, { referrer: instagram });
   const headlessUa = await headless.page.call<string>(`() => navigator.userAgent`);
   const headlessAnswers = await settled(() => Promise.resolve([...headless.viewAnswers]), (a) => a.length > 0, 10_000);
+  // hidden, as a tab put behind another: its load's times go, and are answered as any other
+  await hide(headless.page, true);
+  const headlessTimed = await settled(() => Promise.resolve([...headless.timesAnswers]), (a) => a.length > 0, 10_000);
   await headless.close();
   await ask(VIEW_PATH, { method: "POST", headers: { "user-agent": ua, "content-type": "text/plain;charset=UTF-8" }, body: JSON.stringify({ p: pia.page, r: pia.revision, ref: "", w: "tablet" }) });
+  await ask(TIMES_PATH, { method: "POST", headers: { "user-agent": ua, "content-type": "text/plain;charset=UTF-8" }, body: JSON.stringify({ p: pia.page, l: 777 }) });
   const afterHeadless = await settled(() => Promise.resolve(pointLines(headlessFrom)), (l) => l.length > 0, 5000);
-  check("the same page in headless Chrome as it is, its user agent saying HeadlessChrome: its view is sent and answered 204 as any other, and writes nothing: the next point logged is a browser's view sent after it",
-    headlessUa.includes("HeadlessChrome/") && headlessAnswers.join() === "204" && JSON.stringify(afterHeadless) === JSON.stringify([pointLine(pia.page, "view", "", "", "tablet", "US")]),
-    { ua: headlessUa, answers: headlessAnswers, lines: afterHeadless });
+  const timesAfterHeadless = await settled(() => Promise.resolve(pointsLogged(edge.logs().slice(headlessFrom), "doubles")), (l) => l.length > 0, 5000);
+  check("the same page in headless Chrome as it is, its user agent saying HeadlessChrome: its view, and its load's times as it is hidden, are sent and answered 204 as any other, and write nothing: the next points logged are a browser's view and times sent after them",
+    headlessUa.includes("HeadlessChrome/") && headlessAnswers.join() === "204" && headlessTimed.join() === "204" && JSON.stringify(afterHeadless) === JSON.stringify([pointLine(pia.page, "view", "", "", "tablet", "US")])
+    && JSON.stringify(timesAfterHeadless) === JSON.stringify([JSON.stringify({ indexes: [pia.page], doubles: [777, 0] })]),
+    { ua: headlessUa, answers: headlessAnswers, times: headlessTimed, lines: afterHeadless, timesLines: timesAfterHeadless });
 
   // the control: the same file under a header that names today's runtime, not its own
   const control = await open(`${PUBLIC}/old-runtime-today`);

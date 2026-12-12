@@ -13,7 +13,8 @@
 // address someone else has, and the inspector's address row once the page has one; then that page
 // published, with a change since: the unpublished-changes strip, the row's hint, the More menu and
 // Revert's confirmation; then a visitor's strip under the top bar, the question of which version
-// to keep as they sign in to that account, and /admin's activation funnel; then the stats page,
+// to keep as they sign in to that account, and /admin's activation funnel, and its speed for visitors
+// with sheet AC's sample weeks, light, dark and on a phone; then the stats page,
 // with the sheets' sample numbers: Pia's on Free in light, dark and on a phone, and an account on
 // Pro at 30 days, its counts from a stand-in for Analytics Engine's SQL API (tools/outside.ts).
 
@@ -26,10 +27,12 @@ import { renderPage } from "@scena/renderer";
 import { DESK_SCENE } from "@scena/scenes";
 import { BLOBS } from "../apps/edge/src/contract.ts";
 import { asPublished } from "../apps/web/publishing/rules.ts";
+import { weeksAt } from "../apps/web/stats/speed.ts";
 import { fixture, launch, sleep } from "./cdp.ts";
 import { input, settled } from "./checks.ts";
 import { accountPeople } from "./autosave-checks.ts";
 import { memoryStore, startOutside, type Point } from "./outside.ts";
+import { SAMPLE_WEEKS, weekPoint } from "./speed-checks.ts";
 import { appEnv, stackStatus } from "./stack.ts";
 import { serveWeb } from "./web-server.ts";
 
@@ -238,6 +241,28 @@ if (server) {
       await settled(() => visitor.page.eval<boolean>(`!!document.querySelector('[data-ui="activation"]')`), (ok) => ok, 10_000);
       await visitor.page.eval(`document.fonts.ready`);
       await shot1280(visitor, "app-admin.png");
+
+      // ── /admin's speed for visitors (sheet AC): the sheet's sample weeks, one point a week standing
+      // for its loads, given to the stand-in's dataset of times; the section, light and dark, and on a phone
+      const weeks = weeksAt(Date.now());
+      stand!.speed.push(...SAMPLE_WEEKS.map(([loads, lcp, inp], k) => weekPoint(randomUUID(), weeks[k]!, loads, lcp, inp)));
+      for (const [name, width, scheme] of [["app-admin-speed-light.png", 1024, "light"], ["app-admin-speed-dark.png", 1024, "dark"], ["app-admin-speed-375.png", 375, "light"]] as const) {
+        await visitor.page.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: width === 375 ? 2 : 1, mobile: width === 375 });
+        await visitor.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: scheme }] });
+        await visitor.page.goto(`${server.origin}/admin`);
+        await settled(() => visitor.page.eval<boolean>(`!!document.querySelector('[data-ui="speed-table"]')`), (ok) => ok, 10_000);
+        await visitor.page.eval(`document.fonts.ready`);
+        // the section and the card's foot under it, the page as tall as it is
+        const height = await visitor.page.eval<number>(`document.documentElement.scrollHeight`);
+        await visitor.page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: width === 375 ? 2 : 1, mobile: width === 375 });
+        await sleep(400); // past the colours' transitions
+        const clip = await visitor.page.eval<{ x: number; y: number; width: number; height: number }>(`(() => { const s = document.querySelector('[data-ui="speed"]').getBoundingClientRect(), c = document.querySelector('[data-ui="speed"]').parentElement.getBoundingClientRect(), m = ${width === 375 ? 0 : 24};
+          return { x: Math.max(0, c.left - m), y: s.top - 32, width: Math.min(innerWidth, c.width + 2 * m), height: c.bottom - s.top + 32 + m }; })()`);
+        const png = await visitor.page.send("Page.captureScreenshot", { format: "png", clip: { ...clip, scale: 1 } });
+        writeFileSync(join(out, name), Buffer.from(png.data, "base64"));
+        console.log(`wrote docs/design/${name}`);
+      }
+      await visitor.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
 
       // ── the stats page (sheets Y and Z): Pia's on Free, a week; an account on Pro, 30 days ─────
       // The sheets' sample numbers, the last of each today: the days before it are put into the

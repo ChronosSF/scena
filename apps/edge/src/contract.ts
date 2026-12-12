@@ -1,6 +1,7 @@
 // What the publish pipeline writes and the Worker reads: the keys in KV and R2, a pointer's shape,
 // a page object's metadata, and the typefaces' files with the headers they are served with; and
-// what the Worker writes and the web app will read, a beacon's data point in Analytics Engine. It
+// what the Worker writes and the web app reads, a beacon's data point in Analytics Engine, and a
+// load's times in a dataset of their own. It
 // imports nothing of the Worker's, so the web app takes it as it is (@scena/edge/contract), and
 // it serves the files with the same headers. docs/adr/0013-edge-worker.md
 import { TYPEFACES, fontFile, isHandle } from "@scena/scene";
@@ -137,6 +138,36 @@ export const blobColumn = (name: (typeof BLOBS)[number]): string => `blob${BLOBS
  * name (apps/edge/test/worker.test.ts).
  */
 export const DATASET = "scena_beacons";
+
+/**
+ * Analytics Engine: a load's two times (@scena/scene/beacon, Times) as the Worker writes them, one
+ * data point in a dataset of their own, SPEED_DATASET, whose one index is the page's id and whose
+ * doubles are these, in this order, each in whole milliseconds: how long the page's largest part
+ * took to draw (its LCP), and its slowest response to a tap or a key (its INP), 0 for a load with
+ * none, written so rather than left out, since what a double not written reads back as is not
+ * said. No blob: nothing of the visitor, not even the country, is in it. A dataset of its own so
+ * that every reader of DATASET (the nightly rollup, the stats page), which holds each row to a view
+ * or a click, never meets one, and so that these points are not sampled with a page's counts.
+ * docs/adr/0020-speed-for-visitors.md
+ */
+export const DOUBLES = ["lcp", "inp"] as const;
+
+/** The column of SPEED_DATASET a double of DOUBLES is in, by its place there: "inp" is double2. What reads the times (apps/web/stats/speed.ts) names a column by this alone. */
+export const doubleColumn = (name: (typeof DOUBLES)[number]): string => `double${DOUBLES.indexOf(name) + 1}`;
+
+/** The times' dataset: the second binding's in wrangler.jsonc, held to this name by the same test as DATASET. */
+export const SPEED_DATASET = "scena_speed";
+
+/**
+ * A time is kept under a minute: a page that took longer to draw, or a tap that took longer to
+ * answer, is not a wait anyone sat through but a machine asleep or a tab left loading; and a
+ * made-up time cannot be larger. The Worker keeps no time outside (0, TIME_MAX), and the reader
+ * holds what the SQL API answers to the same.
+ */
+export const TIME_MAX = 60_000;
+
+/** Whether a value is a time as a data point holds one: whole milliseconds, above nothing and under TIME_MAX. */
+export const isTime = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v < TIME_MAX;
 
 /**
  * A referrer's host as a data point holds it, lowercased (the Worker does that first): letters,

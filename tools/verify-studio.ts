@@ -454,7 +454,7 @@ check("exported page has no external script and a CSP", !/<script[^>]+src=/i.tes
 check("the exported page is the published one, not the preview's: its runtime data has no editor flag, so it posts nothing to a frame's parent",
   html.includes('"demo":false') && !html.includes('"ed":'), html.slice(html.indexOf('"motion":'), html.indexOf('"motion":') + 40));
 const exported = JSON.parse(dataBlock(html)) as Record<string, unknown>, exportPolicy = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1] ?? "";
-check("the exported page carries no ids, so it sends no view and no click (plan §6.4), and its policy lets it send nothing anywhere",
+check("the exported page carries no ids, so it sends no view, no click and no times (plan §6.4), and its policy lets it send nothing anywhere",
   !("p" in exported) && !("r" in exported) && exportPolicy.includes("default-src 'none'") && !exportPolicy.includes("connect-src"), { keys: Object.keys(exported), policy: exportPolicy });
 for (const n of names) writeFileSync(join(out, n), files[n]!);
 const beforeImport = await page.eval<string>(`JSON.stringify({ s: sceneStudio.store.getSnapshot().scene, p: sceneStudio.store.getSnapshot().page })`);

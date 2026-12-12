@@ -2,7 +2,8 @@
 // December 2026): everything the database keeps of it, for the export, and its deletion.
 // docs/adr/0017-legal-and-privacy.md
 //
-// - **The export** (accountExport) reads the account's own, in one snapshot: its profile, its page
+// - **The export** (accountExport) reads the account's own, in one snapshot: its profile and its
+//   subscription as last read from Stripe (billing.ts), its page
 //   with its draft, every revision and its counts of each day, the audit entries that name it and
 //   the take-downs of its page and their lifting, and the counted steps linked to it. Nothing of
 //   anyone else's: no report,
@@ -24,14 +25,16 @@ import type { Database } from "./client.ts";
 import { heldHandle, holdEnds } from "./handles.ts";
 import type { AtTheEdge, PageStatus } from "./pages.ts";
 import { isUuid, refuse, type Result } from "./result.ts";
-import { activationSteps, auditLog, handlesHeld, pageRevisions, pageStatsDaily, pages, users } from "./schema.ts";
+import { subscriptionOf, type Subscription } from "./billing.ts";
+import { activationSteps, auditLog, handlesHeld, pageRevisions, pageStatsDaily, pages, subscriptions, users } from "./schema.ts";
 import type { DayCount } from "./stats.ts";
 
 type Reader = Pick<Database, "select">;
 
 /** Everything the database keeps of an account and its page that the export holds (docs/adr/0017-legal-and-privacy.md says what it leaves out, and why). */
 export interface AccountExport {
-  account: { email: string; displayName: string | null; createdAt: Date; lastSeenAt: Date | null };
+  /** The account, and its subscription as last read from Stripe (billing.ts), or null for an account that never paid. */
+  account: { email: string; displayName: string | null; createdAt: Date; lastSeenAt: Date | null; plan: Subscription | null };
   /** The account's page, or null for an account that has none. */
   page: {
     handle: string | null;
@@ -72,6 +75,7 @@ export async function accountExport(db: Database, userId: string): Promise<Accou
     const [account] = await tx.select({ email: users.email, displayName: users.displayName, createdAt: users.createdAt, lastSeenAt: users.lastSeenAt })
       .from(users).where(and(eq(users.id, userId), isNull(users.deletedAt)));
     if (!account) return null;
+    const plan = await subscriptionOf(tx, userId);
     const [page] = await tx.select({ id: pages.id, handle: pages.handle, status: pages.status, draft: pages.draft }).from(pages).where(eq(pages.userId, userId));
     const revisions = page
       ? await tx.select({ number: pageRevisions.number, publishedAt: pageRevisions.publishedAt, document: pageRevisions.document }).from(pageRevisions)
@@ -93,7 +97,7 @@ export async function accountExport(db: Database, userId: string): Promise<Accou
       .where(or(eq(activationSteps.userId, userId), inArray(activationSteps.visitor, browsers)))
       .orderBy(asc(activationSteps.createdAt), asc(activationSteps.step));
     return {
-      account,
+      account: { ...account, plan },
       page: page ? { handle: page.handle, status: page.status, draft: migrate(page.draft, "page"), revisions: revisions.map((r) => ({ ...r, document: migrate(r.document, "page") })), counts } : null,
       activity,
       steps,
@@ -106,22 +110,25 @@ export async function accountExport(db: Database, userId: string): Promise<Accou
  * the account's address (`email`), and whether it is marked deleted already (a deletion that
  * stopped after its transaction, with its sign-in and its row left: `marked`); and its page, if it
  * has one, as what its addresses show (AtTheEdge) and its revisions' ids, which name its files in
- * storage. The account whatever its state, and null for none.
+ * storage; and its customer at Stripe (`customer`, cus_…), for an account that ever paid, which is
+ * deleted there before the account is (billing.ts). The account whatever its state, and null for none.
  */
 export interface ToDelete {
   email: string;
   marked: boolean;
   page: (AtTheEdge & { revisions: string[] }) | null;
+  customer: string | null;
 }
 
 export async function accountToDelete(db: Reader, userId: string): Promise<ToDelete | null> {
   if (!isUuid(userId)) return null;
-  const [account] = await db.select({ email: users.email, deletedAt: users.deletedAt }).from(users).where(eq(users.id, userId));
+  const [account] = await db.select({ email: users.email, deletedAt: users.deletedAt, customer: subscriptions.stripeCustomerId }).from(users)
+    .leftJoin(subscriptions, eq(subscriptions.userId, users.id)).where(eq(users.id, userId));
   if (!account) return null;
   const [page] = await db.select({ id: pages.id, handle: pages.handle, previousHandle: pages.previousHandle, handleChangedAt: pages.handleChangedAt, status: pages.status, publishedRevisionId: pages.publishedRevisionId })
     .from(pages).where(eq(pages.userId, userId));
   const revisions = page ? (await db.select({ id: pageRevisions.id }).from(pageRevisions).where(eq(pageRevisions.pageId, page.id)).orderBy(asc(pageRevisions.number))).map((r) => r.id) : [];
-  return { email: account.email, marked: account.deletedAt !== null, page: page ? { ...page, revisions } : null };
+  return { email: account.email, marked: account.deletedAt !== null, page: page ? { ...page, revisions } : null, customer: account.customer };
 }
 
 /**

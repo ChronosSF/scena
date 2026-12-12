@@ -20,6 +20,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { publicUrl } from "@scena/scene";
 import { dayAfter, daysOf } from "../apps/web/stats/analytics.ts";
+import { PLAN } from "../apps/web/billing/messages.ts";
 import { STATS, n, readoutDay, readoutSaid, tableDay } from "../apps/web/stats/messages.ts";
 import { axeLooks, keys, type AxeFinding } from "./a11y.ts";
 import type { accountPeople } from "./autosave-checks.ts";
@@ -43,7 +44,7 @@ export interface StatsRun {
   day: string;
   /** An account whose page is published and has nothing counted (takedown-checks.ts's Kim). */
   quiet: { person: Person; handle: string };
-  /** Signs in the account the server takes as Pro (SCENA_PRO_ACCOUNTS), runs `before` while its page is not published, and publishes it at `handle`. */
+  /** Signs in an account, runs `before` while its page is not published, publishes it at `handle`, and gives the account a subscription's row, which makes it Pro (account/plan.ts). */
   publishPro: (handle: string, before: (p: Person) => Promise<void>) => Promise<{ person: Person; pageId: string }>;
 }
 
@@ -57,7 +58,7 @@ interface Seen {
   table: string[][];
   under: string; switched: { text: string; href: string | null } | null;
   lists: Record<string, { tally: string; rows: string[][]; none: string } | null>;
-  pro: string; closing: string; noViews: { heading: string; text: string; href: string | null; target: string | null } | null; notPublished: string; studio: string | null;
+  pro: string; seePro: string | null; closing: string; noViews: { heading: string; text: string; href: string | null; target: string | null } | null; notPublished: string; studio: string | null;
   back: string; inside: boolean;
 }
 const SEEN_NOW = `(() => { const q = (s) => document.querySelector(s), t = (s) => (q(s) || {}).textContent || "", main = q("main"); if (!main) return null;
@@ -75,7 +76,7 @@ const SEEN_NOW = `(() => { const q = (s) => document.querySelector(s), t = (s) =
     table: [...document.querySelectorAll('[data-ui="stats-table"] tr')].map((r) => [...r.children].map((c) => c.textContent)),
     under: t('[data-ui="stats-switch"]') ? sw.parentElement.querySelector("p").textContent : "", switched: sw ? { text: sw.textContent, href: sw.getAttribute("href") } : null,
     lists: { links: list("links"), sites: list("sites"), screens: list("screens"), countries: list("countries") },
-    pro: t('[data-ui="stats-pro"]'), closing: t('[data-ui="stats-closing"]'),
+    pro: t('[data-ui="stats-pro"]'), seePro: (q('[data-ui="stats-see-pro"]') || { getAttribute: () => null }).getAttribute("href"), closing: t('[data-ui="stats-closing"]'),
     noViews: empty ? { heading: t('[data-ui="stats-no-views"] h2'), text: t('[data-ui="stats-no-views"] p'), href: open && open.getAttribute("href"), target: open && open.getAttribute("target") } : null,
     notPublished: t('[data-ui="stats-not-published"]'), studio: (q('[data-ui="stats-open-studio"]') || { getAttribute: () => null }).getAttribute("href"),
     back: t("main > div:last-child a"),
@@ -187,12 +188,12 @@ export async function statsChecks({ origin, check, out, h, stand, countDay, free
     && fromFree.each.get(day)!.views === 1 && todays.views === 2 && todays.clicks === 1 && JSON.stringify(asTable?.table) === JSON.stringify(rowsWanted) && fromFree.seam > day,
     { facts: freeSeen?.facts, table: asTable?.table, wanted: rowsWanted, seam: fromFree.seam, day });
   const sent = queriesSince(asked);
-  check("Free at 7 days, as sheet Y draws it: the address and \"Published\", 7 days current, 30 and 90 days locked (no link, \", with Pro\" to a screen reader), the chart with today's two hollow points and each line named, the note, Links with the clicks' tally, the \"With Pro\" line, the closing note; no Pro list, and none asked of the SQL API: only the days and the links, from the seam",
+  check("Free at 7 days, as sheet Y draws it: the address and \"Published\", 7 days current, 30 and 90 days locked (no link, \", with Pro\" to a screen reader), the chart with today's two hollow points and each line named, the note, Links with the clicks' tally, the \"With Pro\" line and its \"See Pro\", to /pro (sheet AD), the closing note; no Pro list, and none asked of the SQL API: only the days and the links, from the seam",
     !!freeSeen?.address && freeSeen.title === STATS.title && freeSeen.address.href === publicUrl(freeSeen.address.text.replace("scena.example/", "")) && freeSeen.address.target === "_blank" && freeSeen.state === STATS.published
     && JSON.stringify(freeSeen.range.map((r) => [r.tag, r.text, r.current])) === JSON.stringify([["a", "7 days", true], ["span", `30 days${STATS.locked}`, false], ["span", `90 days${STATS.locked}`, false]])
     && freeSeen.chart?.name === STATS.chart && freeSeen.chart.hollow === 2 && freeSeen.chart.names.join(" ") === "Views Clicks" && freeSeen.under === STATS.under && freeSeen.switched?.text === STATS.showTable
     && freeSeen.lists.links?.tally === STATS.clicksTally(clicks) && !freeSeen.lists.sites && !freeSeen.lists.screens && !freeSeen.lists.countries
-    && freeSeen.pro === `${STATS.pro}${STATS.proText}` && freeSeen.closing === STATS.closing && freeSeen.back.includes(STATS.back) && freeSeen.inside
+    && freeSeen.pro === `${STATS.pro}${STATS.proText} ${PLAN.see}` && freeSeen.seePro === "/pro" && freeSeen.closing === STATS.closing && freeSeen.back.includes(STATS.back) && freeSeen.inside
     && sent.length === 2 && sent.every((q) => q.includes(`toDateTime('${fromFree.seam} 00:00:00'`) && q.includes(free.pageId) && !/blob4|blob5|blob6/.test(q)),
     { range: freeSeen?.range, chart: freeSeen?.chart, links: freeSeen?.lists.links, pro: freeSeen?.pro, sent });
   // the address asks for more: the gate holds; a Pro list's name in the address, nothing

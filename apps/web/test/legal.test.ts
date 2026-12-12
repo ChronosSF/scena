@@ -56,10 +56,13 @@ async function given(operator: { name: string; postalAddress: string; privacyEma
 // changed for each day's totals kept after the counts, with the date, approved by the founder the same day ("Approve"); and, for
 // item 18 on 11 December 2026, "The page's owner sees these counts added up: …" added, the date the same, approved by the founder the same day ("Approve");
 // and, for item 19b on 11 December 2026 (a page's two times), "It also times how long it took to appear …" added and "and times" put
-// into three lines ("the counts' totals" for "its totals"), the date the same, approved by the founder the same day ("Approve", sheet AC)
+// into three lines ("the counts' totals" for "its totals"), the date the same, approved by the founder the same day ("Approve", sheet AC);
+// and, for item 20 (Pro) on 12 December 2026, the sheet AD table's three places (paying and what is kept, Stripe's paragraph under the
+// list, the plan and Stripe's records in how long), the date that day, approved by the founder with the sheet the same day ("Approve");
+// and "To open that page we give Stripe your email address.", added in item 20's review that day, approved by the founder the same day ("Approve")
 const PRIVACY_DRAFT = `# Privacy
 
-Last updated on 11 December 2026.
+Last updated on 12 December 2026.
 
 **In short**
 
@@ -85,7 +88,7 @@ You sign in with a link or a code sent to your address, or with Google, which th
 
 When you publish, and once a day while your page is published, we send the web addresses of your links to Google's Web Risk service, to check that they are safe. Nothing else about you or your page goes with them.
 
-If your page is taken down, we email you to say why.
+If your page is taken down, we email you to say why. If you buy Pro, you pay on Stripe's page: we never see your card's number. To open that page we give Stripe your email address. We keep which plan you are on, until when it is paid, and Stripe's reference for you.
 
 ## What the app counts
 
@@ -101,9 +104,11 @@ These companies work for us, under contract, and may not use your data for anyth
 - Resend: sends our emails.
 - Google: checks links (Web Risk), and signs you in if you choose "Continue with Google".
 
+Stripe takes the payments for Pro and works out the VAT. To prevent fraud and to keep the records the law asks of it, Stripe also uses what you give it as its own privacy policy says.
+
 ## How long we keep it
 
-- Your account and your page: until you delete your account.
+- Your account, your plan and your page: until you delete your account. Stripe keeps the records of what you paid for as long as tax law requires.
 - After you delete it: your page's address is held for 30 days, so that nobody else can take it at once. The record of what was done stays, without saying who did it.
 - A published page's counts and times: three months; the counts' totals for each day, without the country, until its owner deletes their account.
 - A reporter's email address: until the report is settled.
@@ -118,10 +123,12 @@ We keep your data because we need it to run your account and your page, and, for
 
 When this page changes, the date at its top changes. If a change matters to you, we email you before it takes effect.`;
 
-// legal-terms.md, as approved on 8 December 2026: without the note at its top, "[date]", "[16]" and "[Italian]" given
+// legal-terms.md, as approved on 8 December 2026: without the note at its top, "[date]", "[16]" and "[Italian]" given; and, for item 20
+// (Pro) on 12 December 2026, "Free and Pro" for "The free plan" and Pro's end in "Ending your account", the date that day, approved by the
+// founder with sheet AD the same day ("Approve"), the sheet's sentence on a failed payment left for item 21
 const TERMS_DRAFT = `# Terms
 
-Last updated on 8 December 2026.
+Last updated on 12 December 2026.
 
 **In short**
 
@@ -161,9 +168,9 @@ Anyone can report a page. If we find that a page breaks these rules, we take it 
 
 Addresses go to whoever asks first. You may not take an address to pass for someone else, and some words are kept back. When you change your address, the old one is held for 30 days. An address that was never published and has not been used for 90 days may go to someone else.
 
-## The free plan
+## Free and Pro
 
-Scena is free today, and a free page carries "Made with Scena" at its foot. If paid plans come, nothing will cost money before you agree to it.
+A free page carries "Made with Scena" at its foot, and stays free. Pro costs €7 a month or €60 a year, VAT included. You pay in advance on Stripe's page, and Pro renews for the same time until you cancel. You can cancel at any time from your account page: Pro then stays until the end of the time you paid for, and nothing more is charged. If you bought Pro less than 14 days ago and have changed your mind, write to us and we return what you paid. When Pro ends, your page stays online with everything a free page has. If the price changes, we email you at least 30 days before your next payment.
 
 ## If something goes wrong
 
@@ -171,7 +178,7 @@ We work to keep pages online and your work safe, but we cannot promise that the 
 
 ## Ending your account
 
-You can delete your account at any time from your account page. We may close an account that keeps breaking these rules, after telling you.
+You can delete your account at any time from your account page; if you are on Pro, it ends then. We may close an account that keeps breaking these rules, after telling you.
 
 ## The law that applies
 
@@ -190,9 +197,17 @@ describe("the two pages' words (legal/texts.ts), as LegalPage.tsx draws them", (
     expect(await page("TERMS")).toBe(TERMS_DRAFT);
   });
 
-  test("each says when it was last changed: the Privacy page on 11 December 2026, with each day's totals kept after the counts and a page's two times (each approved by the founder that day), and the Terms on 8 December 2026", async () => {
+  test("each says when it was last changed: both on 12 December 2026, with Pro (approved by the founder with sheet AD that day)", async () => {
     const { PRIVACY, TERMS } = await import("../legal/texts.ts");
-    expect([PRIVACY.updated, TERMS.updated]).toEqual(["11 December 2026", "8 December 2026"]);
+    expect([PRIVACY.updated, TERMS.updated]).toEqual(["12 December 2026", "12 December 2026"]);
+  });
+
+  test("the Terms say Pro's prices as the pages charge them (billing/messages.ts, PRICES): a change of either is a change of both, with the Terms' date", async () => {
+    const { TERMS } = await import("../legal/texts.ts");
+    const { PRICES, PRO } = await import("../billing/messages.ts");
+    const pro = TERMS.sections.find((s) => s.heading === "Free and Pro")!.body[0] as string;
+    expect(pro).toContain(`Pro costs ${PRO.price.month} or ${PRO.price.year}, VAT included.`);
+    expect([PRO.price.month, PRO.price.year]).toEqual([`€${PRICES.month / 100} a month`, `€${PRICES.year / 100} a year`]);
   });
 });
 

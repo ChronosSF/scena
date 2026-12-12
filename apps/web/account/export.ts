@@ -33,6 +33,15 @@ export function exportOf(data: AccountExport, made: Date) {
       lastSeen: account.lastSeenAt ? moment(account.lastSeenAt) : null,
       // the name Google gave, kept as the Privacy page says, when there is one
       ...(account.displayName ? { name: account.displayName } : {}),
+      // Its plan (since item 20; "your account and its plan", sheet AD): the subscription as last read
+      // from Stripe, in the file's own words, or null for an account that never paid. "renews" is the
+      // account page's word for a subscription not cancelled; Stripe's two references, as the Privacy
+      // page says they are kept; a failed payment's grace (item 21) when there is one.
+      plan: account.plan && {
+        name: account.plan.plan, every: account.plan.every, status: account.plan.status, paidUntil: moment(account.plan.paidUntil), renews: !account.plan.cancelling,
+        ...(account.plan.graceUntil ? { graceUntil: moment(account.plan.graceUntil) } : {}),
+        stripeCustomer: account.plan.customer, stripeSubscription: account.plan.subscription,
+      },
     },
     page: page && {
       address: page.handle ? at(page.handle) : null,

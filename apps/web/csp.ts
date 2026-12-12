@@ -20,9 +20,19 @@ export interface PolicyInput {
   pageRuntimeSha256: string;
   /** The dev server only: React evaluates code there to rebuild server error stacks. */
   dev?: boolean;
+  /**
+   * The origins of Stripe's own pages, where billing is set up (billing/config.ts, paymentPages):
+   * the two forms that lead there, "Continue to payment" and "Billing and cancelling", post to this
+   * origin and are redirected there, which Chrome holds to form-action.
+   */
+  payments?: readonly string[];
 }
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+// an origin and nothing else (a scheme, a host or a bracketed IPv6 address such as a stand-in's
+// [::1], which billing/config.ts takes, a port): nothing that could end a directive gets in; a name
+// and a bracketed address begin with different characters, so each origin matches one way only
+const ORIGIN = /^https?:\/\/(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/;
 
 /**
  * The policy for one request. The scripts that run are the ones Next.js rendered for it, which
@@ -35,10 +45,11 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
  * run, inline or from any host, and the single-file build's policy allows neither. If the
  * app's files ever come from another host (an asset prefix), that host is named here.
  */
-export function policyFor({ nonce, pageRuntimeSha256, dev = false }: PolicyInput): string {
+export function policyFor({ nonce, pageRuntimeSha256, dev = false, payments = [] }: PolicyInput): string {
   // a nonce or a hash is written inside quotes in a header: nothing but base64 may get there
   if (!BASE64.test(nonce) || nonce.length < 22) throw new Error("the nonce must be at least 128 bits, in base64");
   if (!BASE64.test(pageRuntimeSha256)) throw new Error("the page runtime's hash must be base64");
+  if (!payments.every((p) => ORIGIN.test(p))) throw new Error("a payment page's address must be an origin");
   return [
     "default-src 'none'",
     `script-src 'nonce-${nonce}' 'self' 'sha256-${pageRuntimeSha256}'${dev ? " 'unsafe-eval'" : ""}`,
@@ -48,9 +59,10 @@ export function policyFor({ nonce, pageRuntimeSha256, dev = false }: PolicyInput
     "base-uri 'none'",
     // Sign-in posts forms (the email, the code, the confirm button, sign-out), each to this
     // origin and to nothing else. Chrome holds the redirects that follow a form to this too, so
-    // none of the app's forms leads off this origin: the way to Google is a link
-    // (app/auth/google/route.ts), and every action redirects to a path of this app.
-    "form-action 'self'",
+    // none of the app's forms leads off this origin but the two that lead to Stripe's pages: the
+    // way to Google is a link (app/auth/google/route.ts), and every other action redirects to a
+    // path of this app.
+    ["form-action 'self'", ...payments].join(" "),
     "frame-ancestors 'none'",
   ].join("; ");
 }

@@ -90,13 +90,14 @@ export function Fact({ title, value, children, ui }: { title: string; value: str
 
 /**
  * A table of numbers by day or by week (the stats page's days, /admin's weeks of speed): its head's
- * words, each a column's, then a row for each, its first cell the row's name; the shell's `.days`.
- * `ui` names it for the checks.
+ * words, each a column's ("" for the corner over the rows' names, which names no column), then a row
+ * for each, its first cell the row's name; the shell's `.days`. `words`: words in its cells (/pro's
+ * two plans), set left and from the top. `ui` names it for the checks.
  */
-export function NumbersTable({ head, rows, ui }: { head: readonly string[]; rows: readonly (readonly string[])[]; ui: string }) {
+export function NumbersTable({ head, rows, ui, words = false }: { head: readonly string[]; rows: readonly (readonly string[])[]; ui: string; words?: boolean }) {
   return (
-    <table className={styles.days} data-ui={ui}>
-      <thead><tr>{head.map((h) => <th key={h} scope="col">{h}</th>)}</tr></thead>
+    <table className={words ? `${styles.days} ${styles.words}` : styles.days} data-ui={ui}>
+      <thead><tr>{head.map((h) => (h ? <th key={h} scope="col">{h}</th> : <td key="" />))}</tr></thead>
       <tbody>{rows.map(([name, ...cells]) => <tr key={name}><th scope="row">{name}</th>{cells.map((c, i) => <td key={i}>{c}</td>)}</tr>)}</tbody>
     </table>
   );

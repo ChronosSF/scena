@@ -16,7 +16,8 @@
 // SQL API (tools/takedown-checks.ts), and from there the stats page (tools/stats-checks.ts) and /admin's speed for
 // visitors (tools/speed-checks.ts); the Privacy and Terms pages with the
 // links to them (tools/legal-checks.ts); the account page, its export and its deletion
-// (tools/account-checks.ts); and the accessibility pass: axe on the app's pages and the studio as
+// (tools/account-checks.ts); Pro, paid for at a stand-in for Stripe's pages (tools/pro-checks.ts);
+// and the accessibility pass: axe on the app's pages and the studio as
 // mounted, each form by the keyboard alone (tools/a11y-web-checks.ts, docs/research/a11y-m2.md).
 // Screenshots go to tools/out/.
 //
@@ -43,6 +44,7 @@ import { addressChecks } from "./address-checks.ts";
 import { autosaveChecks } from "./autosave-checks.ts";
 import { legalChecks } from "./legal-checks.ts";
 import { pipelineChecks, startPublishing, type PublishingHere } from "./pipeline-checks.ts";
+import { proChecks } from "./pro-checks.ts";
 import { publishChecks } from "./publish-checks.ts";
 import { signInChecks } from "./sign-in-checks.ts";
 import { appEnv, stackStatus, type Stack } from "./stack.ts";
@@ -84,8 +86,6 @@ let server: WebServer | null = null;
 let here: PublishingHere | null = null;
 // the nightly job's secret, made here for the server this starts, as the deploy sets one
 const jobSecret = randomBytes(24).toString("hex");
-// the one account on Pro (account/plan.ts), made for this run, for the stats page's checks
-const proAddress = `st-pro-${Date.now().toString(36)}@example.com`;
 if (!given) {
   // Sign-in on, against the stack, or off: whatever the shell has set is replaced, so the server
   // is never half set up by a variable left over from something else.
@@ -94,7 +94,8 @@ if (!given) {
     : NO_SIGN_IN;
   try {
     if (stack) here = await startPublishing(origin);
-    server = await serveWeb(PORT, { ...signIn, ...here?.env, CRON_SECRET: jobSecret, SCENA_PRO_ACCOUNTS: proAddress });
+    // here.env names every stand-in, Stripe's among them: nothing this server asks reaches a real service
+    server = await serveWeb(PORT, { ...signIn, ...here?.env, CRON_SECRET: jobSecret });
   } catch (e) {
     await here?.close();
     console.error((e as Error).message);
@@ -138,10 +139,13 @@ check("every request gets a nonce of its own", nonceOf(first.policy).length >= 2
 // Every typeface is this app's own file, Inter's included: the policy names no host at all, only
 // keywords, a nonce, a hash and the data: and blob: schemes. Google's two hosts are the single-file
 // build's alone (apps/studio/csp.ts).
-const sources = first.policy.split("; ").flatMap((d) => d.split(" ").slice(1));
-check("the policy names no host, Google's two included: fonts and styles come from this origin alone",
+// But one: a form may lead to Stripe's pages (csp.ts), here the stand-in's, where the server has billing (here.env)
+const sources = first.policy.split("; ").filter((d) => !d.startsWith("form-action ")).flatMap((d) => d.split(" ").slice(1));
+const formAction = `form-action 'self'${here ? ` ${here.stand.origin}` : ""}`;
+check("the policy names no host, Google's two included: fonts and styles come from this origin alone; a form leads here, and to Stripe's pages (the stand-in's) alone",
   sources.length > 0 && sources.every((s) => /^'[a-z0-9+/=-]+'$|^(data|blob):$/i.test(s)) && directive(first.policy, "font-src") === "font-src 'self'"
-  && directive(first.policy, "style-src") === "style-src 'self' 'unsafe-inline'", sources.filter((s) => !/^'|^(data|blob):$/.test(s)));
+  && directive(first.policy, "style-src") === "style-src 'self' 'unsafe-inline'" && (!!given || directive(first.policy, "form-action") === formAction),
+  { hosts: sources.filter((s) => !/^'|^(data|blob):$/.test(s)), formAction: directive(first.policy, "form-action") });
 
 /** The scripts of a document the server sent, and the ones that do not carry the nonce of its policy. */
 const scriptsOf = (r: { html: string; policy: string }) => {
@@ -547,9 +551,20 @@ if (!signInSkipped) {
     console.log("NOTE  publishing from the editor, to the edge Worker in workerd, with stand-ins for R2, KV and Web Risk");
     await pipelineChecks({ chrome, origin, stack, check, out, here });
     console.log("NOTE  a page taken down, by the nightly job and by the admin, with a stand-in for Resend; and the job's counts, with a stand-in for the SQL API, and the stats page");
-    await takeDownChecks({ chrome, origin, stack, check, out, here, secret: jobSecret, pro: proAddress });
+    await takeDownChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
     console.log("NOTE  the account page, its export and its deletion");
     await accountChecks({ chrome, origin, stack, check, out, here });
+    console.log("NOTE  Pro: the account page's plan, /pro, the stand-in for Stripe's pages, and an account on Pro deleted");
+    const proStarted = Date.now();
+    await proChecks({ chrome, origin, stack, check, out, here });
+    console.log(`NOTE  Pro's checks took ${Math.round((Date.now() - proStarted) / 1000)} s`);
+    if (server) {
+      // the server's own log, which says why a payment failed (billing/pro.ts): read, and holding no key
+      const said = server.said();
+      check("the server's log says why Stripe failed in Pro's checks, and holds Stripe's key nowhere",
+        said.includes("billing: no payment was started: Stripe answered 503 (api_error)") && said.includes("billing: no payment was started: Stripe did not answer (TimeoutError)") && !said.includes(here.env.SCENA_STRIPE_SECRET_KEY!),
+        said.split("\n").filter((l) => l.startsWith("billing:")).slice(0, 6));
+    }
     console.log("NOTE  the accessibility pass: axe, the keyboard alone, the live regions, reduced motion");
     await a11yWebChecks({ chrome, origin, stack, check, out, here });
   } else console.log("SKIP  the publishing checks: they need the server this check starts, with the stand-ins' addresses");

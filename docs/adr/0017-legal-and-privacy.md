@@ -1,5 +1,6 @@
 # 0017. Legal and privacy: the Privacy and Terms pages, the links to them, what the Privacy page says of the code, and the account page with the export and the deletion
 
+
 - **Status:** Proposed. It takes effect when the change that adds it is merged; nothing is
   deployed, and nothing here has reached Cloudflare, Google, Resend or Vercel.
 - **Date:** 8 December 2026
@@ -23,7 +24,13 @@
   on how long the counts are kept, the account page's sentence on the file and the download's daily
   counts ("Approve", Decision 5's table and the note under it, Decision 16); and, for item 19b the
   same day, approved with sheet AC the Privacy page's four lines on a page's two times ("Approve",
-  Decision 5's table and the note under it); with Claude as the implementer
+  Decision 5's table and the note under it); and, for item 20 on 12 December 2026, approved with
+  sheet AD the Privacy page's and the Terms' words for Pro, and the account page's sentence on the
+  file and its deletion's sentence for an account on Pro ("Approve"; Decision 5's table and the note
+  under it, Decisions 11 and 12; [ADR 0021](0021-pro.md)), and the same day the Privacy page's
+  sentence on the email address Stripe is given, added in item 20's review, with the export's keys
+  for the plan ("Approve", to "Approve item 20's undrawn words and the added Privacy sentence?";
+  Decision 5's table, ADR 0021); with Claude as the implementer
 - **Scope:** [issue 27](https://github.com/ChronosSF/scena/issues/27), "Terms, privacy policy,
   cookie-free statement, account export and deletion" (plan §1, "Legal and privacy"; §7.1), in two
   pull requests. The first, item 12a (Decisions 1 to 9): the Privacy and Terms pages (sheet V),
@@ -127,22 +134,26 @@ is, What the deploy has to set up says which.
 | If you report a page, we keep what you type: the reason, your words and, if you give one, your email address | `reports` keeps the reason, the words, the address and when (`packages/db/src/schema.ts`: "Nothing else of a reporter is kept"); `reportFor` keeps only what was typed; the report page sets no cookie (`tools/takedown-checks.ts`); the server's log names no reporter's address or words (`apps/web/test/report.test.ts`) |
 | The page's owner never sees them | Nothing an owner is shown reads `reports`: emails 1 and 2 carry the take-down's own reason (`EMAIL.checked`, `EMAIL.held`), and so do the studio's strip and hint; `/admin`, the one reader, is the admin's alone |
 | We remove your email address once the report is settled; a reporter's email address: until the report is settled | Closing a report, by a take-down or a dismissal, takes the address out of the row, and the database's rule holds it (`reports_closed_rule`; `packages/db/test/db.test.ts`). **And email 3 no longer carries it** (Decision 6): `EMAIL.reported` takes no address (`report.test.ts`, `takedown.test.ts`, `tools/takedown-checks.ts`). The reporter's words stay in the email, in the founder's mailbox and Resend's record |
-| For an account we keep your email address, your page, and the few things signing in needs (In short); we keep your email address, the page you make, each version you publish, and a record of what you did when | `users.email`; `pages.draft`; `page_revisions` and their files in R2 (`p/<page>/<revision>.html`, `.png`); `audit_log`: `handle.choose`, `handle.change`, `handle.release`, `page.publish`, `page.unpublish`, `page.publish-before`, `page.follow-address`. Kept beside them: when the account was made and last seen (`users.created_at`, `last_seen_at`), the name Google gave (next row), the steps the app counts (below), a take-down's record (`pages.taken_down`), and a publish's moment for the rate limit, for ten minutes (`publish_attempts`). Supabase Auth keeps the account's sign-in: the address, when it was made and last signed in, each session (next rows). 12b: all of it until the deletion (Decision 12), which removes the sign-in with its sessions (Decision 13) |
+| For an account we keep your email address, your page, and the few things signing in needs (In short); we keep your email address, the page you make, each version you publish, and a record of what you did when | `users.email`; `pages.draft`; `page_revisions` and their files in R2 (`p/<page>/<revision>.html`, `.png`); `audit_log`: `handle.choose`, `handle.change`, `handle.release`, `page.publish`, `page.unpublish`, `page.publish-before`, `page.follow-address`. Kept beside them: when the account was made and last seen (`users.created_at`, `last_seen_at`), the name Google gave (next row), the steps the app counts (below), a take-down's record (`pages.taken_down`), and a publish's moment for the rate limit, for ten minutes (`publish_attempts`). Supabase Auth keeps the account's sign-in: the address, when it was made and last signed in, each session (next rows). 12b: all of it until the deletion (Decision 12), which removes the sign-in with its sessions (Decision 13). Item 20: also an account's subscription (`subscriptions`, the row below on Pro) and, in `audit_log`, `plan.start`, `plan.cancel` and `plan.resume` ([ADR 0021](0021-pro.md), Decision 10), "a record of what you did when" whose examples in brackets name the page's alone, which stays true; the In short line names neither the plan nor Stripe's reference, as sheet AD left it, which the founder was told |
 | You sign in with a link or a code sent to your address, or with Google, which then tells us your email address and the name on your Google account | `auth/actions.ts` (the email's link and code), `app/auth/google` and `app/auth/callback`; `profileFor` (`auth/profile.ts`) keeps Google's `full_name` (or `name`) in `users.display_name` (`test/profile.test.ts`). Supabase Auth keeps what Google sends with the identity: by GoTrue's Google provider, also the picture's address and Google's id for the account. **Not seen here**: Google is off on the local stack (Open questions) |
 | Cookies on app.scena.example sign you in and keep you signed in. They are the only cookies we set | Every cookie the app writes goes through one `CookieJar` (`auth/supabase.ts`), from Supabase's client: the session cookie, host-only and HttpOnly (`auth/cookie.ts`), in pieces when long, set at sign-in, renewed in front of a page (`proxy.ts`, `auth/session.ts`), removed at sign-out; and, for Google alone, @supabase/ssr's code verifier (`<session cookie>-code-verifier`), set by `/auth/google`, gone at `/auth/callback`. Nothing else in the app sets one (no `cookies().set`, no `Set-Cookie` but the jar's). A visitor with no session gets none: `tools/legal-checks.ts` (none of the app's pages a visitor opens set one), `tools/takedown-checks.ts` (the report page), `tools/sign-in-checks.ts` (asking for an email sets none; the cookie's attributes). Deploy: 5 |
 | Each time you sign in, our sign-in service notes the IP address and the browser you signed in from | Supabase Auth's `auth.sessions` keeps `ip` and `user_agent` for each session: all 3,152 sessions on the local stack have both. Its `auth.audit_log_entries` recorded no address locally (0 of 9,444); whether it notes them again when it renews a session was not seen (Open questions). 12b: the sessions go with the sign-in when the account is deleted (`tools/account-checks.ts`: no user, identity or session left at the stack) |
 | When you publish, and once a day while your page is published, we send the web addresses of your links to Google's Web Risk service | At publish (`publishing/decide.ts`, `outside.unsafe(addressesToCheck(…))`) and in the nightly check, once in 20 hours for each live page (`publishing/takedown.ts`, `LINKS_CHECKED_EVERY_HOURS`); a change of address and "the version before" ask nothing ([ADR 0016](0016-abuse-controls.md), Decision 4) |
 | Nothing else about you or your page goes with them | One request an address: the threat types and the address in the query, the key in a header (`publishing/outside.ts`); no page, account or handle |
 | If your page is taken down, we email you to say why | Email 1 (the nightly check, `takedown.ts`) and email 2 (the admin, `takeDownFor`), with the links or the reason (`EMAIL.checked`, `EMAIL.held`; `test/takedown.test.ts`). Only once Resend is set up: with no key, the log says so and nothing is sent (ADR 0016, Decision 5). Deploy: 6 |
+| If you buy Pro, you pay on Stripe's page: we never see your card's number (added for item 20 on 12 December 2026, approved by the founder with sheet AD the same day, "Approve") | "Continue to payment" sends the browser to the address Stripe answered for a payment page, on Stripe's own hosts alone (`billing/stripe.ts`, `hostedPage`), where the card is typed; the app has no field for a card, asks Stripe for nothing that holds one, and holds every answer it reads to a shape with no card in it (the session's status and payment status, the subscription's status, period, price and customer: `billing/stripe.ts`; `test/billing.test.ts`). What the app sends Stripe: the account's email address (`customer_email`, the first time, or its customer's id after), its id as the payment's reference, the price, its own ways back, and Stripe Tax asked for ([ADR 0021](0021-pro.md), Decision 7). Not seen against a real Stripe account (ADR 0021, What waits for the Stripe account) |
+| To open that page we give Stripe your email address (added in item 20's review on 12 December 2026, after "…your card's number."; approved by the founder the same day, "Approve") | `billing/stripe.ts`, `checkout`: `customer_email`, the signed-in account's address, with the first payment page an account opens; after it the account's customer at Stripe (`customer`), which Stripe made with that address. The account's id goes with it as the payment's reference (`client_reference_id`), which names nothing of the person; the sentence does not name it (`test/billing.test.ts`, the request to the letter; `tools/pro-checks.ts`, what the stand-in was sent) |
+| We keep which plan you are on, until when it is paid, and Stripe's reference for you (the same) | `subscriptions` ([ADR 0021](0021-pro.md), Decision 1): which plan (`plan`, `every`, Stripe's `status`), until when it is paid (`current_period_end`, `cancel_at_period_end`), Stripe's reference for the account (`stripe_customer_id`) and for its subscription (`stripe_subscription_id`, which the account page reads again on the way back from Stripe's billing page: also a reference, "Stripe's reference for you" read as both), and item 21's `grace_until`; nothing else of a payment (no card, no address, no invoice). Written only from Stripe's answers (`packages/db`, `noteSubscription`); in the export ("your account and its plan", Decision 11); gone at the deletion with the customer at Stripe (Decision 12, step 3) |
 | …the app counts how many browsers arrive from a page's "Made with Scena" link, open the app, start a page, sign up and publish | `activation_steps`: `arrived`, `opened`, `changed`, `signed-in`, `published` (`schema.ts`; `activation/visitor.ts`; `notePublished`) |
 | For that it keeps a random number in your browser's storage on app.scena.example. It is not a cookie, it is never sent to a published page, and by itself it says nothing about you | `VISITOR_KEY` in the app origin's `localStorage`, a `crypto.randomUUID` (`activation/visitor.ts`, `activation/here.ts`), sent only to the app's own server actions (`activation/actions.ts`); published pages are another origin and read no storage. `activation_steps` keeps no address and no browser (`schema.ts`). Beside it in the same storage, for the studio and not for the counts: the time the work last changed, the "sign in to save" bar hidden for the visit, and the work itself |
 | Once you sign up, these steps are linked to your account until you delete it | The `signed-in` and `published` steps name the account, and the funnel links the other steps of a browser to it through that browser's sign-in (`activationFunnel`); the export holds them all as the account's `steps` (Decision 11); `activation_steps.user_id` is `on delete set null` (`schema.ts`). 12b: the deletion removes the account's row once its sign-in is gone (`forgetAccount`, Decision 12; at once, or by the nightly job within a day), and the steps lose its id with it (`packages/db/test/account.test.ts`, "the account's row goes once its sign-in has") |
-| Supabase: the database and sign-in. Vercel: runs the app. Cloudflare: delivers published pages, stores their files and keeps their counts and times (changed for item 16 on 10 December 2026, from "and stores their files", approved by the founder the same day; "and times" added for item 19b on 11 December 2026, approved by the founder the same day). Resend: sends our emails. Google: checks links (Web Risk), and signs you in if you choose "Continue with Google" | `packages/db` and `auth/` (Supabase); `apps/web` (Vercel, ADR 0016's Cron); `apps/edge`, R2, KV and, since item 16, Analytics Engine, the dataset `scena_beacons`, and since item 19b `scena_speed`, the times' (Cloudflare); `mailerOf` (Resend); `outside.unsafe` and `app/auth/google` (Google). The button says "Continue with Google" (`SignInForm.tsx`). No other company is asked anything: the web app's policy names no host (`csp.ts`; `pnpm verify:web`), and every typeface is its own file. "Under contract": Deploy: 7 |
-| Your account and your page: until you delete your account | Nothing deletes either before: no expiry in the code. 12b: the deletion unpublishes the page, removes every file under it (listed, one no row names included), then the page with its drafts, revisions, pointers and reports (and, since item 17, its counts of each day), then the sign-in, then the account (Decision 12; `apps/web/test/account.test.ts`, "deleting a test account leaves no page, file or pointer"; `tools/account-checks.ts`) |
+| Supabase: the database and sign-in. Vercel: runs the app. Cloudflare: delivers published pages, stores their files and keeps their counts and times (changed for item 16 on 10 December 2026, from "and stores their files", approved by the founder the same day; "and times" added for item 19b on 11 December 2026, approved by the founder the same day). Resend: sends our emails. Google: checks links (Web Risk), and signs you in if you choose "Continue with Google" | `packages/db` and `auth/` (Supabase); `apps/web` (Vercel, ADR 0016's Cron); `apps/edge`, R2, KV and, since item 16, Analytics Engine, the dataset `scena_beacons`, and since item 19b `scena_speed`, the times' (Cloudflare); `mailerOf` (Resend); `outside.unsafe` and `app/auth/google` (Google). The button says "Continue with Google" (`SignInForm.tsx`). No other company is asked anything: the web app's policy names no host (`csp.ts`; `pnpm verify:web`) but, since item 20, Stripe's two pages' as where a form may lead (next row), and every typeface is its own file. "Under contract": Deploy: 7 |
+| Stripe takes the payments for Pro and works out the VAT. To prevent fraud and to keep the records the law asks of it, Stripe also uses what you give it as its own privacy policy says (under the list, Stripe not among the companies that may use nothing for their own: added for item 20 on 12 December 2026, approved by the founder with sheet AD the same day, "Approve") | Stripe's hosted Checkout takes the payment; `automatic_tax[enabled]=true` on every payment page asks Stripe Tax to work out the VAT, and the stand-in refuses a page without it ([ADR 0021](0021-pro.md), Decisions 3 and 7; `test/billing.test.ts`). Stripe's own use of what it is given is Stripe's: its privacy policy, not the app's code. The web app's policy lets a form lead to Stripe's two hosts and no other (`csp.ts`, `form-action`), and the server asks Stripe's API at its own address alone (`billing/config.ts`: a live key with any other address is refused). Not seen against Stripe: Stripe Tax's settings are the founder's (ADR 0021, What waits for the Stripe account) |
+| Your account, your plan and your page: until you delete your account. Stripe keeps the records of what you paid for as long as tax law requires (", your plan" and the second sentence added for item 20 on 12 December 2026, approved by the founder with sheet AD the same day, "Approve") | Item 20: the plan's row (`subscriptions`) has no expiry; a cancelled or ended subscription's row stays, saying so, until the deletion removes it with the customer at Stripe (Decision 12, step 3; `apps/web/test/account.test.ts`, "an account on Pro deleted"); Stripe's records are Stripe's, which deleting a customer leaves to tax law (Stripe's terms, not the app's code; to be read with the lawyer). Nothing deletes either before: no expiry in the code. 12b: the deletion unpublishes the page, removes every file under it (listed, one no row names included), then the page with its drafts, revisions, pointers and reports (and, since item 17, its counts of each day), then the sign-in, then the account (Decision 12; `apps/web/test/account.test.ts`, "deleting a test account leaves no page, file or pointer"; `tools/account-checks.ts`) |
 | After you delete it: your page's address is held for 30 days, so that nobody else can take it at once | 12b: `handles_held` keeps the address `HANDLE_HOLD_DAYS` (30) from the deletion, and an address the page had left until its own hold ends; a claim of either answers "taken" until then, to anyone, the person's own new account included, and the nightly job removes the row once it is over (Decision 12, "Where the hold lives"; `packages/db/test/account.test.ts`, "the hold") |
 | A published page's counts and times: three months; the counts' totals for each day, without the country, until its owner deletes their account (added for item 16 on 10 December 2026, "A published page's counts: three months.", approved by the founder the same day; changed for item 17 on 11 December 2026, from "three months." to the rest, worded for a visitor as much as for an owner after the review, approved by the founder the same day; changed for item 19b the same day, "and times" and "the counts' totals" for "its totals", approved by the founder the same day) | Analytics Engine keeps a data point three months (Cloudflare's limits for it), a load's times in `scena_speed` as the counts in `scena_beacons`, and has no way to remove one sooner; nothing reads the times into the database, so nothing keeps them longer ([ADR 0020](0020-speed-for-visitors.md)): a deleted page's points stay until they age out, with its id and nothing of its account's or of any visitor's that tells who ([ADR 0013](0013-edge-worker.md), Decision 14). Since item 17 the nightly job keeps each day's totals in the database, `page_stats_daily`: by page, link, device and referrer's host, and no country ([ADR 0018](0018-nightly-rollup.md), Decision 2); nothing removes them but the page's deletion, which the account's deletion does (`on delete cascade`; `packages/db/test/account.test.ts`, `apps/web/test/account.test.ts`, "deleting a test account leaves no page, file or pointer") |
 | The record of what was done stays, without saying who did it | 12b: the audit entries stay; the account's id goes from them with its row (`on delete set null`), and the deletion's transaction takes out of every entry that names the account or is about its page what names its addresses or its links (Decision 12, "The record"; `packages/db/test/account.test.ts`). **Supabase Auth's own record is not the app's**: its audit log names the account by its id (and, on the local stack, which writes it to the database, by its address), and the deletion cannot reach it through the admin API (What the deploy has to set up, 10; Open questions) |
-| From your account page you can download what we keep about you and delete your account. The file does not hold what the sign-in service notes when you sign in; write to us for that (and In short's third line, "You can download your data, or delete your account, at any time from your account page"; the Terms' "Ending your account" and "download your data") | 12b: the account page (Decision 10), the export (Decision 11) and the deletion (Decision 12). The three sentences ("what we keep", "your data", and the account page's "One file with what Scena keeps about you") were changed by the founder on 8 December 2026 ("Add two, say the third"), so that no "everything" promises what the file cannot hold: it holds the account, its page and versions, its activity with the take-downs of its page, and the steps counted as its own, and leaves out, each with its reason, what Decision 11 lists (a publish's moment for the rate limit, kept ten minutes, among them); what Supabase Auth notes at each sign-in (each session's address and browser, its audit log) is not in it, as the second sentence says, and the operator answers a person who writes for it (`apps/web/test/account.test.ts`, the schema walked; `test/legal.test.ts`, the words) |
+| From your account page you can download what we keep about you and delete your account. The file does not hold what the sign-in service notes when you sign in; write to us for that (and In short's third line, "You can download your data, or delete your account, at any time from your account page"; the Terms' "Ending your account" and "download your data") | 12b: the account page (Decision 10), the export (Decision 11) and the deletion (Decision 12). The three sentences ("what we keep", "your data", and the account page's "One file with what Scena keeps about you") were changed by the founder on 8 December 2026 ("Add two, say the third"), so that no "everything" promises what the file cannot hold: it holds the account (since item 20 with its plan, the account page's "your account and its plan", approved with sheet AD; Decision 11), its page and versions, its activity with the take-downs of its page, and the steps counted as its own, and leaves out, each with its reason, what Decision 11 lists (a publish's moment for the rate limit, kept ten minutes, among them); what Supabase Auth notes at each sign-in (each session's address and browser, its audit log) is not in it, as the second sentence says, and the operator answers a person who writes for it (`apps/web/test/account.test.ts`, the schema walked; `test/legal.test.ts`, the words) |
 | You change your page in the studio. For anything else…, write to us | The studio; the address to write to is the operator's (Decision 3) |
 | We keep your data because… (for the safety checks and the counts and times above: "and times" added for item 19b on 11 December 2026, approved by the founder the same day); you can complain to the data protection authority…; the Garante | Law, not code: the lawyer's; the times it names are the row above's |
 | When this page changes, the date at its top changes. If a change matters to you, we email you before it takes effect | The date: Decision 2. The email: nothing sends one; it is the founder's to send by hand until something does |
@@ -209,7 +220,28 @@ point being the page's id and two numbers; "noting with each only the country…
 still true, the times carrying no country; "The page's owner sees these counts added up" is still
 true and the owner sees no time; Cloudflare's line, how long and the legitimate interest hold as
 changed; the rest are untouched by the times. The In short box's first line still holds: two times
-of a load say nothing of who it was.
+of a load say nothing of who it was. Item 20 (Pro, paid for on Stripe's page, 12 December 2026)
+changed the three places sheet AD's table names, and the page's date to 12 December 2026, approved
+by the founder with the sheet the same day ("Approve", to "Approve sheet AD: Pro's screens, prices
+and wording?"): a paragraph under "People with an account" on paying on Stripe's page and what is
+kept, Stripe's paragraph under the list of companies, and the plan and Stripe's records in how long
+things are kept (their rows). Each sentence of the table was gone through again with Pro built. The
+new ones hold, with one thing they did not say: that the app gives Stripe the account's email address
+to open its payment page. The review added one sentence for it, "To open that page we give Stripe
+your email address.", approved by the founder the same day ("Approve", to "Approve item 20's undrawn
+words and the added Privacy sentence?"; its row), the page's date staying 12 December 2026; the
+account's id, sent as the payment's reference, names nothing of the person and is not said.
+"We keep … a record of what you did when" holds, the record now with the plan's changes, its
+examples in brackets the page's. The In short box's second line names neither the plan nor
+Stripe's reference, as sheet AD leaves it; told to the founder. "From your account page you can
+download what we keep about you" holds, the file holding the plan; the account page's two approved
+sentences hold, "your account and its plan" by the export (Decision 11) and "Pro ends at once, and
+nothing more is charged." by the deletion's step 3 (Decision 12). The In short box's first line is
+about visitors and untouched. The Terms changed with them ("Free and Pro" for "The free plan", and
+"Ending your account"), their date to 12 December 2026; the sheet's sentence on a failed payment
+("If a payment fails, we email you and try again; after 7 days without payment your account goes
+back to Free.") is **item 21's to add**, with the code that makes it true (its webhooks and the
+seven days' grace), and is not on the page until then.
 
 ## Decision 6: email 3 leaves the reporter's address out
 
@@ -328,7 +360,9 @@ person to read (two spaces):
 
 ```
 { "exported": "2026-12-08T10:15:00Z",
-  "account": { "email", "created", "lastSeen", "name" (Google's, when there is one) },
+  "account": { "email", "created", "lastSeen", "name" (Google's, when there is one),
+               "plan": { "name", "every", "status", "paidUntil", "renews", "graceUntil" (when there is one),
+                         "stripeCustomer", "stripeSubscription" } (since item 20; null for an account that never paid) },
   "page": { "address": "scena.example/pia", "status", "draft": { the page as last saved },
             "published": [ { "number", "at", "document" }, … ],
             "counts": [ { "day", "views", "device", "from" } or { "day", "clicks", "link" }, … ] } (null with no page),
@@ -366,11 +400,14 @@ the file is what the database keeps, read by SQL of its own, and nothing of anyo
 `users.email`, `display_name`, `created_at`, `last_seen_at`; `pages.handle`, `status`, `draft`;
 `page_revisions.number`, `published_at`, `document`; `audit_log.action`, `created_at`, `meta` (the
 entries whose `user_id` is the account's, and the take-downs of its page and their lifting);
-`activation_steps.step`, `created_at` (the steps linked to the account). **Left out, and why:**
+`activation_steps.step`, `created_at` (the steps linked to the account); since item 20, every column of
+`subscriptions` but `user_id` (`plan`, `every`, `status`, `current_period_end` as `paidUntil`,
+`cancel_at_period_end` as `renews`, its opposite, `grace_until`, and Stripe's two references; [ADR
+0021](0021-pro.md), Decision 9). **Left out, and why:**
 
 | Left out | Why |
 |---|---|
-| ids: `users.id`, `pages.id` and `user_id`, `page_revisions.id` and `page_id`, `audit_log.id`, `user_id` and `target`, `activation_steps.user_id` | they name rows, and say nothing of the person; an entry's `user_id` is also who wrote a take-down |
+| ids: `users.id`, `pages.id` and `user_id`, `page_revisions.id` and `page_id`, `audit_log.id`, `user_id` and `target`, `activation_steps.user_id`, `subscriptions.user_id` | they name rows, and say nothing of the person; an entry's `user_id` is also who wrote a take-down; an entry's `target` is the page's id, or (item 20) the plan, which its action names |
 | `activation_steps.visitor` | the browser's random number, which the browser keeps itself: it names a browser and says nothing of the person; the steps say what was done when |
 | `users.locale` | "en" for every account: nothing sets another yet |
 | `users.is_admin` | set by hand for the founder's own account; nothing the person did or gave |
@@ -412,8 +449,8 @@ field's default, so the field shows it after an answer. Not set up: no secret ke
 a page once published on a server without publishing (its files and pointers are out of reach), and
 nothing is begun.
 
-**The order.** Storage, the pointers and Supabase Auth are other servers and can fail; the
-database is one transaction. Each step can be asked for again:
+**The order.** Storage, the pointers, Stripe (since item 20) and Supabase Auth are other servers
+and can fail; the database is one transaction. Each step can be asked for again:
 
 1. **The page unpublished**, with the operation its owner's Unpublish uses
    (`packages/db`, `unpublishPage`, through `told`, the edge told inside its transaction by the
@@ -432,7 +469,14 @@ database is one transaction. Each step can be asked for again:
    file no row names (an upload whose publish failed and whose own removal failed too, ADR 0014,
    Decision 2, or one from before a publish removed its own), for a page never published too. A key
    listed again once removed stops the deletion (storage did not do what it said).
-3. **The database**, one transaction (`packages/db`, `deleteAccount`): the account's row and its
+3. **The account's customer at Stripe**, for an account that ever paid (since item 20, [ADR
+   0021](0021-pro.md), Decision 8): deleted there (`DELETE /v1/customers/{id}`), which cancels its
+   subscription at once, so that nobody is charged by an account that no longer exists; a customer
+   Stripe has deleted already is done. Then its row (`subscriptions`, `forgetSubscription`). Stripe
+   not answering stops the deletion here, unfinished, as storage not answering does; a server with
+   no billing and an account with a customer begins nothing ("not set up"). Asked once: the round a
+   publish in between sends back to 1 reads no customer.
+4. **The database**, one transaction (`packages/db`, `deleteAccount`): the account's row and its
    page's locked; a revision not read before 1 (a publish from another tab came in between) and
    nothing is written (`moved`): the page is read again, unpublished again, its files listed again,
    and the transaction asked again, three times at most. Then the addresses held, the audit
@@ -440,12 +484,12 @@ database is one transaction. Each step can be asked for again:
    cascades), and the account **marked deleted** (`users.deleted_at`), its row kept; and, inside it,
    before the commit, the pointers taken away, as every operation tells the edge inside its
    transaction (ADR 0014, Decision 3): the address answers "No page here", and an operation of
-   another tab that told the edge between 1 and 3 is undone too, in the order the page's operations
+   another tab that told the edge between 1 and 4 is undone too, in the order the page's operations
    take turns on its row.
-4. **The sign-in** at Supabase Auth (Decision 13): the user, its identities and sessions.
-5. **The account's row** (`forgetAccount`, only a row marked deleted): its publish attempts go with
-   it, its audit entries and activation steps lose its id.
-6. **The browser's session** (`endSession`, which signing out uses too: signed out at Supabase Auth,
+5. **The sign-in** at Supabase Auth (Decision 13): the user, its identities and sessions.
+6. **The account's row** (`forgetAccount`, only a row marked deleted): its publish attempts go with
+   it (and a subscription's row, were one left), its audit entries and activation steps lose its id.
+7. **The browser's session** (`endSession`, which signing out uses too: signed out at Supabase Auth,
    its cookie removed by the response), **email 4** (Decision 14) by the request whose transaction
    marked the account, and the page after it, which removes the studio's work in this browser
    (Decision 15).
@@ -454,7 +498,10 @@ database is one transaction. Each step can be asked for again:
 its address both call not published, never one the app calls published at an address that shows
 nothing, nor a Publish that points the address at a version whose file is gone. Files before the
 rows that name them, so that no file is left with no row that knows of it, and every file under the
-page, so that none is left that no row ever named. The account marked before its sign-in goes, and
+page, so that none is left that no row ever named. The Stripe customer after the files and before
+the transaction (item 20): a stop at storage or the pointers leaves Pro as it was, and one after it
+leaves an account on Free with its page offline, never a deleted account a subscription still
+charges. The account marked before its sign-in goes, and
 its row removed only after, so that there is never a sign-in with no account, and an account with
 no sign-in only as one marked deleted, which the app treats as gone and something removes. Marking
 reuses what the schema has had since ADR 0005 for "while the deletion is carried out": `getUser`
@@ -466,13 +513,14 @@ has been deleted…"), and its address is free for a new account at once (`users
 | Before 1: not signed in, the wrong address, Supabase Auth or the database not answering, not set up | as it was | as it was | as they were | as it was | sign-in; the problem under the field; or its sentence | as for the first time |
 | 1: the unpublish fails (the database, or KV inside it) | as it was, signed in, its page as it was (published if it was) | as it was: the edge told again what the database says (`told`) | as they were | as it was | "Your account could not be deleted just now, though your page may be offline already. Try again in a moment." | by the person, from the form or the page: from step 1, done |
 | 2: R2 refuses, its listing or a removal | as it was, its page **not published** (the account page says "Not published."; Publish publishes it again) | "Nothing here yet", as the app says | the pointer says no version; some files gone, every one left still under the page, listed next time; no removal still on its way | as it was | the same | the same; a file that is gone answers 204 |
-| 3: a publish from another tab came in between, three times over | as it was | the new version, if its own transaction told the edge after 1 | as at 2, the new version's files gone or there | as it was | the same | the same, from 1 |
-| 3: the transaction fails, or KV inside it | rolled back: as at 2 | "Nothing here yet" | as at 2 | as it was | the same | the same |
-| 4: Supabase Auth refuses | **marked deleted**: gone to the app (every session reads as signed out, signing in says it is being deleted, the address free for a new account); its row (address, when made and last seen, name) and its entries' and steps' id kept | "No page here" | none | there | the page after it, signed out: for them it is deleted | by the nightly job (`finishDeletions`): the sign-in, then the row; a session still alive asks nothing that reads a profile |
-| 5: the row's removal fails | marked deleted, no sign-in | "No page here" | none | gone | the same | by the nightly job: the row |
-| 6: the session's end or email 4 fails | gone | "No page here" | none | gone, and every session with it | the page after it; a cookie left behind reads as signed out (no profile), and the proxy removes it once Supabase Auth answers that its session is gone; the email's failure logged | nothing to ask |
+| 3 (item 20): Stripe refuses or does not answer, or the subscription's row is not removed | as at 2, and on Pro as it was; or, once Stripe has deleted the customer, on Free, its row left naming a customer Stripe no longer has | "Nothing here yet" | as at 2 | as it was | the same | the same; a customer Stripe has deleted already is done, then the row |
+| 4: a publish from another tab came in between, three times over | as it was | the new version, if its own transaction told the edge after 1 | as at 2, the new version's files gone or there | as it was | the same | the same, from 1 |
+| 4: the transaction fails, or KV inside it | rolled back: as at 3 | "Nothing here yet" | as at 2 | as it was | the same | the same |
+| 5: Supabase Auth refuses | **marked deleted**: gone to the app (every session reads as signed out, signing in says it is being deleted, the address free for a new account); its row (address, when made and last seen, name) and its entries' and steps' id kept | "No page here" | none | there | the page after it, signed out: for them it is deleted | by the nightly job (`finishDeletions`): the sign-in, then the row; a session still alive asks nothing that reads a profile |
+| 6: the row's removal fails | marked deleted, no sign-in | "No page here" | none | gone | the same | by the nightly job: the row |
+| 7: the session's end or email 4 fails | gone | "No page here" | none | gone, and every session with it | the page after it; a cookie left behind reads as signed out (no profile), and the proxy removes it once Supabase Auth answers that its session is gone; the email's failure logged | nothing to ask |
 
-**After a stop at 2 or 3**, some versions' files are gone while their rows are still there. Nothing
+**After a stop at 2, 3 or 4**, some versions' files are gone while their rows are still there. Nothing
 points the address at one: the page is not published, and Publish uploads the draft as a new
 version with its own files. "The version before" could have pointed it at an older version, whose
 file may be gone, once the page was live again; the unpublish of step 1 closed it for every version
@@ -482,8 +530,8 @@ with the stand-ins, `apps/web/test/account.test.ts`, "a stop at each step"). A p
 a stop is deleted from step 1 when the person asks again. "Your account could not be deleted just
 now, though your page may be offline already" stays true: offline after 1, as it was before.
 
-A stop before 3 has committed can be asked for again by the person, from the form or the page,
-since the account is as it was. From 3 on the account is gone to the app and the person cannot ask:
+A stop before 4 has committed can be asked for again by the person, from the form or the page,
+since the account is as it was. From 4 on the account is gone to the app and the person cannot ask:
 **the nightly job finishes it** (`app/nightly/route.ts`, after the links and the addresses, with
 the time they leave, and whatever came of them: on a server with no publishing, and after a links'
 part that stopped, since finishing needs neither): every account marked deleted has its sign-in
@@ -492,11 +540,11 @@ route's numbers say how many (`deletions: { finished, waiting, holdsEnded }`), n
 fails is logged by the account's id, never its address.
 
 **Two at once** (two tabs, two presses): the second transaction finds the account marked, writes
-nothing, and goes on to steps 4 to 6 (each answers "gone" as done), sending no email. **Another
+nothing, and goes on to steps 5 to 7 (each answers "gone" as done), sending no email. **Another
 tab's press after it** (a save, a publish, the export, the deletion again) finds no session: the
 studio says so as it says a session that ended (Sign in in its bar), and the account page's two
 send the browser to sign in. **A publish in flight** at the moment of the deletion (one that had
-asked who it was before): if its transaction commits before the deletion's, 3 finds its version
+asked who it was before): if its transaction commits before the deletion's, 4 finds its version
 and goes round again, removing its files; if the deletion's commits first, the publish's finds no
 page and refuses, and the publish removes what it uploaded itself, as every publish and render
 whose revision is not written does (ADR 0014, Decision 2; `apps/web/test/account.test.ts`, the
@@ -511,7 +559,11 @@ and reports, whoever made them (another page's reports stay); the account and it
 sessions and identities; the browser's session; and the studio's work in this browser (Decision
 15). **The issue says "no pointer"**, so the address answers the edge's "No page here", where sheet
 X's first line has "Nothing here yet" (Open questions). The page's counts of each day (item 17,
-`page_stats_daily`) go with the page's row; the Stripe customer does not exist yet (items 20 to 23).
+`page_stats_daily`) go with the page's row; since item 20 the account's Stripe customer is deleted at
+Stripe, which cancels its subscription at once, and its `subscriptions` row with it (step 3; [ADR
+0021](0021-pro.md), Decision 8): "Pro ends at once, and nothing more is charged." Stripe keeps the
+records of what was paid for as tax law requires, as the Privacy page says; that is Stripe's, not
+the app's.
 
 **Where the hold lives.** The page's row goes, so the hold has a table of its own,
 `handles_held` (`schema.ts`, migration 0016): an address and until when, and nothing of whose it
@@ -677,6 +729,10 @@ its test:
     project's database keeps no entry naming a deleted account's address (Supabase's log storage
     keeps its entries for the plan's retention); whether that is enough for "without saying who did
     it" is the founder's and the lawyer's (Open questions).
+11. **Item 20: Stripe**, for "you pay on Stripe's page", "Stripe … works out the VAT" and "Pro ends
+    at once": the account, its prices, Stripe Tax, the billing page's settings and the secret key, as
+    [ADR 0021](0021-pro.md), What waits for the Stripe account, lists them; and Stripe's terms read
+    with the lawyer for "as its own privacy policy says" and "as long as tax law requires".
 
 ## Costs and risks
 

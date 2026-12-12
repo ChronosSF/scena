@@ -30,6 +30,7 @@ import { publicUrl } from "@scena/scene";
 import { ASIDE_KEY, ASIDE_WHY_KEY, SAVED_KEY } from "@scena/studio/saved";
 import { ACCOUNT, DELETE, DELETED, deletedEmail } from "../apps/web/account/messages.ts";
 import { exportOf } from "../apps/web/account/export.ts";
+import { PLAN } from "../apps/web/billing/messages.ts";
 import { CHANGED_KEY, VISITOR_KEY } from "../apps/web/activation/visitor.ts";
 import { RECORD_KEY, WORDS } from "../apps/web/drafts/messages.ts";
 import { teller } from "../apps/web/publishing/edge.ts";
@@ -170,18 +171,19 @@ export async function accountChecks({ chrome, origin, stack, check, out, here }:
 
   // ── the account page, as it opens (sheet U), at 1440 and 375 px, light and dark ───────────
   const [published] = await sql<{ at: string }[]>`select r.published_at::text as at from pages p join page_revisions r on r.id = p.published_revision_id where p.id = ${page.id}`;
+  // "Your plan" (sheet AD, item 20) between "Your page" and "Your data": Pia is on Free
   const lines = [ACCOUNT.title, `${ACCOUNT.signedIn} ${piaAddress}.`, "Sign out", ACCOUNT.page, `scena.example/${handle}`, ACCOUNT.published(new Date(published!.at).getTime(), Date.now()),
-    ACCOUNT.studio, ACCOUNT.data, ACCOUNT.dataText, ACCOUNT.download, ACCOUNT.remove, ACCOUNT.removeText(handle), ACCOUNT.removeOpen];
+    ACCOUNT.studio, PLAN.title, PLAN.free, PLAN.freeText, PLAN.see, ACCOUNT.data, ACCOUNT.dataText, ACCOUNT.download, ACCOUNT.remove, ACCOUNT.removeText(handle), ACCOUNT.removeOpen];
   for (const [width, scheme] of [[1440, "light"], [1440, "dark"], [375, "light"], [375, "dark"]] as const) {
     await at(pia, width, scheme);
     await pia.page.goto(`${origin}/account`);
     const s = await seen(pia), footer = await pia.page.eval<LegalLinks | null>(LEGAL_LINKS_NOW);
     const phone = width === 375;
     check(`the account page at ${width} px, ${scheme}: its words to the letter of sheet U; the wide card; /admin's sections under hairlines; the address a link to the page, with its icon, and when it was published; the theme's buttons${phone ? ", each the card's width" : ""}; Sign out quiet; the way back and the footer; nothing off the side`,
-      !!s && JSON.stringify(s.lines) === JSON.stringify(lines) && s.card === (phone ? 343 : 640) && s.title === "24px/30px 600" && s.sections.length === 3 && s.sections.every((x) => x.line && x.head === "15px/22px 600")
+      !!s && JSON.stringify(s.lines) === JSON.stringify(lines) && s.card === (phone ? 343 : 640) && s.title === "24px/30px 600" && s.sections.length === 4 && s.sections.every((x) => x.line && x.head === "15px/22px 600")
       && !!s.address && s.address.href === publicUrl(handle) && s.address.target === "_blank" && s.address.rel === "noopener noreferrer" && s.address.underline && s.address.icon && s.address.weight === "500"
       && !!s.state && s.state.size === "13px/20px" && s.state.muted && s.text
-      && JSON.stringify(s.buttons.map((b) => b.words)) === JSON.stringify([ACCOUNT.studio, ACCOUNT.download, ACCOUNT.removeOpen]) && s.buttons.every((b) => b.height === (phone ? 44 : 40) && b.full === phone)
+      && JSON.stringify(s.buttons.map((b) => b.words)) === JSON.stringify([ACCOUNT.studio, PLAN.see, ACCOUNT.download, ACCOUNT.removeOpen]) && s.buttons.every((b) => b.height === (phone ? 44 : 40) && b.full === phone)
       // the tool's 28 px is for a fine pointer (the shell's .tool); a browser that reports none, as the runner's headless Chrome does, keeps the page's 40
       && s.signOut.height === (phone ? 44 : s.signOut.fine ? 28 : 40) && s.signOut.size === "13px" && s.danger && JSON.stringify(s.back) === JSON.stringify(["← Back to the studio", "/studio"]) && footerAsDrawn(footer, true) && s.inside, { s, footer });
     await shot(pia, `account-${width}-${scheme}.png`);

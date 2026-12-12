@@ -6,6 +6,7 @@
 import { describe, expect, test } from "vitest";
 import { RUNTIME_SHA256 } from "@scena/renderer";
 import { STUDIO_SOURCES } from "@scena/studio/policy";
+import { paymentPages } from "../billing/config.ts";
 import { newNonce, policyFor } from "../csp.ts";
 
 const NONCE = "MDEyMzQ1Njc4OWFiY2RlZg==";
@@ -36,6 +37,21 @@ describe("the policy", () => {
     // sign-in's forms post here; the way to Google is a link, so no host of theirs is named
     expect(d["form-action"]).toEqual(["'self'"]);
     expect(policy).not.toMatch(/supabase|google\.com|accounts\./);
+  });
+
+  test("where billing is set up, a form may lead to Stripe's pages too, its two hosts or the stand-in's alone, and nothing else changes; an address that is no origin is refused", () => {
+    const paying = policyFor({ nonce: NONCE, pageRuntimeSha256: RUNTIME_SHA256, payments: ["https://checkout.stripe.com", "https://billing.stripe.com"] });
+    expect(directives(paying)["form-action"]).toEqual(["'self'", "https://checkout.stripe.com", "https://billing.stripe.com"]);
+    expect(paying.replace(" https://checkout.stripe.com https://billing.stripe.com", "")).toBe(policy);
+    expect(directives(policyFor({ nonce: NONCE, pageRuntimeSha256: RUNTIME_SHA256, payments: ["http://127.0.0.1:53210"] }))["form-action"]).toEqual(["'self'", "http://127.0.0.1:53210"]);
+    // a stand-in at this machine's IPv6 address, which the configuration takes (billing/config.ts): its origin as the configuration gives it
+    const v6 = paymentPages({ SCENA_STRIPE_SECRET_KEY: "sk_test_madeUp01", SCENA_STRIPE_PRICE_YEAR: "price_Y", SCENA_STRIPE_PRICE_MONTH: "price_M", SCENA_STRIPE_URL: "http://[::1]:53210/stripe" });
+    expect(v6).toEqual(["http://[::1]:53210"]);
+    expect(directives(policyFor({ nonce: NONCE, pageRuntimeSha256: RUNTIME_SHA256, payments: v6 }))["form-action"]).toEqual(["'self'", "http://[::1]:53210"]);
+    for (const wrong of ["http://[::1", "http://[::1]]:5", "http://[evil.example]", "http://[::1]:5/x"]) expect(() => policyFor({ nonce: NONCE, pageRuntimeSha256: RUNTIME_SHA256, payments: [wrong] }), wrong).toThrow(/an origin/);
+    for (const wrong of ["https://checkout.stripe.com/c/pay", "https://checkout.stripe.com; script-src *", "'unsafe-inline'", "javascript:alert(1)", "https://checkout.stripe.com "]) {
+      expect(() => policyFor({ nonce: NONCE, pageRuntimeSha256: RUNTIME_SHA256, payments: [wrong] }), wrong).toThrow(/an origin/);
+    }
   });
 
   test("only the dev server may evaluate, and nothing else changes there", () => {

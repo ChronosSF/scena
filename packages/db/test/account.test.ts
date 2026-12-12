@@ -103,7 +103,8 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
 
     const data = (await accountExport(db, pia.user.id))!;
     const profile = (await getUser(db, pia.user.id))!;
-    expect(data.account).toEqual({ email: profile.email, displayName: profile.displayName, createdAt: profile.createdAt, lastSeenAt: profile.lastSeenAt });
+    // never paid: no plan (since item 20; test/billing.test.ts has one that did)
+    expect(data.account).toEqual({ email: profile.email, displayName: profile.displayName, createdAt: profile.createdAt, lastSeenAt: profile.lastSeenAt, plan: null });
     expect([data.account.displayName, data.account.lastSeenAt]).toEqual([expect.stringMatching(/^Person \d+$/), expect.any(Date)]);
     const page = await pageNow(pia.user.id);
     expect(data.page).toEqual({ handle: "ex-pia", status: "unpublished", draft: page.draft, revisions: [
@@ -125,7 +126,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     for (const other of ["reporter@example.com", "a reporter's words", "page.dismiss-reports", admin.user.id, admin.user.email, bob.user.email, "ex-bob", bob.pageId, "bob-referrer.example", "phishing", "\"by\"", hers, his, anyone]) expect(text, other).not.toContain(other);
     // an account with no page; none; one marked deleted
     const bare = ok(await createUser(db, { id: randomUUID(), email: "bare@example.com" })).user;
-    expect(await accountExport(db, bare.id)).toEqual({ account: { email: "bare@example.com", displayName: null, createdAt: bare.createdAt, lastSeenAt: null }, page: null, activity: [], steps: [] });
+    expect(await accountExport(db, bare.id)).toEqual({ account: { email: "bare@example.com", displayName: null, createdAt: bare.createdAt, lastSeenAt: null, plan: null }, page: null, activity: [], steps: [] });
     expect(await accountExport(db, randomUUID())).toBeNull();
     expect(await accountExport(db, "not-an-id")).toBeNull();
     await db.update(users).set({ deletedAt: new Date() }).where(eq(users.id, bare.id));
@@ -210,7 +211,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     const pia = await someone("del-moved");
     await publish(pia);
     const toDelete = (await accountToDelete(db, pia.user.id))!;
-    expect(toDelete).toEqual({ email: pia.user.email, marked: false, page: { id: pia.pageId, handle: "del-moved", previousHandle: null, handleChangedAt: expect.any(Date), status: "published", publishedRevisionId: expect.any(String), revisions: [expect.any(String)] } });
+    expect(toDelete).toEqual({ email: pia.user.email, marked: false, page: { id: pia.pageId, handle: "del-moved", previousHandle: null, handleChangedAt: expect.any(Date), status: "published", publishedRevisionId: expect.any(String), revisions: [expect.any(String)] }, customer: null });
     // another tab publishes between the files' removal and the transaction
     await save(pia.user.id, "From another tab");
     await publish(pia);
@@ -220,7 +221,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     expect(await everythingOf(pia.user.id, pia.pageId)).toEqual(before);
     expect([told, await holdOf("del-moved")]).toEqual([0, null]);
     expect(ok(await deleteNow(pia.user.id)).changed).toBe(true);
-    expect((await accountToDelete(db, pia.user.id))).toEqual({ email: pia.user.email, marked: true, page: null });
+    expect((await accountToDelete(db, pia.user.id))).toEqual({ email: pia.user.email, marked: true, page: null, customer: null });
   });
 
   test("the deletion's unpublish (`closing`): the page not live, and \"the version before\" ended for every version it has, live or not, so that a deletion that stops leaves nothing a step back could reach once its file is gone; the person's own unpublish ends nothing", async () => {

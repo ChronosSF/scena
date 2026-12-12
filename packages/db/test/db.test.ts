@@ -12,18 +12,18 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate as applyMigrations } from "drizzle-orm/postgres-js/migrator";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, allowPublishing, changeHandle, countsBy, countsByDay, createPage, createUser, daysCounted, dismissReports, hasCounts, fileReport, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
+import { activationFunnel, allowPublishing, changeHandle, countsBy, countsByDay, createPage, createUser, daysCounted, dismissReports, hasCounts, fileReport, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, noteSubscription, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
 import { brokenUnique, serverError } from "../src/result.ts";
 import { LINKS_CHECKED_EVERY_HOURS } from "../src/revisions.ts";
-import { activationSteps, auditLog, handlesHeld, handlesReserved, pageRevisions, pageStatsDaily, pageStatsDays, pages, publishAttempts, reports, users } from "../src/schema.ts";
+import { activationSteps, auditLog, handlesHeld, handlesReserved, pageRevisions, pageStatsDaily, pageStatsDays, pages, publishAttempts, reports, subscriptions, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const draftAt = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
-const TABLES = ["activation_steps", "audit_log", "handles_held", "handles_reserved", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "publish_attempts", "reports", "users"];
+const TABLES = ["activation_steps", "audit_log", "handles_held", "handles_reserved", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "publish_attempts", "reports", "subscriptions", "users"];
 /** A revision made ready, as the publish pipeline makes one before it publishes: an id, and its file's hash. */
 const made = (): Made => ({ id: randomUUID(), htmlSha256: createHash("sha256").update(randomUUID()).digest("hex") });
 /** An answer that went through, or the test fails with what it was. */
@@ -2150,6 +2150,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       await db.insert(handlesHeld).values({ handle: "private-held", heldUntil: new Date(Date.now() + 60_000) });
       await setDayCounts(db, { day: "2026-12-07", pageIds: [page.id], rows: [{ pageId: page.id, slotId: "", device: "phone", referrerHost: "", count: 1 }] });
       await noteDayCounted(db, "2026-12-07");
+      await noteSubscription(db, user.id, { customer: "cus_Private1", subscription: "sub_Private1", plan: "pro", every: "year", status: "active", paidUntil: new Date(Date.now() + 60_000), cancelling: false });
       for (const table of TABLES) {
         const [{ n }] = await rows<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`) as [{ n: number }];
         expect(n, `rows in ${table}, as the owner`).toBeGreaterThan(0);
@@ -2190,7 +2191,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         handlesHeld: await tx.select().from(handlesHeld),
         pageStatsDaily: await tx.select().from(pageStatsDaily),
         pageStatsDays: await tx.select().from(pageStatsDays),
-      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [], reports: [], handlesHeld: [], pageStatsDaily: [], pageStatsDays: [] });
+        subscriptions: await tx.select().from(subscriptions),
+      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [], reports: [], handlesHeld: [], pageStatsDaily: [], pageStatsDays: [], subscriptions: [] });
 
       // changes: nothing to change
       expect(await asOutsider(async (tx) => [

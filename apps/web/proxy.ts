@@ -16,14 +16,19 @@ import { NextResponse, type NextRequest } from "next/server";
 import { RUNTIME_SHA256 } from "@scena/renderer/runtime";
 import { renewSession } from "./auth/session.ts";
 import type { CookieJar } from "./auth/supabase.ts";
+import { paymentPages } from "./billing/config.ts";
 import { newNonce, policyFor } from "./csp.ts";
 import { JOB_PATH, mayRun } from "./publishing/job.ts";
+
+// where a form may lead besides this origin: Stripe's pages, where this server has billing
+const payments = paymentPages(process.env);
 
 export async function proxy(request: NextRequest) {
   const policy = policyFor({
     nonce: newNonce(),
     pageRuntimeSha256: RUNTIME_SHA256,
     dev: process.env.NODE_ENV === "development",
+    payments,
   });
 
   // First, so that the request's cookies are the renewed ones when its headers are copied below.

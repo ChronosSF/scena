@@ -10,10 +10,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ExternalLink, Lock, TriangleAlert } from "lucide-react";
-import { planOf } from "../../account/plan.ts";
 import { publicUrl } from "../../address/messages.ts";
 import { firstOf } from "../../auth/return-to.ts";
 import { currentAccount } from "../../auth/server.ts";
+import { PLAN } from "../../billing/messages.ts";
+import { planNow } from "../../billing/queries.ts";
 import { linksShown, sceneOf } from "../../publishing/rules.ts";
 import { RANGES } from "../../activation/funnel.ts";
 import { STATS } from "../../stats/messages.ts";
@@ -38,7 +39,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Search
   const account = await currentAccount();
   if (!account) redirect(SIGN_IN);
   const search = await searchParams;
-  const plan = planOf(account);
+  const plan = await planNow(account.id);
   const view = await statsOf(statsQueries(), account, plan, firstOf(search.days));
 
   if (view.kind === "not-published") {
@@ -110,7 +111,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Search
           <List id="countries" title={STATS.countries} rows={lists.countries ? countryRows(lists.countries, counts.views) : null} none={lists.countries ? STATS.noneInRange : STATS.countriesUnread} />
         </>
       ) : (
-        <p className={own.pro} data-ui="stats-pro"><Lock aria-hidden="true" strokeWidth={1.75} /><span><b>{STATS.pro}</b>{STATS.proText}</span></p>
+        <p className={own.pro} data-ui="stats-pro"><Lock aria-hidden="true" strokeWidth={1.75} /><span><b>{STATS.pro}</b>{STATS.proText} <Link href="/pro" prefetch={false} data-ui="stats-see-pro">{PLAN.see}</Link></span></p>
       )}
       <p className={styles.note} data-ui="stats-closing">{STATS.closing}</p>
     </Shell>

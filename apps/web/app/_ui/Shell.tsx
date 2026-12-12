@@ -89,6 +89,20 @@ export function Fact({ title, value, children, ui }: { title: string; value: str
 }
 
 /**
+ * A table of numbers by day or by week (the stats page's days, /admin's weeks of speed): its head's
+ * words, each a column's, then a row for each, its first cell the row's name; the shell's `.days`.
+ * `ui` names it for the checks.
+ */
+export function NumbersTable({ head, rows, ui }: { head: readonly string[]; rows: readonly (readonly string[])[]; ui: string }) {
+  return (
+    <table className={styles.days} data-ui={ui}>
+      <thead><tr>{head.map((h) => <th key={h} scope="col">{h}</th>)}</tr></thead>
+      <tbody>{rows.map(([name, ...cells]) => <tr key={name}><th scope="row">{name}</th>{cells.map((c, i) => <td key={i}>{c}</td>)}</tr>)}</tbody>
+    </table>
+  );
+}
+
+/**
  * Where problems and news are said. The live region is there whether or not it has anything
  * to say, so that a screen reader is listening when something is put into it. A problem with
  * one field is shown under that field (FieldProblem); it is still said here, unseen.

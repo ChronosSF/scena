@@ -2,7 +2,7 @@
 // locally (pnpm verify:edge, or `wrangler dev` in this folder); nothing is deployed yet. Before a
 // deploy, the founder creates the KV namespace and the R2 bucket and writes their id and name
 // below, replaces the two hosts with the real ones, and adds the routes; the ADR lists it all.
-// The Analytics Engine dataset needs nothing made: its first data point makes it.
+// The Analytics Engine datasets need nothing made: each one's first data point makes it.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "scena-edge",
@@ -22,6 +22,8 @@
   // the pages, p/<page>/<revision>.html, and the typefaces' files, fonts/<name>
   "r2_buckets": [{ "binding": "FILES" }],
   // a data point for each beacon, its blobs as BLOBS orders them (src/contract.ts); the name is
-  // DATASET there, which the nightly rollup asks the SQL API for, and a test holds this to it
-  "analytics_engine_datasets": [{ "binding": "BEACONS", "dataset": "scena_beacons" }]
+  // DATASET there, which the nightly rollup asks the SQL API for, and a test holds this to it;
+  // and a data point for each load's two times, its doubles as DOUBLES orders them, in a dataset of
+  // their own, SPEED_DATASET, which /admin asks for, held to it by the same test
+  "analytics_engine_datasets": [{ "binding": "BEACONS", "dataset": "scena_beacons" }, { "binding": "SPEED", "dataset": "scena_speed" }]
 }

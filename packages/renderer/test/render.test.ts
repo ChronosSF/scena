@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { BACKGROUND_SAMPLES, DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { ADDRESS_PREFIX, DEFAULT_TYPEFACE, LIMITS, PAGE_IDS, faceFont, fontFile, typeface, validateScene, type PageDocument, type Part, type SceneDocument } from "@scena/scene";
-import { CLICK_PATH, VIEW_PATH } from "@scena/scene/beacon";
+import { CLICK_PATH, TIMES_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { renderNotice, renderPage, renderParts, RUNTIME_JS, RUNTIME_SHA256, type Notice, type RenderOptions } from "../src/index.ts";
 import { RUNTIME_BUDGET, buildRuntime } from "../scripts/build-runtime.ts";
 import { stored } from "./stored.ts";
@@ -215,7 +215,7 @@ describe("self-contained and secure", () => {
     expect(fresh.code, "src/runtime.generated.ts is stale; run pnpm gen").toBe(RUNTIME_JS);
     expect(RUNTIME_JS.length).toBeLessThanOrEqual(RUNTIME_BUDGET);
     expect(() => new Function(RUNTIME_JS)).not.toThrow();
-    for (const feature of ["IntersectionObserver", "visibilitychange", "45e3", "hardwareConcurrency", "deviceMemory", "saveData", "requestAnimationFrame", "aria-pressed", "prefers-reduced-motion", "sendBeacon", VIEW_PATH, CLICK_PATH])
+    for (const feature of ["IntersectionObserver", "visibilitychange", "45e3", "hardwareConcurrency", "deviceMemory", "saveData", "requestAnimationFrame", "aria-pressed", "prefers-reduced-motion", "sendBeacon", VIEW_PATH, CLICK_PATH, TIMES_PATH, "largest-contentful-paint", "interactionId", "first-input"])
       expect(RUNTIME_JS, `runtime handles ${feature}`).toContain(feature);
   });
 

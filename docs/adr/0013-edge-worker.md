@@ -12,7 +12,8 @@
   writes R2 or KV (item 10), the link preview image (item 8, which adds its route here:
   [ADR 0015](0015-link-preview-image.md)), the badge (item 7), the analytics beacons (item 15,
   which adds their route here: Decision 13; and item 16, which writes them to Analytics Engine:
-  Decision 14), custom-domain provisioning, abuse controls, a real deploy.
+  Decision 14; and item 19b, a load's two times, in a dataset of their own:
+  [ADR 0020](0020-speed-for-visitors.md)), custom-domain provisioning, abuse controls, a real deploy.
 
 ## Context
 
@@ -40,6 +41,7 @@ pipeline will write. A package of its own was the other way: one more package fo
 | R2 | `fonts/{name}` (`fontKey`) | the bytes of `fonts/{name}`, for each name of `FONT_FILES` (`fontFile` over `TYPEFACES`, sixteen today), never replaced |
 | R2 | `p/{pageId}/{revisionId}.png` (`cardKey`, item 8) | the page's link preview image of that revision, a PNG of 1200 x 630 drawn at publish, beside its page, never replaced ([ADR 0015](0015-link-preview-image.md)) |
 | Analytics Engine, the dataset `scena_beacons` (item 16) | the index: the page's id | written by the Worker, read by the web app (items 17 and 18): a data point for each beacon, its blobs in the order of `BLOBS` (Decision 14) |
+| Analytics Engine, the dataset `scena_speed` (item 19b) | the index: the page's id | written by the Worker, read by `/admin`: a data point for each load's times, its doubles in the order of `DOUBLES`, no blob ([ADR 0020](0020-speed-for-visitors.md)) |
 
 `readPointer` is the one statement of the pointer's shape: ids are the database's UUIDs (they go
 into an R2 key), `movedTo` follows the handle rule, `until` parses as a time, and anything else
@@ -71,7 +73,7 @@ mend one it wrote for an operation that was then undone.
 | the public host's `/report/{handle}` (item 11b: "Report this page", [ADR 0016](0016-abuse-controls.md)), the handle to the letter | 302 to the app's `/report/{handle}`, built from the checked handle, five minutes; anything else under `/report/` (no handle, one in capitals, a path below it) is "No page here". Whether a page is live there is the app's to say | none |
 | the public host's `/privacy` (item 12a: "Privacy" at a published page's foot, [ADR 0017](0017-legal-and-privacy.md)), the path to the letter | 302 to the app's `/privacy`, five minutes. `/Privacy` and `/privacy/` are sent to `/privacy` first, as any handle-shaped word is; anything below it (`/privacy/more`) is "No page here"; `/terms`, which no page links to, is an address like any other (a reserved handle, so "No page here") | none (`/terms`: `h:terms`) |
 | any path but `/` on a custom hostname | "No page here" | none |
-| `POST /_/v` and `POST /_/c`, any host (a page's two beacons, item 15: Decision 13) | 204, no body, `Cache-Control: no-store`, whatever was sent, a bot's included; a beacon from a browser written to Analytics Engine as one data point, and logged as it (item 16: Decision 14) | none |
+| `POST /_/v` and `POST /_/c`, any host (a page's two beacons, item 15: Decision 13), and `POST /_/t` (a load's two times, item 19b: [ADR 0020](0020-speed-for-visitors.md)) | 204, no body, `Cache-Control: no-store`, whatever was sent, a bot's included; a beacon from a browser written to Analytics Engine as one data point, and logged as it (item 16: Decision 14), a load's times to their own dataset | none |
 | any other method, or a `POST` to any other path | 405 with `Allow: GET, HEAD` | none |
 
 A `HEAD` is the `GET` without its body. The robots file is not served: its 404 means every
@@ -424,7 +426,9 @@ the one place a request becomes a beacon, and the bot, the country and the devic
 7. For custom domains: Cloudflare for SaaS on the public zone, its fallback origin, and the Worker
    route for custom hostnames (`*/*` on that zone); creating the hostnames is not part of this.
 8. **Analytics Engine** (item 16, Decision 14): nothing to create, as far as Cloudflare's
-   documentation says: the dataset `scena_beacons` is made by the Worker's first data point. Whether
+   documentation says: the dataset `scena_beacons` is made by the Worker's first data point, and so
+   is `scena_speed`, a load's times' (item 19b: [ADR 0020](0020-speed-for-visitors.md), What waits for
+   the Cloudflare account, which has its check). Whether
    the token of 6 needs more for a Worker with this binding is not said there, and was not tried.
    After the first deploy, open a published page in a browser and follow one of its links, then ask
    the SQL API, with a token that has *Account Analytics: Read* (the dashboard, item 18, needs one

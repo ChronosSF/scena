@@ -14,8 +14,8 @@ export type Range = (typeof RANGES)[number];
 /** The range a query string asks for, looked up in the list by equality: anything else is `otherwise`, 30 days for /admin (the stats page's is 7). */
 export const rangeOf = (asked: unknown, otherwise: Range = 30): Range => RANGES.find((d) => String(d) === asked) ?? otherwise;
 
-/** Gate 1's targets (plan §9.2). */
-export const GATE = { share: 0.6, minutes: 15 } as const;
+/** Gate 1's targets (plan §9.2): Activation's two, and the two of "Speed for visitors" (stats/speed.ts), p75 LCP and INP in milliseconds. */
+export const GATE = { share: 0.6, minutes: 15, lcpMs: 2500, inpMs: 200 } as const;
 
 export const WORDS = {
   title: "Activation",

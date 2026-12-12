@@ -1,13 +1,13 @@
 // The checks of tools/verify-web.ts for the accessibility pass (docs/research/a11y-m2.md), against
 // the local stack and the edge Worker with its stand-ins, as a person who uses the keyboard alone:
 // signing in, the studio as the web app mounts it with Publish and the address picker, the report
-// page, /admin, the stats page, the account page with its deletion, and the app's other pages. axe runs in each
+// page, /admin with its speed for visitors, the stats page, the account page with its deletion, and the app's other pages. axe runs in each
 // state, at 1440 and 375 px, light and dark; every form is filled and sent by the keyboard, its
 // problems reached and said; the live regions are held by their role and politeness as Chrome gives
 // them; and with reduced motion asked for nothing on the app's pages animates. Checks wait for state,
 // never for time.
 import { accountPeople, putPickerOff } from "./autosave-checks.ts";
-import { LOOKS, UNPRESSABLE, axOf, axeLooks, keys, look, unclear, type AxeFinding } from "./a11y.ts";
+import { LOOKS, UNPRESSABLE, axOf, axeLooks, keys, look, tree, unclear, type AxeFinding } from "./a11y.ts";
 import { settled } from "./checks.ts";
 import { publishingPeople, type PipelineRun } from "./pipeline-checks.ts";
 import type { Page } from "./cdp.ts";
@@ -181,9 +181,19 @@ export async function a11yWebChecks({ chrome, origin, stack, check, here }: Pipe
   await k.tabTo("dismiss");
   await k.press("Enter");
   const dismissed = (await settled(cases, (n) => n === before - 1, 10_000)) === before - 1;
+  // the speed for visitors (item 19b; tools/speed-checks.ts left its weeks in the stand-in): it holds
+  // no control, so the keyboard goes from Activation's last range to Sign out; to a screen reader, its
+  // heading, and its table named by its four columns and by its weeks
+  const ax = await tree(p.page);
+  const speedRead = { heading: ax.some((n) => n.role === "heading" && n.name === "Speed for visitors" && n.props.level === "2"), tables: ax.filter((n) => n.role === "table").length,
+    columns: ax.filter((n) => n.role === "columnheader").map((n) => n.name), rows: ax.filter((n) => n.role === "rowheader").map((n) => n.name) };
+  const afterRanges = adminWalk[adminWalk.findIndex((f) => f.ui === "range-90") + 1];
   await h.sql`update users set is_admin = false where email = ${address}`;
   check("/admin by the keyboard alone: every control named and showing the focus; \"Take down\" is said to be off until a reason is chosen, and pressed says why; a reason chosen by its first letters turns it on; \"Dismiss\" with Enter",
     unclear(adminWalk).length === 0 && takeDown.role === "button" && off === "true" && why.text !== "" && on === "" && dismissed, { unclear: unclear(adminWalk), off, why: why.text, on, dismissed });
+  check("/admin's speed for visitors to the keyboard and a screen reader: no stop of its own (Activation's last range, then Sign out); its heading, level 2; its one table named by its columns, \"Week of\", \"Loads\", \"LCP\" and \"INP\", and its eight rows by their weeks, \"This week, so far\" last",
+    afterRanges?.name === "Sign out" && speedRead.heading && speedRead.tables === 1 && speedRead.columns.join("|") === "Week of|Loads|LCP|INP" && speedRead.rows.length === 8 && speedRead.rows.at(-1) === "This week, so far",
+    { afterRanges, ...speedRead });
 
   // ── the stats page (item 18), with a view and a click of today, by the keyboard ────────────
   const statsPage = (await h.stored(address)).id, now = new Date();
@@ -233,7 +243,7 @@ export async function a11yWebChecks({ chrome, origin, stack, check, here }: Pipe
     { unclear: unclear(accountWalk), field: field.tag, said: wrongAddress.said.text, deleted });
 
   // ── axe, every state above ─────────────────────────────────────────────────────────────
-  check("axe finds nothing on the app's pages (home, Privacy, Terms, Page not found, sign-in and its code step and a wrong code, the report page and its problem and thanks, /admin, the stats page with its chart and as a table, the account page with its form open and a problem said, the page after a deletion) nor in the studio as the web app mounts it (signed in, the address picker, the dialog a publish ends in), at 1440 and 375 px, light and dark",
+  check("axe finds nothing on the app's pages (home, Privacy, Terms, Page not found, sign-in and its code step and a wrong code, the report page and its problem and thanks, /admin with its speed for visitors, the stats page with its chart and as a table, the account page with its form open and a problem said, the page after a deletion) nor in the studio as the web app mounts it (signed in, the address picker, the dialog a publish ends in), at 1440 and 375 px, light and dark",
     Object.keys(found).length === 0, found);
 
   // ── reduced motion on the app's pages: nothing animates; with motion a field's ring eases in, which shows the check can see it ──

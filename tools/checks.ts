@@ -128,10 +128,30 @@ export function answerHere(page: Page, e: { requestId: string; request: { url: s
 /**
  * The data points a local Worker wrote, as the lines it logged of them (apps/edge/local.ts, logs):
  * the Worker logs each point its binding took (apps/edge/src/worker.ts), which is how a check sees
- * what Analytics Engine was given, since the local binding keeps none.
+ * what Analytics Engine was given, since the local binding keeps none. A view's or a click's has
+ * blobs; a load's times, in their own dataset, doubles (`of`).
  */
-export const pointsLogged = (logs: readonly { message: string }[]): string[] =>
-  logs.map((l) => l.message).filter((m) => { try { return "blobs" in JSON.parse(m); } catch { return false; } });
+export const pointsLogged = (logs: readonly { message: string }[], of: "blobs" | "doubles" = "blobs"): string[] =>
+  logs.map((l) => l.message).filter((m) => { try { return of in JSON.parse(m); } catch { return false; } });
+
+/**
+ * A page's own largest-contentful-paint, as a check reads it, once its typeface has come and two
+ * frames have passed: the last one's time, waited for until there is one. A tap or a key before it
+ * ends the browser's LCP with none, and so a published page's times (its runtime sends none without
+ * an LCP): a check that taps waits for this first.
+ */
+export async function lcpSeen(page: Page): Promise<number> {
+  await page.call(`async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }`);
+  return settled(() => page.call<number>(`() => new Promise((done) => { let last = 0; new PerformanceObserver((l) => { last = l.getEntries().at(-1).startTime; }).observe({ type: "largest-contentful-paint", buffered: true }); setTimeout(() => done(last), 100); })`), (l) => l > 0, 10_000);
+}
+
+/**
+ * The tab hidden, or shown again, as when it is put behind another and brought back: the page's
+ * `document.hidden` says so and its `visibilitychange` comes, which a headless page never has by
+ * itself. A published page's times go at its first hiding.
+ */
+export const hide = (page: Page, hidden: boolean) =>
+  page.call(`(hidden) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden }); document.dispatchEvent(new Event("visibilitychange")); }`, hidden);
 
 /** Whether a face the browser names is the family's own, or one of its instances. */
 export const isFace = (name: string, family: string) => name === family || name.startsWith(`${family} `);

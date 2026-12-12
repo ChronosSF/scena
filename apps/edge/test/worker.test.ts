@@ -9,9 +9,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { RESERVED_HANDLES } from "@scena/db";
 import { RUNTIME_SHA256 } from "@scena/renderer";
 import { HANDLE_PATTERN, TYPEFACES, fontFile, isHandle } from "@scena/scene";
-import { BEACON_BYTES, CLICK_PATH, HOST_MAX, VIEW_PATH, VIEWPORTS } from "@scena/scene/beacon";
+import { BEACON_BYTES, CLICK_PATH, HOST_MAX, TIMES_PATH, VIEW_PATH, VIEWPORTS } from "@scena/scene/beacon";
 import { cardFace, cardFile } from "@scena/scene/card";
-import { BLOBS, CARD_HEADERS, DATASET, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, blobColumn, cardKey, cardOf, cardPath, fontKey, handleKey, hostKey, pageKey, readPointer } from "../src/contract.ts";
+import { BLOBS, CARD_HEADERS, DATASET, DOUBLES, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, SPEED_DATASET, TIME_MAX, blobColumn, cardKey, cardOf, cardPath, doubleColumn, fontKey, handleKey, hostKey, pageKey, readPointer } from "../src/contract.ts";
 import { noticePage } from "../src/pages.ts";
 import { POINTERS_KEPT, POINTER_MS, makeHandler, pageHeaders, type EdgeCache, type Env } from "../src/worker.ts";
 
@@ -26,12 +26,13 @@ function edge() {
   const kept = new Map<string, Response>(), put: { url: string; headers: Record<string, string> }[] = [];
   const reads = { kv: [] as string[], r2: [] as string[] };
   const waiting: Promise<unknown>[] = [];
-  // Analytics Engine's data points, as they were given
-  const points: unknown[] = [];
+  // Analytics Engine's data points, as they were given: the beacons' dataset's, and the times' own
+  const points: unknown[] = [], speed: unknown[] = [];
   const env: Env = {
     POINTERS: { get: async (key, type) => { expect(type).toBe("json"); reads.kv.push(key); const v = kv.get(key); return v === undefined ? null : JSON.parse(v); } },
     FILES: { get: async (key) => { reads.r2.push(key); const o = r2.get(key); return o ? { body: new Response(o.body).body!, ...(o.meta ? { customMetadata: o.meta } : {}) } : null; } },
     BEACONS: { writeDataPoint: (point) => void points.push(structuredClone(point)) },
+    SPEED: { writeDataPoint: (point) => void speed.push(structuredClone(point)) },
     PUBLIC_HOST: "scena.example",
     APP_ORIGIN: APP,
   };
@@ -61,7 +62,7 @@ function edge() {
   }
   const point = (key: string, pointer: unknown) => kv.set(key, JSON.stringify(pointer));
   const publish = (page: string, rev: string, body: string, sha: string | null = RUNTIME_SHA256) => r2.set(pageKey(page, rev), { body, ...(sha ? { meta: { [SCRIPT_SHA256]: sha } } : {}) });
-  return { ask, env, kv, r2, kept, put, reads, points, point, publish };
+  return { ask, env, kv, r2, kept, put, reads, points, speed, point, publish };
 }
 
 const policyOf = (r: Response) => r.headers.get("content-security-policy") ?? "";
@@ -374,8 +375,8 @@ describe("addresses that are not a page", () => {
 
   test("only GET and HEAD, and the beacons' POST: anything else, a POST to any other path or another method at the beacons' paths, is a 405", async () => {
     const e = edge();
-    for (const method of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]) for (const path of ["/_/v", "/_/c", "/pia", "/", "/_/v/", "/_/V", "/_/x"]) {
-      if (method === "POST" && (path === "/_/v" || path === "/_/c")) continue;
+    for (const method of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]) for (const path of ["/_/v", "/_/c", "/_/t", "/pia", "/", "/_/v/", "/_/V", "/_/T", "/_/t/", "/_/x"]) {
+      if (method === "POST" && (path === "/_/v" || path === "/_/c" || path === "/_/t")) continue;
       const r = await e.ask(path, { method });
       expect([r.status, r.headers.get("allow")], `${method} ${path}`).toEqual([405, "GET, HEAD"]);
     }
@@ -384,7 +385,7 @@ describe("addresses that are not a page", () => {
 
   test("no handle can be one of the Worker's own paths: the handle rule refuses a leading _, and fonts is reserved", () => {
     expect(HANDLE_PATTERN.startsWith("^[a-z0-9]")).toBe(true);
-    for (const h of ["_", "_v", "_c", "__"]) expect(isHandle(h)).toBe(false);
+    for (const h of ["_", "_v", "_c", "_t", "__"]) expect(isHandle(h)).toBe(false);
     expect(RESERVED_HANDLES).toContain("fonts");
     expect(RESERVED_HANDLES).toContain("_");
   });
@@ -429,12 +430,13 @@ describe("a page's beacons (plan §6.4), POST /_/v and /_/c", () => {
     expect(e.reads).toEqual({ kv: [], r2: [] });
   });
 
-  test("the dataset the binding writes to is the one the reader asks for: wrangler.jsonc's one Analytics Engine dataset is DATASET, the contract's, a plain SQL name", () => {
+  test("the datasets the bindings write to are the ones the readers ask for: wrangler.jsonc's two Analytics Engine datasets are DATASET and SPEED_DATASET, the contract's, plain SQL names, and two, so that no reader of one meets the other's points", () => {
     // wrangler.jsonc: JSON with comments on lines of their own
     const text = readFileSync(fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)), "utf8");
     const worker = JSON.parse(text.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n")) as { analytics_engine_datasets: { binding: string; dataset: string }[] };
-    expect(worker.analytics_engine_datasets).toEqual([{ binding: "BEACONS", dataset: DATASET }]);
-    expect(DATASET).toMatch(/^[a-z_]+$/);
+    expect(worker.analytics_engine_datasets).toEqual([{ binding: "BEACONS", dataset: DATASET }, { binding: "SPEED", dataset: SPEED_DATASET }]);
+    for (const name of [DATASET, SPEED_DATASET]) expect(name).toMatch(/^[a-z_]+$/);
+    expect(SPEED_DATASET).not.toBe(DATASET);
   });
 
   test("only the values it knows are taken, the class as the list spells it, the host in lowercase: another key in the body is not in the point; no referrer, each class, a host as long as one may be, a host with capitals (an Android app's, as Chrome names it) or with \"_\"", async () => {
@@ -672,6 +674,81 @@ describe("a page's beacons (plan §6.4), POST /_/v and /_/c", () => {
     });
     // the first alone, which the binding took
     expect(lines).toEqual([JSON.stringify(asView(VIEW))]);
+  });
+
+  // ── a load's two times (plan §9.2, Gate 1), POST /_/t: docs/adr/0020-speed-for-visitors.md ──
+  const TIMES = { p: PAGE, l: 1790, i: 120 };
+  /** A load's data point: the page its one index, the two times its doubles in the order of DOUBLES, 0 for no INP; no blob. */
+  const asTimes = (t: { p: string; l: number; i?: number }) => ({ indexes: [t.p], doubles: [t.l, t.i ?? 0] });
+
+  test("a load's times from a browser in Milan, on the public host and on a custom hostname, are answered 204 with no body and kept by nothing; each is one data point in the times' own dataset, indexed by its page, its doubles the LCP and the INP (0 for a load with none) and no blob; none in the beacons' dataset; logged as that point; and nothing of the request is in either: not the country, nor anything else Cloudflare gives (none of it is read), the referrer, the device, the user agent, the address or the cookie, nor another key of the body", async () => {
+    const e = edge(), read: string[] = [];
+    const cf = new Proxy(MILAN, { get: (target, key) => { read.push(String(key)); return Reflect.get(target, key); } });
+    const answers: unknown[] = [];
+    const lines = await logged(async () => {
+      for (const host of ["scena.example", "links.piamorandi.it"]) {
+        answers.push(await answered(await e.ask(TIMES_PATH, { host, method: "POST", body: JSON.stringify({ ...TIMES, r: REV1, ref: "l.instagram.com", w: "phone", s: "shop", country: "IT" }), headers: VISITOR, cf })));
+        answers.push(await answered(await e.ask(TIMES_PATH, { host, method: "POST", body: JSON.stringify({ p: PAGE, l: 2460 }), headers: VISITOR, cf })));
+      }
+    });
+    expect(answers).toEqual([NOTHING, NOTHING, NOTHING, NOTHING]);
+    const loaded = { indexes: [PAGE], doubles: [1790, 120] }, untouched = { indexes: [PAGE], doubles: [2460, 0] };
+    expect([e.speed, e.points]).toEqual([[loaded, untouched, loaded, untouched], []]);
+    expect(lines).toEqual(e.speed.map((p) => JSON.stringify(p)));
+    expect(read).toEqual([]);
+    for (const line of lines) for (const value of [...Object.values(VISITOR), "Instagram", "iPhone", REV1, "IT", "Milan", "l.instagram.com", "phone", "shop", "blobs", "scena.example", "links.piamorandi.it", "/pia"]) expect(line, value).not.toContain(value);
+    // the names a reader of the times takes the places from, and the columns they are in
+    expect(DOUBLES).toEqual(["lcp", "inp"]);
+    expect(DOUBLES.map(doubleColumn)).toEqual(["double1", "double2"]);
+    expect(e.reads).toEqual({ kv: [], r2: [] });
+  });
+
+  test("a time is kept only as whole milliseconds above nothing and under a minute (TIME_MAX), the INP that or not there at all: anything else, from a browser, is answered the same 204 and writes and logs nothing, the load's LCP with it", async () => {
+    const e = edge();
+    expect(TIME_MAX).toBe(60_000);
+    const kept = [{ p: PAGE, l: 1, i: 1 }, { p: PAGE, l: TIME_MAX - 1, i: TIME_MAX - 1 }, { p: PAGE, l: 1800 }];
+    const refused: unknown[] = [
+      { p: PAGE, l: 0 }, { p: PAGE, l: -1 }, { p: PAGE, l: 1.5 }, { p: PAGE, l: TIME_MAX }, { p: PAGE, l: TIME_MAX + 1 }, { p: PAGE, l: 1e21 }, { p: PAGE, l: "1800" }, { p: PAGE, l: null }, { p: PAGE, l: [1800] }, { p: PAGE },
+      { p: PAGE, l: 1800, i: 0 }, { p: PAGE, l: 1800, i: -8 }, { p: PAGE, l: 1800, i: 120.5 }, { p: PAGE, l: 1800, i: TIME_MAX }, { p: PAGE, l: 1800, i: "120" }, { p: PAGE, l: 1800, i: null }, { p: PAGE, l: 1800, i: true },
+      { p: PAGE.toUpperCase(), l: 1800 }, { p: "pia", l: 1800 }, { l: 1800, i: 120 }, [PAGE, 1800, 120],
+    ];
+    const lines = await logged(async () => {
+      for (const b of [...refused, ...kept]) expect(await answered(await e.ask(TIMES_PATH, { method: "POST", body: JSON.stringify(b), headers: VISITOR, cf: MILAN })), JSON.stringify(b)).toEqual(NOTHING);
+      for (const body of ["", "not json", "{", "null", "1800", JSON.stringify(TIMES) + " ".repeat(BEACON_BYTES)]) expect(await answered(await e.ask(TIMES_PATH, { method: "POST", body, headers: VISITOR, cf: MILAN })), body.slice(0, 40)).toEqual(NOTHING);
+      // a view's and a click's bodies at the times' path, and the times' at theirs: none of them is the other
+      for (const [path, body] of [[TIMES_PATH, VIEW], [TIMES_PATH, CLICK], [VIEW_PATH, TIMES], [CLICK_PATH, TIMES]] as const) expect(await answered(await e.ask(path, { method: "POST", body: JSON.stringify(body), headers: VISITOR, cf: MILAN }))).toEqual(NOTHING);
+    });
+    expect([e.speed, e.points]).toEqual([kept.map(asTimes), []]);
+    expect(lines).toEqual(e.speed.map((p) => JSON.stringify(p)));
+    // the longest a load's times can be is under the most of a body that is read
+    expect(JSON.stringify({ p: PAGE, l: TIME_MAX - 1, i: TIME_MAX - 1 }).length).toBeLessThanOrEqual(BEACON_BYTES);
+  });
+
+  test("a load's times from a bot, of each family, with an agent that does not begin Mozilla/, or with none, write and log nothing and are answered the same 204; a browser's after them all is written", async () => {
+    const e = edge(), asked: [string, unknown][] = [];
+    const lines = await logged(async () => {
+      for (const [family, agents] of Object.entries(BOTS)) for (const agent of agents) asked.push([`${family}: ${agent}`, await answered(await e.ask(TIMES_PATH, { method: "POST", body: JSON.stringify(TIMES), headers: { ...VISITOR, "User-Agent": agent } }))]);
+      const { "User-Agent": _, ...noAgent } = VISITOR;
+      asked.push(["no user agent", await answered(await e.ask(TIMES_PATH, { method: "POST", body: JSON.stringify(TIMES), headers: noAgent }))]);
+    });
+    for (const [what, answer] of asked) expect(answer, what).toEqual(NOTHING);
+    expect([lines, e.speed]).toEqual([[], []]);
+    await logged(async () => { await e.ask(TIMES_PATH, { method: "POST", body: JSON.stringify(TIMES), headers: VISITOR }); });
+    expect(e.speed).toEqual([asTimes(TIMES)]);
+  });
+
+  test("a load's times are not waited for either: a write to the times' dataset that never ends, that throws, or no binding for it at all, changes nothing of the answer; a point the binding did not take is not logged, and the beacons' dataset is not written instead", async () => {
+    const e = edge();
+    e.env.SPEED = { writeDataPoint: () => new Promise<never>(() => {}) as unknown as void };
+    const waited = new Promise((done) => setTimeout(() => done("waited a second"), 1000));
+    const lines = await logged(async () => {
+      expect(await Promise.race([e.ask(TIMES_PATH, { method: "POST", body: JSON.stringify(TIMES), headers: VISITOR }).then(answered), waited])).toEqual(NOTHING);
+      e.env.SPEED = { writeDataPoint: () => { throw new Error("Analytics Engine is not there"); } };
+      expect(await answered(await e.ask(TIMES_PATH, { method: "POST", body: JSON.stringify(TIMES), headers: VISITOR }))).toEqual(NOTHING);
+      delete (e.env as Partial<Env>).SPEED;
+      expect(await answered(await e.ask(TIMES_PATH, { method: "POST", body: JSON.stringify(TIMES), headers: VISITOR }))).toEqual(NOTHING);
+    });
+    expect([lines, e.points]).toEqual([[JSON.stringify(asTimes(TIMES))], []]);
   });
 });
 

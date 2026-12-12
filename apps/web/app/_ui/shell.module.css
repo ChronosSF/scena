@@ -75,8 +75,20 @@
    line under it. On a phone /admin's stand one above the other (.stack), their lines being sentences. */
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-3); }
 .fact { display: grid; align-content: start; gap: var(--ui-1); padding: var(--ui-3); border: 1px solid var(--ui-line); border-radius: var(--ui-r-lg); }
-.factTitle { color: var(--ui-text-2); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+/* a fact's name; and a sentence under a section's heading that says what its numbers are (/admin's
+   speed, .about): the lead's colour at the tally's size (sheet AC) */
+.factTitle, .about { color: var(--ui-text-2); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
 .value { font-size: var(--ui-xl); line-height: var(--ui-xl-lh); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* A table of numbers by day or by week (the stats page's days, /admin's weeks of speed): its
+   figures in tabular type, right-aligned, its first column the row's name, left; hairlines between
+   the rows; the last row, the day or the week not over, quieter (sheets AA and AC). */
+.days { width: 100%; border-collapse: collapse; font-size: var(--ui-md); line-height: var(--ui-md-lh); font-variant-numeric: tabular-nums; }
+.days th { padding: 6px 0; border-bottom: 1px solid var(--ui-line); color: var(--ui-text-2); font-weight: 500; text-align: right; }
+.days td { padding: 6px 0; border-bottom: 1px solid var(--ui-line); text-align: right; }
+.days :is(th, td):first-child { text-align: left; }
+/* a row's own cell names its row, in the row's type */
+.days tbody th { color: var(--ui-text); font-weight: 400; }
+.days tbody tr:last-child :is(th, td) { border-bottom: 0; color: var(--ui-text-2); }
 /* a section's buttons, side by side at their own width (the account page) */
 .acts { display: flex; flex-wrap: wrap; gap: var(--ui-2); }
 /* controls at the tool's own height and type, as the sheets draw a quiet one, where the pointer is

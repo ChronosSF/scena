@@ -18,9 +18,9 @@ import { linksShown, sceneOf } from "../../publishing/rules.ts";
 import { RANGES } from "../../activation/funnel.ts";
 import { STATS } from "../../stats/messages.ts";
 import { statsQueries } from "../../stats/queries.ts";
-import { statsOf, type Counts } from "../../stats/read.ts";
+import { statsOf } from "../../stats/read.ts";
 import { countryRows, factsOf, linkRows, screenRows, siteRows, tableOf } from "../../stats/view.ts";
-import { Fact, PageAddress, Shell } from "../_ui/Shell.tsx";
+import { Fact, NumbersTable, PageAddress, Shell } from "../_ui/Shell.tsx";
 import styles from "../_ui/shell.module.css";
 import { Chart } from "./Chart.tsx";
 import { List } from "./List.tsx";
@@ -33,16 +33,6 @@ const SIGN_IN = "/sign-in?next=%2Fstats";
 
 type Search = Promise<Record<string, string | string[] | undefined>>;
 const BACK = { href: "/studio", words: STATS.back };
-
-/** The days as a table (sheet AA), in the chart's place. */
-function Days({ counts }: { counts: Counts }) {
-  return (
-    <table className={own.days} data-ui="stats-table">
-      <thead><tr><th scope="col">{STATS.table.day}</th><th scope="col">{STATS.table.views}</th><th scope="col">{STATS.table.clicks}</th></tr></thead>
-      <tbody>{tableOf(counts).map((d) => <tr key={d.day}><th scope="row">{d.day}</th><td>{d.views}</td><td>{d.clicks}</td></tr>)}</tbody>
-    </table>
-  );
-}
 
 export default async function StatsPage({ searchParams }: { searchParams: Search }) {
   const account = await currentAccount();
@@ -103,7 +93,9 @@ export default async function StatsPage({ searchParams }: { searchParams: Search
         <Fact title={STATS.clicks} value={facts.clicks} ui="stats-clicks"><p className={styles.of}>{STATS.clickThrough(facts.clickThrough)}</p></Fact>
       </div>
       <div className={own.figure}>
-        {table ? <Days counts={counts} /> : <Chart counts={counts} range={range} />}
+        {/* the days as a table (sheet AA), in the chart's place: the shell's, which /admin's weeks share */}
+        {table ? <NumbersTable head={[STATS.table.day, STATS.table.views, STATS.table.clicks]} rows={tableOf(counts).map((d) => [d.day, d.views, d.clicks])} ui="stats-table" />
+          : <Chart counts={counts} range={range} />}
         <div className={own.under}>
           <p>{STATS.under}</p>
           {/* one link, in place both ways, so that the focus stays on it */}

@@ -54,7 +54,9 @@ async function given(operator: { name: string; postalAddress: string; privacyEma
 // the servers that deliver the page changed for the country, Cloudflare's line changed for the counts it keeps, and the line on how
 // long they are kept added, approved by the founder the same day ("Approve"); and, for item 17 on 11 December 2026, that line
 // changed for each day's totals kept after the counts, with the date, approved by the founder the same day ("Approve"); and, for
-// item 18 on 11 December 2026, "The page's owner sees these counts added up: …" added, the date the same, approved by the founder the same day ("Approve")
+// item 18 on 11 December 2026, "The page's owner sees these counts added up: …" added, the date the same, approved by the founder the same day ("Approve");
+// and, for item 19b on 11 December 2026 (a page's two times), "It also times how long it took to appear …" added and "and times" put
+// into three lines ("the counts' totals" for "its totals"), the date the same, approved by the founder the same day ("Approve", sheet AC)
 const PRIVACY_DRAFT = `# Privacy
 
 Last updated on 11 December 2026.
@@ -71,7 +73,7 @@ Scena is run by [name of the person or company, and its postal address]. For any
 
 ## Visitors of a published page
 
-A page at scena.example sets no cookies, stores nothing in your browser, and does not record your IP address or anything else that could tell you from another visitor. It does count how often it is seen and which of its links are followed, noting with each only the country you are in and, with each view, the site you came from (not the page you were on) and the rough size of your screen: a phone's, a tablet's or larger. The page's owner sees these counts added up: by day, and by link, site, size of screen and country. It loads nothing from other companies. The servers that deliver the page see your IP address while they answer, as every web server does, and work out your country from it; we do not keep the address.
+A page at scena.example sets no cookies, stores nothing in your browser, and does not record your IP address or anything else that could tell you from another visitor. It does count how often it is seen and which of its links are followed, noting with each only the country you are in and, with each view, the site you came from (not the page you were on) and the rough size of your screen: a phone's, a tablet's or larger. The page's owner sees these counts added up: by day, and by link, site, size of screen and country. It also times how long it took to appear and how long it took to respond to you, and sends us those two times with nothing else about you; only we see them. It loads nothing from other companies. The servers that deliver the page see your IP address while they answer, as every web server does, and work out your country from it; we do not keep the address.
 
 If you report a page, we keep what you type: the reason, your words and, if you give one, your email address. The page's owner never sees them. We remove your email address once the report is settled.
 
@@ -95,7 +97,7 @@ These companies work for us, under contract, and may not use your data for anyth
 
 - Supabase: the database and sign-in.
 - Vercel: runs the app.
-- Cloudflare: delivers published pages, stores their files and keeps their counts.
+- Cloudflare: delivers published pages, stores their files and keeps their counts and times.
 - Resend: sends our emails.
 - Google: checks links (Web Risk), and signs you in if you choose "Continue with Google".
 
@@ -103,14 +105,14 @@ These companies work for us, under contract, and may not use your data for anyth
 
 - Your account and your page: until you delete your account.
 - After you delete it: your page's address is held for 30 days, so that nobody else can take it at once. The record of what was done stays, without saying who did it.
-- A published page's counts: three months; its totals for each day, without the country, until its owner deletes their account.
+- A published page's counts and times: three months; the counts' totals for each day, without the country, until its owner deletes their account.
 - A reporter's email address: until the report is settled.
 
 ## Your rights
 
 From your account page you can download what we keep about you and delete your account. The file does not hold what the sign-in service notes when you sign in; write to us for that. You change your page in the studio. For anything else (correcting your email address, objecting to something we do, asking a question), write to us.
 
-We keep your data because we need it to run your account and your page, and, for the safety checks and the counts above, because we have a legitimate interest in keeping the service safe and working. If you think we handle your data wrongly, you can complain to the data protection authority where you live; in Italy that is the Garante per la protezione dei dati personali.
+We keep your data because we need it to run your account and your page, and, for the safety checks and the counts and times above, because we have a legitimate interest in keeping the service safe and working. If you think we handle your data wrongly, you can complain to the data protection authority where you live; in Italy that is the Garante per la protezione dei dati personali.
 
 ## Changes to this page
 
@@ -188,7 +190,7 @@ describe("the two pages' words (legal/texts.ts), as LegalPage.tsx draws them", (
     expect(await page("TERMS")).toBe(TERMS_DRAFT);
   });
 
-  test("each says when it was last changed: the Privacy page on 11 December 2026, with each day's totals kept after the counts (approved by the founder that day), and the Terms on 8 December 2026", async () => {
+  test("each says when it was last changed: the Privacy page on 11 December 2026, with each day's totals kept after the counts and a page's two times (each approved by the founder that day), and the Terms on 8 December 2026", async () => {
     const { PRIVACY, TERMS } = await import("../legal/texts.ts");
     expect([PRIVACY.updated, TERMS.updated]).toEqual(["11 December 2026", "8 December 2026"]);
   });

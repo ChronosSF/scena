@@ -1,4 +1,4 @@
-// @scena/scene/beacon: the two beacons a published page sends (plan §6.4), declared once for the
+// @scena/scene/beacon: the beacons a published page sends (plan §6.4, and §9.2's times), declared once for the
 // page's runtime, which sends them (packages/renderer/runtime/runtime.ts), and the edge Worker,
 // which takes them (apps/edge/src/worker.ts). A module of its own and not in @scena/scene's index,
 // as ./card is: the runtime is bundled into every page within its budget and takes this alone. It
@@ -11,6 +11,8 @@
 /** Where a page sends a view, and a click: paths of its own origin, which the Worker answers on every host it serves a page on. */
 export const VIEW_PATH = "/_/v";
 export const CLICK_PATH = "/_/c";
+/** Where a page sends its load's two times, once, as it is first hidden (Times). */
+export const TIMES_PATH = "/_/t";
 
 /**
  * The viewport's classes, as a view gives the visitor's: each name with the width, in CSS pixels,
@@ -31,6 +33,14 @@ export interface View { p: string; r: string; ref: string; w: Viewport }
 
 /** A click, sent when a visitor follows one of the page's links: the page's id and the link's slot. */
 export interface Click { p: string; s: string }
+
+/**
+ * A load's two times (plan §9.2, Gate 1), sent once, as the page is first hidden: the page's id,
+ * how long its largest part took to draw (`l`, its Largest Contentful Paint) and its slowest
+ * response to a tap or a key (`i`, the load's Interaction to Next Paint), each in whole
+ * milliseconds; no `i` for a load with no tap or key. Nothing else, of the visitor or the page.
+ */
+export interface Times { p: string; l: number; i?: number }
 
 /** The longest host a view may name: a DNS name's 253 characters. */
 export const HOST_MAX = 253;

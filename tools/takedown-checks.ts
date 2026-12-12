@@ -30,7 +30,9 @@
 // visitor's phone, the Worker's data points given to the stand-in for the SQL API, the job with the
 // day named counting them into the database, refused without the secret, and run again, by the day
 // and as the night's run, leaving the rows as they were; from there, the stats page of that account
-// and of a Pro one (item 18, tools/stats-checks.ts); and no error logged.
+// and of a Pro one (item 18, tools/stats-checks.ts); /admin's speed for visitors, from the same visit's
+// times, which are in their own dataset all the while the day is counted and the stats page read
+// (item 19b, tools/speed-checks.ts); and no error logged.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -41,10 +43,11 @@ import { ADMIN, DOWN, EMAIL, HINT, LIVE, REASONS, REPORT, REPORTED, STOPPED } fr
 import { FIELD } from "./address-checks.ts";
 import { accountPeople, HEAR } from "./autosave-checks.ts";
 import { countable } from "../apps/web/stats/rollup.ts";
-import { input, pointsLogged, settled } from "./checks.ts";
+import { hide, input, lcpSeen, pointsLogged, settled } from "./checks.ts";
 import { LEGAL_LINKS_NOW, footerAsDrawn, type LegalLinks } from "./legal-checks.ts";
 import { publishingPeople, type Answer, type PipelineRun } from "./pipeline-checks.ts";
 import { moreMenu } from "./publish-checks.ts";
+import { speedChecks } from "./speed-checks.ts";
 import { statsChecks } from "./stats-checks.ts";
 
 export interface TakeDownRun extends PipelineRun {
@@ -468,8 +471,8 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     const a1 = await toAdmin(adm, (a) => !!rowIn(a, "reports", k1.id));
     const kimRow = rowIn(a1, "reports", k1.id);
     const sections = await adm.page.eval<string[]>(`[...document.querySelectorAll("main section")].map((s) => s.dataset.ui)`);
-    check("/admin (sheet R): \"Reports\" and \"Taken down\" above Activation; in \"Reports\" Kim's page first, the most recently reported: its address a link to the live page in a new tab, \"2 reports, the latest … ago\", the latest report's reason in bold and its words in quotes (it gave no address); the take-down's choice at \"Why it is taken down\" (the latest is no report of phishing), the four reasons, \"Take down\" dimmed, and \"Dismiss\"; the tally",
-      JSON.stringify(sections) === JSON.stringify(["reports", "taken-down", "activation"]) && a1?.reports.rows[0]?.page === k1.id && kimRow?.address === `${ADDRESS_PREFIX}${kimHandle}` && kimRow.href === publicUrl(kimHandle)
+    check("/admin (sheet R): \"Reports\" and \"Taken down\" above Activation, and Speed for visitors last (sheet AC); in \"Reports\" Kim's page first, the most recently reported: its address a link to the live page in a new tab, \"2 reports, the latest … ago\", the latest report's reason in bold and its words in quotes (it gave no address); the take-down's choice at \"Why it is taken down\" (the latest is no report of phishing), the four reasons, \"Take down\" dimmed, and \"Dismiss\"; the tally",
+      JSON.stringify(sections) === JSON.stringify(["reports", "taken-down", "activation", "speed"]) && a1?.reports.rows[0]?.page === k1.id && kimRow?.address === `${ADDRESS_PREFIX}${kimHandle}` && kimRow.href === publicUrl(kimHandle)
       && kimRow.target === "_blank" && kimRow.rel === "noopener noreferrer" && kimRow.icon && /^2 reports, the latest (under a minute|\d+ minutes?) ago$/.test(kimRow.when)
       && kimRow.said === `${REPORTED.impersonation}. "${said2}"` && kimRow.bold === `${REPORTED.impersonation}.` && kimRow.reason === "" && kimRow.label === ADMIN.chooseWhy
       && JSON.stringify(kimRow.options) === JSON.stringify([ADMIN.chooseWhy, ...Object.values(REASONS)]) && JSON.stringify(kimRow.buttons) === JSON.stringify([ADMIN.takeDown, ADMIN.dismiss]) && kimRow.dimmed
@@ -650,10 +653,16 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     const linesOfPage = () => Promise.resolve(pointsLogged(here.edge.logs().slice(logFrom)).filter((l) => (JSON.parse(l) as { indexes: string[] }).indexes[0] === countPage));
     const visitor = await visit(publicUrl(countHandle), { asBrowser: true });
     await settled(linesOfPage, (l) => l.length > 0, 10_000);
-    // a drawing tapped, and its panel's link followed
+    // once the page has drawn its largest part, a drawing tapped, and its panel's link followed
+    await lcpSeen(visitor.page);
     const drawing = await visitor.page.call<[number, number] | null>(`(slot) => { const o = [...document.querySelectorAll(".obj")].find((x) => x.getAttribute("data-k") === slot); if (!o) return null; o.scrollIntoView({ block: "center" }); const r = o.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }`, "newsletter");
     if (drawing) await visitor.page.click(drawing[0], drawing[1]);
     await settled(() => visitor.page.call<boolean>(`() => !document.getElementById("tb").hidden`), (open) => open, 5000);
+    // hidden and shown again, as a tab put behind another and brought back: the load's times go then,
+    // with the visitor's agent, a point of the times' own dataset (item 19b)
+    for (const hidden of [true, false]) await hide(visitor.page, hidden);
+    const timesOfPage = () => Promise.resolve(pointsLogged(here.edge.logs().slice(logFrom), "doubles").filter((l) => (JSON.parse(l) as { indexes: string[] }).indexes[0] === countPage));
+    const timed = await settled(timesOfPage, (l) => l.length > 0, 10_000);
     const followed = await visitor.page.call<{ at: [number, number]; href: string }>(`() => { const b = document.getElementById("tbtn"); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return { at: [r.x + r.width / 2, r.y + r.height / 2], href: b.href }; }`);
     await visitor.page.click(followed.at[0], followed.at[1]);
     const arrivedAt = await settled(() => visitor.page.call<string>(`() => location.href`).catch(() => ""), (u) => u === followed.href, 10_000);
@@ -663,8 +672,14 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     const point = (kind: string, slot: string, device: string) => JSON.stringify({ indexes: [countPage], blobs: [countPage, kind, slot, "", device, "US"] });
     check("a published page opened by a visitor's phone, and one of its links followed: the Worker writes its view and its click, each one data point of the page, as the plan's six blobs (Miniflare's country, \"US\")",
       !!drawing && arrivedAt === followed.href && !ua.includes("Headless") && JSON.stringify(lines) === JSON.stringify([point("view", "", "phone"), point("click", "newsletter", "")]), { lines, arrivedAt, href: followed.href });
+    const times = timed.map((l) => JSON.parse(l) as { indexes: string[]; doubles: number[] });
+    check("and, hidden after its drawing was tapped, its load's times, once: one data point of the times' own dataset, the page its index, its LCP and its INP its two doubles in whole milliseconds, and nothing else, not the country",
+      times.length === 1 && Object.keys(times[0]!).join() === "indexes,doubles" && times[0]!.indexes.join() === countPage && times[0]!.doubles.length === 2
+      && times[0]!.doubles.every((d) => Number.isInteger(d) && d >= 0) && times[0]!.doubles[0]! > 0 && !timed[0]!.includes("US"), timed);
     const day = countable(Date.now()).last, written = new Date(`${day}T12:00:00Z`);
     here.stand.points.push(...lines.map((l) => ({ at: written, ...(JSON.parse(l) as { indexes: string[]; blobs: string[] }) })));
+    // the load's times too, in their own dataset, the same day: the counts below are as they would be without them
+    here.stand.speed.push(...timed.map((l) => ({ at: written, ...(JSON.parse(l) as { indexes: string[]; doubles: number[] }) })));
     const countsOf = async () => [...await sql<{ day: string; slot: string; device: string; referrer: string; count: number }[]>`
       select day::text, slot_id as slot, device, referrer_host as referrer, count::int from page_stats_daily where page_id = ${countPage} order by day, slot_id, device, referrer_host`];
     const countDay = (authorization?: string) => fetch(`${origin}/nightly?day=${day}`, { headers: { ...CRON, ...(authorization ? { authorization } : {}) } });
@@ -689,6 +704,12 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
       publishPro: async (handle, before) => { const { p, address } = await publisher("td-pro", handle, undefined, { address: pro, before }); return { person: p, pageId: (await stored(address)).id }; },
     });
     console.log(`NOTE  the stats page's checks took ${Math.round((Date.now() - statsStarted) / 1000)} s`);
+
+    // ── /admin's speed for visitors (item 19b): from the visit's times and the check's own (tools/speed-checks.ts) ─
+    const speedStarted = Date.now();
+    if (times[0]) await speedChecks({ origin, check, out, admin: adm, stand: here.stand, visited: times[0] });
+    else check("/admin's speed for visitors: its checks go on from the visit's times, which did not come", false);
+    console.log(`NOTE  the speed for visitors' checks took ${Math.round((Date.now() - speedStarted) / 1000)} s`);
 
     // the five 404s these checks ask for themselves: two report pages with no live page, and three
     // buttons pressed by someone who is not the admin; anything else is an error

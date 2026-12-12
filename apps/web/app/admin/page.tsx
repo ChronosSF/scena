@@ -4,8 +4,10 @@
 // down for abuse (sheet R, docs/adr/0016-abuse-controls.md), with the admin's buttons
 // (CaseActions.tsx), whose action asks again who pressed; then the activation funnel for Gate 1
 // (plan §9.2, docs/adr/0010-try-before-sign-up.md): the four steps from a visit to a publish over
-// the range chosen, and the two facts Gate 1 asks about. What else it will hold (reviewing scenes)
-// arrives with the work that needs it. Its moments are written on the server, in its time zone.
+// the range chosen, and the two facts Gate 1 asks about; and last, the speed of published pages for
+// their visitors by the week, with Gate 1's two targets for it (sheet AC, stats/speed.ts,
+// docs/adr/0020-speed-for-visitors.md). What else it will hold (reviewing scenes) arrives with the
+// work that needs it. Its moments are written on the server, in its time zone.
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -16,8 +18,10 @@ import { database } from "../../auth/db.ts";
 import { currentAccount } from "../../auth/server.ts";
 import { whatFailed } from "../../drafts/save.ts";
 import type { Down } from "../../publishing/answer.ts";
+import { counting } from "../../publishing/env.ts";
 import { ADMIN } from "../../publishing/messages.ts";
-import { CountRows, Fact, Message, PageAddress, Shell } from "../_ui/Shell.tsx";
+import { SPEED, speedOf, speedView, type SpeedView } from "../../stats/speed.ts";
+import { CountRows, Fact, Message, NumbersTable, PageAddress, Shell } from "../_ui/Shell.tsx";
 import styles from "../_ui/shell.module.css";
 import { SignOutButton } from "../sign-in/SignOutButton.tsx";
 import own from "./admin.module.css";
@@ -53,6 +57,20 @@ async function read<T>(what: string, query: () => Promise<T>): Promise<T | null>
   }
 }
 
+/** Speed for visitors (sheet AC): the last full week's two facts, the eight weeks as the stats page's table, and the closing note; or the one line for nothing measured. */
+function Speed({ view }: { view: Exclude<SpeedView, { kind: "nothing" }> }) {
+  return (
+    <>
+      <p className={styles.about} data-ui="speed-about">{SPEED.about}</p>
+      <div className={`${styles.facts} ${styles.stack}`}>
+        {view.facts.map((fact) => <Fact key={fact.title} title={fact.title} value={fact.value} ui="speed-fact"><Target fact={fact} /></Fact>)}
+      </div>
+      <NumbersTable head={[SPEED.table.week, SPEED.table.loads, SPEED.table.lcp, SPEED.table.inp]} rows={view.rows.map((r) => [r.week, r.loads, r.lcp, r.inp])} ui="speed-table" />
+      <p className={styles.note} data-ui="speed-closing">{SPEED.closing}</p>
+    </>
+  );
+}
+
 /** A section's heading, with how many pages it lists when it lists any. */
 function Head({ id, title, count }: { id: string; title: string; count: number }) {
   return <div className={styles.head}><h2 className={styles.heading} id={id}>{title}</h2>{count ? <span className={styles.tally} data-ui="tally">{ADMIN.pages(count)}</span> : null}</div>;
@@ -84,13 +102,15 @@ function DownCase({ pageId, handle, down, now }: { pageId: string; handle: strin
 export default async function AdminPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const account = await admin();
   const days = rangeOf((await searchParams).days);
-  const [reported, down, numbers] = await Promise.all([
+  // the SQL API, asked afresh at each visit (the admin's alone); none where counting is not set up, which reads as not read
+  const ask = counting(), now = Date.now();
+  const [reported, down, numbers, weeks] = await Promise.all([
     read("the reports", () => openReports(database())),
     read("the pages taken down", () => pagesTakenDown(database())),
     read<Activation>("the activation numbers", () => activationFunnel(database(), { days })),
+    ask ? read("the speed for visitors", () => speedOf(ask, now)) : null,
   ]);
-  const view = numbers ? funnelView(numbers) : null;
-  const now = Date.now();
+  const view = numbers ? funnelView(numbers) : null, speed = weeks ? speedView(weeks) : null;
   return (
     <Shell wide>
       <h1 className={styles.title} data-ui="admin">Admin</h1>
@@ -127,6 +147,15 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
             </div>
           </>
         ) : <Message text={WORDS.failed} />}
+      </section>
+      <section className={styles.section} aria-labelledby="speed-h" data-ui="speed">
+        <div className={styles.head}>
+          <h2 className={styles.heading} id="speed-h">{SPEED.title}</h2>
+          {speed?.kind === "weeks" ? <span className={styles.tally} data-ui="tally">{speed.week}</span> : null}
+        </div>
+        {!speed ? <Message text={SPEED.unread} />
+          : speed.kind === "nothing" ? <p className={styles.tally} data-ui="none">{SPEED.nothing}</p>
+          : <Speed view={speed} />}
       </section>
       <div><SignOutButton from="/admin" className="btn" /></div>
     </Shell>

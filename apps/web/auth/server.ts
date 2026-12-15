@@ -15,7 +15,7 @@ import { whatFailed, type Asking } from "../drafts/save.ts";
 import { publishedPage } from "../publishing/decide.ts";
 import type { AuthConfig } from "./config.ts";
 import { isSessionCookie } from "./cookie.ts";
-import { database, profileQueries } from "./db.ts";
+import { database, planNow, profileQueries } from "./db.ts";
 import { authConfig } from "./env.ts";
 import type { AuthProblem, Notice } from "./messages.ts";
 import { settleProfile, type AuthUser } from "./profile.ts";
@@ -90,14 +90,16 @@ export const whoIsAsking = cache(async (): Promise<Asking<Account>> => {
 export interface StudioAccount {
   /** Whether this server has sign-in at all. */
   signIn: boolean;
-  signedIn: { email: string } | null;
+  /** Who is signed in, and whether they are on Pro (the studio's "Made with Scena" row). */
+  signedIn: { email: string; pro: boolean } | null;
   /** The signed-in person's page, or null when they have none yet (or no one is signed in). */
   saved: AccountPage | null;
 }
 
 /**
- * For the studio: whether this server has sign-in, who is signed in, and their page with its
- * address and what is published of it. The editor must open whatever happens here, so a configuration that is wrong, or a
+ * For the studio: whether this server has sign-in, who is signed in and whether they are on Pro
+ * (account/plan.ts, for the "Made with Scena" row), and their page with its address and what is
+ * published of it. The editor must open whatever happens here, so a configuration that is wrong, or a
  * database that does not answer, leaves the slot and the saving to the account out, and says why
  * in the server's log: a studio that could not read the account's page must not save over it.
  *
@@ -111,10 +113,11 @@ export async function studioAccount(): Promise<StudioAccount> {
     if (!authConfig()) return { signIn: false, signedIn: null, saved: null };
     const account = await currentAccount();
     if (!account) return { signIn: true, signedIn: null, saved: null };
-    const [page] = await Promise.all([getPageByUser(database(), account.id), seen(account.profile)]);
-    if (!page) return { signIn: true, signedIn: { email: account.email }, saved: null };
+    const [page, plan] = await Promise.all([getPageByUser(database(), account.id), planNow(account.id), seen(account.profile)]);
+    const signedIn = { email: account.email, pro: plan === "pro" };
+    if (!page) return { signIn: true, signedIn, saved: null };
     const published = await publishedPage(database(), page);
-    return { signIn: true, signedIn: { email: account.email }, saved: { pageId: page.id, revision: page.draftRevision, page: page.draft, address: page.handle, savedAt: page.updatedAt.getTime(), published } };
+    return { signIn: true, signedIn, saved: { pageId: page.id, revision: page.draftRevision, page: page.draft, address: page.handle, savedAt: page.updatedAt.getTime(), published } };
   } catch (e) {
     console.error(`studio: sign-in is left out of the top bar: ${whatFailed(e)}`);
     return { signIn: false, signedIn: null, saved: null };

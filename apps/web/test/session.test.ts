@@ -145,7 +145,9 @@ describe("a page", () => {
     let pageRead: () => Promise<unknown> = async () => page;
     const seen: unknown[] = [];
     let noteSeen: (db: unknown, profile: unknown) => Promise<boolean> = async (_, p) => { seen.push(p); return true; };
-    vi.doMock("@scena/db", () => ({ connect: () => ({}), createUser: vi.fn(), getUser: () => read(), getPageByUser: () => pageRead(), publicationOf: async () => ({ status: "draft", live: null, before: null, takenDown: null }), noteSeen: (db: unknown, p: unknown) => noteSeen(db, p) }));
+    // the account's plan (item 21: the studio's "Made with Scena" row), by the plan's own rule, from its row
+    let sub: unknown = null;
+    vi.doMock("@scena/db", async () => { const real = await vi.importActual<typeof import("@scena/db")>("@scena/db"); return { connect: () => ({}), createUser: vi.fn(), getUser: () => read(), getPageByUser: () => pageRead(), publicationOf: async () => ({ status: "draft", live: null, before: null, takenDown: null }), noteSeen: (db: unknown, p: unknown) => noteSeen(db, p), subscriptionOf: async () => sub, payingAt: real.payingAt, ended: real.ended }; });
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const asked = async () => { vi.resetModules(); return (await import("../auth/server.ts")).whoIsAsking(); };
@@ -178,10 +180,16 @@ describe("a page", () => {
       cookie = cookieValue(session(600));
       read = async () => profile;
       vi.resetModules();
-      const opened = { signIn: true, signedIn: { email: USER.email }, saved: { pageId: page.id, revision: 4, page: page.draft, address: "pia", savedAt: Date.UTC(2026, 10, 24, 13, 2), published: { status: "draft" } } };
+      const opened = { signIn: true, signedIn: { email: USER.email, pro: false }, saved: { pageId: page.id, revision: 4, page: page.draft, address: "pia", savedAt: Date.UTC(2026, 10, 24, 13, 2), published: { status: "draft" } } };
       expect(await (await import("../auth/server.ts")).studioAccount()).toEqual(opened);
       // the studio opening counts as the person being seen, from the profile just read: no second read
       expect(seen).toEqual([profile]);
+      // on Pro, as the row says it now
+      sub = { plan: "pro", status: "active", paidUntil: new Date(Date.now() + 86_400_000), graceUntil: null };
+      vi.resetModules();
+      expect((await (await import("../auth/server.ts")).studioAccount()).signedIn).toEqual({ email: USER.email, pro: true });
+      sub = null;
+      seen.length = 1;
       // and a last-seen time that cannot be written keeps nothing from opening, and goes to the log
       noteSeen = async () => { throw new Error("connection refused"); };
       log.mockClear();

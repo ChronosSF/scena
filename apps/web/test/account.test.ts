@@ -9,7 +9,8 @@
 // the browser's in tools/account-checks.ts.
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, changeHandle, createPage, createUser, deleteAccount, endHolds, fileReport, followAddress, forgetAccount, forgetSubscription, getPageByUser, getUser, notePublished, noteSeen, noteStep, noteSubscription, OTHERS, subscriptionOf, publicationOf, publishPage, publishVersionBefore, saveDraft, setDayCounts, takePageDown, takePublishTurn, unpublishPage, writeAudit, type AccountExport, type Database, type Deleted, type TellEdge, type ToDelete } from "@scena/db";
+import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, changeHandle, createPage, createUser, deleteAccount, endHolds, fileReport, followAddress, followPlan, forgetAccount, forgetSubscription, getPageByUser, getUser, notePublished, noteSeen, noteStep, noteSubscription, OTHERS, subscriptionOf, publicationOf, publishPage, publishVersionBefore, saveDraft, setDayCounts, takePageDown, takePublishTurn, unpublishPage, writeAudit, type AccountExport, type Database, type Deleted, type TellEdge, type ToDelete } from "@scena/db";
+import { planOf } from "../account/plan.ts";
 import { cardKey, handleKey, pageFiles, pageKey } from "@scena/edge/contract";
 import { HANDLE_HOLD_DAYS } from "@scena/scene";
 import { PIA_PAGE } from "@scena/scenes";
@@ -532,6 +533,7 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     pageOf: (u) => getPageByUser(db, u), published: async (p) => publishedOf(await publicationOf(db, p)),
     publish: (input, tell) => publishPage(db, input, tell), unpublish: (input, tell) => unpublishPage(db, input, tell),
     before: (input, tell) => publishVersionBefore(db, input, tell), follow: (input, tell) => followAddress(db, input, tell),
+    followPlan: (input, tell) => followPlan(db, input, tell), plan: async (u) => planOf(await subscriptionOf(db, u), Date.now()),
     notePublished: async () => 0, turn: (u) => takePublishTurn(db, u), outside, card: (scene, page) => drawCard(scene, page, FONTS_DIR),
   });
   /** The sign-ins at the stand-in for Supabase Auth: the ones removed, and whether it fails. */
@@ -622,6 +624,8 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
       "activation_steps.user_id": "the account's id, as users.id",
       "audit_log.id": "an entry's number", "audit_log.user_id": "the account's id, as users.id", "audit_log.target": "what an entry is about: the page's id, as pages.id, or the plan, which the entry's action names",
       "subscriptions.user_id": "the account's id, as users.id",
+      "subscriptions.thanked": "the app's own bookkeeping (item 21): whether the way back from paying has said \"You are on Pro. Thank you.\" yet",
+      "stripe_events.id": "nobody's (item 21): the ids of Stripe's events handled, kept 30 days so that one sent again changes nothing, with nothing of an account", "stripe_events.handled_at": "as stripe_events.id",
       "handles_reserved.handle": "nobody's: the words no page may take",
       "handles_held.handle": "nobody's: an address a deleted account's page had, with nothing of whose it was", "handles_held.held_until": "as handles_held.handle",
       "page_stats_daily.page_id": "the page's id, as pages.id",

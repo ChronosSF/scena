@@ -1,12 +1,20 @@
 // What /pro and the account page's "Your plan" say (sheet AD, approved by the founder on 12 December
-// 2026, "Approve"; tools/out/approved-design/mock-pro.body.html): sentences from fixed lists, as in
-// account/messages.ts, each drawn word to the letter; Pro's prices, which every price the app
-// says or asks Stripe for is written from, in one place; and the addresses of /pro and of the ways
-// back from Stripe's pages, plain data a browser's module may read. A day is written as the app writes one
-// (address/messages.ts, day), on the server, in its time zone, as the account page's other moments
-// are. The words the sheet does not draw are marked "not drawn": each is made from drawn words and
-// the app's own, approved by the founder on 12 December 2026 ("Approve"; docs/adr/0021-pro.md, What
-// the founder was asked, lists them). The checks in tools/ read these too.
+// 2026, "Approve"; tools/out/approved-design/mock-pro.body.html), and what follows the payment (sheet
+// AE, approved the same day: the studio's "Made with Scena" row, the email when a renewal's payment
+// fails, "Your plan" after the seven days; mock-pro-after.body.html): sentences from fixed lists, as
+// in account/messages.ts, each drawn word to the letter; Pro's prices, which every price the app
+// says or asks Stripe for is written from, in one place; and the addresses of /pro, of the ways
+// back from Stripe's pages and of the route Stripe sends its events to, plain data a browser's module
+// may read. A day is written as the app writes one (address/messages.ts, day; drafts/messages.ts,
+// dayOf), on the server, in its time zone, as the account page's other moments are, and in the email
+// in UTC, as email 4's are. The words the sheets do not draw are marked "not drawn": item 20's are
+// approved by the founder on 12 December 2026 ("Approve"; docs/adr/0021-pro.md, What the founder was
+// asked, lists them); item 21's on 15 December 2026 ("Approve", to "Approve item 21's undrawn words
+// and states?"; docs/adr/0022-webhooks.md, What the founder was asked, lists them). The checks in
+// tools/ read these too.
+
+import { at } from "../address/messages.ts";
+import { dayOf } from "../drafts/messages.ts";
 
 /** How often Pro is paid for: Stripe's recurring.interval. */
 export type Every = "year" | "month";
@@ -29,6 +37,8 @@ export const proPath = (every: Every, failed = false): string => `/pro${every ==
  * takes these and no other (tools/outside.ts).
  */
 export const BACK = { paid: "/account?checkout={CHECKOUT_SESSION_ID}", billing: "/account?billing" } as const;
+/** The route Stripe sends its events to (app/webhooks/stripe/route.ts), the endpoint's address at Stripe being the app's origin and this. */
+export const WEBHOOK_PATH = "/webhooks/stripe";
 
 /** Whole euros, as the sheet writes them: "€60". */
 const euros = (cents: number): string => `€${cents / 100}`;
@@ -43,12 +53,11 @@ export const PRO = {
   lead: "Your page stays as it is. Pro adds to it.",
   /**
    * The table of the two plans, a row only once what it names is built (sheet AD, "What it is made
-   * of"): with item 20 the stats alone. "Made with Scena" at the foot joins with item 21, the address
-   * with item 22: ["\"Made with Scena\" at the foot", "Always there", "You choose"], ["Address",
-   * "scena.example/pia", "Your own domain too"].
+   * of"): the stats (item 20) and "Made with Scena" at the foot (item 21, sheet AE). The address joins
+   * with item 22: ["Address", "scena.example/pia", "Your own domain too"].
    */
   head: ["", "Free", "Pro"],
-  rows: [["Stats", "7 days of views and clicks", "30 and 90 days, with sites, screens and countries"]],
+  rows: [["Stats", "7 days of views and clicks", "30 and 90 days, with sites, screens and countries"], ["\"Made with Scena\" at the foot", "Always there", "You choose"]],
   free: "Dark mode, reduced motion, the plain list of links and commission status are free for everyone.",
   get: "Get Pro",
   /** The choice, Yearly first (sheet AD, "What approving this decides", 2). */
@@ -72,13 +81,16 @@ export const PLAN = {
   /** Cancelled: the tally, until the day the time paid for ends. */
   until: (day: string) => `Pro until ${day}`,
   /**
-   * not drawn: the sheet's sentence names only what is built (sheet AD, "A row is in the table only
-   * once what it names is built"), so with item 20 the stats alone. It grows to the drawn "Pro adds
-   * 30 and 90 days of stats with where your visitors come from, a page without "Made with Scena" at
-   * its foot, and your own domain." as items 21 and 22 land.
+   * The sentence names only what is built (sheet AD, "A row is in the table only once what it names
+   * is built"): with item 21 the stats and the foot's line, as sheet AE draws it. It grows to sheet
+   * AD's "…, a page without "Made with Scena" at its foot, and your own domain." with item 22.
    */
-  freeText: "Pro adds 30 and 90 days of stats with where your visitors come from.",
+  freeText: "Pro adds 30 and 90 days of stats with where your visitors come from, and a page without \"Made with Scena\" at its foot.",
   see: "See Pro",
+  /** A renewal's payment failed (sheets AD and AE): the problem, during the seven days and after them, and the one button, which opens Stripe's billing page as "Billing and cancelling" does. */
+  failed: (failed: string, until: string) => `Your payment on ${failed} did not go through. Pro stays until ${until}; update your card before then.`,
+  lapsed: (failed: string, ended: string) => `Your payment on ${failed} did not go through, and Pro ended on ${ended}. Update your card to get it back.`,
+  update: "Update your card",
   renews: (day: string) => `Renews on ${day}`,
   billing: "Billing and cancelling",
   billingNote: "Opens Stripe's page, where you change your card, see your invoices or cancel Pro.",
@@ -90,3 +102,33 @@ export const PLAN = {
   /** not drawn: "Billing and cancelling" pressed, and Stripe not reached; the drawn sentence, with nothing changed rather than charged */
   billingUnreached: "Payments could not be reached just now, so nothing was changed. Try again in a moment.",
 } as const;
+
+/**
+ * The studio's "Made with Scena" row, the last of the inspector's "Words" (sheet AE), in the host's
+ * words, the studio knowing nothing of plans (StudioProps.badge): the line under the switch on Pro,
+ * and on Free, the switch held on, the line and its link to /pro.
+ */
+export const BADGE = { pro: "The line at the foot of your page.", free: "Always there on Free.", see: "See Pro", to: "/pro" } as const;
+
+/** The time zone the email writes its days in, whatever the server's, as email 4 does (account/messages.ts). */
+const EMAIL_ZONE = "UTC";
+
+/**
+ * The email when a renewal's payment first fails (sheet AE), plain text, paragraphs apart by an empty
+ * line, as the take-downs' are: the day it failed and the day the seven days end, in UTC; the account
+ * page's address (`account`, on the app's own origin); and, for a page that is published, its address.
+ */
+export function paymentFailedEmail(p: { failed: Date; until: Date; account: string; page: string | null; now: number }): { subject: string; text: string } {
+  const day = (d: Date) => dayOf(d.getTime(), p.now, EMAIL_ZONE);
+  return {
+    subject: "Your payment for Scena Pro did not go through",
+    text: [
+      "Hello,",
+      `Your payment for Scena Pro on ${day(p.failed)} did not go through.`,
+      `Pro stays on until ${day(p.until)}. To keep it, update your card before then:\n${p.account}`,
+      `If nothing is paid by then, your account goes back to Free: "Made with Scena" returns to the foot of your page, and your stats go back to the last 7 days. ${p.page ? `Your page stays online at ${at(p.page)}, and nothing in your studio changes.` : "Nothing in your studio changes."}`,
+      "If you have a question, reply to this email.",
+      "Scena",
+    ].join("\n\n"),
+  };
+}

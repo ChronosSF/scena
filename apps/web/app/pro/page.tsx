@@ -1,7 +1,9 @@
 // /pro (sheet AD, approved by the founder on 12 December 2026; issue 36): one of the app's own pages in
 // the shell's wide card, for whoever is signed in and on Free; anyone else is sent to sign in and back
 // here (auth/return-to.ts), and an account on Pro to its account page. What Pro adds (the table of
-// the two plans, a row only once what it names is built), what is free for everyone, and "Get Pro":
+// the two plans, a row only once what it names is built), what is free for everyone, and "Get Pro". An
+// account whose subscription is alive at Stripe and not paid for is sent to its account page too,
+// where it pays what is open: never a second subscription beside it (docs/adr/0022-webhooks.md):
 // the choice of Yearly (first) or Monthly, links that work without JavaScript as the stats page's
 // ranges do (/pro and /pro?monthly), the price with its line, and "Continue to payment", a form that
 // posts (billing/actions.ts, startPro) with this page's press id, so that pressing it again asks
@@ -11,10 +13,11 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
 import { ACCOUNT_PATH } from "../../account/answer.ts";
+import { offersPro } from "../../account/plan.ts";
 import { currentAccount } from "../../auth/server.ts";
 import { startPro } from "../../billing/actions.ts";
 import { PRO, PRO_SIGN_IN, proPath, type Every } from "../../billing/messages.ts";
-import { planNow } from "../../billing/queries.ts";
+import { billingQueries } from "../../billing/queries.ts";
 import { Message, NumbersTable, Shell } from "../_ui/Shell.tsx";
 import styles from "../_ui/shell.module.css";
 
@@ -26,7 +29,7 @@ const CHOICES: readonly Every[] = ["year", "month"];
 export default async function ProPage({ searchParams }: { searchParams: Search }) {
   const account = await currentAccount();
   if (!account) redirect(PRO_SIGN_IN);
-  if ((await planNow(account.id)) === "pro") redirect(ACCOUNT_PATH);
+  if (!offersPro(await billingQueries().plan(account.id), Date.now())) redirect(ACCOUNT_PATH);
   const search = await searchParams;
   const every: Every = search.monthly !== undefined ? "month" : "year";
   return (

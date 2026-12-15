@@ -44,12 +44,13 @@ import { addressesToCheck, sceneOf, unsafeStops } from "./rules.ts";
  * use the whole run once there are more than it can reach, so the last 120 s of starts are kept for
  * what follows it, the deletions that stopped and the counts (docs/adr/0018-nightly-rollup.md), which
  * otherwise would get none, night after night. A steady night's counts at the plan's scale are some
- * 100 queries; a deletion to finish is rare.
+ * 100 queries; a deletion to finish is rare. Pro's ends the clock brings (billing/nightly.ts, a
+ * render each, as an address's) go first, within the links' share.
  */
 export const NIGHTLY = { seconds: 300, startMs: 270_000, linksMs: 150_000 } as const;
 
 /** What the take-downs need: the publishing queries the pipeline has, the database's take-down and the job's lists, and a mailer. */
-export interface TakeDownQueries extends Pick<PublishingQueries, "pageOf" | "published" | "turn" | "outside" | "card" | "follow"> {
+export interface TakeDownQueries extends Pick<PublishingQueries, "pageOf" | "published" | "turn" | "outside" | "card" | "follow" | "followPlan" | "plan"> {
   /** A page by its id, whoever it belongs to (packages/db, getPageById). */
   pageById(pageId: string): Promise<Page | null>;
   takeDown(input: { pageId: string } & TakeDown, tell: TellEdge | undefined): Promise<Done>;

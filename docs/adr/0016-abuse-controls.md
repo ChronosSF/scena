@@ -193,7 +193,11 @@ queries, the world outside and a mailer as the pipeline's are.
   the whole run and leave the deletions (since item 12b) and the counts (item 17) no time, night after
   night. 120 s of starts are kept for those two ([ADR 0018](0018-nightly-rollup.md), Decision 1, says
   why that much). The links reach fewer pages a night at scale for it; the pages not reached are first
-  in the next run's turn, and `waiting` says when the schedule is too sparse.
+  in the next run's turn, and `waiting` says when the schedule is too sparse. *Since item 21* Pro's
+  ends that the clock brings go first, within that same share: recorded, a page's "Made with Scena"
+  given back where its account is no longer on Pro, and old event ids removed (`billing/nightly.ts`;
+  [ADR 0022](0022-webhooks.md), Decision 12), a few pages a night; its numbers are the answer's
+  `plans`.
 - **Its answer**, and its line in the server's log: `checked`, `takenDown`, `unchecked`,
   `followed`, `waiting` (a page due that the run did not reach before its time was up, a take-down
   that failed, or an address not followed, each once). No page's address, link or email address. 503 where publishing

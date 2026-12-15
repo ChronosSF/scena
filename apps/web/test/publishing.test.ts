@@ -42,6 +42,8 @@ function queries(over: Partial<PublishingQueries> = {}) {
     unpublish: async (input) => { asked.push(`unpublish ${input.pageId} ${input.userId}`); return done(true, { status: "unpublished", live: null, before: null, takenDown: null }); },
     before: async (input) => { asked.push(`before ${input.pageId} ${input.userId} ${input.from}`); return done(true); },
     follow: async (input) => { asked.push(`follow ${input.pageId} ${input.userId}`); return done(false); },
+    followPlan: async () => { throw new Error("the badge was given back, which nothing here does"); },
+    plan: async (userId) => { asked.push(`plan ${userId}`); return "free"; },
     notePublished: async (userId) => { asked.push(`notePublished ${userId}`); return 1; },
     turn: async (userId) => { asked.push(`turn ${userId}`); return true; },
     outside: { put: async () => "written", remove: async () => {}, list: async () => [], point: async () => {}, forget: async () => {}, unsafe: async () => new Map() },
@@ -70,7 +72,8 @@ describe("what the server decides (publishing/decide.ts)", () => {
     expect(await unpublishFor(q)).toEqual({ ok: true, changed: true, published: { status: "unpublished" } });
     expect(await versionBeforeFor(q, { from: LIVE, pageId: OTHER, userId: OTHER })).toEqual({ ok: true, changed: true, published: LIVE_SEEN });
     // (the draft is what is live, so the publish only takes its turn and tells the edge again: test/pipeline.test.ts)
-    expect(asked).toEqual([`pageOf ${USER}`, `published ${PAGE} ${USER}`, `turn ${USER}`, `publish ${PAGE} ${USER} 3`, `notePublished ${USER}`, `pageOf ${USER}`, `unpublish ${PAGE} ${USER}`, `pageOf ${USER}`, `before ${PAGE} ${USER} ${LIVE}`]);
+    // the plan, the session's account's, for what is published (item 21: the badge on Free)
+    expect(asked).toEqual([`pageOf ${USER}`, `published ${PAGE} ${USER}`, `plan ${USER}`, `turn ${USER}`, `publish ${PAGE} ${USER} 3`, `notePublished ${USER}`, `pageOf ${USER}`, `unpublish ${PAGE} ${USER}`, `pageOf ${USER}`, `plan ${USER}`, `before ${PAGE} ${USER} ${LIVE}`]);
   });
 
   test("a publish needs an email address the person has shown is theirs; taking it down or pointing it back does not", async () => {

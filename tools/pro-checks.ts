@@ -216,8 +216,22 @@ export async function proChecks({ chrome, origin, stack, check, out, here }: Pip
   const confirming = await settled(() => planSeen(pia), (s) => !!s?.message, 10_000);
   await shot(pia, "account-plan-confirming.png");
   await axeLooks(pia.page, "web account confirming", found);
-  check("paid with the payment not yet confirmed: back at the account page, \"Your payment is being confirmed. Reload this page in a moment.\" as news, and \"Your plan\" Free",
-    confirming?.message?.text === PLAN.confirming && confirming.message.kind === "news" && confirming.tally === PLAN.free && (await h.sql`select 1 from subscriptions where user_id = ${userId}`).length === 0, confirming);
+  // item 21: the subscription is written as Stripe says it, waiting for its first payment, so that Stripe's events find it and no
+  // second payment is offered beside it: /pro leads to the account page, which says it again; then it expires at Stripe (23 hours on),
+  // which Stripe's event says, and the account is on plain Free with /pro again
+  const [waiting] = await h.sql<{ status: string; subscription: string }[]>`select status::text, stripe_subscription_id as subscription from subscriptions where user_id = ${userId}`;
+  await pia.page.goto(`${origin}/pro`);
+  const heldBack = await settled(() => at(pia), (w) => w === "/account", 10_000);
+  const said = await settled(() => planSeen(pia), (s) => !!s, 10_000);
+  if (waiting) {
+    Object.assign(stand.stripe.subscriptions.get(waiting.subscription)!, { status: "incomplete_expired" });
+    await stand.stripe.send("customer.subscription.updated", waiting.subscription);
+  }
+  const [expired] = await h.sql<{ status: string }[]>`select status::text from subscriptions where user_id = ${userId}`;
+  check("paid with the payment not yet confirmed: back at the account page, \"Your payment is being confirmed. Reload this page in a moment.\" as news, and \"Your plan\" Free; its subscription written waiting for its payment, /pro leading to the account page, which says it again; expired at Stripe, plain Free",
+    confirming?.message?.text === PLAN.confirming && confirming.message.kind === "news" && confirming.tally === PLAN.free && waiting?.status === "incomplete"
+    && heldBack === "/account" && said?.message?.text === PLAN.confirming && said.tally === PLAN.free && JSON.stringify(said.buttons) === "[]" && expired?.status === "incomplete_expired",
+    { confirming, waiting, heldBack, said, expired });
 
   // ── paid ───────────────────────────────────────────────────────────────────────────────────────
   await pia.page.goto(`${origin}/pro`);

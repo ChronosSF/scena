@@ -18,7 +18,9 @@
 // on Free with "Your plan", /pro in light, dark and on a phone, and an account paying at a stand-in
 // for Stripe (tools/outside.ts), back at its account page on Pro; then the stats page,
 // with the sheets' sample numbers: Pia's on Free in light, dark and on a phone, and that account on
-// Pro at 30 days, its counts from a stand-in for Analytics Engine's SQL API (tools/outside.ts).
+// Pro at 30 days, its counts from a stand-in for Analytics Engine's SQL API (tools/outside.ts); then
+// what follows the payment (sheet AE): the inspector's "Made with Scena" row on Pro and on Free, and
+// the account on Pro whose renewal fails at the stand-in, in its seven days and after them.
 
 import { createHash, randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -91,7 +93,7 @@ const found = stackStatus();
 const PORT = 3193;
 // the stats page's counts: a stand-in for Analytics Engine's SQL API (tools/outside.ts); and /pro's payment, a stand-in for Stripe
 const stand = "stack" in found ? await startOutside(memoryStore().store, `http://localhost:${PORT}`) : null;
-const OUTSIDE = ["SCENA_ANALYTICS_API_TOKEN", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_STRIPE_SECRET_KEY", "SCENA_STRIPE_PRICE_YEAR", "SCENA_STRIPE_PRICE_MONTH", "SCENA_STRIPE_URL"].map((k) => [k, stand?.env[k] ?? ""]);
+const OUTSIDE = ["SCENA_ANALYTICS_API_TOKEN", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_STRIPE_SECRET_KEY", "SCENA_STRIPE_PRICE_YEAR", "SCENA_STRIPE_PRICE_MONTH", "SCENA_STRIPE_URL", "SCENA_STRIPE_WEBHOOK_SECRET"].map((k) => [k, stand?.env[k] ?? ""]);
 const PRO = "shots-pro@example.com";
 const server = "stack" in found
   ? await serveWeb(PORT, { ...appEnv(found.stack, `http://localhost:${PORT}`), SCENA_GOOGLE_SIGN_IN: "off", ...Object.fromEntries(OUTSIDE) }).catch((e: Error) => { console.log(`skipped the sign-in shots: ${e.message}`); return null; })
@@ -339,6 +341,31 @@ if (server) {
       await pageShot(visitor, "/stats", "app-stats-dark.png", 1024, chart, true);
       await pageShot(visitor, "/stats", "app-stats-375.png", 375, chart);
       await pageShot(proPerson, "/stats?days=30", "app-stats-pro.png", 1024, chart);
+
+      // ── what follows the payment (sheet AE): the inspector's "Made with Scena" row on Pro and on Free, and
+      // the account page in a renewal's failed payment's seven days and after them, told by the stand-in's events
+      const wordsShot = async (p: typeof pia, name: string) => {
+        await p.page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+        await p.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
+        await p.page.goto(`${server.origin}/studio`);
+        await h.studioReady(p);
+        await p.page.eval(`sceneStudio.store.select(null)`);
+        await settled(() => p.page.eval<boolean>(`!!document.querySelector('[data-ui="badge-row"]')`), (ok) => ok, 10_000);
+        await p.page.eval(`document.querySelector('[data-ui="badge-row"]').scrollIntoView({ block: "center" }); document.activeElement?.blur()`);
+        await sleep(400); // past the colours' transitions
+        const box = await p.page.eval<{ x: number; y: number; width: number; height: number }>(`(() => { const r = document.querySelector('[data-ui="badge-row"]').closest(".section").getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+        const { data } = await p.page.send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 2 } });
+        writeFileSync(join(out, name), Buffer.from(data, "base64"));
+        console.log(`wrote docs/design/${name}`);
+      };
+      await wordsShot(proPerson, "studio-badge-pro.png");
+      await wordsShot(pia, "studio-badge-free.png");
+      const [paying] = await h.sql<{ sub: string }[]>`select s.stripe_subscription_id as sub from subscriptions s join users u on u.id = s.user_id where u.email = ${PRO}`;
+      await stand!.stripe.renew(paying!.sub, false);
+      await pageShot(proPerson, "/account", "app-account-plan-failed.png", 1024, '[data-ui="plan-update"]');
+      // the clock: the seven days over
+      await h.sql`update subscriptions set grace_until = now() - interval '1 minute' where user_id = (select id from users where email = ${PRO})`;
+      await pageShot(proPerson, "/account", "app-account-plan-lapsed.png", 1024, '[data-ui="plan-update"]');
     } finally {
       await h.done();
     }

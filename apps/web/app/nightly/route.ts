@@ -2,8 +2,12 @@
 // with the project's cron secret as a bearer token (publishing/job.ts; the deploy sets both up,
 // docs/adr/0016-abuse-controls.md). Anyone else, and any other method, gets what an address with
 // nothing at it gets: the proxy sends them to the app's own page for one (proxy.ts), and this asks
-// again, first, whatever is in front of it. A run that comes twice, or sooner than a day after the
-// last, does nothing twice: the links it asks about are only the pages due (packages/db,
+// again, first, whatever is in front of it. First, Pro's ends that only the clock brings
+// (billing/nightly.ts; docs/adr/0022-webhooks.md): recorded, a page's "Made with Scena" given back
+// where its account is no longer on Pro, Stripe read again first for a row that may only be late
+// (where publishing is set up), and the ids of Stripe's events
+// handled long ago removed, within the links' share of the run. A run that comes twice, or sooner
+// than a day after the last, does nothing twice: the links it asks about are only the pages due (packages/db,
 // pagesToCheck). After the links and the addresses, with the time they leave, the deletions that
 // stopped after their transaction are finished, and the holds of deleted accounts' addresses that
 // are over are removed (account/delete.ts, finishDeletions; docs/adr/0017-legal-and-privacy.md),
@@ -27,7 +31,10 @@
 import { notFound } from "next/navigation";
 import { finishDeletions, type Finished } from "../../account/delete.ts";
 import { finishingQueries } from "../../account/queries.ts";
+import { plansNightly, type PlansRun } from "../../billing/nightly.ts";
+import { plansQueries } from "../../billing/queries.ts";
 import { whatFailed } from "../../drafts/save.ts";
+import { followPlanFor } from "../../publishing/decide.ts";
 import { mayRun } from "../../publishing/job.ts";
 import { takeDownQueries } from "../../publishing/queries.ts";
 import { NIGHTLY, nightly, type NightlyRun } from "../../publishing/takedown.ts";
@@ -64,6 +71,12 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   const q = takeDownQueries();
+  let plans: PlansRun | null = null;
+  try {
+    plans = await plansNightly(plansQueries(q.outside ? (userId, pageId) => followPlanFor(q, userId, pageId) : null), linksInTime);
+  } catch (e) {
+    console.error(`nightly: Pro's ends could not be gone through: ${whatFailed(e)}`);
+  }
   let run: NightlyRun | null = null;
   if (!q.outside) console.error("nightly: publishing is not set up on this server, so no link was checked and no page followed");
   else {
@@ -89,14 +102,15 @@ export async function GET(request: Request): Promise<Response> {
     }
   }
   const said = [
+    plans && `Pro ended by the clock ${plans.lapsed}, lines given back ${plans.lines}, still waiting ${plans.waiting}, events forgotten ${plans.forgotten}`,
     run && `checked ${run.checked}, taken down ${run.takenDown}, could not be checked ${run.unchecked}, followed ${run.followed}, still waiting ${run.waiting}`,
     deletions && `deletions finished ${deletions.finished}, still waiting ${deletions.waiting}, holds ended ${deletions.holdsEnded}`,
     counts && countsSaid(counts),
   ].filter(Boolean);
   if (said.length) console.log(`nightly: ${said.join("; ")}; ${took()}`);
   if (!q.outside || !c.ask) return new Response(null, { status: 503 });
-  if (!run || !deletions || !counts) return new Response(null, { status: 500 });
-  return Response.json({ ...run, deletions, counts });
+  if (!plans || !run || !deletions || !counts) return new Response(null, { status: 500 });
+  return Response.json({ ...run, plans, deletions, counts });
 }
 
 /** Every other method: nothing here. */

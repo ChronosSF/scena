@@ -134,6 +134,13 @@
       "when": 1797067291929,
       "tag": "0018_subscriptions",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797092122398,
+      "tag": "0019_stripe_events",
+      "breakpoints": true
     }
   ]
 }

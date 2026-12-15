@@ -82,8 +82,9 @@ export const PRIVACY: LegalText = {
       "When you publish, and once a day while your page is published, we send the web addresses of your links to Google's Web Risk service, to check that they are safe. Nothing else about you or your page goes with them.",
       // "If you buy Pro, …" added for item 20 on 12 December 2026, approved by the founder with sheet AD the same day ("Approve");
       // "To open that page we give Stripe your email address." added in item 20's review the same day, approved by the founder the
-      // same day ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 5's table)
-      "If your page is taken down, we email you to say why. If you buy Pro, you pay on Stripe's page: we never see your card's number. To open that page we give Stripe your email address. We keep which plan you are on, until when it is paid, and Stripe's reference for you.",
+      // same day ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 5's table); "Stripe tells us when a payment goes through or
+      // fails; if one fails, we email you." added for item 21 the same day, approved by the founder with sheet AE ("Approve")
+      "If your page is taken down, we email you to say why. If you buy Pro, you pay on Stripe's page: we never see your card's number. To open that page we give Stripe your email address. We keep which plan you are on, until when it is paid, and Stripe's reference for you. Stripe tells us when a payment goes through or fails; if one fails, we email you.",
     ] },
     { heading: "What the app counts", body: [
       `To see whether Scena is easy to start with, the app counts how many browsers arrive from a page's "Made with Scena" link, open the app, start a page, sign up and publish. For that it keeps a random number in your browser's storage on app.scena.example. It is not a cookie, it is never sent to a published page, and by itself it says nothing about you. Once you sign up, these steps are linked to your account until you delete it.`,
@@ -162,9 +163,10 @@ export const TERMS: LegalText = {
     // "Free and Pro", for "The free plan", for item 20 on 12 December 2026, approved by the founder with sheet AD the same day ("Approve"). The
     // prices are PRICES' (billing/messages.ts), in words dated with the text; test/legal.test.ts holds the two the same. The sheet's
     // sentence on a failed payment ("If a payment fails, we email you and try again; after 7 days without payment your account goes
-    // back to Free.") comes with item 21, which makes it true, after "…we return what you paid."
+    // back to Free.") added for item 21 the same day, which makes it true (billing/webhook.ts), after "…we return what you paid.",
+    // approved with sheet AD and again with sheet AE ("Approve")
     { heading: "Free and Pro", body: [
-      `A free page carries "Made with Scena" at its foot, and stays free. Pro costs €7 a month or €60 a year, VAT included. You pay in advance on Stripe's page, and Pro renews for the same time until you cancel. You can cancel at any time from your account page: Pro then stays until the end of the time you paid for, and nothing more is charged. If you bought Pro less than 14 days ago and have changed your mind, write to us and we return what you paid. When Pro ends, your page stays online with everything a free page has. If the price changes, we email you at least 30 days before your next payment.`,
+      `A free page carries "Made with Scena" at its foot, and stays free. Pro costs €7 a month or €60 a year, VAT included. You pay in advance on Stripe's page, and Pro renews for the same time until you cancel. You can cancel at any time from your account page: Pro then stays until the end of the time you paid for, and nothing more is charged. If you bought Pro less than 14 days ago and have changed your mind, write to us and we return what you paid. If a payment fails, we email you and try again; after 7 days without payment your account goes back to Free. When Pro ends, your page stays online with everything a free page has. If the price changes, we email you at least 30 days before your next payment.`,
     ] },
     { heading: "If something goes wrong", body: [
       "We work to keep pages online and your work safe, but we cannot promise that the service never stops or never loses anything; keep your own copy of what matters (you can export your page and download your data). As far as the law allows, we are not liable for losses that follow from using Scena. Nothing here takes away rights the law gives you as a consumer.",

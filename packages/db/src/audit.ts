@@ -13,9 +13,11 @@ export interface AuditEntry {
   /**
    * What was done, as a dotted name: "page.publish". A page's address writes three: its first
    * ("handle.choose"), a change ("handle.change"), and one taken from it ("handle.release").
-   * Publishing writes four (revisions.ts): "page.publish", "page.unpublish",
-   * "page.publish-before", and "page.follow-address", the live page made live at its new
-   * address after a change of address, which nobody pressed Publish for. Taking a page down for
+   * Publishing writes five (revisions.ts): "page.publish", "page.unpublish",
+   * "page.publish-before", "page.follow-address", the live page made live at its new
+   * address after a change of address, which nobody pressed Publish for, and "page.follow-plan",
+   * the live page given its badge back once its account's Pro ended. The plan's changes are
+   * billing.ts's "plan.*" (planChange, recordLapses). Taking a page down for
    * abuse writes two: "page.take-down", by the admin or by nobody (the nightly check), and
    * "page.allow-publishing", the admin's hold lifted; and the admin dismissing a page's reports,
    * "page.dismiss-reports".

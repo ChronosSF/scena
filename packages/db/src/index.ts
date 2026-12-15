@@ -8,12 +8,12 @@
 export { connect, disconnect, type ConnectOptions, type Database } from "./client.ts";
 export { createUser, getUser, noteSeen, type NewUser, type User } from "./users.ts";
 export { changeHandle, createPage, getPageByHandle, getPageById, getPageByUser, handleAvailability, saveDraft, type AtTheEdge, type ListedLink, type Page, type PageStatus, type TakeDownReason, type TakenDownAt, type TellEdge } from "./pages.ts";
-export { allowPublishing, followAddress, notARevision, noteLinksChecked, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, takePageDown, unpublishPage, type Made, type Publication, type Published, type Rendered, type Revision, type TakeDown } from "./revisions.ts";
+export { allowPublishing, followAddress, followPlan, notARevision, noteLinksChecked, pagesAstray, pagesTakenDown, pagesToCheck, pagesWithoutBadge, publicationOf, publishPage, publishVersionBefore, takePageDown, unpublishPage, type Made, type Publication, type Published, type Rendered, type Revision, type TakeDown } from "./revisions.ts";
 export { dismissReports, fileReport, openReports, REPORT_TEXT_MAX, type ReportReason, type Reported } from "./reports.ts";
 export { PUBLISH_LIMIT, REPORT_LIMIT, takePublishTurn } from "./limits.ts";
 export { writeAudit, type AuditEntry } from "./audit.ts";
 export { accountExport, accountsBeingDeleted, accountToDelete, deleteAccount, endHolds, forgetAccount, type AccountExport, type Deleted, type ToDelete } from "./account.ts";
-export { forgetSubscription, noteSubscription, paidFor, subscriptionOf, SUBSCRIPTION_STATUSES, type Subscription, type SubscriptionStatus } from "./billing.ts";
+export { accountOfSubscription, ended, eventHandled, EVENTS_KEPT_DAYS, forgetEvents, forgetSubscription, graceAfter, noteSubscription, paidFor, payingAt, recordLapses, subscriptionOf, SUBSCRIPTION_STATUSES, thank, type Noted, type Subscription, type SubscriptionStatus } from "./billing.ts";
 export { countsBy, countsByDay, daysCounted, hasCounts, noteDayCounted, OTHERS, pagesCounted, setDayCounts, type CountedBy, type DayCount } from "./stats.ts";
 export { activationFunnel, notePublished, noteStep, type Activation, type BrowserStep } from "./activation.ts";
 export { handleProblem, heldHandle, type HandleAvailability } from "./handles.ts";

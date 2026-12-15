@@ -45,7 +45,7 @@ describe("the policy", () => {
     expect(paying.replace(" https://checkout.stripe.com https://billing.stripe.com", "")).toBe(policy);
     expect(directives(policyFor({ nonce: NONCE, pageRuntimeSha256: RUNTIME_SHA256, payments: ["http://127.0.0.1:53210"] }))["form-action"]).toEqual(["'self'", "http://127.0.0.1:53210"]);
     // a stand-in at this machine's IPv6 address, which the configuration takes (billing/config.ts): its origin as the configuration gives it
-    const v6 = paymentPages({ SCENA_STRIPE_SECRET_KEY: "sk_test_madeUp01", SCENA_STRIPE_PRICE_YEAR: "price_Y", SCENA_STRIPE_PRICE_MONTH: "price_M", SCENA_STRIPE_URL: "http://[::1]:53210/stripe" });
+    const v6 = paymentPages({ SCENA_STRIPE_SECRET_KEY: "sk_test_madeUp01", SCENA_STRIPE_PRICE_YEAR: "price_Y", SCENA_STRIPE_PRICE_MONTH: "price_M", SCENA_STRIPE_WEBHOOK_SECRET: "whsec_madeUp01", SCENA_STRIPE_URL: "http://[::1]:53210/stripe" });
     expect(v6).toEqual(["http://[::1]:53210"]);
     expect(directives(policyFor({ nonce: NONCE, pageRuntimeSha256: RUNTIME_SHA256, payments: v6 }))["form-action"]).toEqual(["'self'", "http://[::1]:53210"]);
     for (const wrong of ["http://[::1", "http://[::1]]:5", "http://[evil.example]", "http://[::1]:5/x"]) expect(() => policyFor({ nonce: NONCE, pageRuntimeSha256: RUNTIME_SHA256, payments: [wrong] }), wrong).toThrow(/an origin/);

@@ -16,7 +16,8 @@
 // SQL API (tools/takedown-checks.ts), and from there the stats page (tools/stats-checks.ts) and /admin's speed for
 // visitors (tools/speed-checks.ts); the Privacy and Terms pages with the
 // links to them (tools/legal-checks.ts); the account page, its export and its deletion
-// (tools/account-checks.ts); Pro, paid for at a stand-in for Stripe's pages (tools/pro-checks.ts);
+// (tools/account-checks.ts); Pro, paid for at a stand-in for Stripe's pages (tools/pro-checks.ts), and
+// what follows the payment, from Stripe's events (tools/webhook-checks.ts);
 // and the accessibility pass: axe on the app's pages and the studio as
 // mounted, each form by the keyboard alone (tools/a11y-web-checks.ts, docs/research/a11y-m2.md).
 // Screenshots go to tools/out/.
@@ -51,6 +52,7 @@ import { appEnv, stackStatus, type Stack } from "./stack.ts";
 import { takeDownChecks } from "./takedown-checks.ts";
 import { themeFaceChecks } from "./theme-face-checks.ts";
 import { tryChecks } from "./try-checks.ts";
+import { webhookChecks } from "./webhook-checks.ts";
 import { TWO_FRAMES } from "./typeface-checks.ts";
 import { NO_SIGN_IN, answers, serveWeb, type WebServer } from "./web-server.ts";
 
@@ -558,12 +560,21 @@ if (!signInSkipped) {
     const proStarted = Date.now();
     await proChecks({ chrome, origin, stack, check, out, here });
     console.log(`NOTE  Pro's checks took ${Math.round((Date.now() - proStarted) / 1000)} s`);
+    console.log("NOTE  what follows the payment: Stripe's events, the seven days, the email, the studio's switch, the line back when Pro ends");
+    const eventsStarted = Date.now();
+    await webhookChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
+    console.log(`NOTE  the events' checks took ${Math.round((Date.now() - eventsStarted) / 1000)} s`);
     if (server) {
       // the server's own log, which says why a payment failed (billing/pro.ts): read, and holding no key
       const said = server.said();
       check("the server's log says why Stripe failed in Pro's checks, and holds Stripe's key nowhere",
         said.includes("billing: no payment was started: Stripe answered 503 (api_error)") && said.includes("billing: no payment was started: Stripe did not answer (TimeoutError)") && !said.includes(here.env.SCENA_STRIPE_SECRET_KEY!),
         said.split("\n").filter((l) => l.startsWith("billing:")).slice(0, 6));
+      // what the events' route said: the three the checks provoked (two signatures that do not hold, one event of the other mode), and no event it could not handle
+      const events = said.split("\n").filter((l) => /^billing: (a request to the events' route|an event|Stripe's event)/.test(l)).sort();
+      check("the server's log says of Stripe's events only what the checks provoked, an event it could not handle never among them, and holds the signing secret nowhere",
+        JSON.stringify(events) === JSON.stringify(["billing: a request to the events' route was refused: its signature does not hold", "billing: a request to the events' route was refused: its signature does not hold",
+          "billing: an event of live mode was not handled, the key being of test mode"]) && !said.includes(here.env.SCENA_STRIPE_WEBHOOK_SECRET!), events);
     }
     console.log("NOTE  the accessibility pass: axe, the keyboard alone, the live regions, reduced motion");
     await a11yWebChecks({ chrome, origin, stack, check, out, here });

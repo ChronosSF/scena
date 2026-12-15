@@ -286,6 +286,13 @@ export interface PageDocument {
   seo: { title?: string; description?: string };
   /** Set by the server from the plan at publish. */
   badge: boolean;
+  /**
+   * EXT: the owner's choice to leave "Made with Scena" off the published page, which the web app's
+   * publish honours on Pro alone (apps/web/publishing/rules.ts, asPublished); absent, the line is
+   * there. True or no key, never false, so that "not chosen" has one form. The renderer reads
+   * `badge`, never this. docs/adr/0022-webhooks.md
+   */
+  hideBadge?: true;
   /** EXT: the page owner's prompt and drawing label */
   copy?: Copy;
 }

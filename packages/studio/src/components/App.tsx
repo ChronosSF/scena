@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { fontFaces, pageCss, resolvePalette } from "@scena/renderer";
 import { TYPEFACES } from "@scena/scene";
 import { store, useStudio, type Tab } from "../store.ts";
-import { hostHooks, type StudioAddress, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "../host.ts";
+import { hostHooks, type StudioAddress, type StudioBadge, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "../host.ts";
 import { toast } from "../ui.ts";
 import * as actions from "../actions.ts";
 import { useNarrow } from "../hooks.ts";
@@ -55,6 +55,13 @@ export interface StudioProps {
    */
   address?: StudioAddress;
   /**
+   * The "Made with Scena" row at the end of the inspector's "Words", where the host publishes the page
+   * (the web app, for a signed-in person whose page the account keeps; host.ts says what each part
+   * is): a switch for the line at the foot of the published page, the host's words under it, and
+   * whether the host holds it on. The single-file build leaves it out, and has no such row.
+   */
+  badge?: StudioBadge;
+  /**
    * A strip under the top bar with the host's news and its control (the web app: "sign in to
    * save and publish", for a visitor who is not signed in, once they have changed something; "you
    * have unpublished changes", for a published page whose work has moved on; "your page was taken
@@ -106,7 +113,7 @@ const control: StudioControl = {
   },
 };
 
-export function App({ account, saving, address, notice, menu, publish, fonts }: StudioProps = {}) {
+export function App({ account, saving, address, badge, notice, menu, publish, fonts }: StudioProps = {}) {
   const { sel, view, rev, forceMotion, tab, scene, page } = useStudio();
 
   // The host's callbacks, for the store to call (host.ts). The latest props are read each time,
@@ -250,7 +257,7 @@ export function App({ account, saving, address, notice, menu, publish, fonts }: 
           </section>
         ) : null}
         {/* in Preview the inspector is beside the page, or under it on a phone, with no tabs */}
-        <Inspector hidden={narrow && view === "edit" && tab !== "inspect"} address={address} />
+        <Inspector hidden={narrow && view === "edit" && tab !== "inspect"} address={address} badge={badge} />
         <div className="drop-veil" aria-hidden="true"><p>Drop to add your drawings</p></div>
       </div>
       <input ref={importInput} type="file" id="import-file" accept=".json,application/json" multiple hidden

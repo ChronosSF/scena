@@ -130,13 +130,13 @@ export const KEEP = {
 export const timeOf = (d: Date, timeZone?: string): string => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", ...(timeZone ? { timeZone } : {}) }).format(d);
 
 /**
- * A day, in the person's own time zone (the browser's) and in the words the app writes in: "24
- * November", or "24 November 2025" in a year other than this one (publishing/messages.ts says when
- * a page was taken down with it).
+ * A day, in the person's own time zone (the browser's) or `timeZone`, and in the words the app writes
+ * in: "24 November", or "24 November 2025" in a year other than this one (publishing/messages.ts says
+ * when a page was taken down with it; billing/messages.ts, a failed payment's email, in UTC).
  */
-export function dayOf(at: number, now: number): string {
-  const d = new Date(at);
-  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", ...(d.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" }) }).format(d);
+export function dayOf(at: number, now: number, timeZone?: string): string {
+  const zone = timeZone ? { timeZone } : {}, year = (t: number) => new Intl.DateTimeFormat("en-GB", { year: "numeric", ...zone }).format(t);
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", ...(year(at) === year(now) ? {} : { year: "numeric" }), ...zone }).format(at);
 }
 
 /**

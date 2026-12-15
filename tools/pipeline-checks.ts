@@ -36,7 +36,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
-import { followAddress, getPageByUser, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, PUBLISH_LIMIT } from "@scena/db";
+import { followAddress, followPlan, getPageByUser, publishPage, publishVersionBefore, saveDraft, subscriptionOf, takePublishTurn, unpublishPage, PUBLISH_LIMIT } from "@scena/db";
+import { planOf } from "../apps/web/account/plan.ts";
 import { esc, renderPage, resolvePalette, RUNTIME_SHA256 } from "@scena/renderer";
 import { ADDRESS_PREFIX } from "@scena/scene";
 import { DESK_SCENE } from "@scena/scenes";
@@ -292,7 +293,8 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     who: async () => ({ ok: true, account: { id: s.user, emailVerified: true } }),
     pageOf: (userId) => getPageByUser(db, userId), published: (page) => publishedPage(db, page),
     publish: (input, tell) => publishPage(db, input, tell), unpublish: (input, tell) => unpublishPage(db, input, tell), before: (input, tell) => publishVersionBefore(db, input, tell),
-    follow: (input, tell) => followAddress(db, input, tell),
+    follow: (input, tell) => followAddress(db, input, tell), followPlan: (input, tell) => followPlan(db, input, tell),
+    plan: async (userId) => planOf(await subscriptionOf(db, userId), Date.now()),
     notePublished: async () => 0, turn: async () => true, outside: here.outside, card: (scene, page) => drawCard(scene, page, FONTS_DIR),
   });
   const publishElsewhere = async (email: string) => { const s = await stored(email); const a = await publishFor(elsewhere(s), { revision: s.revision }); if (!a.ok) throw new Error(`not published elsewhere: ${a.reason}`); return a; };

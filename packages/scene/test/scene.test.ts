@@ -105,6 +105,17 @@ describe("validation", () => {
     p.theme.palette = "violet-lime";
     expect(validatePage(p)).toEqual([]);
   });
+
+  test("hideBadge, the owner's choice to leave \"Made with Scena\" off: true, or no key; nothing else, false included, so that \"not chosen\" has one form", () => {
+    const p = clone(pia) as any;
+    expect(validatePage(p, desk)).toEqual([]);
+    p.hideBadge = true;
+    expect(validatePage(p, desk)).toEqual([]);
+    for (const bad of [false, "true", 1, null]) {
+      p.hideBadge = bad;
+      expect(validatePage(p, desk), JSON.stringify(bad)).toEqual(["hideBadge: expected true, or no key"]);
+    }
+  });
 });
 
 describe("migration", () => {

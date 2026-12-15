@@ -124,6 +124,21 @@ export interface StudioAddress {
 }
 
 /**
+ * The "Made with Scena" row, the last of the inspector's "Words" (StudioProps.badge; the web app, for
+ * a signed-in person whose page the account keeps): a switch for the line at the foot of the
+ * published page, which the page's `hideBadge` keeps, on while it is absent; switching it is a change
+ * of the page like any other. The words under it are the host's, as is whether it may be switched:
+ * `held`, the host holds it on (the web app, on Free), drawn on and unavailable whatever the page
+ * says, which keeps its choice for when it may be switched again, with the host's link after the
+ * words (in this tab). The studio knows nothing of plans. docs/adr/0022-webhooks.md
+ */
+export interface StudioBadge {
+  /** The line under the switch: its description. */
+  hint: string;
+  held?: { link: { words: string; href: string } };
+}
+
+/**
  * A strip under the top bar with the host's news and its control (StudioProps.notice; the web
  * app's "sign in to save and publish" bar, its "you have unpublished changes", and its "your page
  * was taken down"). The words and the control are the host's, and the host decides when there is

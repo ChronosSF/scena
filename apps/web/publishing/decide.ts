@@ -32,6 +32,7 @@ import { notARevision, publicationOf, type Database, type Made, type Page, type 
 import { CARD_HEADERS, cardKey, cardPath, pageKey, SCRIPT_SHA256 } from "@scena/edge/contract";
 import { RUNTIME_SHA256, renderPage } from "@scena/renderer";
 import { publicUrl, type PageDocument, type SceneDocument } from "@scena/scene";
+import type { Plan } from "../account/plan.ts";
 import { canonical } from "../drafts/canonical.ts";
 import { isObject, whatFailed, type Asking, type DraftQueries } from "../drafts/save.ts";
 import { publishedOf, type Published, type PublishingAnswer } from "./answer.ts";
@@ -54,9 +55,13 @@ export interface PublishingQueries extends Pick<DraftQueries, "pageOf" | "publis
   who(): Promise<Asking<{ id: string; emailVerified: boolean }>>;
   publish(input: { pageId: string; userId: string; revision: number; made: Made | null; badge: boolean }, tell: TellEdge): Promise<Done>;
   unpublish(input: { pageId: string; userId: string }, tell: TellEdge): Promise<Done>;
-  before(input: { pageId: string; userId: string; from: string; made: Rendered | null }, tell: TellEdge): Promise<Done>;
+  before(input: { pageId: string; userId: string; from: string; made: Rendered | null; badge?: true }, tell: TellEdge): Promise<Done>;
   /** The live work made live at the page's address after a change of it (packages/db, followAddress). */
-  follow(input: { pageId: string; userId: string; made: Rendered | null }, tell: TellEdge): Promise<Done>;
+  follow(input: { pageId: string; userId: string; made: Rendered | null; badge?: true }, tell: TellEdge): Promise<Done>;
+  /** The live work given its badge back once the account's Pro has ended (packages/db, followPlan). */
+  followPlan(input: { pageId: string; userId: string; made: Rendered | null }, tell: TellEdge): Promise<Done>;
+  /** The account's plan now (auth/db.ts, planNow): what its page is published with (rules.ts, asPublished). */
+  plan(userId: string): Promise<Plan>;
   /** Records the "published" step for each browser the person signed in from (packages/db, notePublished). */
   notePublished(userId: string): Promise<number>;
   /** Notes a publish of the account's when it may publish now, and answers whether it may (packages/db, takePublishTurn). */
@@ -191,19 +196,20 @@ async function written(q: Pick<PublishingQueries, "pageOf">, outside: Outside, p
 
 /**
  * Asks the database (`ask`) with nothing made, and answers what it answers; when that is `render`
- * (after a change of address, or for "the version before": a revision of the page to be shown at
- * an address it was not rendered for), takes a publish turn (LIMITED with none left, nothing
- * changed), renders that revision as the account publishes it at that address (rules.ts,
- * asPublished, the one place a plan is asked), uploads it as a publish's is, and asks again with it
+ * (after a change of address, for "the version before": a revision of the page to be shown at an
+ * address it was not rendered for, or with the badge it was not rendered with), takes a publish turn
+ * (LIMITED with none left, nothing changed; none for the badge put back once Pro has ended, which
+ * nobody pressed anything for, `turn` false), renders that revision as the account publishes it at
+ * that address on `plan` (rules.ts, asPublished), uploads it as a publish's is, and asks again with it
  * made, for the database to write as the same work (packages/db, Rendered); what it uploaded is
  * removed when the database does not write it (written). The work is not checked again, nor its
  * links asked about: it was, when it was published.
  */
-async function rendering(q: Pick<PublishingQueries, "turn" | "card" | "pageOf">, outside: Outside, page: { pageId: string; userId: string }, ask: (made: Rendered | null) => Promise<Done>): Promise<Done | typeof LIMITED> {
+async function rendering(q: Pick<PublishingQueries, "turn" | "card" | "pageOf">, outside: Outside, page: { pageId: string; userId: string }, plan: Plan, ask: (made: Rendered | null) => Promise<Done>, turn = true): Promise<Done | typeof LIMITED> {
   const done = await ask(null);
   if (!done.ok || !done.render) return done;
-  if (!(await q.turn(page.userId))) return LIMITED;
-  const { revision, handle } = done.render, document = asPublished(revision.document, handle);
+  if (turn && !(await q.turn(page.userId))) return LIMITED;
+  const { revision, handle } = done.render, document = asPublished(revision.document, handle, plan);
   const made: Rendered = { ...(await upload(outside, page.pageId, document, q.card)), of: revision.id, handle, badge: document.badge === true };
   return written(q, outside, page, made, () => ask(made));
 }
@@ -216,7 +222,8 @@ async function rendering(q: Pick<PublishingQueries, "turn" | "card" | "pageOf">,
  * transaction, which writes the revision whole and tells the edge before it commits; what was
  * uploaded is removed again when the transaction does not write it (written). What is
  * checked, rendered, written and compared with the live page is the draft as the account publishes
- * it (rules.ts, asPublished: with the badge, whatever the draft says). A draft that is live
+ * it on its plan as the server reads it now (rules.ts, asPublished: with the badge on Free, whatever
+ * the draft or the request says; on Pro, as the owner chose). A draft that is live
  * already is not checked, rendered or uploaded again: the transaction finds nothing
  * to write, and tells the edge again what the address shows. Once a publish has gone through, the
  * "published" activation step is recorded; a step that cannot be recorded goes to the server's
@@ -246,7 +253,7 @@ export async function publishFor(q: PublishingQueries, sent: unknown): Promise<P
     if (page.takenDown?.by === "admin") return { ok: false, reason: "held", published };
     if (page.draftRevision !== revision) return { ok: false, reason: "moved", published };
     if (page.handle === null) return { ok: false, reason: "no-address" };
-    const draft = asPublished(page.draft, page.handle);
+    const draft = asPublished(page.draft, page.handle, await q.plan(userId));
     const live = published.status === "published" && canonical(published.page) === canonical(draft);
     if (!live) {
       const stops = stopsOf(draft);
@@ -288,9 +295,10 @@ export async function unpublishFor(q: PublishingQueries): Promise<PublishingAnsw
  * moving the pointer takes no turn.
  */
 export async function versionBeforeFor(q: PublishingQueries, sent: unknown): Promise<PublishingAnswer> {
-  return onTheirPage(q, false, "pointed back", (page, tell, outside) => {
-    const from = text(isObject(sent) ? sent.from : undefined);
-    return rendering(q, outside, page, (made) => q.before({ ...page, from, made }, tell));
+  return onTheirPage(q, false, "pointed back", async (page, tell, outside) => {
+    const from = text(isObject(sent) ? sent.from : undefined), plan = await q.plan(page.userId);
+    // on Free, never a revision rendered without the badge on Pro: one with it, or rendered with it
+    return rendering(q, outside, page, plan, (made) => q.before({ ...page, from, made, ...(plan === "free" ? { badge: true } : {}) }, tell));
   });
 }
 
@@ -307,11 +315,12 @@ export async function versionBeforeFor(q: PublishingQueries, sent: unknown): Pro
  * (takedown.ts, by the founder's decision of 7 December 2026). It answers what is published now,
  * read again when the render was refused; it throws only when that cannot be read.
  */
-export async function followAddressFor(q: Pick<PublishingQueries, "pageOf" | "published" | "turn" | "outside" | "card" | "follow">, userId: string, pageId: string): Promise<Published> {
+export async function followAddressFor(q: Pick<PublishingQueries, "pageOf" | "published" | "turn" | "outside" | "card" | "follow" | "plan">, userId: string, pageId: string): Promise<Published> {
   const outside = q.outside;
   if (outside) {
     try {
-      const done = await told(q.pageOf, userId, outside, (tell) => rendering(q, outside, { pageId, userId }, (made) => q.follow({ pageId, userId, made }, tell)));
+      const plan = await q.plan(userId);
+      const done = await told(q.pageOf, userId, outside, (tell) => rendering(q, outside, { pageId, userId }, plan, (made) => q.follow({ pageId, userId, made, ...(plan === "free" ? { badge: true } : {}) }, tell)));
       if (done.ok) return publishedOf(done.publication);
       console.error(`publishing: the page was not rendered again at its address (${done.reason})${"problems" in done ? `: ${done.problems.join("; ")}` : ""}`);
     } catch (e) {
@@ -320,4 +329,29 @@ export async function followAddressFor(q: Pick<PublishingQueries, "pageOf" | "pu
   }
   const page = await q.pageOf(userId);
   return page ? q.published(page) : { status: "draft" };
+}
+
+/**
+ * When the account's Pro has ended (docs/adr/0022-webhooks.md, Decision 12; sheet AE, "When Pro
+ * ends"): its page, live without "Made with Scena", is made live with it, by itself, the same work
+ * at its address with the badge alone changed (packages/db, followPlan), with no publish turn, its
+ * draft and whether its work has moved on from what is published untouched. Asked once the account
+ * is found Free, by the one that found it: Stripe's event whose write left the row Free
+ * (billing/webhook.ts) and the nightly job for the ends the clock brings, after reading Stripe again
+ * (billing/nightly.ts); it asks the plan no more. A page live with the line, or not live, is left as
+ * it is, nothing written and nothing told to the edge. Answers whether the page is now so (live with
+ * the badge, or not live); false when it could not be done, the reason in the log, for the nightly
+ * job to try again.
+ */
+export async function followPlanFor(q: Pick<PublishingQueries, "pageOf" | "turn" | "outside" | "card" | "followPlan">, userId: string, pageId: string): Promise<boolean> {
+  const outside = q.outside;
+  if (!outside) return false;
+  try {
+    const done = await told(q.pageOf, userId, outside, (tell) => rendering(q, outside, { pageId, userId }, "free", (made) => q.followPlan({ pageId, userId, made }, tell), false));
+    if (done.ok) return done.publication.live === null || done.publication.live.document.badge === true;
+    console.error(`publishing: the page was not given its badge back (${done.reason})${"problems" in done ? `: ${done.problems.join("; ")}` : ""}`);
+  } catch (e) {
+    console.error(`publishing: the page was not given its badge back: ${whatFailed(e)}`);
+  }
+  return false;
 }

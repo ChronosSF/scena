@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, ExternalLink, Maximize2, RotateCw, Shapes, Trash2 } from "lucide-react";
 import { ADDRESS_PREFIX, HANDLE_RULE, LIMITS, isHandle, safeHref, type CommissionStatus, type Layer, type LinkContent, type Motion, type ObjectLayer, type SlotKind } from "@scena/scene";
 import { addressOf, store, useStudio } from "../store.ts";
-import type { StudioAddress } from "../host.ts";
+import type { StudioAddress, StudioBadge } from "../host.ts";
 import { useNarrow, useReducedMotion } from "../hooks.ts";
 import { CANVASES, KIND_LABELS, SURFACES, canTurnOff, currentSurface, defaultLink, getLayer, isBuiltIn, offeredPalettes, slotOf, type Surface } from "../model.ts";
 import { drawingThumb, thumbTheme } from "../thumbs.ts";
@@ -16,7 +16,7 @@ import { isBackground } from "../board.ts";
 
 const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
-export function Inspector(props: { hidden?: boolean; address?: StudioAddress | undefined }) {
+export function Inspector(props: { hidden?: boolean; address?: StudioAddress | undefined; badge?: StudioBadge | undefined }) {
   const { scene, sel, focus, view } = useStudio();
   const narrow = useNarrow();
   const reduced = useReducedMotion();
@@ -70,7 +70,7 @@ export function Inspector(props: { hidden?: boolean; address?: StudioAddress | u
           <span className="insp-back-name" aria-hidden="true">{layer.name || layer.id}</span>
         </div>
       ) : null}
-      {!layer ? <PageInspector address={props.address} />
+      {!layer ? <PageInspector address={props.address} badge={props.badge} />
         : locked && layer.type === "object" ? <SlotInspector key={layer.id} layer={layer} />
         : isBackground(scene, layer) ? <BackgroundInspector key={layer.id} layer={layer} />
         : <LayerInspector key={layer.id} layer={layer} />}
@@ -317,7 +317,7 @@ function LayerInspector({ layer }: { layer: Layer }) {
 
 // ------------------------------------------------------------------ the page
 
-function PageInspector({ address }: { address: StudioAddress | undefined }) {
+function PageInspector({ address, badge }: { address: StudioAddress | undefined; badge: StudioBadge | undefined }) {
   const studio = useStudio();
   const { scene, page } = studio;
   const shown = addressOf(studio);
@@ -390,6 +390,7 @@ function PageInspector({ address }: { address: StudioAddress | undefined }) {
           onChange={(v) => store.change(({ page: p }) => { p.fallbackList.heading = v; })} />
         <TextField label="Description for screen readers" value={page.copy?.sceneLabel || ""} max={200} multiline placeholder={scene.copy?.sceneLabel || "My desk. Each object opens one of my links."}
           onChange={(v) => store.change(({ page: p }) => { p.copy = { ...(p.copy || {}), sceneLabel: v }; })} />
+        {badge ? <BadgeRow badge={badge} hidden={page.hideBadge === true} /> : null}
       </Section>
 
       {locked ? (
@@ -449,6 +450,27 @@ function AddressRow({ address }: { address: StudioAddress }) {
         {address.action}
       </div>
       <p className="field-hint" id={`${id}-h`}>{address.hint}</p>
+    </div>
+  );
+}
+
+/**
+ * "Made with Scena" (StudioProps.badge; sheet AE): the switch is on while the page keeps no choice to
+ * hide the line, and switching it is a change of the page like any other (`hideBadge` set, or taken
+ * out, so that a page that never chose stays as it was). Held by the host, it is on whatever the page
+ * keeps, which stays for when it may be switched again, and unavailable, the host's link after its
+ * line. Its line is its description.
+ */
+export function BadgeRow({ badge, hidden }: { badge: StudioBadge; hidden: boolean }) {
+  const id = useId(), link = badge.held?.link;
+  return (
+    <div className="switch-row" data-ui="badge-row">
+      <span>
+        <span className="switch-label">Made with Scena</span>
+        <span className="field-hint" id={`${id}-h`}>{badge.hint}{link ? <> <a href={link.href} data-ui="badge-see">{link.words}</a></> : null}</span>
+      </span>
+      <Switch label="Made with Scena" checked={badge.held ? true : !hidden} disabled={!!badge.held} describedBy={`${id}-h`} id="badge-on"
+        onChange={() => store.change(({ page: p }) => { if (p.hideBadge) delete p.hideBadge; else p.hideBadge = true; })} />
     </div>
   );
 }

@@ -281,6 +281,23 @@ the preview only, never to the export.
     no control, and "A page on your own drawings stays in this browser. A page on a ready-made
     scene can have an address." The row is a group named by its label, described by the address
     and the hint.
+  - **"Made with Scena"** (sheet AE, item 21; [ADR 0022](../adr/0022-webhooks.md)): where the host
+    publishes the page (`StudioProps.badge`; the web app, for a signed-in person whose page the
+    account keeps), the last row of the page settings' "Words", a switch row as the others
+    (`.switch-row`): "Made with Scena", and under it the host's line. On Pro a switch, on as it
+    starts, "The line at the foot of your page."; switching it off is a change of the page
+    (`hideBadge`), saved and then unpublished like any other, and the line goes with the next
+    Publish. On Free it is held on and unavailable (`disabled`, at `--ui-off`), whatever the page
+    keeps, which stays for when it is Pro again, and its line is "Always there on Free. See Pro",
+    "See Pro" a link to `/pro` drawn as the app's links in a line of text are (the accent at 500,
+    underlined, kept whole on its line). To a screen reader a switch named "Made with Scena", its
+    state, unavailable on Free, the line its description. The single-file build has no such row.
+    The Preview stays the demo render, whose foot is "Demo page. The links are placeholders.":
+    it does not show the line ([ADR 0014](../adr/0014-publish-pipeline.md), Costs and risks).
+
+    <img src="studio-badge-pro.png" alt="Words, its last row Made with Scena, a switch that is on, and The line at the foot of your page." width="300">
+    <img src="studio-badge-free.png" alt="The same row on Free: the switch on and dimmed, Always there on Free. See Pro" width="300">
+
   - **What else shows it**: the frame label, the Preview's address bar, the Page panel's head and
     the export's file names show the address the host gives, or none (and "page.html") when it
     says there is none; the draft carries it, through undo, redo and other work, and with the
@@ -629,7 +646,9 @@ Thin wrappers in `packages/studio/src/components/ui.tsx`, so every surface looks
 - `Segmented`: native radios in a `radiogroup`, so the arrow keys work. The selected item is a
   raised chip in the panel colour with a control-coloured border. Its rule (`.seg`) is the
   theme's, so the app's pages draw a choice of links with it too (`/admin`'s range).
-- `Switch`: a native checkbox with `role="switch"`.
+- `Switch`: a native checkbox with `role="switch"`, named by its label and described by the line
+  under it where a row has one. One that cannot be changed (the "Made with Scena" row on Free) is
+  `disabled`: its track at the theme's dimming (`--ui-off`), as an unavailable button is.
 - `TextField`, `SelectField` and `NumberField`, with counters and inline messages. Errors and
   warnings carry an icon as well as colour. In a `NumberField`, the prefix icon or letter scrubs
   by dragging, and Enter or blur commits.

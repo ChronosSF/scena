@@ -109,6 +109,11 @@ check("the empty state opens the scene picker, and on an untouched canvas the ch
   fromEmpty?.cards.map((c) => c.id).join() === shipped.map((sc) => sc.id).join() && atOnce.asked === "" && atOnce.picker === false && atOnce.id === shipped[0]!.id && atOnce.license === "builtin"
   && atOnce.view === "edit" && atOnce.panel === "Links" && atOnce.titles === defaultTitles(shipped[0]!) && atOnce.urls === "" && atOnce.errs.length === 0,
   { listed: fromEmpty?.cards.map((c) => c.id), opened: atOnce.id, titles: atOnce.titles });
+// no account behind it: the page settings' "Words" has no "Made with Scena" row (item 21, the web app's alone), and the page keeps no such choice
+await page.eval(`sceneStudio.store.select(null)`);
+const words = await page.eval<{ words: boolean; row: boolean; hide: unknown }>(`({ words: [...document.querySelectorAll("#inspector .section-title")].some((t) => t.textContent === "Words"),
+  row: !!document.querySelector('[data-ui="badge-row"]'), hide: sceneStudio.store.getSnapshot().page.hideBadge })`);
+check("the stand-alone studio has no \"Made with Scena\" row in its page settings' \"Words\", and its page keeps no such choice", words.words && !words.row && words.hide === undefined, words);
 await clickOn('[data-ui="more"]');
 await clickOn('[data-ui="menu-reset"]');
 await clickOn('dialog[open] [data-ui="reset-blank"]');

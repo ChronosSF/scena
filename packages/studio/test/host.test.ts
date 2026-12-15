@@ -9,10 +9,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { CloudOff } from "lucide-react";
 import { DESK_SCENE } from "@scena/scenes";
+import { BadgeRow } from "../src/components/Inspector.tsx";
 import { NoticeBar } from "../src/components/NoticeBar.tsx";
 import { SaveIndicator } from "../src/components/TopBar.tsx";
 import { TooltipProvider } from "../src/components/ui.tsx";
-import { hostHooks, type SaveWords, type StudioWork } from "../src/host.ts";
+import { hostHooks, type SaveWords, type StudioBadge, type StudioWork } from "../src/host.ts";
 import { builtInDocs, deskDocs } from "../src/model.ts";
 import { addressOf, openSaved, store } from "../src/store.ts";
 import { canonicalJson } from "../src/util.ts";
@@ -320,5 +321,26 @@ describe("the page's address, where the host gives it", () => {
     expect(addressOf(store.getSnapshot())).toBe(text);
     store.setAddress("pia-m");
     expect(addressOf(store.getSnapshot())).toBe("pia-m");
+  });
+});
+
+describe("the \"Made with Scena\" row (StudioProps.badge; docs/adr/0022-webhooks.md)", () => {
+  /** The row as it renders, and its switch's parts: its name, whether it is on and unavailable, and the line that describes it. */
+  const row = (badge: StudioBadge, hidden: boolean) => {
+    const html = renderToStaticMarkup(createElement(BadgeRow, { badge, hidden }));
+    const input = /<input[^>]*role="switch"[^>]*>/.exec(html)?.[0] ?? "";
+    const described = /aria-describedby="([^"]+)"/.exec(input)?.[1];
+    return {
+      label: /aria-label="([^"]+)"/.exec(input)?.[1], words: /class="switch-label">([^<]*)</.exec(html)?.[1], checked: /\schecked=""/.test(input), disabled: /\sdisabled=""/.test(input),
+      hint: new RegExp(`id="${described}"[^>]*>(.*?)</span>`).exec(html)?.[1] ?? "",
+    };
+  };
+  test("on Pro, a switch named \"Made with Scena\", on while the page keeps no choice to hide the line and off once it does, its line its description", () => {
+    expect(row({ hint: "The line at the foot of your page." }, false)).toEqual({ label: "Made with Scena", words: "Made with Scena", checked: true, disabled: false, hint: "The line at the foot of your page." });
+    expect(row({ hint: "The line at the foot of your page." }, true)).toMatchObject({ checked: false, disabled: false });
+  });
+  test("held by the host (Free): on whatever the page keeps, unavailable, its line and the host's link after it its description", () => {
+    expect(row({ hint: "Always there on Free.", held: { link: { words: "See Pro", href: "/pro" } } }, true)).toEqual({ label: "Made with Scena", words: "Made with Scena", checked: true, disabled: true, hint: 'Always there on Free. <a href="/pro" data-ui="badge-see">See Pro</a>' });
+    // its dimming and the link's look are the stylesheet's, measured in Chrome (tools/webhook-checks.ts)
   });
 });

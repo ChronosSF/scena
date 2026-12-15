@@ -24,13 +24,15 @@
 // A page taken down for abuse has a strip of its own, which says when and why, and the row's hint
 // says when; Publish is off while the admin holds it (docs/adr/0016-abuse-controls.md). Where the
 // top bar has no room for the way to the stats page (AccountSlot.tsx), More has it, as "Stats"
-// (docs/adr/0019-stats-page.md).
+// (docs/adr/0019-stats-page.md). And, for the same person, the last row of the inspector's "Words",
+// "Made with Scena" (StudioProps.badge, sheet AE): a switch on Pro, held on with the way to /pro on
+// Free, the plan as the server read it when the studio opened (docs/adr/0022-webhooks.md).
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { unstable_isUnrecognizedActionError as isUnknownAction, useRouter } from "next/navigation";
 import { ChartColumn, CloudOff, ExternalLink, EyeOff, History, PenLine, TriangleAlert } from "lucide-react";
 import { suggestHandle } from "@scena/scene";
-import { Button, Studio, exposeForChecks, type StudioAddress, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "@scena/studio";
+import { Button, Studio, exposeForChecks, type StudioAddress, type StudioBadge, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "@scena/studio";
 import { browserStorage, visitorHere } from "../../activation/here.ts";
 import type { Visitor } from "../../activation/visitor.ts";
 import { checkAddress, claimAddress } from "../../address/actions.ts";
@@ -38,6 +40,7 @@ import { ROW, at, claimed, publicUrl } from "../../address/messages.ts";
 import { AddressPicker, notePutOff, putOff } from "../../address/picker.ts";
 import type { AccountPage } from "../../drafts/answer.ts";
 import { accountDraftRevision, saveDraftToAccount } from "../../drafts/actions.ts";
+import { BADGE } from "../../billing/messages.ts";
 import { AccountAutosave, CHANNEL, type Heard, type Keep } from "../../drafts/autosave.ts";
 import { BAR } from "../../drafts/messages.ts";
 import { publishPage, publishVersionBefore, unpublishPage } from "../../publishing/actions.ts";
@@ -135,7 +138,7 @@ function useAccountSaving(signedIn: SignedIn | null, saved: AccountPage | null, 
     signedOut: () => router.refresh(),
     changedHere: () => visitor?.changedHere() ?? null,
     accountHas: () => visitor?.accountHas(),
-  }, signedIn.email) : null));
+  }, signedIn.email, signedIn.pro) : null));
   const words = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getWords ?? noWords, noWords);
 
   // what the browser says: another tab saved, the tab is looked at again, the connection is back
@@ -439,9 +442,11 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
   // the admin took the page down: Publish is off until they allow it again, and the strip says why
   const held = account?.status !== "published" && account?.down?.by === "admin";
   const publishButton = signedIn && keeper && kept ? <PublishButton face={face} off={held} onPress={() => (face === "published" ? openLive() : void publish())} /> : undefined;
+  // "Made with Scena", where Publish is: a switch on Pro; held on, with the way to /pro, on Free
+  const badge: StudioBadge | undefined = signedIn && keeper && kept ? (signedIn.pro ? { hint: BADGE.pro } : { hint: BADGE.free, held: { link: { words: BADGE.see, href: BADGE.to } } }) : undefined;
   return (
     <>
-      <Studio account={signIn ? <AccountSlot signedIn={signedIn} /> : undefined} saving={saving} address={addressRow(signIn, signedIn ? keeper : null, address, kept, account, publishedHint(published, differs), pick)}
+      <Studio account={signIn ? <AccountSlot signedIn={signedIn} /> : undefined} saving={saving} address={addressRow(signIn, signedIn ? keeper : null, address, kept, account, publishedHint(published, differs), pick)} badge={badge}
         notice={signInBar(!!signedIn, changed, hidden, () => visitor?.hide()) ?? takenDownBar(account, kept) ?? unpublishedBar(account, differs, address, revert)}
         menu={moreMenu(signedIn && narrowBar ? () => router.push(STATS_PATH) : null, account, address, confirm)} publish={publishButton} fonts={fontsHere()} />
       {keeper ? <KeepDialog question={question} onKeep={keep} /> : null}

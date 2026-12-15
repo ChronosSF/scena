@@ -4,14 +4,14 @@
 // to its limit (LIMITS and the validators' own) and the palette to the scene's. A draft was
 // checked when it was saved; a rule that has tightened since is caught here, before it goes out.
 // Then the links Google's Web Risk lists (unsafeStops), once it has been asked. And what a page is
-// held to whatever its draft says: the badge (asPublished).
+// held to whatever its draft says: the badge on Free (asPublished).
 //
-// Not here: a palette kept for paid plans. Plans and billing do not exist yet (milestone M4), and
-// nothing here pretends to know a plan. docs/adr/0014-publish-pipeline.md
+// Not here: a palette kept for paid plans (item 27). docs/adr/0014-publish-pipeline.md
 
 import { shownLinks } from "@scena/renderer";
 import { validatePage, type PageDocument, type SceneDocument } from "@scena/scene";
 import { BUILT_IN_SCENES } from "@scena/scenes";
+import type { Plan } from "../account/plan.ts";
 
 /**
  * One thing that stops a publish, as the dialog shows it (messages.ts, STOPPED): a link of the
@@ -24,16 +24,18 @@ export type Stop =
   | { kind: "rule"; slot: string | null; name: string | null; problem: string };
 
 /**
- * The draft as its account publishes it, at `address`, the page's address as the server has it:
- * with the "Made with Scena" badge (plan §2.5, §10), which links there, and which is the plan's to
- * say and never the browser's. Every account is Free until plans and billing exist (milestone M4),
- * and a Free page always carries it, whatever its draft says; M4's entitlements are asked here, and
- * the switch a Pro page gets. What is uploaded, the revision written and what the publish compares
- * with the page live are all this (decide.ts). The draft itself keeps what the studio sent: the
- * badge is no part of the person's work, which the tab compares without it (drafts/autosave.ts).
- * docs/adr/0014-publish-pipeline.md, Decision 12
+ * The draft as its account publishes it, at `address`, the page's address as the server has it, on
+ * `plan`, the account's as the server reads it (account/plan.ts): with the "Made with Scena" badge
+ * (plan §2.5, §10), which links there, on Free whatever its draft says, and on Pro unless the owner
+ * switched it off in the studio (the draft's `hideBadge`, sheet AE). The plan is the server's to say
+ * and never the browser's, and the badge is no less than Free's where the plan is not given. What is
+ * uploaded, the revision written and what the publish compares with the page live are all this
+ * (decide.ts). The draft itself keeps what the studio sent: `badge` is no part of the person's work,
+ * which the tab compares without it, and the choice, `hideBadge`, is, kept on Free for when the
+ * account is on Pro again (drafts/autosave.ts). docs/adr/0014-publish-pipeline.md, Decision 12;
+ * docs/adr/0022-webhooks.md, Decision 10
  */
-export const asPublished = (draft: PageDocument, address: string): PageDocument => ({ ...draft, handle: address, badge: true });
+export const asPublished = (draft: PageDocument, address: string, plan: Plan = "free"): PageDocument => ({ ...draft, handle: address, badge: plan === "free" || draft.hideBadge !== true });
 
 /** The ready-made scene a page is on, as this build has it, or null for one it does not have. */
 export const sceneOf = (page: PageDocument): SceneDocument | null => BUILT_IN_SCENES.find((b) => b.scene.id === page.scene?.id)?.scene ?? null;

@@ -51,10 +51,12 @@ function workspaceFile(spec: string): string | null {
 const REFUSED_PACKAGES = [/^@scena\/db$/, /^@supabase\//, /^next\/headers$/, /^server-only$/, /^postgres$/, /^drizzle-orm/, /^aws4fetch$/, /^@resvg\//];
 // The server modules of sign-in, of publishing, of the account, of the counts and of billing: they
 // hold the keys, the tokens and the session (Stripe's secret key is read by billing/config.ts, from
-// billing/queries.ts, and sent by billing/stripe.ts); and the plan, which is the server's to say.
+// billing/queries.ts, and sent by billing/stripe.ts; its endpoint's signing secret, read with it, checks
+// a signature in billing/webhook.ts alone); and the plan, which is the server's to say.
 const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/auth/supabase.ts", "apps/web/auth/server.ts", "apps/web/auth/session.ts", "apps/web/auth/config.ts",
   "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts", "apps/web/publishing/job.ts", "apps/web/account/queries.ts", "apps/web/stats/queries.ts",
-  "apps/web/account/plan.ts", "apps/web/billing/config.ts", "apps/web/billing/queries.ts", "apps/web/billing/stripe.ts", "apps/web/billing/pro.ts"];
+  "apps/web/account/plan.ts", "apps/web/billing/config.ts", "apps/web/billing/queries.ts", "apps/web/billing/stripe.ts", "apps/web/billing/pro.ts",
+  "apps/web/billing/webhook.ts", "apps/web/billing/nightly.ts"];
 
 const onDisk = (file: string) => readFileSync(file, "utf8");
 
@@ -163,16 +165,20 @@ describe("what the browser gets of the web app", () => {
     expect(readFileSync(join(WEB, "publishing", "job.ts"), "utf8")).toMatch(/nightlySecret\(process\.env\)/);
   });
 
-  test("Stripe's secret key is read by billing's configuration alone, from the environment its server module gives it, and sent by its client alone; the proxy reads where Stripe's pages are, and nothing a browser loads reaches any of them", () => {
+  test("Stripe's secret key and its endpoint's signing secret are read by billing's configuration alone, from the environment its server module gives it; the key is sent by its client alone, the signing secret checks a signature in billing/webhook.ts alone; the proxy reads where Stripe's pages are, and nothing a browser loads reaches any of them", () => {
     const config = readFileSync(join(WEB, "billing", "config.ts"), "utf8");
-    expect([...new Set([...config.matchAll(/"(SCENA_STRIPE_[A-Z_]+)"/g)].map((m) => m[1]))].sort()).toEqual(["SCENA_STRIPE_PRICE_MONTH", "SCENA_STRIPE_PRICE_YEAR", "SCENA_STRIPE_SECRET_KEY", "SCENA_STRIPE_URL"]);
-    expect(all.filter((f) => rel(f) !== "apps/web/billing/config.ts" && /SCENA_STRIPE_|sk_(?:test|live)_[A-Za-z0-9]/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
+    expect([...new Set([...config.matchAll(/"(SCENA_STRIPE_[A-Z_]+)"/g)].map((m) => m[1]))].sort()).toEqual(["SCENA_STRIPE_PRICE_MONTH", "SCENA_STRIPE_PRICE_YEAR", "SCENA_STRIPE_SECRET_KEY", "SCENA_STRIPE_URL", "SCENA_STRIPE_WEBHOOK_SECRET"]);
+    expect(all.filter((f) => rel(f) !== "apps/web/billing/config.ts" && /SCENA_STRIPE_|sk_(?:test|live)_[A-Za-z0-9]|whsec_[A-Za-z0-9]/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
     expect(all.filter((f) => /readBillingConfig\(process\.env\)/.test(readFileSync(f, "utf8"))).map(rel)).toEqual(["apps/web/billing/queries.ts"]);
     expect(readFileSync(join(WEB, "proxy.ts"), "utf8")).toMatch(/paymentPages\(process\.env\)/);
     // the key goes into a request's Authorization header, in the client alone
     expect(all.filter((f) => rel(f).startsWith("apps/web/billing/") && /\.key\b/.test(readFileSync(f, "utf8").replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, ""))).map(rel)).toEqual(["apps/web/billing/stripe.ts"]);
+    // the signing secret: into the signature's HMAC, in webhook.ts alone, from the configuration billing/queries.ts reads
+    const code = (f: string) => readFileSync(f, "utf8").replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
+    expect(all.filter((f) => /\.signing\b|\bsigning\.secret\b/.test(code(f))).map(rel).sort()).toEqual(["apps/web/billing/queries.ts", "apps/web/billing/webhook.ts"]);
+    expect(all.filter((f) => /createHmac\(/.test(code(f))).map(rel)).toEqual(["apps/web/billing/webhook.ts"]);
     // and the walk refuses each of billing's server modules to a client component
-    const { problems } = browserGraph([join(WEB, "app", "probe", "Pay.tsx")], (f) => (f.endsWith("Pay.tsx") ? `"use client";\nimport { billingQueries } from "../../billing/queries.ts";\nimport { stripeOf } from "../../billing/stripe.ts";\n` : onDisk(f)), (f) => f.endsWith("Pay.tsx") || existsSync(f));
-    expect(problems.sort()).toEqual(["apps/web/app/probe/Pay.tsx -> apps/web/billing/queries.ts", "apps/web/app/probe/Pay.tsx -> apps/web/billing/stripe.ts"]);
+    const { problems } = browserGraph([join(WEB, "app", "probe", "Pay.tsx")], (f) => (f.endsWith("Pay.tsx") ? `"use client";\nimport { billingQueries } from "../../billing/queries.ts";\nimport { stripeOf } from "../../billing/stripe.ts";\nimport { received } from "../../billing/webhook.ts";\n` : onDisk(f)), (f) => f.endsWith("Pay.tsx") || existsSync(f));
+    expect(problems.sort()).toEqual(["apps/web/app/probe/Pay.tsx -> apps/web/billing/queries.ts", "apps/web/app/probe/Pay.tsx -> apps/web/billing/stripe.ts", "apps/web/app/probe/Pay.tsx -> apps/web/billing/webhook.ts"]);
   });
 });

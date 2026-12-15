@@ -392,20 +392,22 @@ studio build's size what `pnpm build:studio` prints for `dist/index.html`.
 
 On purpose, for the pitch: analytics, billing and custom domains (see the plan).
 The web app has sign-in, saves a signed-in person's draft to their account, gives their page its
-address and publishes it, with the "Made with Scena" badge, which every page carries while every
-account is Free, and counts the browsers its link brings to the app (ADR 0014, Decision 12); has
+address and publishes it, with the "Made with Scena" badge, which every page on Free carries and a
+page on Pro carries until its owner switches it off, and counts the browsers its link brings to the
+app (ADR 0014, Decision 12; ADR 0022); has
 an account page from which a person downloads their data and deletes their account (ADR 0017);
-sells Pro, paid for on Stripe's hosted page and managed on Stripe's billing page, built and checked
-against a local stand-in for Stripe, with no Stripe account yet (ADR 0021; its webhooks are item
-21); and has no hosting, no Supabase project, no Cloudflare account and no
+sells Pro, paid for on Stripe's hosted page and managed on Stripe's billing page, and hears from
+Stripe's webhooks what happens to it after (a failed renewal's seven days and its email, the badge
+back when Pro ends), built and checked against a local stand-in for Stripe, with no Stripe account
+yet (ADR 0021, ADR 0022); and has no hosting, no Supabase project, no Cloudflare account and no
 Google key yet: publishing is built and checked against local stand-ins and the Worker run
 locally, and has never reached Cloudflare or Google (what a first real publish needs is in
 [ADR 0014](docs/adr/0014-publish-pipeline.md)). Next come
 the link preview image (item 8) and a person's own scene on the server (65). Also not built: the
 pinboard and the shop window (the scene picker lists the desk alone until they are
 drawn); keeping a page's links when another scene is chosen (it starts a new page, after
-asking); the Open Graph image; the plan's rules beyond the badge, and the badge's switch for Pro
-(billing, M4); the landing page the badge leads to (issue 48: until then, the app's home page);
+asking); the Open Graph image; the plan's rules beyond the badge (the palettes, item 27; custom
+domains, item 22); the landing page the badge leads to (issue 48: until then, the app's home page);
 drawing a custom tap-area shape (the format supports it); gradients painted with
 the sentinel colours; `<symbol>` in uploaded SVG; and, for frame animation, motion presets (float,
 sway, blink), path motion and Lottie- or Rive-style runtimes, which are out of scope. Touch input uses pointer events, but only
@@ -444,6 +446,8 @@ Small, optional additions the build needed:
 - `name` on layers, `bbox` on assets and `name` on palettes;
 - a `listLabel` per link (the prototype's list says "Portfolio" while its panel says "Sketchbook");
 - `copy.hint` and `copy.sceneLabel`;
+- `hideBadge` on a page, `true` or no key, its owner's choice to leave "Made with Scena" off, which
+  the web app's publish honours on Pro alone ([ADR 0022](docs/adr/0022-webhooks.md));
 - art classes `ink`, `stroke-*`, `art-text` and `on-accent` alongside `role-*`;
 - frame-flip animation on parts: `frames`, `fps`, `play`, `boil`, and `crop` on raster assets
   ([ADR 0002](docs/adr/0002-frame-animation.md));

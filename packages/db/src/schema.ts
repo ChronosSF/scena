@@ -315,12 +315,29 @@ export const subscriptions = pgTable("subscriptions", {
   currentPeriodEnd: at("current_period_end").notNull(),
   // cancelled at that end, and nothing more charged; taken back, false again
   cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
-  // until when a subscription whose payment failed stays Pro (item 21); null until then
+  // until when a subscription whose renewal failed stays Pro: set once, seven days after this server
+  // first heard of the failure, and gone once it is paid for or has ended (item 21; billing.ts)
   graceUntil: at("grace_until"),
+  // whether the way back from its payment page has said "You are on Pro. Thank you." yet: once, by
+  // whichever write came first, Stripe's event or the way back (item 21); false for a new subscription
+  thanked: boolean("thanked").notNull().default(false),
 }, (t) => [
   unique("subscriptions_customer_unique").on(t.stripeCustomerId),
   unique("subscriptions_subscription_unique").on(t.stripeSubscriptionId),
 ]).enableRLS();
+
+/**
+ * Stripe's events this server has handled, by their id (evt_…), each written in the transaction of
+ * what it changed (billing.ts, noteSubscription), so that an event Stripe sends again changes nothing
+ * and one whose work failed is handled when it comes again. Nobody's: an id and when, nothing of an
+ * account. Kept 30 days, longer than Stripe tries to deliver one (three days), and then removed by the
+ * nightly job (forgetEvents): every event is read again from Stripe as it is handled, so one that
+ * comes after that changes nothing either. docs/adr/0022-webhooks.md
+ */
+export const stripeEvents = pgTable("stripe_events", {
+  id: text("id").primaryKey(),
+  handledAt: at("handled_at").notNull().defaultNow(),
+}).enableRLS();
 
 /** What was done, by whom, to what: publishes, domain changes, plan changes (plan §5). */
 export const auditLog = pgTable("audit_log", {

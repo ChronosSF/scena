@@ -11,7 +11,8 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { allowPublishing, changeHandle, createPage, createUser, dismissReports, fileReport, openReports, REPORT_LIMIT, followAddress, getPageById, getPageByUser, getUser, noteLinksChecked, pagesAstray, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, PUBLISH_LIMIT, type Database, type ListedLink } from "@scena/db";
+import { allowPublishing, changeHandle, createPage, createUser, dismissReports, fileReport, openReports, REPORT_LIMIT, followAddress, followPlan, getPageById, getPageByUser, getUser, noteLinksChecked, pagesAstray, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, PUBLISH_LIMIT, subscriptionOf, type Database, type ListedLink } from "@scena/db";
+import { planOf } from "../account/plan.ts";
 import { handleKey } from "@scena/edge/contract";
 import { PIA_PAGE } from "@scena/scenes";
 import { migrate } from "../../../packages/db/src/migrate.ts";
@@ -29,6 +30,7 @@ import type { CountQueries } from "../stats/rollup.ts";
 import { adminFor, reportFor, type AdminQueries, type ReportQueries } from "../publishing/reports.ts";
 import { NIGHTLY, nightly, takeDownFor, type TakeDownQueries } from "../publishing/takedown.ts";
 import type { FinishingQueries } from "../account/delete.ts";
+import type { PlansQueries } from "../billing/nightly.ts";
 import { USER, clone, pageRow } from "./stand-ins.ts";
 
 let mem: ReturnType<typeof memoryStore>, stand: StandIns, outside: Outside, mail: Mailer;
@@ -171,6 +173,9 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     expect(proxy).toMatch(/request\.nextUrl\.pathname === JOB_PATH && !mayRun\(request\)\s*\? NextResponse\.rewrite\(new URL\(`\$\{JOB_PATH\}\/nothing-here`, request\.url\)/);
   });
 
+  /** Pro's part with nothing to do (billing/nightly.ts). */
+  const NO_PLANS: PlansQueries = { lapses: async () => 0, forget: async () => 0, withoutBadge: async () => [], plan: async () => null, note: async () => { throw new Error("a row was written"); }, stripe: null, now: () => Date.now(), lineBack: null };
+
   /** The counts' part with nothing due (stats/rollup.ts), counting `asked` each time it is run. */
   const counting = (asked: { n: number }, ask: (() => Promise<never[]>) | null = async () => []): CountQueries => ({
     pages: async () => [], counted: async () => { asked.n++; return []; }, set: async () => 0, done: async () => {}, ask, now: () => Date.UTC(2026, 11, 11, 3),
@@ -188,6 +193,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     vi.doMock("../account/queries.ts", () => ({ finishingQueries: () => finishing }));
     // every day of the window counted already but none: 80 due, and no page to count them for
     vi.doMock("../stats/queries.ts", () => ({ countQueries: () => counting(counted) }));
+    vi.doMock("../billing/queries.ts", () => ({ plansQueries: () => NO_PLANS }));
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       vi.resetModules();
@@ -202,8 +208,8 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       expect([built, ran, finished, counted.n]).toEqual([0, 0, 0, 0]);
       const answer = await asks(`Bearer ${SECRET}`) as Response;
       const body = await answer.json();
-      expect([answer.status, body, built, ran, finished, counted.n]).toEqual([200, { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0, deletions: { finished: 0, waiting: 0, holdsEnded: 1 }, counts: { days: 80, waiting: 0 } }, 1, 1, 1, 1]);
-      expect(String(log.mock.calls[0]?.[0])).toMatch(/^nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 1; days counted 80, still waiting 0; in \d+\.\d s$/);
+      expect([answer.status, body, built, ran, finished, counted.n]).toEqual([200, { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0, plans: { lapsed: 0, lines: 0, waiting: 0, forgotten: 0 }, deletions: { finished: 0, waiting: 0, holdsEnded: 1 }, counts: { days: 80, waiting: 0 } }, 1, 1, 1, 1]);
+      expect(String(log.mock.calls[0]?.[0])).toMatch(/^nightly: Pro ended by the clock 0, lines given back 0, still waiting 0, events forgotten 0; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 1; days counted 80, still waiting 0; in \d+\.\d s$/);
       expect(JSON.stringify([body, log.mock.calls])).not.toContain(SECRET);
       // Next.js reads the limit as written in the route; the job stops starting work well inside it,
       // and the links' part stops 120 s before that, kept for the deletions and the counts
@@ -214,7 +220,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       expect(2 * WAIT_MS.analytics).toBeLessThan(NIGHTLY.seconds * 1000 - NIGHTLY.startMs);
     } finally {
       vi.unstubAllEnvs();
-      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts"]) vi.doUnmock(name);
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts"]) vi.doUnmock(name);
     }
   });
 
@@ -232,6 +238,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     vi.doMock("../publishing/queries.ts", () => ({ takeDownQueries: () => fake }));
     vi.doMock("../account/queries.ts", () => ({ finishingQueries: () => finishing }));
     vi.doMock("../stats/queries.ts", () => ({ countQueries: () => counts }));
+    vi.doMock("../billing/queries.ts", () => ({ plansQueries: () => NO_PLANS }));
     const log = vi.spyOn(console, "log").mockImplementation(() => {}), error = quiet();
     try {
       vi.resetModules();
@@ -239,35 +246,35 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       vi.stubEnv("CRON_SECRET", SECRET);
       const asks = () => route.GET(new Request("http://app.example/nightly", { headers: { authorization: `Bearer ${SECRET}` } }));
       const said = () => [log.mock.calls.map((c) => String(c[0]).replace(/in \d+\.\d s$/, "in … s")), error.mock.calls.map((c) => String(c[0]))];
-      const DAYS = "days counted 80, still waiting 0";
+      const DAYS = "days counted 80, still waiting 0", PLANS = "Pro ended by the clock 0, lines given back 0, still waiting 0, events forgotten 0";
       // no publishing: the deletions and the counts all the same, then 503
       expect([(await asks()).status, finished, counted.n]).toEqual([503, 1, 1]);
-      expect(said()).toEqual([[`nightly: deletions finished 0, still waiting 0, holds ended 2; ${DAYS}; in … s`], ["nightly: publishing is not set up on this server, so no link was checked and no page followed"]]);
+      expect(said()).toEqual([[`nightly: ${PLANS}; deletions finished 0, still waiting 0, holds ended 2; ${DAYS}; in … s`], ["nightly: publishing is not set up on this server, so no link was checked and no page followed"]]);
       log.mockClear(); error.mockClear();
       // the links' part stops: the deletions and the counts all the same, then 500
       fake = { outside, toCheck: async () => { throw new Error("connection refused"); }, astray: async () => [] } as unknown as TakeDownQueries;
       expect([(await asks()).status, finished, counted.n]).toEqual([500, 2, 2]);
-      expect(said()).toEqual([[`nightly: deletions finished 0, still waiting 0, holds ended 2; ${DAYS}; in … s`], ["nightly: the run stopped: connection refused"]]);
+      expect(said()).toEqual([[`nightly: ${PLANS}; deletions finished 0, still waiting 0, holds ended 2; ${DAYS}; in … s`], ["nightly: the run stopped: connection refused"]]);
       log.mockClear(); error.mockClear();
       // the deletions' part stops: the others' numbers said, then 500
       fake = { outside, toCheck: async () => [], astray: async () => [] } as unknown as TakeDownQueries;
       failing = true;
       expect([(await asks()).status, finished, counted.n]).toEqual([500, 3, 3]);
-      expect(said()).toEqual([[`nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; ${DAYS}; in … s`], ["nightly: the deletions could not be finished: connection refused"]]);
+      expect(said()).toEqual([[`nightly: ${PLANS}; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; ${DAYS}; in … s`], ["nightly: the deletions could not be finished: connection refused"]]);
       log.mockClear(); error.mockClear();
       failing = false;
       // a server that does not count: the links and the deletions, then 503
       counts = counting(counted, null);
       expect([(await asks()).status, finished, counted.n]).toEqual([503, 4, 3]);
-      expect(said()).toEqual([["nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 2; in … s"], ["nightly: counting is not set up on this server, so no day was counted"]]);
+      expect(said()).toEqual([[`nightly: ${PLANS}; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 2; in … s`], ["nightly: counting is not set up on this server, so no day was counted"]]);
       log.mockClear(); error.mockClear();
       // the counts' part stops (the database, reading the days counted): the others said, then 500
       counts = { ...counting(counted), counted: async () => { throw new Error("connection refused"); } };
       expect((await asks()).status).toBe(500);
-      expect(said()).toEqual([["nightly: checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 2; in … s"], ["nightly: the counts could not be made: connection refused"]]);
+      expect(said()).toEqual([[`nightly: ${PLANS}; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 2; in … s`], ["nightly: the counts could not be made: connection refused"]]);
     } finally {
       vi.unstubAllEnvs();
-      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts"]) vi.doUnmock(name);
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts"]) vi.doUnmock(name);
     }
   });
 
@@ -289,6 +296,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     vi.doMock("../publishing/queries.ts", () => ({ takeDownQueries: () => links }));
     vi.doMock("../account/queries.ts", () => ({ finishingQueries: () => finishing }));
     vi.doMock("../stats/queries.ts", () => ({ countQueries: () => counts }));
+    vi.doMock("../billing/queries.ts", () => ({ plansQueries: () => NO_PLANS }));
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.UTC(2026, 11, 11, 3));
@@ -298,11 +306,11 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       vi.stubEnv("CRON_SECRET", SECRET);
       const answer = await route.GET(new Request("http://app.example/nightly", { headers: { authorization: `Bearer ${SECRET}` } }));
       expect([answer.status, await answer.json(), removed, counted]).toEqual([200,
-        { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 8, deletions: { finished: 1, waiting: 0, holdsEnded: 0 }, counts: { days: 1, waiting: 0 } }, [USER], ["2026-12-10"]]);
+        { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 8, plans: { lapsed: 0, lines: 0, waiting: 0, forgotten: 0 }, deletions: { finished: 1, waiting: 0, holdsEnded: 0 }, counts: { days: 1, waiting: 0 } }, [USER], ["2026-12-10"]]);
     } finally {
       vi.useRealTimers();
       vi.unstubAllEnvs();
-      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts"]) vi.doUnmock(name);
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts"]) vi.doUnmock(name);
     }
   });
 });
@@ -386,6 +394,7 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     pageOf: (u) => getPageByUser(db, u), published: async (p) => publishedOf(await publicationOf(db, p)),
     publish: (input, tell) => publishPage(db, input, tell), unpublish: (input, tell) => unpublishPage(db, input, tell),
     before: (input, tell) => publishVersionBefore(db, input, tell), follow: (input, tell) => followAddress(db, input, tell),
+    followPlan: (input, tell) => followPlan(db, input, tell), plan: async (u) => planOf(await subscriptionOf(db, u), Date.now()),
     notePublished: async () => 0, turn: (u) => takePublishTurn(db, u), outside, card: (scene, page) => drawCard(scene, page, FONTS_DIR),
   });
   const queries = (over: Partial<TakeDownQueries> = {}): TakeDownQueries => ({

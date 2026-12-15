@@ -381,6 +381,8 @@ export function validatePage(doc: unknown, scene?: unknown): string[] {
     if (doc.seo.description !== undefined) v.str(doc.seo.description, "seo.description", { empty: true, max: 200 });
   }
   v.need(isBool(doc.badge), "badge", "expected true or false");
+  // true, or no key: "not chosen" has one form, which a page and what is published compare by
+  if (doc.hideBadge !== undefined) v.need(doc.hideBadge === true, "hideBadge", "expected true, or no key");
   validateCopy(v, doc.copy);
 
   if (isObj(scene) && isObj(doc.scene) && isObj(doc.theme)) {

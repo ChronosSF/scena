@@ -3,13 +3,17 @@
 // read on 12 December 2026): HTTPS to the API's address, the secret key as a bearer token, the API's
 // version pinned (Stripe-Version), a POST's body form-encoded with nested parameters in brackets
 // (line_items[0][price]) and an Idempotency-Key that makes a retry answer as the first did, and an
-// error as a 4xx or 5xx with an error object. Six requests:
+// error as a 4xx or 5xx with an error object. Seven requests:
 //
 // - GET /v1/prices/{id}: a price, held to the page's before a payment is started (pro.ts);
 // - POST /v1/checkout/sessions: a payment page for a subscription (mode=subscription), one price,
 //   tax worked out by Stripe Tax (automatic_tax[enabled]=true), the account's id as the reference;
-// - GET /v1/checkout/sessions/{id}?expand[]=subscription: a payment page read back, its subscription in it;
-// - GET /v1/subscriptions/{id}: a subscription read again, on the way back from Stripe's billing page;
+// - GET /v1/checkout/sessions/{id}?expand[]=subscription: a payment page read back, its subscription
+//   in it, on the way back from it and at Stripe's event of it (webhook.ts);
+// - GET /v1/subscriptions/{id}: a subscription read again, on the way back from Stripe's billing
+//   page and at Stripe's events of it;
+// - GET /v1/invoices/{id}: an invoice read again at Stripe's events of it, for its subscription
+//   (item 21, docs/adr/0022-webhooks.md);
 // - POST /v1/billing_portal/sessions: Stripe's page for the card, the invoices and cancelling;
 // - DELETE /v1/customers/{id}: a deleted account's customer, which cancels its subscriptions at once.
 //
@@ -36,6 +40,8 @@ export const IDS = {
   subscription: /^sub_[A-Za-z0-9]{1,255}$/,
   price: PRICE,
   portal: /^bps_[A-Za-z0-9]{1,255}$/,
+  invoice: /^in_[A-Za-z0-9]{1,255}$/,
+  event: /^evt_[A-Za-z0-9]{1,255}$/,
 } as const;
 const isId = (kind: keyof typeof IDS, v: unknown): v is string => typeof v === "string" && IDS[kind].test(v);
 
@@ -51,6 +57,13 @@ export interface Session {
   reference: string | null; customer: string | null; subscription: StripeSubscription | null;
 }
 
+/**
+ * An invoice, as Stripe's events of one are handled (webhook.ts): its customer and its subscription
+ * (since version 2025-03-31 at parent.subscription_details.subscription), which is read again; what
+ * the subscription's status says is the rule, not the invoice's.
+ */
+export interface Invoice { id: string; customer: string; subscription: string | null }
+
 /** A payment page to make: the price, the account's id as the reference, its customer at Stripe when it has one (or its address), and the two ways back. */
 export interface Checkout { price: string; reference: string; customer: string | null; email: string; success: string; cancel: string }
 
@@ -61,6 +74,7 @@ export interface Stripe {
   checkout(c: Checkout, key: string): Promise<{ id: string; url: string }>;
   session(id: string): Promise<Session>;
   subscription(id: string): Promise<StripeSubscription>;
+  invoice(id: string): Promise<Invoice>;
   /** The address of Stripe's billing page for the customer, one of its hosts', and back to `back` from it. */
   portal(customer: string, back: string, key: string): Promise<{ url: string }>;
   /** Deletes the customer at Stripe, which cancels its subscriptions at once; one Stripe no longer has is done. */
@@ -171,6 +185,12 @@ export function stripeOf(config: Pick<BillingConfig, "url" | "key" | "pages">): 
       return held("a subscription", s && s.id === id ? s : null);
     },
 
+    async invoice(id) {
+      const i = obj(await ask("GET", `/v1/invoices/${path("invoice", id)}`)), sub = obj(obj(i?.parent)?.subscription_details)?.subscription;
+      return held("an invoice", i && i.object === "invoice" && i.id === id && isId("customer", i.customer) && (sub === null || sub === undefined || isId("subscription", sub))
+        ? { id, customer: i.customer as string, subscription: (sub as string | null | undefined) ?? null } : null);
+    },
+
     async portal(customer, back, key) {
       const s = obj(await ask("POST", "/v1/billing_portal/sessions", { form: [["customer", path("customer", customer)], ["return_url", back]], key }));
       return held("a billing page", s && s.object === "billing_portal.session" && isId("portal", s.id) ? { url: page(s.url) } : null);
@@ -192,3 +212,32 @@ export function stripeOf(config: Pick<BillingConfig, "url" | "key" | "pages">): 
 
 /** How often a price of `prices` is paid (`every`), or null for a price that is not one of them. */
 export const everyOf = (price: string, prices: Record<Every, string>): Every | null => (price === prices.year ? "year" : price === prices.month ? "month" : null);
+
+/**
+ * The types of Stripe's events this server handles (plan §7.2), each a pointer to one object, whose
+ * id's kind is given: the object is read again from Stripe (webhook.ts), never taken from the event.
+ */
+export const EVENT_TYPES = {
+  "checkout.session.completed": "session",
+  "customer.subscription.updated": "subscription",
+  "customer.subscription.deleted": "subscription",
+  "invoice.paid": "invoice",
+  "invoice.payment_failed": "invoice",
+} as const satisfies Record<string, keyof typeof IDS>;
+export type EventType = keyof typeof EVENT_TYPES;
+
+/**
+ * An event of Stripe's, as a pointer (webhook.ts): its id, whether it is of live mode, and, for a
+ * type of EVENT_TYPES, the type (this file's own string for it, never the body's) and the id of the
+ * object it is about, held to that object's shape; `type` null for any other type, which is not
+ * handled. Nothing else of the body is read: the object as it was when the event was made, in
+ * whichever version's shape, says nothing of now. Null for a body that is not an event.
+ */
+export function eventIn(body: string): { id: string; live: boolean; type: EventType | null; object: string | null } | null {
+  let e: unknown;
+  try { e = JSON.parse(body); } catch { return null; }
+  const o = obj(e), thing = obj(obj(o?.data)?.object);
+  if (!o || o.object !== "event" || !isId("event", o.id) || typeof o.type !== "string" || typeof o.livemode !== "boolean") return null;
+  const type = (Object.keys(EVENT_TYPES) as EventType[]).find((t) => t === o.type) ?? null;
+  return { id: o.id as string, live: o.livemode, type, object: type && isId(EVENT_TYPES[type], thing?.id) ? thing!.id as string : null };
+}

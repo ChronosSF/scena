@@ -71,10 +71,11 @@ export function Segmented<T extends string>(props: {
   );
 }
 
-export function Switch({ checked, onChange, label, id }: { checked: boolean; onChange: () => void; label: string; id?: string }) {
+/** A switch: named by `label`, described by the element `describedBy` names; `disabled`, one that cannot be changed, drawn at the theme's dimming (--ui-off). */
+export function Switch({ checked, onChange, label, id, disabled, describedBy }: { checked: boolean; onChange: () => void; label: string; id?: string; disabled?: boolean; describedBy?: string }) {
   return (
     <span className="switch">
-      <input id={id} type="checkbox" role="switch" checked={checked} onChange={onChange} aria-label={label} />
+      <input id={id} type="checkbox" role="switch" checked={checked} onChange={onChange} aria-label={label} disabled={disabled} aria-describedby={describedBy} />
       <span className="switch-track" aria-hidden="true" />
     </span>
   );

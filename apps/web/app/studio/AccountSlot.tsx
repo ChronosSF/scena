@@ -15,6 +15,8 @@ import styles from "./account-slot.module.css";
 
 export interface SignedIn {
   email: string;
+  /** Whether the account is on Pro as the studio opened (auth/db.ts, planNow): its "Made with Scena" may be switched off. */
+  pro: boolean;
 }
 
 /** The way to sign in from the studio, and back to it. */

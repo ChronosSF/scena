@@ -510,7 +510,9 @@ page with the page's address. Plans and billing do not exist (milestone M4): eve
   sign-ups are the browsers with both `arrived` and `signed-in`.
 - **What M4 changes**: `asPublished` asks the plan; for a page whose plan lets the person turn the
   badge off, the tab compares it (`workOf`) and Revert takes the live page's (`revert`), being the
-  person's choice there.
+  person's choice there. *Done in item 21* ([ADR 0022](0022-webhooks.md), Decision 10): the choice is
+  the page's own `hideBadge`, part of the work the tab compares, and `asPublished(draft, address,
+  plan)` gives the badge on Free whatever it says; the badge itself stays out of the comparison.
 
 ## What the founder has to provide before a first real publish
 
@@ -582,7 +584,9 @@ person tries again).
 - **The studio's Preview does not show the badge**: it is the demo render, whose foot line says
   the links are placeholders, as before. Asked on 2 December 2026 whether the web app's Preview
   should show it, the founder answered "Leave it for now": it is looked at again with Pro's
-  switch (M4), when the Preview has to show the switch's effect anyway.
+  switch (M4), when the Preview has to show the switch's effect anyway. Looked at again in item 21
+  ([ADR 0022](0022-webhooks.md), Decision 11): the row's own line says what the switch does, and
+  showing the line would change the demo render's foot, its snapshots and parity; left as it is.
 - **The stored draft and the live revision differ by the badge** (the draft as the studio sent
   it); nothing compares the two as they are stored.
 

@@ -24,7 +24,8 @@ const logged = (spy: ReturnType<typeof quiet>) => spy.mock.calls.map((c) => Stri
 const form = (fields: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(fields)) f.set(k, v); return f; };
 
 const KEY = "sk_test_madeUp01", YEAR = "price_Year1", MONTH = "price_Month1", SITE = "https://app.scena.example";
-const ENV = { SCENA_STRIPE_SECRET_KEY: KEY, SCENA_STRIPE_PRICE_YEAR: YEAR, SCENA_STRIPE_PRICE_MONTH: MONTH };
+const SIGNING = "whsec_madeUp01";
+const ENV = { SCENA_STRIPE_SECRET_KEY: KEY, SCENA_STRIPE_PRICE_YEAR: YEAR, SCENA_STRIPE_PRICE_MONTH: MONTH, SCENA_STRIPE_WEBHOOK_SECRET: SIGNING };
 
 describe("what is said (billing/messages.ts), to the letter of sheet AD", () => {
   test("/pro, Yearly and Monthly, its prices written from PRICES alone, VAT included", () => {
@@ -32,8 +33,8 @@ describe("what is said (billing/messages.ts), to the letter of sheet AD", () => 
     expect(PRO).toMatchObject({
       title: "Pro", lead: "Your page stays as it is. Pro adds to it.",
       head: ["", "Free", "Pro"],
-      // a row only once what it names is built: with item 20 the stats alone
-      rows: [["Stats", "7 days of views and clicks", "30 and 90 days, with sites, screens and countries"]],
+      // a row only once what it names is built: the stats (item 20) and the foot's line (item 21, sheet AE)
+      rows: [["Stats", "7 days of views and clicks", "30 and 90 days, with sites, screens and countries"], ["\"Made with Scena\" at the foot", "Always there", "You choose"]],
       free: "Dark mode, reduced motion, the plain list of links and commission status are free for everyone.",
       get: "Get Pro", every: { year: "Yearly", month: "Monthly" },
       price: { year: "€60 a year", month: "€7 a month" },
@@ -43,7 +44,7 @@ describe("what is said (billing/messages.ts), to the letter of sheet AD", () => 
       unreached: "Payments could not be reached just now, so nothing was charged. Try again in a moment.",
       back: "Back to your account",
     });
-    // not drawn, for the founder: the tab, and the choice's name for assistive technology
+    // not drawn, approved by the founder on 12 December 2026 (docs/adr/0021-pro.md): the tab, and the choice's name for assistive technology
     expect([PRO.tab, PRO.everyLabel]).toEqual(["Pro · Scena", "How often you pay"]);
   });
 
@@ -56,8 +57,8 @@ describe("what is said (billing/messages.ts), to the letter of sheet AD", () => 
     expect([PLAN.until("12 December 2027"), PLAN.renews("12 December 2027"), PLAN.cancelled("12 December 2027")]).toEqual([
       "Pro until 12 December 2027", "Renews on 12 December 2027", "You cancelled. Your account goes back to Free on 12 December 2027, and nothing more is charged.",
     ]);
-    // not drawn, for the founder: the sentence on Free names the stats alone, what is built; and the billing page not reached
-    expect(PLAN.freeText).toBe("Pro adds 30 and 90 days of stats with where your visitors come from.");
+    // the sentence on Free names what is built: the stats and the foot's line, as sheet AE draws it; not drawn, approved by the founder on 12 December 2026 (docs/adr/0021-pro.md): the billing page not reached
+    expect(PLAN.freeText).toBe("Pro adds 30 and 90 days of stats with where your visitors come from, and a page without \"Made with Scena\" at its foot.");
     expect(PLAN.billingUnreached).toBe("Payments could not be reached just now, so nothing was changed. Try again in a moment.");
   });
 
@@ -74,7 +75,7 @@ describe("billing's configuration (billing/config.ts)", () => {
   test("none of it set: not set up; all of it: Stripe's API and its two hosts' pages, a stand-in's on this machine with its own origin's", () => {
     expect(readBillingConfig({})).toBeNull();
     expect(paymentPages({})).toEqual([]);
-    expect(readBillingConfig(ENV)).toEqual({ ok: true, config: { url: "https://api.stripe.com", key: KEY, prices: { year: YEAR, month: MONTH }, pages: ["https://checkout.stripe.com", "https://billing.stripe.com"] } });
+    expect(readBillingConfig(ENV)).toEqual({ ok: true, config: { url: "https://api.stripe.com", key: KEY, prices: { year: YEAR, month: MONTH }, signing: SIGNING, live: false, pages: ["https://checkout.stripe.com", "https://billing.stripe.com"] } });
     expect(STRIPE_PAGES).toEqual(["https://checkout.stripe.com", "https://billing.stripe.com"]);
     expect(paymentPages({ ...ENV, SCENA_STRIPE_URL: "https://api.stripe.com/" })).toEqual(STRIPE_PAGES);
     expect(readBillingConfig({ ...ENV, SCENA_STRIPE_URL: "http://127.0.0.1:53210/stripe" })).toMatchObject({ ok: true, config: { url: "http://127.0.0.1:53210/stripe", pages: ["http://127.0.0.1:53210"] } });
@@ -82,15 +83,18 @@ describe("billing's configuration (billing/config.ts)", () => {
 
   test("what is wrong is said by the variables' names, never their values", () => {
     const problems = (env: Record<string, string>) => { const r = readBillingConfig(env); return r && !r.ok ? r.problems : r; };
-    expect(problems({ SCENA_STRIPE_SECRET_KEY: KEY })).toEqual(["SCENA_STRIPE_PRICE_YEAR is not set", "SCENA_STRIPE_PRICE_MONTH is not set"]);
+    expect(problems({ SCENA_STRIPE_SECRET_KEY: KEY })).toEqual(["SCENA_STRIPE_PRICE_YEAR is not set", "SCENA_STRIPE_PRICE_MONTH is not set", "SCENA_STRIPE_WEBHOOK_SECRET is not set"]);
     expect(problems({ ...ENV, SCENA_STRIPE_SECRET_KEY: "pk_test_madeUp01" })).toEqual(["SCENA_STRIPE_SECRET_KEY is not a Stripe secret key (sk_test_… or sk_live_…)"]);
     expect(problems({ ...ENV, SCENA_STRIPE_SECRET_KEY: "rk_live_madeUp01" })).toEqual(["SCENA_STRIPE_SECRET_KEY is not a Stripe secret key (sk_test_… or sk_live_…)"]);
     expect(problems({ ...ENV, SCENA_STRIPE_PRICE_MONTH: "prod_Pro" })).toEqual(["SCENA_STRIPE_PRICE_MONTH is not a price's id (price_…)"]);
+    // the endpoint's signing secret (item 21): whsec_ and letters and digits, nothing else
+    for (const wrong of ["whsec_", "whsec_short", "sk_test_madeUp01", "whsec_madeUp01;x"]) expect(problems({ ...ENV, SCENA_STRIPE_WEBHOOK_SECRET: wrong }), wrong).toEqual(["SCENA_STRIPE_WEBHOOK_SECRET is not an endpoint's signing secret (whsec_…)"]);
+    expect(readBillingConfig({ ...ENV, SCENA_STRIPE_SECRET_KEY: "sk_live_madeUp01" })).toMatchObject({ ok: true, config: { live: true, signing: SIGNING } });
     expect(problems({ ...ENV, SCENA_STRIPE_URL: "http://stripe.example" })).toEqual(["SCENA_STRIPE_URL must use https (plain http is accepted for this machine alone)"]);
     // a live key goes to Stripe's own address alone
     expect(problems({ ...ENV, SCENA_STRIPE_SECRET_KEY: "sk_live_madeUp01", SCENA_STRIPE_URL: "http://127.0.0.1:53210/stripe" })).toEqual(["SCENA_STRIPE_URL must be Stripe's own (https://api.stripe.com) with a live key"]);
     // neither key, nor its made-up part, in what is said
-    for (const [p, key] of [[problems({ ...ENV, SCENA_STRIPE_SECRET_KEY: "pk_test_madeUp01" }), "pk_test_madeUp01"], [problems({ SCENA_STRIPE_SECRET_KEY: KEY }), KEY]] as const) {
+    for (const [p, key] of [[problems({ ...ENV, SCENA_STRIPE_SECRET_KEY: "pk_test_madeUp01" }), "pk_test_madeUp01"], [problems({ SCENA_STRIPE_SECRET_KEY: KEY }), KEY], [problems({ ...ENV, SCENA_STRIPE_WEBHOOK_SECRET: "whsec_madeUp01;x" }), "whsec_madeUp01"]] as const) {
       expect(JSON.stringify(p)).not.toContain(key);
       expect(JSON.stringify(p)).not.toContain("madeUp01");
     }
@@ -254,13 +258,15 @@ function billing(over: Partial<BillingQueries> = {}, stripe: Partial<Stripe> = {
     session: async (id) => { calls.push(`session ${id}`); return { id, mode: "subscription", status: "complete", paid: "paid", reference: USER, customer: "cus_Pia1", subscription: STRIPE_SUB } satisfies Session; },
     subscription: async (id) => { calls.push(`subscription ${id}`); return { ...STRIPE_SUB, id }; },
     portal: async (customer, back, key) => { calls.push(`portal ${customer} ${back} ${key.replace(/[0-9a-f-]{36}$/, "<random>")}`); return { url: "https://billing.stripe.com/p/session/test_1" }; },
+    invoice: async (id) => { calls.push(`invoice ${id}`); return { id, customer: "cus_Pia1", subscription: "sub_Pia1", status: "paid", reason: "subscription_cycle" }; },
     deleteCustomer: async () => { throw new Error("a customer was deleted, which nothing here does"); },
     ...stripe,
   };
   const q: BillingQueries = {
     who: async () => { calls.push("who"); return { ok: true, account: { id: USER, email: "pia@example.com" } }; },
     plan: async (id) => { calls.push(`plan ${id}`); return null; },
-    note: async (id, sub) => { calls.push(`note ${id} ${sub.subscription} ${sub.status} ${sub.every} ${sub.cancelling}`); return { recorded: "plan.start" }; },
+    note: async (id, sub) => { calls.push(`note ${id} ${sub.subscription} ${sub.status} ${sub.every} ${sub.cancelling}`); return { recorded: "plan.start", kept: false, seen: false }; },
+    thank: async (id, subscription) => { calls.push(`thank ${id} ${subscription}`); return true; },
     stripe: { api, prices: { year: YEAR, month: MONTH } },
     site: SITE,
     now: () => Date.now(),
@@ -287,7 +293,8 @@ describe("starting a payment (billing/pro.ts, startPayment)", () => {
   });
 
   test("an account on Pro gets no second subscription: the account page, and nothing asked of Stripe; one cancelled is on Pro until its end too", async () => {
-    for (const row of [PRO_ROW, { ...PRO_ROW, cancelling: true }, { ...PRO_ROW, status: "trialing" as const }]) {
+    // and one whose renewal failed, in its seven days (item 21)
+    for (const row of [PRO_ROW, { ...PRO_ROW, cancelling: true }, { ...PRO_ROW, status: "trialing" as const }, { ...PRO_ROW, status: "past_due" as const, graceUntil: new Date(Date.now() + 86_400_000) }]) {
       const { q, calls } = billing({ plan: async () => row });
       expect(await startPayment(q, form({ every: "year", press: PRESS }))).toBe("pro");
       expect(calls).toEqual(["who"]);
@@ -298,7 +305,7 @@ describe("starting a payment (billing/pro.ts, startPayment)", () => {
     // the row past its end: a renewal Stripe made and nothing has read
     const past: Subscription = { ...PRO_ROW, paidUntil: new Date(Date.now() - 86_400_000) };
     const written: Omit<Subscription, "graceUntil">[] = [];
-    const renewed = billing({ plan: async () => past, note: async (_, sub) => { written.push(sub); return { recorded: null }; } });
+    const renewed = billing({ plan: async () => past, note: async (_, sub) => { written.push(sub); return { recorded: null, kept: false, seen: false }; } });
     expect(await startPayment(renewed.q, form({ every: "year", press: PRESS }))).toBe("pro");
     expect(renewed.calls).toEqual(["who", "subscription sub_Pia1"]);
     expect(written).toEqual([{ customer: "cus_Pia1", subscription: "sub_Pia1", plan: "pro", every: "year", status: "active", paidUntil: STRIPE_SUB.paidUntil, cancelling: false }]);
@@ -317,6 +324,21 @@ describe("starting a payment (billing/pro.ts, startPayment)", () => {
     }
     expect(logged(log)).toEqual(["billing: no payment was started: Stripe did not answer (TimeoutError)",
       "billing: no payment was started: the subscription is not the account's, or at a price this server does not sell Pro at"]);
+  });
+
+  test("a subscription alive at Stripe and not paid for (past_due, unpaid, incomplete, paused), its seven days over or none: read again, and the account page, never a second subscription beside it; ended there (canceled, incomplete_expired), a payment page for the same customer (item 21)", async () => {
+    for (const status of ["past_due", "unpaid", "incomplete", "paused"] as const) {
+      const row: Subscription = { ...PRO_ROW, status, graceUntil: status === "past_due" || status === "unpaid" ? new Date(Date.now() - 1) : null };
+      const { q, calls } = billing({ plan: async () => row }, { subscription: async (id) => ({ ...STRIPE_SUB, id, status }) });
+      expect(await startPayment(q, form({ every: "year", press: PRESS })), status).toBe("pro");
+      // read again (the stand-in's read, given here, says nothing of itself), written, and nothing more asked
+      expect(calls, status).toEqual(["who", `note ${USER} sub_Pia1 ${status} year false`]);
+    }
+    for (const status of ["canceled", "incomplete_expired"] as const) {
+      const { q, calls } = billing({ plan: async () => ({ ...PRO_ROW, status, graceUntil: new Date(Date.now() - 1) }) }, { subscription: async (id) => ({ ...STRIPE_SUB, id, status }) });
+      expect(await startPayment(q, form({ every: "year", press: PRESS })), status).toEqual({ go: "https://checkout.stripe.com/c/pay/cs_test_a1" });
+      expect(calls.at(-1), status).toContain('"customer":"cus_Pia1"');
+    }
   });
 
   test("a price that is not the page's: refused, nobody sent to pay, the reason in the log", async () => {
@@ -353,12 +375,19 @@ describe("starting a payment (billing/pro.ts, startPayment)", () => {
 describe("the way back from Stripe's payment page (billing/pro.ts, returnFrom)", () => {
   const session = (over: Partial<Session>) => async (id: string): Promise<Session> => ({ id, mode: "subscription", status: "complete", paid: "paid", reference: USER, customer: "cus_Pia1", subscription: STRIPE_SUB, ...over });
 
-  test("this account's payment page, for a subscription, complete and paid: the subscription written as the row keeps it, and \"You are on Pro\" by the request whose write started the plan alone", async () => {
+  test("this account's payment page, for a subscription, complete and paid: the subscription written as the row keeps it, and \"You are on Pro\" once, by the first way back to find it the row's, whoever wrote it (item 21: Stripe's event often writes first)", async () => {
     const { q, calls } = billing();
     expect(await returnFrom(q, { id: USER }, "cs_test_a1")).toBe("pro");
-    expect(calls).toEqual(["session cs_test_a1", `note ${USER} sub_Pia1 active year false`]);
-    // a reload: written again, nothing recorded, nothing said
-    expect(await returnFrom(billing({ note: async () => ({ recorded: null }) }).q, { id: USER }, "cs_test_a1")).toBeNull();
+    expect(calls).toEqual(["session cs_test_a1", `note ${USER} sub_Pia1 active year false`, `thank ${USER} sub_Pia1`]);
+    // the event wrote first: this write records nothing, and the thank-you is said all the same
+    expect(await returnFrom(billing({ note: async () => ({ recorded: null, kept: false, seen: false }) }).q, { id: USER }, "cs_test_a1")).toBe("pro");
+    // a reload: written again, thanked already, nothing said
+    expect(await returnFrom(billing({ note: async () => ({ recorded: null, kept: false, seen: false }), thank: async () => false }).q, { id: USER }, "cs_test_a1")).toBeNull();
+    // a second subscription beside the account's, paid for: kept out of the row, not thanked for, said in the log by the account alone
+    const log = quiet();
+    const second = billing({ note: async () => ({ recorded: null, kept: true, seen: false }), thank: async () => false });
+    expect(await returnFrom(second.q, { id: USER }, "cs_test_a1")).toBeNull();
+    expect(logged(log)).toEqual([`billing: account ${USER} paid for a second subscription beside its own, which is paid for; it was not written over it, and is to be ended and refunded by hand`]);
   });
 
   test("an old payment page's address opened again, its subscription ended since: bought (A), ended, bought again (B), the row holds B; A's page names A, ended: nothing written over B, nothing said; nor for one Stripe says is not paid for now", async () => {
@@ -370,10 +399,15 @@ describe("the way back from Stripe's payment page (billing/pro.ts, returnFrom)",
     }
   });
 
-  test("complete and not yet paid: \"being confirmed\", nothing written", async () => {
+  test("complete and not yet paid: \"being confirmed\", its subscription written as Stripe says it, waiting for its first payment (item 21: Stripe's events find it once it is paid, and no second payment is offered beside it); one that is anything else, nothing written", async () => {
     const { q, calls } = billing({}, { session: session({ paid: "unpaid", subscription: { ...STRIPE_SUB, status: "incomplete" } }) });
     expect(await returnFrom(q, { id: USER }, "cs_test_a1")).toBe("confirming");
-    expect(calls.filter((c) => c.startsWith("note"))).toEqual([]);
+    expect(calls.filter((c) => c.startsWith("note") || c.startsWith("thank"))).toEqual([`note ${USER} sub_Pia1 incomplete year false`]);
+    for (const status of ["active", "past_due", "canceled"] as const) {
+      const other = billing({}, { session: session({ paid: "unpaid", subscription: { ...STRIPE_SUB, status } }) });
+      expect(await returnFrom(other.q, { id: USER }, "cs_test_a1"), status).toBe("confirming");
+      expect(other.calls.filter((c) => c.startsWith("note")), status).toEqual([]);
+    }
   });
 
   test("someone else's, another mode, open, expired, no payment needed, no subscription or another customer's: nothing written and nothing said", async () => {

@@ -49,9 +49,25 @@
 //   Its two pages are plain HTML that say what they are, with buttons and no field to type into: the
 //   payment page's pay (a customer and an active subscription whose first item ends a month or a year
 //   on), pay with the payment not yet confirmed, and leave; the billing page's cancel at the period's
-//   end, take that back, and go back. A browser is sent back only to the app's own ways back, made
-//   from `app` (the app's origin, given at the start) and never from what a request carried. What it
-//   was sent is kept in `seen` without the key; the key is made up at each start, as the others are.
+//   end, take that back, pay what is open (for a subscription whose payment failed), and go back. A
+//   browser is sent back only to the app's own ways back, made from `app` (the app's origin, given at
+//   the start) and never from what a request carried. What it was sent is kept in `seen` without the
+//   key; the key is made up at each start, as the others are.
+//   And its events (item 21, docs/adr/0022-webhooks.md), as Stripe's pages on webhooks say them: a
+//   POST of the event as JSON, written as Stripe writes it (two spaces, its own order of keys, not
+//   what JSON.stringify gives a parsed copy), to the app's route (WEBHOOK_PATH on `app`), signed with
+//   a signing secret of its own made up at each start (whsec_…): Stripe-Signature's t, the Unix
+//   seconds, and v1, the HMAC-SHA256 in hex of t, "." and the body, with a v0 beside it that the app
+//   must leave alone. Sent for what happens on its pages (paid: checkout.session.completed and
+//   invoice.paid; cancelled, or taken back: customer.subscription.updated; what was open paid:
+//   invoice.paid and customer.subscription.updated) and on a customer's deletion
+//   (customer.subscription.deleted), and on a check's say-so (StripeHere: a renewal that goes through
+//   or fails, a failed payment tried again, the open invoice paid, the tries run out, an end, a first
+//   payment confirmed; an event sent again, held and let go in another order, or sent with a wrong
+//   signature, an old timestamp or as of the other mode). GET /v1/invoices/{id} reads an invoice back,
+//   its subscription at parent.subscription_details.subscription as version 2025-03-31 on has it.
+//   Each event and the app's answer to it is kept in `events`. With no app given, an event is kept and
+//   sent nowhere.
 //
 // `store` is the local Worker's own KV and R2 (apps/edge/local.ts), so that a page the pipeline
 // publishes is then served by the Worker at its address; or maps of a test's own (memoryStore).
@@ -64,7 +80,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import type { LocalBindings } from "../apps/edge/local.ts";
 import { DATASET, SPEED_DATASET } from "../apps/edge/src/contract.ts";
-import { BACK, PRICES, proPath, type Every } from "../apps/web/billing/messages.ts";
+import { BACK, PRICES, proPath, WEBHOOK_PATH, type Every } from "../apps/web/billing/messages.ts";
 
 /** The version of Stripe's API the stand-in answers as (its reference's current one on 12 December 2026): a request that pins another is refused, and the stand-in taught the new one's shapes first. */
 const STRIPE_VERSION = "2026-11-18.endive";
@@ -122,16 +138,41 @@ type Stored = Point | Timing;
 /** A Stripe object as the stand-in keeps it and answers it: the reference's fields, as JSON. */
 type StripeObject = Record<string, unknown> & { id: string };
 
+/** An event as the stand-in sent it, and what the app answered: its status, or "sending", "held" (until `release`), "nowhere" (no app given) or "failed" (no answer). */
+export interface Sent { id: string; type: string; object: string; answer: number | "sending" | "held" | "nowhere" | "failed" }
+/** How an event is sent, on a check's say-so: with a wrong signature, a timestamp this many seconds old (or ahead, below 0), as of live mode. */
+export interface Forged { wrongSignature?: boolean; age?: number; live?: boolean }
+
 /** What the stand-in for Stripe holds, by id, for the checks to read and (a price, to try the price's rule) to change. */
 export interface StripeHere {
   prices: Map<string, StripeObject>;
   customers: Map<string, StripeObject>;
   subscriptions: Map<string, StripeObject>;
   sessions: Map<string, StripeObject>;
-  /** What the payment page's buttons do: paid (`pay`), paid with the payment not yet confirmed (`later`), or left (`leave`). */
-  settle(session: string, how: "pay" | "later" | "leave"): void;
-  /** What the billing page's buttons do to the customer's subscription: cancelled at its period's end, or that taken back. */
-  bill(portal: string, how: "cancel" | "resume"): void;
+  invoices: Map<string, StripeObject>;
+  /** The events, in the order they were made, each with the app's answer. */
+  events: Sent[];
+  /** What the payment page's buttons do: paid (`pay`), paid with the payment not yet confirmed (`later`), or left (`leave`); and the events, sent. */
+  settle(session: string, how: "pay" | "later" | "leave"): Promise<void>;
+  /** What the billing page's buttons do to the customer's subscription: cancelled at its period's end, that taken back, or what is open paid; and the events, sent. */
+  bill(portal: string, how: "cancel" | "resume" | "pay"): Promise<void>;
+  /** A renewal: the period moved on, its invoice paid (`ok`) or its payment failed, the subscription `past_due`. */
+  renew(subscription: string, ok: boolean): Promise<void>;
+  /** The open invoice's payment tried again, and failed again. */
+  retry(subscription: string): Promise<void>;
+  /** The tries run out: the subscription cancelled, or left `unpaid`, as the account's setting says. */
+  giveUp(subscription: string, to: "canceled" | "unpaid"): Promise<void>;
+  /** The subscription ended now (a cancellation's period over, or ended by hand at Stripe). */
+  end(subscription: string): Promise<void>;
+  /** A first payment that was not yet confirmed (`later`), confirmed: the subscription active, its invoice paid. */
+  confirm(session: string): Promise<void>;
+  /** An event made again of `type` about `object`, as it is now, and sent, as a check says (forged, or not). */
+  send(type: string, object: string, forged?: Forged): Promise<Sent>;
+  /** An event sent again, the same id and body, signed anew, as Stripe sends a retry. */
+  resend(event: string): Promise<Sent>;
+  /** While true, events are made and held, not sent; `release` sends the held ones, in the order given ("made" or "reversed"), each after the one before it was answered: all of them, or the first `count` in that order, the rest held. */
+  hold: boolean;
+  release(order: "made" | "reversed", count?: number): Promise<void>;
 }
 
 export interface StandIns {
@@ -402,15 +443,67 @@ const standInPage = (title: string, lines: readonly string[], action: string, bu
  * (BACK, proPath) made from it; without one, the ways back are still held to those paths, and its
  * pages send nobody anywhere.
  */
-function stripeStandIn(made: (bytes: number) => string, origin: () => string, app: string | undefined) {
+function stripeStandIn(made: (bytes: number) => string, origin: () => string, app: string | undefined, signing: string) {
   const id = (prefix: string) => `${prefix}${made(12)}`;
   const seconds = (d: Date) => Math.floor(d.getTime() / 1000);
   const price = (every: Every): StripeObject => ({ id: id("price_"), object: "price", active: true, currency: "eur", unit_amount: PRICES[every], tax_behavior: "inclusive", type: "recurring", recurring: { interval: every, interval_count: 1 } });
   const byEvery: Record<Every, StripeObject> = { year: price("year"), month: price("month") };
   const prices = new Map(Object.values(byEvery).map((p) => [p.id, p]));
   const customers = new Map<string, StripeObject>(), subscriptions = new Map<string, StripeObject>(), sessions = new Map<string, StripeObject>(), portals = new Map<string, StripeObject>();
+  const invoices = new Map<string, StripeObject>();
   /** Idempotency-Key: the request it came with and the answer it was given. */
   const kept = new Map<string, { request: string; answer: StripeAnswer }>();
+
+  // ── its events ──
+  const events: Sent[] = [];
+  /** Each event's body as it was first sent, by its id, for a retry of it. */
+  const bodies = new Map<string, { body: string; type: string; object: string }>();
+  const held: string[] = [];
+  /** An event as Stripe writes one: its keys in Stripe's order, two spaces, the object as it is now. */
+  const eventOf = (type: string, object: StripeObject, live: boolean) => {
+    const e = { id: id("evt_"), object: "event", api_version: STRIPE_VERSION, created: seconds(new Date()), data: { object }, livemode: live, pending_webhooks: 1, request: { id: null, idempotency_key: null }, type };
+    return { id: e.id, body: JSON.stringify(e, null, 2) };
+  };
+  /** Stripe-Signature for `body` at `t`: v1, the HMAC-SHA256 of "t.body" under the signing secret, and a v0 the app must leave alone. */
+  const signature = (body: string, t: number, wrong = false) => `t=${t},v1=${createHmac("sha256", wrong ? `${signing}x` : signing).update(`${t}.${body}`).digest("hex")},v0=${made(32)}`;
+  async function deliver(sent: Sent, body: string, forged: Forged = {}): Promise<Sent> {
+    if (!app) { sent.answer = "nowhere"; return sent; }
+    sent.answer = "sending";
+    try {
+      const res = await fetch(`${app}${WEBHOOK_PATH}`, {
+        method: "POST", body, signal: AbortSignal.timeout(30_000),
+        headers: { "Content-Type": "application/json; charset=utf-8", "Stripe-Signature": signature(body, seconds(new Date()) - (forged.age ?? 0), forged.wrongSignature), "User-Agent": "Stripe/1.0 (+https://stripe.com/docs/webhooks)" },
+      });
+      await res.body?.cancel();
+      sent.answer = res.status;
+    } catch {
+      sent.answer = "failed";
+    }
+    return sent;
+  }
+  /** An event of `type` about `object` as it is now, made, kept and sent (or held). */
+  function emit(type: string, object: StripeObject, forged: Forged = {}): Promise<Sent> {
+    const e = eventOf(type, structuredClone(object), forged.live === true);
+    const sent: Sent = { id: e.id, type, object: object.id, answer: "held" };
+    events.push(sent);
+    bodies.set(e.id, { body: e.body, type, object: object.id });
+    if (here.hold) { held.push(e.id); return Promise.resolve(sent); }
+    return deliver(sent, e.body, forged);
+  }
+  /** A subscription's invoice, as the reference shapes one (version 2025-03-31 on): why it was made, whether it is paid, how often it was tried. */
+  function invoiceFor(sub: StripeObject, reason: "subscription_create" | "subscription_cycle", paid: boolean): StripeObject {
+    const i: StripeObject = {
+      id: id("in_"), object: "invoice", customer: sub.customer, status: paid ? "paid" : "open", billing_reason: reason, attempt_count: paid ? 1 : 0, attempted: paid,
+      next_payment_attempt: null, created: seconds(new Date()), parent: { type: "subscription_details", subscription_details: { subscription: sub.id } },
+    };
+    invoices.set(i.id, i);
+    sub.latest_invoice = i.id;
+    return i;
+  }
+  const openInvoice = (sub: StripeObject) => invoices.get(String(sub.latest_invoice)) ?? null;
+  /** Not ended: an ended subscription (canceled, or incomplete_expired, whose open invoice Stripe voids) is past paying, cancelling or deleting, and its billing page shows nothing of it. */
+  const alive = (sub: StripeObject) => sub.status !== "canceled" && sub.status !== "incomplete_expired";
+  const subscriptionNamed = (subId: string) => { const s = subscriptions.get(subId); if (!s) throw new Error("the stand-in has no subscription by that id"); return s; };
 
   /** The app's ways back on `base`, by equality: the account page with the placeholder, /pro as it was, the account page from the billing page. */
   const ways = (base: string) => ({ paid: [`${base}${BACK.paid}`], cancel: [proPath("year"), proPath("month")].map((p) => `${base}${p}`), billing: [`${base}${BACK.billing}`] });
@@ -496,43 +589,124 @@ function stripeStandIn(made: (bytes: number) => string, origin: () => string, ap
     }
     if (query.size) return stripeError(400, "invalid_request_error", "Received an unknown parameter.", { code: "parameter_unknown" });
     const subId = one(/^\/stripe\/v1\/subscriptions\/([^/]+)$/), priceId = one(/^\/stripe\/v1\/prices\/([^/]+)$/), customerId = one(/^\/stripe\/v1\/customers\/([^/]+)$/);
+    const invoiceId = one(/^\/stripe\/v1\/invoices\/([^/]+)$/);
     if (method === "GET" && subId !== undefined) return subscriptions.has(subId) ? { status: 200, value: subscriptions.get(subId) } : missing();
     if (method === "GET" && priceId !== undefined) return prices.has(priceId) ? { status: 200, value: prices.get(priceId) } : missing();
+    if (method === "GET" && invoiceId !== undefined) return invoices.has(invoiceId) ? { status: 200, value: invoices.get(invoiceId) } : missing();
     if (method === "DELETE" && customerId !== undefined) {
       if (!live(customerId)) return missing();
       const c = customers.get(customerId)!;
-      // cancels the customer's subscriptions at once (the reference)
-      for (const sub of subscriptions.values()) if (sub.customer === c.id && sub.status !== "canceled") Object.assign(sub, { status: "canceled", canceled_at: seconds(new Date()), cancel_at_period_end: false });
+      // cancels the customer's subscriptions at once (the reference), each said by its event
+      for (const sub of subscriptions.values()) {
+        if (sub.customer !== c.id || !alive(sub)) continue;
+        Object.assign(sub, { status: "canceled", canceled_at: seconds(new Date()), cancel_at_period_end: false });
+        void emit("customer.subscription.deleted", sub);
+      }
       c.deleted = true;
       return { status: 200, value: { id: c.id, object: "customer", deleted: true } };
     }
     return stripeError(404, "invalid_request_error", "Unrecognized request URL.");
   }
 
+  /** The period of `sub` moved on by its price's interval, from `from` (seconds). */
+  const nextPeriod = (sub: StripeObject, from: number) => {
+    const item = (sub.items as { data: Record<string, unknown>[] }).data[0]!, every = ((item.price as StripeObject).recurring as { interval: Every }).interval;
+    const ends = new Date(from * 1000);
+    if (every === "year") ends.setUTCFullYear(ends.getUTCFullYear() + 1); else ends.setUTCMonth(ends.getUTCMonth() + 1);
+    Object.assign(item, { current_period_start: from, current_period_end: seconds(ends) });
+  };
+  /** What was open paid: the invoice, and the subscription active again. */
+  const payOpen = async (sub: StripeObject) => {
+    const open = openInvoice(sub);
+    if (!open || open.status !== "open") throw new Error("the stand-in's subscription has nothing open to pay");
+    Object.assign(open, { status: "paid", attempt_count: Number(open.attempt_count) + 1, attempted: true });
+    sub.status = "active";
+    await Promise.all([emit("invoice.paid", open), emit("customer.subscription.updated", sub)]);
+  };
   const here: StripeHere = {
-    prices, customers, subscriptions, sessions,
-    settle(sessionId, how) {
+    prices, customers, subscriptions, sessions, invoices, events, hold: false,
+    async settle(sessionId, how) {
       const s = sessions.get(sessionId);
       if (!s || s.status !== "open") throw new Error("the stand-in has no open payment page by that id");
       if (how === "leave") return;
       const customer = typeof s.customer === "string" ? s.customer : id("cus_");
       if (!customers.has(customer)) customers.set(customer, { id: customer, object: "customer", email: beside.get(s.id)?.email ?? null });
-      const priced = prices.get(s.price as string)!, every = (priced.recurring as { interval: Every }).interval;
-      const start = new Date(), ends = new Date(start);
-      if (every === "year") ends.setUTCFullYear(ends.getUTCFullYear() + 1); else ends.setUTCMonth(ends.getUTCMonth() + 1);
+      const priced = prices.get(s.price as string)!;
       const sub: StripeObject = {
         id: id("sub_"), object: "subscription", customer, status: how === "pay" ? "active" : "incomplete", cancel_at_period_end: false, cancel_at: null, canceled_at: null,
-        items: { object: "list", data: [{ id: id("si_"), object: "subscription_item", quantity: 1, current_period_start: seconds(start), current_period_end: seconds(ends), price: priced }] },
+        items: { object: "list", data: [{ id: id("si_"), object: "subscription_item", quantity: 1, price: priced }] },
       };
+      nextPeriod(sub, seconds(new Date()));
       subscriptions.set(sub.id, sub);
+      const invoice = invoiceFor(sub, "subscription_create", how === "pay");
       Object.assign(s, { status: "complete", payment_status: how === "pay" ? "paid" : "unpaid", customer, subscription: sub.id, url: null });
+      // as Stripe sends them: the page completed, and its first invoice paid
+      const { price: _, ...session } = s;
+      await Promise.all([emit("checkout.session.completed", session as StripeObject), ...(how === "pay" ? [emit("invoice.paid", invoice)] : [])]);
     },
-    bill(portalId, how) {
+    async bill(portalId, how) {
       const b = portals.get(portalId);
       if (!b) throw new Error("the stand-in has no billing page by that id");
       for (const sub of subscriptions.values()) {
-        if (sub.customer !== b.customer || sub.status === "canceled") continue;
+        if (sub.customer !== b.customer || !alive(sub)) continue;
+        if (how === "pay") { if (openInvoice(sub)?.status === "open") await payOpen(sub); continue; }
         Object.assign(sub, how === "cancel" ? { cancel_at_period_end: true, cancel_at: end(sub) } : { cancel_at_period_end: false, cancel_at: null });
+        await emit("customer.subscription.updated", sub);
+      }
+    },
+    async renew(subId, ok) {
+      const sub = subscriptionNamed(subId);
+      nextPeriod(sub, end(sub));
+      const invoice = invoiceFor(sub, "subscription_cycle", ok);
+      if (ok) { sub.status = "active"; await Promise.all([emit("invoice.paid", invoice), emit("customer.subscription.updated", sub)]); return; }
+      Object.assign(invoice, { attempt_count: 1, attempted: true, next_payment_attempt: seconds(new Date(Date.now() + 3 * 86_400_000)) });
+      sub.status = "past_due";
+      await Promise.all([emit("invoice.payment_failed", invoice), emit("customer.subscription.updated", sub)]);
+    },
+    async retry(subId) {
+      const open = openInvoice(subscriptionNamed(subId));
+      if (!open || open.status !== "open") throw new Error("the stand-in's subscription has nothing open to try again");
+      open.attempt_count = Number(open.attempt_count) + 1;
+      await emit("invoice.payment_failed", open);
+    },
+    async giveUp(subId, to) {
+      const sub = subscriptionNamed(subId);
+      if (to === "canceled") Object.assign(sub, { status: "canceled", canceled_at: seconds(new Date()) });
+      else sub.status = "unpaid";
+      await emit(to === "canceled" ? "customer.subscription.deleted" : "customer.subscription.updated", sub);
+    },
+    async end(subId) {
+      const sub = subscriptionNamed(subId);
+      Object.assign(sub, { status: "canceled", canceled_at: seconds(new Date()), cancel_at_period_end: false });
+      await emit("customer.subscription.deleted", sub);
+    },
+    async confirm(sessionId) {
+      const s = sessions.get(sessionId), sub = s && subscriptions.get(String(s.subscription));
+      if (!s || !sub || sub.status !== "incomplete") throw new Error("the stand-in has no payment page by that id waiting for its payment");
+      s.payment_status = "paid";
+      sub.status = "active";
+      const invoice = openInvoice(sub)!;
+      Object.assign(invoice, { status: "paid", attempt_count: 1, attempted: true });
+      await Promise.all([emit("customer.subscription.updated", sub), emit("invoice.paid", invoice)]);
+    },
+    send(type, objectId, forged) {
+      const object = subscriptions.get(objectId) ?? invoices.get(objectId) ?? sessions.get(objectId);
+      if (!object) throw new Error("the stand-in has no object by that id");
+      const { price: _, ...shown } = object;
+      return emit(type, (object.object === "checkout.session" ? shown : object) as StripeObject, forged);
+    },
+    resend(eventId) {
+      const was = bodies.get(eventId);
+      if (!was) throw new Error("the stand-in made no event by that id");
+      const sent: Sent = { id: eventId, type: was.type, object: was.object, answer: "sending" };
+      events.push(sent);
+      return deliver(sent, was.body);
+    },
+    async release(order, count = held.length) {
+      const ids = (order === "made" ? [...held] : [...held].reverse()).slice(0, count);
+      for (const e of ids) {
+        held.splice(held.indexOf(e), 1);
+        await deliver(events.find((s) => s.id === e && s.answer === "held")!, bodies.get(e)!.body);
       }
     },
   };
@@ -548,7 +722,8 @@ function stripeStandIn(made: (bytes: number) => string, origin: () => string, ap
     const asked = new URLSearchParams(body).get("do");
     if (s) {
       if (req.method === "POST" && s.status === "open" && (asked === "pay" || asked === "later" || asked === "leave")) {
-        here.settle(s.id, asked);
+        // the page is settled at once; its events go to the app on their own, as Stripe's do, whatever the browser does next
+        void here.settle(s.id, asked).catch(() => {});
         const to = app ? ways(app) : null;
         return back(asked === "leave" ? to?.cancel[beside.get(s.id)!.cancel] : to?.paid[0]!.replace("{CHECKOUT_SESSION_ID}", s.id)), true;
       }
@@ -558,14 +733,16 @@ function stripeStandIn(made: (bytes: number) => string, origin: () => string, ap
         : standInPage("A stand-in for Stripe's payment page, for local checks", ["This payment page is closed."], `/stripe/pay/${s.id}`, []));
       return true;
     }
-    const subs = [...subscriptions.values()].filter((x) => x.customer === b!.customer && x.status !== "canceled");
-    if (req.method === "POST" && (asked === "cancel" || asked === "resume" || asked === "back")) {
-      if (asked !== "back") { here.bill(b!.id, asked); res.writeHead(303, { Location: `/stripe/billing/${b!.id}` }).end(); return true; }
+    const subs = [...subscriptions.values()].filter((x) => x.customer === b!.customer && alive(x));
+    if (req.method === "POST" && (asked === "cancel" || asked === "resume" || asked === "pay" || asked === "back")) {
+      if (asked !== "back") { void here.bill(b!.id, asked).catch(() => {}); res.writeHead(303, { Location: `/stripe/billing/${b!.id}` }).end(); return true; }
       return back(app ? ways(app).billing[0] : undefined), true;
     }
-    const cancelling = subs.some((x) => x.cancel_at_period_end === true);
-    html(standInPage("A stand-in for Stripe's billing page, for local checks", [subs.length ? (cancelling ? "Pro is cancelled at the end of its period." : "Pro renews at the end of its period.") : "No subscription."],
-      `/stripe/billing/${b!.id}`, [...(subs.length && !cancelling ? [["cancel", "Cancel at the end of the period"]] as [string, string][] : []), ...(cancelling ? [["resume", "Take the cancellation back"]] as [string, string][] : []), ["back", "Back to the app"]]));
+    const cancelling = subs.some((x) => x.cancel_at_period_end === true), owing = subs.some((x) => openInvoice(x)?.status === "open");
+    html(standInPage("A stand-in for Stripe's billing page, for local checks",
+      [subs.length ? (owing ? "A payment of Pro did not go through." : cancelling ? "Pro is cancelled at the end of its period." : "Pro renews at the end of its period.") : "No subscription."],
+      `/stripe/billing/${b!.id}`, [...(owing ? [["pay", "Pay what is open"]] as [string, string][] : []), ...(subs.length && !cancelling ? [["cancel", "Cancel at the end of the period"]] as [string, string][] : []),
+        ...(cancelling ? [["resume", "Take the cancellation back"]] as [string, string][] : []), ["back", "Back to the app"]]));
     return true;
   }
 
@@ -591,12 +768,12 @@ export async function startOutside(store: Store, app?: string): Promise<StandIns
   const made = (bytes: number) => randomBytes(bytes).toString("hex");
   const secrets = {
     account: made(16), bucket: "scena-files", keyId: made(16), secret: made(32), namespace: made(16), token: made(20), webRiskKey: `AIza${made(16)}`, resendKey: `re_${made(16)}`, analyticsToken: made(20),
-    stripeKey: `sk_test_${made(16)}`,
+    stripeKey: `sk_test_${made(16)}`, stripeSigning: `whsec_${made(16)}`,
   };
   const unsafe = new Map<string, string>(), seen: Seen[] = [], fail: StandIns["fail"] = {}, mail: Mail[] = [], points: Point[] = [], speed: Timing[] = [];
   const hanging = new Set<ServerResponse>();
   let origin = "";
-  const stripe = stripeStandIn(made, () => origin, app);
+  const stripe = stripeStandIn(made, () => origin, app, secrets.stripeSigning);
 
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -733,6 +910,7 @@ export async function startOutside(store: Store, app?: string): Promise<StandIns
       SCENA_RESEND_API_KEY: secrets.resendKey, SCENA_EMAIL_FROM: "Scena <scena@stand-in.example>", SCENA_EMAIL_REPLY_TO: "replies@stand-in.example", SCENA_RESEND_URL: origin,
       SCENA_ANALYTICS_API_TOKEN: secrets.analyticsToken,
       SCENA_STRIPE_SECRET_KEY: secrets.stripeKey, SCENA_STRIPE_PRICE_YEAR: stripe.byEvery.year.id, SCENA_STRIPE_PRICE_MONTH: stripe.byEvery.month.id, SCENA_STRIPE_URL: `${origin}/stripe`,
+      SCENA_STRIPE_WEBHOOK_SECRET: secrets.stripeSigning,
     },
     unsafe, fail, seen, mail, points, speed, stripe: stripe.here,
     close: async () => {

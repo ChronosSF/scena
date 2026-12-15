@@ -52,7 +52,10 @@ deletion to finish is rare and takes a second or two. What the links lose: 120 o
 scale they reach fewer pages each night (ADR 0016, Decision 4: "some hundreds of pages a run"); the
 pages not reached are first in the next run's turn, and when a share is still not enough for its
 part, `waiting` in the answer and the log says so for that part, the sign that the job must run more
-often (hourly, on Pro). The SQL API is given 10 s a query (`WAIT_MS.analytics`), two queries a batch,
+often (hourly, on Pro). *Since item 21* the links' share is first Pro's ends that the clock brings
+(the line given back to a page whose account's Pro ended, [ADR 0022](0022-webhooks.md), Decision 12),
+a few pages a night, each asking Stripe once (a GET of its subscription, Stripe's few seconds at
+most) before its render, which leaves the 120 s kept here as they were. The SQL API is given 10 s a query (`WAIT_MS.analytics`), two queries a batch,
 inside the 30 s left after the last start. `nightly()` is handed its mark by the route as the
 deletions and the counts are, and the take-downs' queries have no clock of their own. **Its answer**
 gains `counts: { days, waiting }` and its log line "days counted …, still waiting …"; no page, link,

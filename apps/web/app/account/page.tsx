@@ -2,8 +2,11 @@
 // 12 December 2026): /account, one of the app's own pages in the shell's wide card, for whoever is
 // signed in; anyone else is sent to sign in and back here (auth/return-to.ts). Who is signed in,
 // with Sign out; their page's address, a link to it while it is published and since when, and the
-// way to the studio; their plan: Free with the way to /pro, Pro with its price, when it renews and
-// the way to Stripe's billing page, or Pro until the day a cancellation takes effect; "Download my
+// way to the studio; their plan (account/plan.ts, planShown): Free with the way to /pro, Pro with its
+// price, when it renews and the way to Stripe's billing page, or Pro until the day a cancellation
+// takes effect; after a renewal's payment failed, the problem and "Update your card" alone, Pro for
+// seven days and Free after them (sheet AE: never a second subscription beside an unpaid one); the
+// first payment not yet confirmed, said as on the way back (sheet AD); "Download my
 // data", a form that posts to the export's route; and "Delete your account", whose "Delete my
 // account…" opens, in the section's place, the form that asks once more (DeleteForm.tsx; ?delete in
 // the address, so that it opens without JavaScript too). Back from Stripe's pages it reads Stripe
@@ -17,8 +20,9 @@ import { redirect } from "next/navigation";
 import { getPageByUser } from "@scena/db";
 import { ACCOUNT_PATH, ACCOUNT_SIGN_IN } from "../../account/answer.ts";
 import { ACCOUNT } from "../../account/messages.ts";
-import { planOf } from "../../account/plan.ts";
+import { planOf, planShown } from "../../account/plan.ts";
 import { day } from "../../address/messages.ts";
+import { dayOf } from "../../drafts/messages.ts";
 import { firstOf } from "../../auth/return-to.ts";
 import { database } from "../../auth/db.ts";
 import { currentAccount } from "../../auth/server.ts";
@@ -61,13 +65,13 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
   if (search.billing !== undefined) await readAgain(billing, account);
   const [page, sub] = await Promise.all([getPageByUser(database(), account.id), billing.plan(account.id)]);
   const published = page ? await publishedPage(database(), page) : null;
-  const now = Date.now(), pro = planOf(sub, now) === "pro";
+  const now = Date.now(), pro = planOf(sub, now) === "pro", shown = planShown(sub, now);
   const notice = firstOf(search.notice);
-  const message = returned === "pro" ? { text: PLAN.thanks, kind: "news" as const } : returned === "confirming" ? { text: PLAN.confirming, kind: "news" as const }
+  // the first payment not yet confirmed is said as the way back says it, on every load until it is
+  const message = returned === "pro" ? { text: PLAN.thanks, kind: "news" as const } : returned === "confirming" || shown.kind === "confirming" ? { text: PLAN.confirming, kind: "news" as const }
     : notice === "export" ? { text: ACCOUNT.exportFailed, kind: "problem" as const } : notice === "billing" ? { text: PLAN.billingUnreached, kind: "problem" as const } : null;
-  const until = sub ? day(sub.paidUntil) : "";
-  // a form that posts: Stripe's billing page, with JavaScript or without
-  const toBilling = <form action={openBilling} className={styles.acts}><button type="submit" className="btn" data-ui="plan-billing">{PLAN.billing}</button></form>;
+  // a form that posts: Stripe's billing page, with JavaScript or without; "Update your card" opens the same
+  const toBilling = (words: string = PLAN.billing, ui = "plan-billing") => <form action={openBilling} className={styles.acts}><button type="submit" className="btn" data-ui={ui}>{words}</button></form>;
   return (
     <Shell wide back={{ href: "/studio", words: ACCOUNT.back }}>
       <h1 className={styles.title} data-ui="account-title">{ACCOUNT.title}</h1>
@@ -89,28 +93,39 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
       <section className={styles.section} aria-labelledby="plan-h" data-ui="account-plan">
         <div className={styles.head}>
           <h2 className={styles.heading} id="plan-h">{PLAN.title}</h2>
-          <span className={styles.tally} data-ui="plan-tally">{!pro ? PLAN.free : sub?.cancelling ? PLAN.until(until) : PLAN.pro}</span>
+          <span className={styles.tally} data-ui="plan-tally">{shown.kind === "cancelling" ? PLAN.until(day(shown.until)) : pro ? PLAN.pro : PLAN.free}</span>
         </div>
-        {!pro ? (
+        {shown.kind === "free" ? (
           <>
             <p className={styles.lead}>{PLAN.freeText}</p>
             <div className={styles.acts}><Link className="btn" href="/pro" prefetch={false} data-ui="plan-see">{PLAN.see}</Link></div>
           </>
-        ) : sub?.cancelling ? (
+        ) : shown.kind === "cancelling" ? (
           <>
-            <p className={styles.lead}>{PLAN.cancelled(until)}</p>
-            {toBilling}
+            <p className={styles.lead}>{PLAN.cancelled(day(shown.until))}</p>
+            {toBilling()}
           </>
-        ) : (
+        ) : shown.kind === "pro" ? (
           <>
             <div className={styles.apart}>
-              <span className={styles.who} data-ui="plan-price">{sub ? PRO.price[sub.every] : ""}</span>
-              <span className={styles.note} data-ui="plan-renews">{PLAN.renews(until)}</span>
+              <span className={styles.who} data-ui="plan-price">{PRO.price[shown.every]}</span>
+              <span className={styles.note} data-ui="plan-renews">{PLAN.renews(day(shown.renews))}</span>
             </div>
-            {toBilling}
+            {toBilling()}
             <p className={styles.note}>{PLAN.billingNote}</p>
           </>
-        )}
+        ) : shown.kind === "grace" || shown.kind === "lapsed" || shown.kind === "owing" ? (
+          // a payment failed (sheets AD and AE): the problem where the sheet puts it, and the card's update alone
+          <>
+            {shown.kind === "owing" ? null : <Message text={shown.kind === "grace" ? PLAN.failed(dayOf(shown.failed.getTime(), now), dayOf(shown.until.getTime(), now)) : PLAN.lapsed(dayOf(shown.failed.getTime(), now), dayOf(shown.ended.getTime(), now))} />}
+            {toBilling(PLAN.update, "plan-update")}
+          </>
+        ) : shown.kind === "paused" ? (
+          <>
+            {toBilling()}
+            <p className={styles.note}>{PLAN.billingNote}</p>
+          </>
+        ) : null}
       </section>
       <section className={styles.section} aria-labelledby="data-h" data-ui="account-data">
         <h2 className={styles.heading} id="data-h">{ACCOUNT.data}</h2>

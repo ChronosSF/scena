@@ -2,7 +2,8 @@
 // and not proxy.ts, which runs in front of every request and needs no database.
 
 import "server-only";
-import { connect, createUser, getUser, type Database } from "@scena/db";
+import { connect, createUser, getUser, subscriptionOf, type Database } from "@scena/db";
+import { planOf, type Plan } from "../account/plan.ts";
 import type { ProfileQueries } from "./profile.ts";
 
 // Kept on globalThis and not in a variable of this module: the dev server loads the module
@@ -17,6 +18,13 @@ export function database(): Database {
   held.scenaDatabase ??= connect(process.env.DATABASE_URL, { max: 5 });
   return held.scenaDatabase;
 }
+
+/**
+ * The plan the account is on now, from its row alone (account/plan.ts, planOf): the one place it is
+ * read so, here where the session (auth/server.ts, the studio's) and billing (billing/queries.ts)
+ * both import it; the stats page's, the studio's and a publish's, which read nothing else of billing.
+ */
+export const planNow = async (userId: string): Promise<Plan> => planOf(await subscriptionOf(database(), userId), Date.now());
 
 /** The two queries a sign-in needs, on this server's database. */
 export const profileQueries = (): ProfileQueries => {

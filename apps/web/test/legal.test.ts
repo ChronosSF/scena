@@ -59,7 +59,9 @@ async function given(operator: { name: string; postalAddress: string; privacyEma
 // into three lines ("the counts' totals" for "its totals"), the date the same, approved by the founder the same day ("Approve", sheet AC);
 // and, for item 20 (Pro) on 12 December 2026, the sheet AD table's three places (paying and what is kept, Stripe's paragraph under the
 // list, the plan and Stripe's records in how long), the date that day, approved by the founder with the sheet the same day ("Approve");
-// and "To open that page we give Stripe your email address.", added in item 20's review that day, approved by the founder the same day ("Approve")
+// and "To open that page we give Stripe your email address.", added in item 20's review that day, approved by the founder the same day ("Approve");
+// and, for item 21 the same day, "Stripe tells us when a payment goes through or fails; if one fails, we email you.", the date the same,
+// approved by the founder with sheet AE ("Approve")
 const PRIVACY_DRAFT = `# Privacy
 
 Last updated on 12 December 2026.
@@ -88,7 +90,7 @@ You sign in with a link or a code sent to your address, or with Google, which th
 
 When you publish, and once a day while your page is published, we send the web addresses of your links to Google's Web Risk service, to check that they are safe. Nothing else about you or your page goes with them.
 
-If your page is taken down, we email you to say why. If you buy Pro, you pay on Stripe's page: we never see your card's number. To open that page we give Stripe your email address. We keep which plan you are on, until when it is paid, and Stripe's reference for you.
+If your page is taken down, we email you to say why. If you buy Pro, you pay on Stripe's page: we never see your card's number. To open that page we give Stripe your email address. We keep which plan you are on, until when it is paid, and Stripe's reference for you. Stripe tells us when a payment goes through or fails; if one fails, we email you.
 
 ## What the app counts
 
@@ -125,7 +127,8 @@ When this page changes, the date at its top changes. If a change matters to you,
 
 // legal-terms.md, as approved on 8 December 2026: without the note at its top, "[date]", "[16]" and "[Italian]" given; and, for item 20
 // (Pro) on 12 December 2026, "Free and Pro" for "The free plan" and Pro's end in "Ending your account", the date that day, approved by the
-// founder with sheet AD the same day ("Approve"), the sheet's sentence on a failed payment left for item 21
+// founder with sheet AD the same day ("Approve"); and the sheet's sentence on a failed payment, which item 21 makes true, the date
+// staying that day (sheet AE, "Approve")
 const TERMS_DRAFT = `# Terms
 
 Last updated on 12 December 2026.
@@ -170,7 +173,7 @@ Addresses go to whoever asks first. You may not take an address to pass for some
 
 ## Free and Pro
 
-A free page carries "Made with Scena" at its foot, and stays free. Pro costs €7 a month or €60 a year, VAT included. You pay in advance on Stripe's page, and Pro renews for the same time until you cancel. You can cancel at any time from your account page: Pro then stays until the end of the time you paid for, and nothing more is charged. If you bought Pro less than 14 days ago and have changed your mind, write to us and we return what you paid. When Pro ends, your page stays online with everything a free page has. If the price changes, we email you at least 30 days before your next payment.
+A free page carries "Made with Scena" at its foot, and stays free. Pro costs €7 a month or €60 a year, VAT included. You pay in advance on Stripe's page, and Pro renews for the same time until you cancel. You can cancel at any time from your account page: Pro then stays until the end of the time you paid for, and nothing more is charged. If you bought Pro less than 14 days ago and have changed your mind, write to us and we return what you paid. If a payment fails, we email you and try again; after 7 days without payment your account goes back to Free. When Pro ends, your page stays online with everything a free page has. If the price changes, we email you at least 30 days before your next payment.
 
 ## If something goes wrong
 

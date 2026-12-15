@@ -162,12 +162,27 @@ const withAddress = (json: string, address: string): string => canonical({ ...(J
  * The person's work in a page, to compare: its canonical JSON without the handle and the badge. The
  * handle is the account's address, which the account writes into every draft it keeps and the
  * studio takes in when it is given it (docs/adr/0008-handles.md), or, before there is one, text
- * nobody types in a studio that has an account. The badge is the account's plan's, which every
- * page the account publishes carries whatever its draft says (publishing/rules.ts, asPublished),
- * and the studio has no control for. Two pages that differ by these alone are the same work,
- * whichever address each was saved or recorded with, and whether it is the published page or not.
+ * nobody types in a studio that has an account. The badge is what the page was published with, the
+ * account's plan's and its choice's together (publishing/rules.ts, asPublished), which the studio
+ * has no control for. Two pages that differ by these alone are the same work, whichever address each
+ * was saved or recorded with, and whether it is the published page or not. The choice itself,
+ * "Made with Scena" switched off on Pro (`hideBadge`, the studio's row), is the person's work: a
+ * change, saved as any other, and unpublished until the next Publish (docs/adr/0022-webhooks.md).
  */
 const workOf = (page: PageDocument | string): string => canonical({ ...(typeof page === "string" ? JSON.parse(page) as object : page), handle: null, badge: null });
+
+/**
+ * The published page as the work that a Publish would leave it as, to compare (workOf): on Pro, its
+ * choice of the line is the one it was rendered with (its badge), since a Publish on Pro renders the
+ * work's own choice, so that a page whose line was put back when Pro ended, and whose owner is on Pro
+ * again, has an unpublished change ("the line goes again with the next Publish", sheet AE); on Free,
+ * the choice it keeps, the badge being the plan's whatever it is. docs/adr/0022-webhooks.md
+ */
+const asWork = (page: PageDocument, pro: boolean): PageDocument => {
+  if (!pro) return page;
+  const { hideBadge: _, ...rest } = page;
+  return page.badge === false ? { ...rest, hideBadge: true } : rest;
+};
 
 /**
  * Whether two states of what is published are the same: a revision is never changed, so its id
@@ -342,10 +357,14 @@ export class AccountAutosave {
   /** The signed-in person's address, which the first save of the work here names (making). */
   private readonly email: string;
 
-  constructor(account: AccountPage | null, browser: Browser, email: string) {
+  /** Whether the account was on Pro as the studio opened: what is published is compared by the line's choice as a Publish would render it (asWork). */
+  private readonly pro: boolean;
+
+  constructor(account: AccountPage | null, browser: Browser, email: string, pro = false) {
     this.account = account;
     this.browser = browser;
     this.email = email;
+    this.pro = pro;
     this.pageId = account?.pageId ?? null;
     this.base = account?.revision ?? null;
     this.acked = account ? canonical(account.page) : null;
@@ -355,7 +374,7 @@ export class AccountAutosave {
     const record = readRecord(browser.storage);
     this.address = newerThan(account, record) && record.address !== undefined ? record.address : account?.address ?? null;
     this.published = account?.published ?? null;
-    this.publishedWork = this.published?.status === "published" ? workOf(this.published.page) : null;
+    this.publishedWork = this.published?.status === "published" ? workOf(asWork(this.published.page, pro)) : null;
   }
 
   // ── what the studio's indicator and the address row read ──────────────────────────────
@@ -413,7 +432,7 @@ export class AccountAutosave {
     if (samePublished(was, published)) return;
     this.published = published;
     if (published?.status !== "published") this.publishedWork = null;
-    else if (was?.status !== "published" || was.revision !== published.revision) this.publishedWork = workOf(published.page);
+    else if (was?.status !== "published" || was.revision !== published.revision) this.publishedWork = workOf(asWork(published.page, this.pro));
     this.notify();
     this.compare();
   }
@@ -864,7 +883,8 @@ export class AccountAutosave {
    * the revision the person was shown, never to an older one this tab last heard of, nor over work
    * that is that revision already. Nothing is set aside over a copy already kept (the studio
    * refuses: it keeps one). The work keeps its own badge: the live page's is the plan's, put there
-   * as it was published (workOf), and no part of the work, nor of the file Export makes of it.
+   * as it was published (workOf), and no part of the work, nor of the file Export makes of it. The
+   * live page's choice of "Made with Scena" (`hideBadge`) is the work's, and comes back with it.
    */
   revert = async (seen: string): Promise<Reverted> => {
     if (!this.studio) return "unavailable";
@@ -884,7 +904,7 @@ export class AccountAutosave {
     if (this.openWork === this.publishedWork) return "same";
     const ready = shipped.get(live.page.scene.id);
     if (!ready || validatePage(live.page, ready).length) return "unopenable";
-    const page = { ...structuredClone(live.page), badge: this.studio.work().page.badge };
+    const page = { ...structuredClone(asWork(live.page, this.pro)), badge: this.studio.work().page.badge };
     return this.studio.replace({ scene: structuredClone(ready), page }, REVERTED_ASIDE) === "refused" ? "refused" : "reverted";
   };
 

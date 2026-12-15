@@ -9,7 +9,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { changeHandle, createPage, createUser, followAddress, getPageByUser, heldHandle, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, PUBLISH_LIMIT, type AtTheEdge, type Database, type Made, type Page, type TellEdge } from "@scena/db";
+import { changeHandle, createPage, createUser, followAddress, followPlan, getPageByUser, heldHandle, noteSubscription, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, PUBLISH_LIMIT, subscriptionOf, type AtTheEdge, type Database, type Made, type Page, type TellEdge } from "@scena/db";
+import { planOf } from "../account/plan.ts";
 import { CARD_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, handleKey, pageFiles, pageKey, readPointer } from "@scena/edge/contract";
 import { RUNTIME_SHA256, renderPage } from "@scena/renderer";
 import { ADDRESS_PREFIX, HANDLE_HOLD_DAYS, LIMITS } from "@scena/scene";
@@ -23,7 +24,7 @@ import { FONTS_DIR } from "../../../tools/typefaces.ts";
 import { publishedOf } from "../publishing/answer.ts";
 import { drawCard } from "../publishing/card.ts";
 import { PUBLISH_VARIABLES, readPublishConfig } from "../publishing/config.ts";
-import { followAddressFor, publishFor, unpublishFor, versionBeforeFor, type PublishingQueries } from "../publishing/decide.ts";
+import { followAddressFor, followPlanFor, publishFor, unpublishFor, versionBeforeFor, type PublishingQueries } from "../publishing/decide.ts";
 import { addressClaim, type AddressQueries } from "../address/choose.ts";
 import { publicUrl } from "../address/messages.ts";
 import { pointersOf, teller } from "../publishing/edge.ts";
@@ -330,6 +331,8 @@ function account(start: Partial<Page> = {}) {
     }),
     // its page never changes address, so it is always live at it: nothing to render, the edge told again
     follow: (_input, tell) => alone(async () => { await tell(page); return ok(false); }),
+    followPlan: async () => { throw new Error("the badge was given back, which nothing here does"); },
+    plan: async () => "free",
     notePublished: async () => { asked.push("notePublished"); return 1; },
     turn: async () => { asked.push("turn"); return true; },
     outside,
@@ -682,6 +685,8 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     unpublish: (input, tell) => unpublishPage(db, input, tell),
     before: (input, tell) => publishVersionBefore(db, input, tell),
     follow: (input, tell) => followAddress(db, input, tell),
+    followPlan: (input, tell) => followPlan(db, input, tell),
+    plan: async (u) => planOf(await subscriptionOf(db, u), Date.now()),
     notePublished: async () => 0,
     turn: (u) => takePublishTurn(db, u),
     outside,
@@ -750,6 +755,67 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     expect([(await publicationOf(db, olderLive)).live!.document.badge, "badge" in olderLive.draft]).toEqual([true, false]);
     expect(mem.files.get(pageKey(older.pageId, olderLive.publishedRevisionId!))!.body.toString()).toContain(`?from=${handle}-o"`);
     expect(await publishFor(older.q, { revision: olderLive.draftRevision })).toMatchObject({ ok: true, changed: false });
+  });
+
+  test("item 21 on Postgres: on Pro, \"Made with Scena\" switched off is published without the line, \"Report this page\" and \"Privacy\" kept; on Free, with it whatever the draft or the request says; Pro ended, the line put back by itself: the same work at the address with the badge alone changed, the draft and its choice untouched, recorded; once more, nothing", async () => {
+    const handle = `pg-line-${Date.now().toString(36)}`;
+    const foot = (pageId: string, revision: string) => /<p class="foot">.*<\/p>/.exec(mem.files.get(pageKey(pageId, revision))!.body.toString())?.[0];
+    const report = `<a href="https://${ADDRESS_PREFIX}report/${handle}" rel="nofollow">Report this page</a> · <a href="https://${ADDRESS_PREFIX}privacy">Privacy</a>`;
+    const pia = await someone(handle);
+    const pro = (status: "active" | "canceled") => noteSubscription(db, pia.userId, { customer: `cus_${handle.replace(/-/g, "")}`, subscription: `sub_${handle.replace(/-/g, "")}`, plan: "pro", every: "year", status, paidUntil: new Date(Date.now() + 86_400_000), cancelling: false });
+    await pro("active");
+    // published first with the line, then switched off and published: a new work, without it
+    expect(await publishFor(pia.q, { revision: await pia.revision() })).toMatchObject({ ok: true, changed: true });
+    const first = (await getPageByUser(db, pia.userId))!.publishedRevisionId!;
+    const page = (await getPageByUser(db, pia.userId))!;
+    const off = await saveDraft(db, { pageId: pia.pageId, userId: pia.userId, draft: { ...clone(page.draft), hideBadge: true } });
+    if (!off.ok) throw new Error(off.problems.join("; "));
+    expect(await publishFor(pia.q, { revision: off.page.draftRevision })).toMatchObject({ ok: true, changed: true });
+    const second = (await getPageByUser(db, pia.userId))!.publishedRevisionId!;
+    expect([foot(pia.pageId, first), foot(pia.pageId, second)]).toEqual([`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${handle}">Made with Scena</a> · ${report}</p>`, `<p class="foot">${report}</p>`]);
+    // Pro ends at Stripe: the line put back by itself, the same work, with no turn and nothing asked of Web Risk
+    await pro("canceled");
+    const seen = stand.seen.length;
+    expect(await followPlanFor(pia.q, pia.userId, pia.pageId)).toBe(true);
+    const after = (await getPageByUser(db, pia.userId))!, live = (await publicationOf(db, after)).live!;
+    expect([live.id === second, live.document.badge, live.document.hideBadge, after.draft.hideBadge, after.draftRevision, foot(pia.pageId, live.id)])
+      .toEqual([false, true, true, true, off.page.draftRevision, `<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${handle}">Made with Scena</a> · ${report}</p>`]);
+    const [entry] = [...await db.$client<{ action: string; meta: { from: string; to: string } }[]>`select action, meta from audit_log where user_id = ${pia.userId} and action like 'page.%' order by id desc limit 1`];
+    expect(entry).toEqual({ action: "page.follow-plan", meta: { from: second, to: live.id } });
+    expect(stand.seen.slice(seen).map((s) => s.service).sort()).toEqual(["kv", "r2", "r2"]);
+    // the same work: the version before is still the first publish, and once more changes nothing
+    expect((await publicationOf(db, after)).before?.id).toBe(first);
+    const told = stand.seen.length;
+    expect(await followPlanFor(pia.q, pia.userId, pia.pageId)).toBe(true);
+    expect([(await getPageByUser(db, pia.userId))!.publishedRevisionId, stand.seen.length - told]).toEqual([live.id, 0]);
+    // on Free, a publish with the request saying otherwise carries the line: the same as live, nothing written
+    expect(await publishFor(pia.q, { revision: after.draftRevision, badge: false, hideBadge: false })).toMatchObject({ ok: true, changed: false });
+  });
+
+  test("item 21 on Postgres: the version before, on Free, is never a revision without the line: the work before is rendered with it at the address; on Pro, the revision as it is is pointed at", async () => {
+    const handle = `pg-before-${Date.now().toString(36)}`;
+    const pia = await someone(handle);
+    const sub = { customer: `cus_${handle.replace(/-/g, "")}`, subscription: `sub_${handle.replace(/-/g, "")}`, plan: "pro" as const, every: "year" as const, paidUntil: new Date(Date.now() + 86_400_000), cancelling: false };
+    await noteSubscription(db, pia.userId, { ...sub, status: "active" });
+    // on Pro, two works published with the line off
+    const publish = async (bio: string) => {
+      const page = (await getPageByUser(db, pia.userId))!;
+      const saved = await saveDraft(db, { pageId: pia.pageId, userId: pia.userId, draft: { ...clone(page.draft), hideBadge: true, profile: { ...page.draft.profile, bio } } });
+      if (!saved.ok) throw new Error(saved.problems.join("; "));
+      expect(await publishFor(pia.q, { revision: saved.page.draftRevision })).toMatchObject({ ok: true, changed: true });
+      return (await getPageByUser(db, pia.userId))!.publishedRevisionId!;
+    };
+    const one = await publish("First"), two = await publish("Second");
+    // on Pro, the version before points at the first as it is
+    expect(await versionBeforeFor(pia.q, { from: two })).toMatchObject({ ok: true, changed: true });
+    expect((await getPageByUser(db, pia.userId))!.publishedRevisionId).toBe(one);
+    await db.$client`update pages set published_revision_id = ${two} where id = ${pia.pageId}`;
+    // Pro ended, before the line was put back: the version before renders the first work with the line, never the first as it is
+    await noteSubscription(db, pia.userId, { ...sub, status: "canceled" });
+    expect(await versionBeforeFor(pia.q, { from: two })).toMatchObject({ ok: true, changed: true });
+    const back = (await publicationOf(db, (await getPageByUser(db, pia.userId))!)).live!;
+    expect([back.id === one, back.work, back.document.badge, back.document.profile.bio]).toEqual([false, 1, true, "First"]);
+    expect(mem.files.get(pageKey(pia.pageId, back.id))!.body.toString()).toContain(`?from=${handle}">Made with Scena</a>`);
   });
 
   test("on Postgres, a stored draft whose handle is not the page's (changed by hand, as no write of the app leaves it) is published at the page's own address: the page uploaded links it and the revision written has it; published again, nothing is checked, uploaded or written", async () => {

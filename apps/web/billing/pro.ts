@@ -6,7 +6,9 @@
 //
 // - **Starting a payment** is the signed-in account's alone: an account on Pro is sent to its
 //   account page, never to a second subscription, its subscription read again from Stripe first
-//   when its row reads as Free (a renewal nothing has read); Stripe's price is held to the page's (PRICES: the
+//   when its row reads as Free (a renewal nothing has read), and so is one whose subscription is alive
+//   at Stripe and not paid for (item 21: the way back to Pro is to pay what is open, never a second
+//   subscription beside it); Stripe's price is held to the page's (PRICES: the
 //   amount, in euros, for that interval, tax included) before anyone is sent to pay; the account's
 //   customer at Stripe is reused once it has one; Stripe Tax works the VAT out; the account's id is
 //   the payment's reference; and a retry of the same press (the same page's press id) asks Stripe
@@ -14,21 +16,24 @@
 // - **The way back** (the account page, ?checkout=<the payment page's id>) makes the account Pro
 //   only if Stripe says that payment page is this account's (its reference is the account's id), is
 //   for a subscription, is complete and is paid, and its subscription is paid for now (an old page's
-//   address opened again names one that may have ended); one complete and not yet paid is "being confirmed";
-//   anything else (someone else's, open, expired, made up, an id of another shape) changes nothing
-//   and says nothing. "You are on Pro. Thank you." is said by the request whose write started the
-//   plan (packages/db, noteSubscription), so that a reload does not say it again.
+//   address opened again names one that may have ended): sessionRow, which Stripe's event of the page
+//   holds it to too (webhook.ts). One complete and not yet paid is "being confirmed", its subscription
+//   written as Stripe says it, not paid for, so that Stripe's events find it once it is and no second
+//   payment is offered beside it; anything else (someone else's, open, expired, made up, an id of
+//   another shape) changes nothing and says nothing. "You are on Pro. Thank you." is said once, by the
+//   first way back to find the row's subscription is the page's (packages/db, thank), whichever wrote
+//   it first, the way back or Stripe's event, so that a reload does not say it again.
 // - **Back from the billing page** (?billing), the subscription is read again, so that a
 //   cancellation, or its taking back, shows at once.
 // - **A browser is sent only to the address Stripe answered**, and only on one of its pages' hosts
 //   (stripe.ts, hostedPage).
 
 import { randomUUID } from "node:crypto";
-import { paidFor, type Subscription } from "@scena/db";
-import { planOf } from "../account/plan.ts";
+import { graceAfter, paidFor, type Noted, type Subscription } from "@scena/db";
+import { offersPro, planOf } from "../account/plan.ts";
 import { whatFailed, type Asking } from "../drafts/save.ts";
 import { BACK, PRICES, proPath, type Every } from "./messages.ts";
-import { everyOf, IDS, type Price, type Stripe, type StripeSubscription } from "./stripe.ts";
+import { everyOf, IDS, type Price, type Session, type Stripe, type StripeSubscription } from "./stripe.ts";
 
 /** What these need. */
 export interface BillingQueries {
@@ -36,8 +41,13 @@ export interface BillingQueries {
   who(): Promise<Asking<{ id: string; email: string }>>;
   /** The account's row (packages/db, subscriptionOf). */
   plan(userId: string): Promise<Subscription | null>;
-  /** Writes what Stripe says of the account's subscription, and the record of its change (packages/db, noteSubscription). */
-  note(userId: string, sub: Omit<Subscription, "graceUntil">): Promise<{ recorded: string | null }>;
+  /**
+   * Writes what Stripe says of the account's subscription, and the record of its change (packages/db,
+   * noteSubscription): with Stripe's event it is the work of, the grace to begin, the moment.
+   */
+  note(userId: string, sub: Omit<Subscription, "graceUntil">, how?: { event?: string; grace?: Date; now?: number }): Promise<Noted>;
+  /** The way back's "You are on Pro. Thank you.": true once while the row's subscription is `subscription` (packages/db, thank). */
+  thank(userId: string, subscription: string): Promise<boolean>;
   /** Stripe and the two prices it sells Pro at, as this server has them set up (config.ts), or null where billing is not. */
   stripe: { api: Stripe; prices: Record<Every, string> } | null;
   /** The app's own origin, where Stripe sends a browser back to (auth/config.ts, siteOrigin), or null without sign-in. */
@@ -70,17 +80,42 @@ function asRow(s: StripeSubscription, prices: Record<Every, string>): Omit<Subsc
 }
 
 /**
- * The account's subscription (`row`'s) read again from Stripe and written as Stripe says it now,
- * item 21's grace kept: the row as it is after. Throws when Stripe does not answer, or answers with a
- * subscription that is not the account's customer's or at a price this server does not sell Pro at;
- * each caller says what that means for it (readAgain, startPayment).
+ * The account's subscription (`row`'s) read again from Stripe and written as Stripe says it now
+ * (`how`: Stripe's event it is the work of, the grace to begin): the row as it is after, and what the
+ * write came to. Throws when Stripe does not answer, or answers with a subscription that is not the
+ * account's customer's or at a price this server does not sell Pro at; each caller says what that
+ * means for it (readAgain, startPayment, Stripe's events in webhook.ts).
  */
-async function readSubscription(q: BillingQueries, stripe: NonNullable<BillingQueries["stripe"]>, userId: string, row: Subscription): Promise<Subscription> {
+export async function readSubscription(q: Pick<BillingQueries, "note">, stripe: NonNullable<BillingQueries["stripe"]>, userId: string, row: Subscription, how: { event?: string; grace?: Date; now?: number } = {}): Promise<{ row: Subscription; noted: Noted }> {
   const s = await stripe.api.subscription(row.subscription);
   const again = s.customer === row.customer ? asRow(s, stripe.prices) : null;
   if (!again) throw new Error("the subscription is not the account's, or at a price this server does not sell Pro at");
-  await q.note(userId, again);
-  return { ...again, graceUntil: row.graceUntil };
+  const noted = await q.note(userId, again, how);
+  return { row: { ...again, graceUntil: graceAfter(row, again, how.grace) }, noted };
+}
+
+/**
+ * The subscription a payment page made, as the row keeps it, when the page is complete: paid, and
+ * its subscription paid for now (an old page's address may name one ended since); or not yet paid,
+ * and its subscription waiting for its first payment (`incomplete`). Its subscription must be the
+ * page's customer's. Null for anything else; throws for one at a price this server does not sell Pro
+ * at. The one rule for the way back (returnFrom) and Stripe's event of the page (webhook.ts); whose
+ * page it is, each holds to its own (the session's account, an account that exists).
+ */
+export function sessionRow(s: Session, prices: Record<Every, string>): Omit<Subscription, "graceUntil"> | null {
+  const sub = s.subscription;
+  if (s.mode !== "subscription" || s.status !== "complete" || !sub || sub.customer !== s.customer) return null;
+  if (s.paid === "paid" ? !paidFor(sub.status) : s.paid !== "unpaid" || sub.status !== "incomplete") return null;
+  const row = asRow(sub, prices);
+  if (!row) throw new Error("the payment was for a price this server does not sell Pro at");
+  return row;
+}
+
+/** A payment page's subscription written for the account; another beside the account's, paid for, is kept out of the row and said in the log, by the account's id alone, for the founder to end and refund by hand (docs/adr/0022-webhooks.md, Decision 9). */
+export async function noteSession(q: Pick<BillingQueries, "note">, userId: string, row: Omit<Subscription, "graceUntil">, how: { event?: string; now?: number } = {}): Promise<Noted> {
+  const noted = await q.note(userId, row, how);
+  if (noted.kept) console.error(`billing: account ${userId} paid for a second subscription beside its own, which is paid for; it was not written over it, and is to be ended and refunded by hand`);
+  return noted;
 }
 
 /** A press id, as /pro gives each page it draws: the same for a retry of the same press. */
@@ -99,10 +134,11 @@ export async function startPayment(q: BillingQueries, form: FormData): Promise<S
     if (planOf(row, q.now()) === "pro") return "pro";
     if (!q.stripe || !q.site) throw new Error("billing is not set up on this server");
     // An account that paid before and reads as Free: its subscription read again first, since a
-    // renewal nothing has read leaves the row past its end (item 21's webhooks will move it on), and
-    // Pro after it goes to the account page, never to a second subscription; Stripe not answering
-    // starts nothing. One alive and not Pro (past_due, unpaid, incomplete, paused) is item 21's.
-    if (row && planOf(await readSubscription(q, q.stripe, id, row), q.now()) === "pro") return "pro";
+    // renewal or an end Stripe's event has not yet told of leaves the row as it was, and Pro after it
+    // goes to the account page, never to a second subscription; and so does one alive at Stripe and
+    // not paid for (past_due, unpaid, incomplete, paused), whose way back is to pay what is open.
+    // Stripe not answering starts nothing.
+    if (row && !offersPro((await readSubscription(q, q.stripe, id, row)).row, q.now())) return "pro";
     const priceId = q.stripe.prices[every];
     const wrong = priceHolds(await q.stripe.api.price(priceId), every);
     if (wrong.length) throw new Error(`the price for every ${every} is not the page's: ${wrong.join("; ")}`);
@@ -123,12 +159,13 @@ export type Returned = "pro" | "confirming" | null;
 
 /**
  * The way back from Stripe's payment page (`asked`: the address's ?checkout): the account made Pro
- * only if the payment page is this account's, for a subscription, complete and paid, at one of the
- * prices this server sells Pro at, and its subscription is paid for now (paidFor): an old page's
- * address opened again, its subscription ended since, never writes it over the account's live one;
- * complete and not yet paid, "being confirmed"; anything else, nothing. Stripe not answering is as
- * nothing: the page is drawn as it would be without the answer, and the reason goes to the log,
- * which names no id.
+ * only if the payment page is this account's and sessionRow holds (complete and paid, at one of the
+ * prices this server sells Pro at, and its subscription paid for now: an old page's address opened
+ * again, its subscription ended since, never writes it over the account's live one); complete and
+ * not yet paid, "being confirmed", its subscription written as not yet paid for; anything else,
+ * nothing. "You are on Pro. Thank you." once, whoever wrote the row first (thank). Stripe not
+ * answering is as nothing: the page is drawn as it would be without the answer, and the reason goes
+ * to the log, which names no id.
  */
 export async function returnFrom(q: BillingQueries, account: { id: string }, asked: unknown): Promise<Returned> {
   // held to its shape before it is put into a path; one of another shape is not asked about
@@ -136,11 +173,14 @@ export async function returnFrom(q: BillingQueries, account: { id: string }, ask
   try {
     const s = await q.stripe.api.session(asked);
     if (s.reference !== account.id || s.mode !== "subscription" || s.status !== "complete") return null;
-    if (s.paid === "unpaid") return "confirming";
-    if (s.paid !== "paid" || !s.subscription || s.subscription.customer !== s.customer || !paidFor(s.subscription.status)) return null;
-    const row = asRow(s.subscription, q.stripe.prices);
-    if (!row) throw new Error("the payment was for a price this server does not sell Pro at");
-    return (await q.note(account.id, row)).recorded === "plan.start" ? "pro" : null;
+    const row = sessionRow(s, q.stripe.prices);
+    if (s.paid === "unpaid") {
+      if (row) await noteSession(q, account.id, row, { now: q.now() });
+      return "confirming";
+    }
+    if (!row) return null;
+    await noteSession(q, account.id, row, { now: q.now() });
+    return (await q.thank(account.id, row.subscription)) ? "pro" : null;
   } catch (e) {
     console.error(`billing: the way back from Stripe's payment page could not be read: ${whatFailed(e)}`);
     return null;

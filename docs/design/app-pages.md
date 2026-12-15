@@ -292,8 +292,9 @@ billing page) are Stripe's to draw; the checks press a local stand-in's, buttons
 <img src="app-account-plan-pro.png" alt="The account page back from paying: You are on Pro. Thank you., and Your plan on Pro, its price, the day it renews, Billing and cancelling and its note" width="560">
 
 - **"Your plan"**: a section's heading with its tally (`.head`, `.tally`). On Free, "Free", one
-  sentence and "See Pro" (outline), a link to `/pro`; the sentence names what is built (with item 20
-  the stats alone) and grows as items 21 and 22 land, as the sheet's table does. On Pro, "Pro", the
+  sentence and "See Pro" (outline), a link to `/pro`; the sentence names what is built (with item 21
+  the stats and a page without "Made with Scena", sheet AE) and grows with item 22, as the sheet's
+  table does. On Pro, "Pro", the
   price at 500 in the text's colour (`.who`) with "Renews on 12 December 2027" on its line in
   `--ui-text-3` (`.apart`, `.note`), "Billing and cancelling" (outline, a form that posts) and its
   note. Cancelled, the tally "Pro until 12 December 2027", the drawn sentence and the button. Back
@@ -301,6 +302,21 @@ billing page) are Stripe's to draw; the checks press a local stand-in's, buttons
   Reload this page in a moment." as news, under the signed-in line, where the page says its news.
   For an account on Pro, the deletion's sentence adds "Pro ends at once, and nothing more is
   charged."
+- **A renewal's payment that failed** (sheets AD and AE, item 21; [ADR 0022](../adr/0022-webhooks.md)):
+  in its seven days, the tally "Pro", the problem (the shell's `Message`, under the heading, as the
+  sheet puts it) "Your payment on 12 December did not go through. Pro stays until 19 December;
+  update your card before then.", and "Update your card" alone (outline, a form that posts to
+  Stripe's billing page, as "Billing and cancelling" does). After them, still unpaid, the tally
+  "Free", "Your payment on 12 December did not go through, and Pro ended on 19 December. Update your
+  card to get it back.", and "Update your card" alone: no "See Pro", and `/pro` leads to the account
+  page, so that no second subscription is started beside the unpaid one. Once Stripe gives the
+  payment up, plain Free with "See Pro" again. The first payment not yet confirmed says the way
+  back's "Your payment is being confirmed. Reload this page in a moment." as news on every load until
+  it is, the tally "Free" and nothing under it, as sheet AD's frame draws it. The days are the
+  server's, as the page's other days are.
+
+<img src="app-account-plan-failed.png" alt="Your plan on Pro with the problem: your payment did not go through, Pro stays until a week on, and Update your card" width="560">
+<img src="app-account-plan-lapsed.png" alt="Your plan on Free after the seven days: your payment did not go through and Pro ended, Update your card alone" width="560">
 
 <img src="app-pro-light.png" alt="/pro: the table of the two plans, what is free for everyone, Get Pro with Yearly chosen, €60 a year and its line, Continue to payment and the note" width="560">
 <img src="app-pro-dark.png" alt="The same, dark" width="560">
@@ -309,7 +325,8 @@ billing page) are Stripe's to draw; the checks press a local stand-in's, buttons
 - **`/pro`**: "Pro" and its lead; **the table of the two plans**, the shell's table of numbers with
   words in its cells (`NumbersTable` with `words`: `.days.words`, set left and from the top, the
   rows' names in `--ui-text-2` at a third of the width, no row quieter; on a phone the names at a
-  quarter and the cells closer), a row only once what it names is built (with item 20, Stats); what
+  quarter and the cells closer), a row only once what it names is built (Stats, and since item 21
+  "Made with Scena" at the foot, "Always there" and "You choose"); what
   is free for everyone in the sentence's rule (`.about`). Under a hairline, "Get Pro" with **the
   choice** on its line, the theme's segmented control as links (Yearly at `/pro`, first; Monthly at
   `/pro?monthly`), named "How often you pay"; **the price**, a fact's number at the title's size

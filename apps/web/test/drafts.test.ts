@@ -317,8 +317,8 @@ async function edit(keeper: AccountAutosave, studio: ReturnType<typeof fakeStudi
   keeper.saved(work);
 }
 
-function started(acct: AccountPage | null, here: StudioWork, b: ReturnType<typeof fakeBrowser>, replace?: "opened" | "set-aside" | "refused") {
-  const keeper = new AccountAutosave(acct, b.browser, EMAIL);
+function started(acct: AccountPage | null, here: StudioWork, b: ReturnType<typeof fakeBrowser>, replace?: "opened" | "set-aside" | "refused", pro = false) {
+  const keeper = new AccountAutosave(acct, b.browser, EMAIL, pro);
   const studio = fakeStudio(here, replace);
   studio.onSaved(keeper.saved);
   const told: string[] = [], tells: Heard[] = [];
@@ -1352,6 +1352,33 @@ describe("what is published, in the autosave (AccountAutosave)", () => {
     // work with it on (another device's Revert, or a page the account opened) against a page published with it off (before the rule) is no change either
     const old = started(account(3, badged(clone(PIA_PAGE)), "pia", live()), desk(badged(clone(PIA_PAGE))), fakeBrowser(() => okAnswer(4)));
     expect(old.keeper.getDiffers()).toBe(false);
+  });
+
+  test("item 21: \"Made with Scena\" switched off (the page's hideBadge) is the person's work: a change from the live page, the strip comes, and switched on again it goes; the live page's badge stays no part of it", async () => {
+    const b = fakeBrowser((_, n) => okAnswer(3 + n, false, "pia", live({ ...clone(PIA_PAGE), badge: true })));
+    const { keeper } = started(account(3, clone(PIA_PAGE), "pia", live({ ...clone(PIA_PAGE), badge: true })), desk(), b);
+    expect(keeper.getDiffers()).toBe(false);
+    keeper.changed(desk({ ...clone(PIA_PAGE), hideBadge: true }));
+    expect(keeper.getDiffers()).toBe(true);
+    keeper.changed(desk(clone(PIA_PAGE)));
+    expect(keeper.getDiffers()).toBe(false);
+    // published with it off, on Pro (its badge off): the work with it off is that page; and, Pro ended, the line put back (badge on), still the same work
+    for (const badge of [false, true]) {
+      const off = started(account(3, { ...clone(PIA_PAGE), hideBadge: true }, "pia", live({ ...clone(PIA_PAGE), hideBadge: true, badge })), desk({ ...clone(PIA_PAGE), hideBadge: true }), fakeBrowser(() => okAnswer(4)));
+      expect(off.keeper.getDiffers(), String(badge)).toBe(false);
+    }
+    // on Pro, the page live as a Publish on Pro would leave it: with the line off as chosen, the same; with the line put back when Pro
+    // ended and its owner on Pro again, a change, until the next Publish ("the line goes again with the next Publish", sheet AE);
+    // switched on in the studio then, the same; and Revert opens the live page as it is, with the line
+    const proOff = started(account(3, { ...clone(PIA_PAGE), hideBadge: true }, "pia", live({ ...clone(PIA_PAGE), hideBadge: true, badge: false })), desk({ ...clone(PIA_PAGE), hideBadge: true }), fakeBrowser(() => okAnswer(4)), "opened", true);
+    expect(proOff.keeper.getDiffers()).toBe(false);
+    const back = fakeBrowser(() => okAnswer(4));
+    back.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: live({ ...clone(PIA_PAGE), hideBadge: true, badge: true }) });
+    const proBack = started(account(3, { ...clone(PIA_PAGE), hideBadge: true }, "pia", live({ ...clone(PIA_PAGE), hideBadge: true, badge: true })), desk({ ...clone(PIA_PAGE), hideBadge: true }), back, "opened", true);
+    expect(proBack.keeper.getDiffers()).toBe(true);
+    expect(await proBack.keeper.revert(LIVE)).toBe("reverted");
+    expect(proBack.studio.replaced.map((r) => r.work.page.hideBadge)).toEqual([undefined]);
+    expect(proBack.keeper.getDiffers()).toBe(false);
   });
 
   test("Revert to last published opens the live page with the work's own badge: the live page's is the plan's, and no part of the work, nor of its export", async () => {

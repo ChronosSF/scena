@@ -23,7 +23,7 @@ import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const draftAt = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
-const TABLES = ["activation_steps", "audit_log", "handles_held", "handles_reserved", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "publish_attempts", "reports", "subscriptions", "users"];
+const TABLES = ["activation_steps", "audit_log", "handles_held", "handles_reserved", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "publish_attempts", "reports", "stripe_events", "subscriptions", "users"];
 /** A revision made ready, as the publish pipeline makes one before it publishes: an id, and its file's hash. */
 const made = (): Made => ({ id: randomUUID(), htmlSha256: createHash("sha256").update(randomUUID()).digest("hex") });
 /** An answer that went through, or the test fails with what it was. */
@@ -134,7 +134,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const type = (table: string, column: string) => columns.find((c) => c.table_name === table && c.column_name === column)?.udt_name;
       for (const [table, column] of [["users", "email"], ["pages", "handle"], ["pages", "previous_handle"], ["handles_reserved", "handle"], ["handles_held", "handle"]]) expect(type(table!, column!), `${table}.${column}`).toBe("citext");
       const times = columns.filter((c) => c.column_name.endsWith("_at"));
-      expect(times).toHaveLength(14);
+      expect(times).toHaveLength(15);
       for (const c of times) expect(c.data_type, `${c.table_name}.${c.column_name}`).toBe("timestamp with time zone");
       expect(type("pages", "draft")).toBe("jsonb");
     });
@@ -2150,7 +2150,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       await db.insert(handlesHeld).values({ handle: "private-held", heldUntil: new Date(Date.now() + 60_000) });
       await setDayCounts(db, { day: "2026-12-07", pageIds: [page.id], rows: [{ pageId: page.id, slotId: "", device: "phone", referrerHost: "", count: 1 }] });
       await noteDayCounted(db, "2026-12-07");
-      await noteSubscription(db, user.id, { customer: "cus_Private1", subscription: "sub_Private1", plan: "pro", every: "year", status: "active", paidUntil: new Date(Date.now() + 60_000), cancelling: false });
+      await noteSubscription(db, user.id, { customer: "cus_Private1", subscription: "sub_Private1", plan: "pro", every: "year", status: "active", paidUntil: new Date(Date.now() + 60_000), cancelling: false }, { event: "evt_Private1" });
       for (const table of TABLES) {
         const [{ n }] = await rows<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`) as [{ n: number }];
         expect(n, `rows in ${table}, as the owner`).toBeGreaterThan(0);

@@ -121,6 +121,10 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 .switch input:checked + .switch-track { background: var(--ui-accent); box-shadow: none; }
 .switch input:checked + .switch-track::after { transform: translateX(12px); background: #fff; }
 .switch input:focus-visible + .switch-track { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+/* one that cannot be changed (the "Made with Scena" row on Free): at the theme's dimming, as an unavailable button is */
+.switch:has(input:disabled) { cursor: default; }
+.switch input:disabled { cursor: default; }
+.switch input:disabled + .switch-track { opacity: var(--ui-off); }
 
 /* ------------------------------------------------------------------ numeric fields with a scrubbable prefix (.field and .input are in theme.css) */
 .nums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-2); }
@@ -179,6 +183,10 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 .switch-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--ui-3); margin-top: var(--ui-3); }
 .switch-row > span:first-child { display: grid; gap: 2px; }
 .switch-label { font-size: var(--ui-md); color: var(--ui-text); }
+/* a link in a switch's line (the "Made with Scena" row's "See Pro"), as the app's links in a line of
+   text are (docs/adr/0017-legal-and-privacy.md, Decision 8): the accent, and underlined, since its
+   colour alone is too near the line's to tell it by; kept whole on its line */
+.switch-row .field-hint a { white-space: nowrap; color: var(--ui-accent-text); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
 
 /* ------------------------------------------------------------------ layers panel */
 .add { padding: var(--ui-2) var(--ui-3) var(--ui-3); }

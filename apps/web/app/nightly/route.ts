@@ -6,7 +6,11 @@
 // (billing/nightly.ts; docs/adr/0022-webhooks.md): recorded, a page's "Made with Scena" given back
 // where its account is no longer on Pro, Stripe read again first for a row that may only be late
 // (where publishing is set up), and the ids of Stripe's events
-// handled long ago removed, within the links' share of the run. A run that comes twice, or sooner
+// handled long ago removed, within the links' share of the run; then the owners' own domains
+// (domains/domains.ts, domainsNightly; docs/adr/0023-domains.md): the hostnames let go deleted at
+// Cloudflare where a request could not, each connected domain's 14 days begun, cleared or over (the
+// plan read through the same door), what Cloudflare says of it read, and the holds over removed, in
+// that share too. A run that comes twice, or sooner
 // than a day after the last, does nothing twice: the links it asks about are only the pages due (packages/db,
 // pagesToCheck). After the links and the addresses, with the time they leave, the deletions that
 // stopped after their transaction are finished, and the holds of deleted accounts' addresses that
@@ -31,8 +35,10 @@
 import { notFound } from "next/navigation";
 import { finishDeletions, type Finished } from "../../account/delete.ts";
 import { finishingQueries } from "../../account/queries.ts";
-import { plansNightly, type PlansRun } from "../../billing/nightly.ts";
+import { planReadWithEnd, plansNightly, type PlansRun } from "../../billing/nightly.ts";
 import { plansQueries } from "../../billing/queries.ts";
+import { domainsNightly, type DomainsRun } from "../../domains/domains.ts";
+import { domainsNightlyQueries } from "../../domains/queries.ts";
 import { whatFailed } from "../../drafts/save.ts";
 import { followPlanFor } from "../../publishing/decide.ts";
 import { mayRun } from "../../publishing/job.ts";
@@ -72,10 +78,18 @@ export async function GET(request: Request): Promise<Response> {
 
   const q = takeDownQueries();
   let plans: PlansRun | null = null;
+  const pq = plansQueries(q.outside ? (userId, pageId) => followPlanFor(q, userId, pageId) : null);
   try {
-    plans = await plansNightly(plansQueries(q.outside ? (userId, pageId) => followPlanFor(q, userId, pageId) : null), linksInTime);
+    plans = await plansNightly(pq, linksInTime);
   } catch (e) {
     console.error(`nightly: Pro's ends could not be gone through: ${whatFailed(e)}`);
+  }
+  // the domains, after Pro's ends and through the same door to Stripe, with when Pro ended (billing/nightly.ts, planReadWithEnd)
+  let domains: DomainsRun | null = null;
+  try {
+    domains = await domainsNightly(domainsNightlyQueries((userId) => planReadWithEnd(pq, userId)), linksInTime);
+  } catch (e) {
+    console.error(`nightly: the domains could not be gone through: ${whatFailed(e)}`);
   }
   let run: NightlyRun | null = null;
   if (!q.outside) console.error("nightly: publishing is not set up on this server, so no link was checked and no page followed");
@@ -103,14 +117,15 @@ export async function GET(request: Request): Promise<Response> {
   }
   const said = [
     plans && `Pro ended by the clock ${plans.lapsed}, lines given back ${plans.lines}, still waiting ${plans.waiting}, events forgotten ${plans.forgotten}`,
+    domains && `domains read ${domains.read}, 14 days begun ${domains.ending}, kept ${domains.kept}, disconnected ${domains.disconnected}, deleted at Cloudflare ${domains.dropped}, holds ended ${domains.holdsEnded}, still waiting ${domains.waiting}`,
     run && `checked ${run.checked}, taken down ${run.takenDown}, could not be checked ${run.unchecked}, followed ${run.followed}, still waiting ${run.waiting}`,
     deletions && `deletions finished ${deletions.finished}, still waiting ${deletions.waiting}, holds ended ${deletions.holdsEnded}`,
     counts && countsSaid(counts),
   ].filter(Boolean);
   if (said.length) console.log(`nightly: ${said.join("; ")}; ${took()}`);
   if (!q.outside || !c.ask) return new Response(null, { status: 503 });
-  if (!plans || !run || !deletions || !counts) return new Response(null, { status: 500 });
-  return Response.json({ ...run, plans, deletions, counts });
+  if (!plans || !domains || !run || !deletions || !counts) return new Response(null, { status: 500 });
+  return Response.json({ ...run, plans, domains, deletions, counts });
 }
 
 /** Every other method: nothing here. */

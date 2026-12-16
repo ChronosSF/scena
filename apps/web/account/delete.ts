@@ -21,10 +21,13 @@
 //      exists; then its row in the database (packages/db, forgetSubscription). Stripe not answering
 //      stops the deletion here, as storage not answering does (docs/adr/0021-pro.md, Decision 8);
 //   4. the database, one transaction (packages/db, deleteAccount): the page goes with its drafts,
-//      revisions and reports, its addresses are held, the audit entries lose its addresses and
-//      links, and the account is marked deleted; the pointers are taken away inside it, in the
-//      order the page's operations take turns on its row, so that the address says "No page here".
-//      A publish that came in between (from another tab) sends it round again from 1;
+//      revisions and reports, its addresses and its domains are held, the audit entries lose its
+//      addresses, its domains' names and its links, and the account is marked deleted; the pointers
+//      (its domain's among them) are taken away inside it, in the order the page's operations take
+//      turns on its row, so that the address and the domain say "No page here". A publish that came
+//      in between (from another tab) sends it round again from 1;
+//   4b. its domains' hostnames deleted at Cloudflare (item 22), best effort: what fails is the
+//      nightly job's (domains/domains.ts, dropAtCloudflare), the names held meanwhile;
 //   5. the sign-in at Supabase Auth: the user, its identities and its sessions;
 //   6. the account's row (packages/db, forgetAccount);
 //   7. the browser's session, and email 4, best effort.
@@ -67,6 +70,8 @@ export interface DeleteQueries extends FinishQueries {
   /** Ends this browser's session (auth/server.ts, endSession). */
   signOut(): Promise<void>;
   mail: Mailer;
+  /** Deletes the page's domains' hostnames at Cloudflare (domains/domains.ts, dropAtCloudflare), best effort, the nightly job doing what fails: how many are left. */
+  dropDomains(rows: readonly { hostname: string; cloudflareId: string }[]): Promise<number>;
 }
 
 /**
@@ -186,6 +191,8 @@ export async function deleteAccountFor(q: DeleteQueries, form: FormData): Promis
     return again(DELETE.unfinished);
   }
 
+  // the page's domains, held by the transaction, their pointers forgotten in it: their hostnames at Cloudflare
+  if (done.atCloudflare.length) await q.dropDomains(done.atCloudflare).catch((e: unknown) => console.error(`account: the deleted page's domain is still at Cloudflare: ${whatFailed(e)}`));
   await finishDeletion(q, userId);
   await q.signOut().catch((e: unknown) => console.error(`account: the session could not be ended: ${whatFailed(e)}`));
   // only the request whose transaction did it: two at once send one email

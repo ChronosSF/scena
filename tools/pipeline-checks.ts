@@ -141,7 +141,7 @@ const SHOWN_NOW = `(() => { const d = document.querySelector('dialog[open] [data
   return { kind: d.dataset.ui, reason: d.dataset.reason || null, title: d.querySelector(".dlg-title").textContent, text: d.querySelector(".dlg-text").textContent,
     heading: document.activeElement === d.querySelector(".dlg-title"),
     rows: [...d.querySelectorAll('[data-ui="stop"]')].map((s) => ({ kind: s.dataset.kind, slot: s.dataset.slot || null, text: s.textContent, button: s.tagName === "BUTTON" })),
-    address: input ? input.value : "", prefix: input ? input.previousElementSibling.textContent : "", copy: visible(c), copied: !!c && c.dataset.copied === "true",
+    address: input ? input.value : "", prefix: input && input.previousElementSibling ? input.previousElementSibling.textContent : "", copy: visible(c), copied: !!c && c.dataset.copied === "true",
     view: v ? { href: v.getAttribute("href"), target: v.getAttribute("target"), rel: v.getAttribute("rel") } : null,
     steps: (d.querySelector("h3") || {}).textContent ? [...d.querySelectorAll("h3, h3 ~ p")].map((p) => p.textContent).join(" | ") : "",
     advisory: (d.querySelector('[data-ui="advisory"]') || {}).textContent || null,

@@ -71,12 +71,14 @@ export interface Page {
   publishedRevisionId: string | null;
   /** Why the page is not live, while it is taken down for abuse; null otherwise (revisions.ts, takePageDown). */
   takenDown: TakenDown | null;
+  /** The page's own domain while it is connected, or null (domains.ts). */
+  domain: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
-/** What decides what a page's addresses show: its handle, the one it left, whether it was ever published, and the revision live. */
-export type AtTheEdge = Pick<Page, "id" | "handle" | "previousHandle" | "handleChangedAt" | "status" | "publishedRevisionId">;
+/** What decides what a page's addresses show: its handle, the one it left, its own domain, whether it was ever published, and the revision live. */
+export type AtTheEdge = Pick<Page, "id" | "handle" | "previousHandle" | "handleChangedAt" | "domain" | "status" | "publishedRevisionId">;
 
 /**
  * Tells the edge what a page's addresses show now (the publish pipeline's pointers in KV, in the

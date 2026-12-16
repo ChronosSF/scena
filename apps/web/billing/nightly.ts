@@ -19,8 +19,8 @@
 // ending must never leave for long. The longest wait for the line is so a day from the seven days'
 // end, or from the period's, plus a night for each run that could not reach it.
 
-import { ended } from "@scena/db";
-import { planOf, type Plan } from "../account/plan.ts";
+import { ended, type Subscription } from "@scena/db";
+import { planOf, proEndedAt, type Plan } from "../account/plan.ts";
 import { whatFailed } from "../drafts/save.ts";
 import { readSubscription, type BillingQueries } from "./pro.ts";
 
@@ -53,13 +53,26 @@ export async function plansNightly(q: PlansQueries, inTime: () => boolean): Prom
   return run;
 }
 
-/** The account's plan for its page's line: its row's when that says Pro or has ended; otherwise Stripe's, read again and written; null when Stripe could not be asked, said in the log. */
-async function planRead(q: PlansQueries, userId: string): Promise<Plan | null> {
-  const row = await q.plan(userId);
-  if (!row || planOf(row, q.now()) === "pro" || ended(row.status)) return planOf(row, q.now());
+/**
+ * The account's plan for its page's line: its row's when that says Pro or has ended; otherwise
+ * Stripe's, read again and written; null when Stripe could not be asked, said in the log. The one door
+ * the nightly job reads a plan through (planReadWithEnd, for a domain's 14 days, is this one).
+ */
+export async function planRead(q: Pick<PlansQueries, "plan" | "note" | "stripe" | "now">, userId: string): Promise<Plan | null> {
+  return (await planReadWithEnd(q, userId))?.plan ?? null;
+}
+
+/**
+ * planRead's, with when Pro ended for an account it finds Free (account/plan.ts, proEndedAt), read from
+ * the same row: what the domain's 14 days count from (domains/domains.ts, domainsNightly).
+ */
+export async function planReadWithEnd(q: Pick<PlansQueries, "plan" | "note" | "stripe" | "now">, userId: string): Promise<{ plan: Plan; ended: number } | null> {
+  const row = await q.plan(userId), now = q.now();
+  const read = (sub: Subscription | null) => ({ plan: planOf(sub, now), ended: proEndedAt(sub, now) });
+  if (!row || planOf(row, now) === "pro" || ended(row.status)) return read(row);
   try {
     if (!q.stripe) throw new Error("billing is not set up on this server");
-    return planOf((await readSubscription(q, q.stripe, userId, row)).row, q.now());
+    return read((await readSubscription(q, q.stripe, userId, row)).row);
   } catch (e) {
     console.error(`nightly: a page's plan could not be read again from Stripe, so its line waits for the next run: ${whatFailed(e)}`);
     return null;

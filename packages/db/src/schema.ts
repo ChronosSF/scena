@@ -4,8 +4,8 @@
 // rate limit (docs/adr/0014-publish-pipeline.md), the reports of published pages
 // (docs/adr/0016-abuse-controls.md), the addresses a deleted account's page held
 // (docs/adr/0017-legal-and-privacy.md), each day's counts of a page
-// (docs/adr/0018-nightly-rollup.md), and an account's subscription at Stripe
-// (docs/adr/0021-pro.md), in plain Postgres. drizzle-kit writes
+// (docs/adr/0018-nightly-rollup.md), an account's subscription at Stripe
+// (docs/adr/0021-pro.md), and a page's own domain (docs/adr/0023-domains.md), in plain Postgres. drizzle-kit writes
 // migrations/ from this file (`pnpm db:generate`), and `pnpm db:check` fails when the two
 // disagree. Why each column is the way it is: docs/adr/0005-database-package.md.
 //
@@ -101,6 +101,12 @@ export const pages = pgTable("pages", {
   // is reached however many there are. Null until it first is. Written without stamping updated_at:
   // a check is no change of the page.
   linksCheckedAt: at("links_checked_at"),
+  // The page's own domain while it is connected (item 22, domains.ts), or null: one a page. Kept on
+  // the page's row, beside its addresses, because the edge's pointers are written from this row by
+  // every operation that locks it (pages.ts, AtTheEdge): a domain's pointer then follows a publish,
+  // an unpublish and a take-down as the address's does, in the same transaction. Its row in
+  // `domains` (the foreign key below) keeps the rest. docs/adr/0023-domains.md
+  domain: text("domain"),
   createdAt: at("created_at").notNull().defaultNow(),
   // Every update made through Drizzle stamps it, with the database's clock like created_at.
   updatedAt: at("updated_at").notNull().defaultNow().$onUpdate(() => sql`now()`),
@@ -129,6 +135,9 @@ export const pages = pgTable("pages", {
   check("pages_taken_down_rule", sql`${t.takenDown} is null or (${t.publishedRevisionId} is null and ${t.takenDown}->>'by' in ('check', 'admin'))`),
   // the nightly check's turn: the live pages, the ones asked about longest ago first
   index("pages_links_checked_at").on(t.linksCheckedAt.asc().nullsFirst(), t.id).where(sql`${t.publishedRevisionId} is not null`),
+  // The page's domain is a row of `domains` that names this page: no page can point at a name
+  // another page has, or at none. With no domain (null) there is nothing to check.
+  foreignKey({ name: "pages_domain_fk", columns: [t.id, t.domain], foreignColumns: [domains.pageId, domains.hostname] }),
 ]).enableRLS();
 
 /**
@@ -249,6 +258,40 @@ export const handlesHeld = pgTable("handles_held", {
   handle: citext("handle").primaryKey(),
   heldUntil: at("held_until").notNull(),
 }).enableRLS();
+
+/**
+ * A domain of an owner's own (item 22): its name, the page it shows or showed, and what Cloudflare
+ * for SaaS last said of it. One row a name, a held one included (the primary key), so that a name
+ * is one page's at most; connected while its page names it (pages.domain), and otherwise held, until
+ * `held_until`, for that page alone to connect again, after a removal, the 14 days after Pro, or the
+ * account's deletion (domains.ts). docs/adr/0023-domains.md
+ */
+export const domains = pgTable("domains", {
+  // lowercase ASCII, punycode for a name that is not, as Cloudflare and a URL's hostname have it (the web app's rule, domains/name.ts)
+  hostname: text("hostname").primaryKey(),
+  // whose it is or was: null once its account is deleted, the hold then nobody's
+  pageId: uuid("page_id").references((): AnyPgColumn => pages.id, { onDelete: "set null" }),
+  // Cloudflare's id for the custom hostname: null once it is deleted there (a row held with one is
+  // one the nightly job has still to delete there)
+  cloudflareId: text("cloudflare_id"),
+  // Cloudflare's `status` and `ssl.status` as last read, and when; null before the first read
+  status: text("status"),
+  sslStatus: text("ssl_status"),
+  checkedAt: at("checked_at"),
+  // when it was connected ("Not found" two days on), and when it last went live ("Since …")
+  connectedAt: at("connected_at").notNull().defaultNow(),
+  liveSince: at("live_since"),
+  // the day it is disconnected, 14 days after its account stopped being on Pro; null while on Pro
+  disconnectAt: at("disconnect_at"),
+  // removed or disconnected: nobody else may connect it until then
+  heldUntil: at("held_until"),
+}, (t) => [
+  // what pages_domain_fk points at; and a page's rows, found by its index
+  unique("domains_page_hostname").on(t.pageId, t.hostname),
+  check("domains_hostname_rule", sql`${t.hostname} ~ '^[a-z0-9][a-z0-9.-]{0,252}$'`),
+  // connected, a page's and Cloudflare's; let go, held
+  check("domains_held_rule", sql`${t.heldUntil} is not null or (${t.pageId} is not null and ${t.cloudflareId} is not null)`),
+]).enableRLS();
 
 /**
  * Each day's counts of a page, kept after Analytics Engine has let its data points go (three

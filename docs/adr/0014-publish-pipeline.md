@@ -145,7 +145,9 @@ publish on**:
   address: its address answers "No page here", as an address no one has does. Its claim, and any
   change of its address, tells the edge nothing and asks nothing of KV, so that a first address
   never waits on, or fails with, KV. Its first publish writes the pointer, and the left address's
-  while it holds one. `d:{hostname}` is not written: custom domains do not exist yet.
+  while it holds one. `d:{hostname}` is written for the page's own domain from the moment it is
+  connected (item 22, `pages.domain`), the same pointer as its address's, by every operation here
+  and by the domain's own connect and removal ([ADR 0023](0023-domains.md), Decision 4).
 
 Telling is done by: `publishPage`, `unpublishPage`, `publishVersionBefore` (`packages/db`,
 revisions.ts) and `changeHandle` (pages.ts: a change of a published page's address). Each calls

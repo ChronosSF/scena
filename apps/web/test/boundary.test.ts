@@ -56,7 +56,7 @@ const REFUSED_PACKAGES = [/^@scena\/db$/, /^@supabase\//, /^next\/headers$/, /^s
 const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/auth/supabase.ts", "apps/web/auth/server.ts", "apps/web/auth/session.ts", "apps/web/auth/config.ts",
   "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts", "apps/web/publishing/job.ts", "apps/web/account/queries.ts", "apps/web/stats/queries.ts",
   "apps/web/account/plan.ts", "apps/web/billing/config.ts", "apps/web/billing/queries.ts", "apps/web/billing/stripe.ts", "apps/web/billing/pro.ts",
-  "apps/web/billing/webhook.ts", "apps/web/billing/nightly.ts"];
+  "apps/web/billing/webhook.ts", "apps/web/billing/nightly.ts", "apps/web/domains/queries.ts", "apps/web/domains/cloudflare.ts", "apps/web/domains/domains.ts"];
 
 const onDisk = (file: string) => readFileSync(file, "utf8");
 
@@ -88,7 +88,7 @@ function browserGraph(entries: string[], read = onDisk, exists: (file: string) =
 }
 
 const all = [...sources(join(WEB, "app")), ...sources(join(WEB, "auth")), ...sources(join(WEB, "drafts")), ...sources(join(WEB, "address")), ...sources(join(WEB, "activation")), ...sources(join(WEB, "publishing")), ...sources(join(WEB, "account")), ...sources(join(WEB, "stats")),
-  ...sources(join(WEB, "billing"))];
+  ...sources(join(WEB, "billing")), ...sources(join(WEB, "domains"))];
 const clientEntries = all.filter((f) => directive(readFileSync(f, "utf8")) === "use client");
 
 describe("what the browser gets of the web app", () => {
@@ -136,8 +136,9 @@ describe("what the browser gets of the web app", () => {
     expect(directive(readFileSync(join(WEB, "publishing", "actions.ts"), "utf8"))).toBe("use server");
     expect(directive(readFileSync(join(WEB, "account", "actions.ts"), "utf8"))).toBe("use server");
     expect(directive(readFileSync(join(WEB, "billing", "actions.ts"), "utf8"))).toBe("use server");
+    expect(directive(readFileSync(join(WEB, "domains", "actions.ts"), "utf8"))).toBe("use server");
     // Next.js fails a build in which a client module imports one of these
-    for (const f of ["auth/server.ts", "auth/db.ts", "publishing/env.ts", "account/queries.ts", "stats/queries.ts", "billing/queries.ts"]) expect(readFileSync(join(WEB, f), "utf8"), f).toMatch(/^import "server-only";$/m);
+    for (const f of ["auth/server.ts", "auth/db.ts", "publishing/env.ts", "account/queries.ts", "stats/queries.ts", "billing/queries.ts", "domains/queries.ts"]) expect(readFileSync(join(WEB, f), "utf8"), f).toMatch(/^import "server-only";$/m);
   });
 
   test("the publishable key is the Supabase key every request's client is made with; the secret key is read by the configuration alone, only on the server, for removing a deleted account's sign-in", () => {
@@ -155,13 +156,13 @@ describe("what the browser gets of the web app", () => {
   test("publishing's keys and token, email's key, counting's token and the nightly job's secret are read by its configuration alone, from the environment the server gives it (publishing/env.ts)", () => {
     const config = readFileSync(join(WEB, "publishing", "config.ts"), "utf8");
     const named = new Set([...config.matchAll(/"(SCENA_[A-Z0-9_]+)"/g)].map((m) => m[1]));
-    expect([...named].sort()).toEqual(["SCENA_ANALYTICS_API_TOKEN", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_EMAIL_FROM", "SCENA_EMAIL_REPLY_TO", "SCENA_KV_API_TOKEN", "SCENA_KV_NAMESPACE_ID", "SCENA_R2_ACCESS_KEY_ID", "SCENA_R2_BUCKET",
+    expect([...named].sort()).toEqual(["SCENA_ANALYTICS_API_TOKEN", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_CLOUDFLARE_ZONE_ID", "SCENA_DOMAINS_API_TOKEN", "SCENA_DOMAINS_TARGET", "SCENA_EMAIL_FROM", "SCENA_EMAIL_REPLY_TO", "SCENA_KV_API_TOKEN", "SCENA_KV_NAMESPACE_ID", "SCENA_R2_ACCESS_KEY_ID", "SCENA_R2_BUCKET",
       "SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_URL", "SCENA_RESEND_API_KEY", "SCENA_RESEND_URL", "SCENA_WEB_RISK_KEY", "SCENA_WEB_RISK_URL"]);
     expect(config).toMatch(/env\.CRON_SECRET\b/);
     // no other module of the app names one of them
-    expect(all.filter((f) => rel(f) !== "apps/web/publishing/config.ts" && /SCENA_(R2|KV|WEB_RISK|CLOUDFLARE|RESEND|EMAIL|ANALYTICS)_|CRON_SECRET/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
+    expect(all.filter((f) => rel(f) !== "apps/web/publishing/config.ts" && /SCENA_(R2|KV|WEB_RISK|CLOUDFLARE|RESEND|EMAIL|ANALYTICS|DOMAINS)_|CRON_SECRET/.test(readFileSync(f, "utf8"))).map(rel)).toEqual([]);
     const env = readFileSync(join(WEB, "publishing", "env.ts"), "utf8");
-    for (const read of [/readPublishConfig\(process\.env\)/, /readEmailConfig\(process\.env\)/, /readCountingConfig\(process\.env\)/]) expect(env).toMatch(read);
+    for (const read of [/readPublishConfig\(process\.env\)/, /readEmailConfig\(process\.env\)/, /readCountingConfig\(process\.env\)/, /readDomainsConfig\(process\.env\)/]) expect(env).toMatch(read);
     expect(readFileSync(join(WEB, "publishing", "job.ts"), "utf8")).toMatch(/nightlySecret\(process\.env\)/);
   });
 
@@ -180,5 +181,17 @@ describe("what the browser gets of the web app", () => {
     // and the walk refuses each of billing's server modules to a client component
     const { problems } = browserGraph([join(WEB, "app", "probe", "Pay.tsx")], (f) => (f.endsWith("Pay.tsx") ? `"use client";\nimport { billingQueries } from "../../billing/queries.ts";\nimport { stripeOf } from "../../billing/stripe.ts";\nimport { received } from "../../billing/webhook.ts";\n` : onDisk(f)), (f) => f.endsWith("Pay.tsx") || existsSync(f));
     expect(problems.sort()).toEqual(["apps/web/app/probe/Pay.tsx -> apps/web/billing/queries.ts", "apps/web/app/probe/Pay.tsx -> apps/web/billing/stripe.ts", "apps/web/app/probe/Pay.tsx -> apps/web/billing/webhook.ts"]);
+  });
+
+  test("the domains' token (item 22) is read by publishing's configuration alone, from the environment its server module gives it, and sent by Cloudflare's client alone, in a request's Authorization header; the account page's parts that run in the browser reach none of the domains' server modules, nor anything that reads it", () => {
+    const code = (f: string) => readFileSync(f, "utf8").replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
+    expect(all.filter((f) => /readDomainsConfig\(process\.env\)/.test(readFileSync(f, "utf8"))).map(rel)).toEqual(["apps/web/publishing/env.ts"]);
+    // the token: out of the configuration into the client, and from there into the header alone
+    expect(all.filter((f) => /\.token\b/.test(code(f)) && rel(f).startsWith("apps/web/domains/")).map(rel)).toEqual(["apps/web/domains/cloudflare.ts"]);
+    expect(code(join(WEB, "domains", "cloudflare.ts"))).toMatch(/Authorization: `Bearer \$\{config\.token\}`/);
+    // the section's parts that run in the browser are walked with the rest; the walk refuses each of the domains' server modules to one
+    expect(clientEntries.map(rel)).toEqual(expect.arrayContaining(["apps/web/app/account/DomainParts.tsx", "apps/web/app/_ui/CopyButton.tsx"]));
+    const { problems } = browserGraph([join(WEB, "app", "probe", "Own.tsx")], (f) => (f.endsWith("Own.tsx") ? `"use client";\nimport { domainQueries } from "../../domains/queries.ts";\nimport { customHostnamesOf } from "../../domains/cloudflare.ts";\nimport { connectFor } from "../../domains/domains.ts";\n` : onDisk(f)), (f) => f.endsWith("Own.tsx") || existsSync(f));
+    expect(problems.sort()).toEqual(["apps/web/app/probe/Own.tsx -> apps/web/domains/cloudflare.ts", "apps/web/app/probe/Own.tsx -> apps/web/domains/domains.ts", "apps/web/app/probe/Own.tsx -> apps/web/domains/queries.ts"]);
   });
 });

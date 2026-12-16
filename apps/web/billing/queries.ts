@@ -10,9 +10,10 @@
 
 import "server-only";
 import { accountOfSubscription, eventHandled, forgetEvents, getPageByUser, getUser, noteSubscription, pagesWithoutBadge, recordLapses, subscriptionOf, thank } from "@scena/db";
-import { database } from "../auth/db.ts";
-import { authConfig } from "../auth/env.ts";
+import { appOrigin, database, emailOf, liveAt } from "../auth/db.ts";
 import { whoIsAsking } from "../auth/server.ts";
+import { domainFollows } from "../domains/domains.ts";
+import { followQueries } from "../domains/queries.ts";
 import { emailing } from "../publishing/env.ts";
 import { readBillingConfig } from "./config.ts";
 import type { PlansQueries } from "./nightly.ts";
@@ -34,22 +35,17 @@ export function billing(): BillingQueries["stripe"] {
   return stripe;
 }
 
-export const billingQueries = (): BillingQueries => {
-  // a configuration that is wrong is said where sign-in reads it (auth/server.ts)
-  let site: string | null = null;
-  try { site = authConfig()?.siteOrigin ?? null; } catch { /* as with none */ }
-  return {
-    who: whoIsAsking,
-    plan: (id) => subscriptionOf(database(), id),
-    note: (id, sub, how) => noteSubscription(database(), id, sub, how),
-    thank: (id, subscription) => thank(database(), id, subscription),
-    stripe: billing(),
-    site,
-    now: () => Date.now(),
-  };
-};
+export const billingQueries = (): BillingQueries => ({
+  who: whoIsAsking,
+  plan: (id) => subscriptionOf(database(), id),
+  note: (id, sub, how) => noteSubscription(database(), id, sub, how),
+  thank: (id, subscription) => thank(database(), id, subscription),
+  stripe: billing(),
+  site: appOrigin(),
+  now: () => Date.now(),
+});
 
-/** For Stripe's events: billing's queries, the signing secret, and `lineBack`, the account's page given its badge back (the route's, from publishing). */
+/** For Stripe's events: billing's queries, the signing secret, `lineBack`, the account's page given its badge back (the route's, from publishing), and the account's domain following the plan (domains/). */
 export const eventQueries = (lineBack: EventQueries["lineBack"]): EventQueries => {
   // billingQueries reads the configuration (billing), the signing secret with it
   const q = billingQueries();
@@ -59,10 +55,12 @@ export const eventQueries = (lineBack: EventQueries["lineBack"]): EventQueries =
     handled: (id) => eventHandled(database(), id),
     holder: (subscription) => accountOfSubscription(database(), subscription),
     exists: async (id) => (await getUser(database(), id)) !== null,
-    emailOf: async (id) => (await getUser(database(), id))?.email ?? null,
-    liveAt: async (id) => { const page = await getPageByUser(database(), id); return page?.status === "published" ? page.handle : null; },
+    emailOf,
+    liveAt,
     mail: emailing(),
     lineBack,
+    domainFollows: (id, plan, ended) => domainFollows(followQueries(), id, plan, ended),
+    hasDomain: async (id) => !!(await getPageByUser(database(), id))?.domain,
   };
 };
 

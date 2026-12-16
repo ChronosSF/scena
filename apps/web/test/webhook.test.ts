@@ -52,7 +52,9 @@ const INVOICE = (over: Partial<Invoice> = {}): Invoice => ({ id: "in_Pia1", cust
 function world(start = T0) {
   let now = start, events = 0;
   const rows = new Map<string, Subscription & { thanked: boolean }>();
-  const handled = new Set<string>(), audit: string[] = [], mail: Email[] = [], lines: string[] = [], asked: string[] = [];
+  const handled = new Set<string>(), audit: string[] = [], mail: Email[] = [], lines: string[] = [], asked: string[] = [], follows: string[] = [];
+  // whether the account's page has a domain connected (item 22)
+  let domain = false;
   const stripe = { sessions: new Map<string, Session>(), subs: new Map<string, StripeSubscription>(), invoices: new Map<string, Invoice>(), down: false };
   const found = <T>(map: Map<string, T>, id: string, what: string): T => {
     asked.push(`${what} ${id}`);
@@ -98,6 +100,9 @@ function world(start = T0) {
     liveAt: async () => live,
     mail: { send: async (e) => { mail.push(e); } },
     lineBack: async (id) => { lines.push(id); },
+    // what follows for the domain: the plan, and on Free when Pro ended
+    domainFollows: async (id, plan, ended) => { follows.push(plan === "free" ? `${id} free ${new Date(ended).toISOString()}` : `${id} pro`); },
+    hasDomain: async () => domain,
   };
   /** An event of `type` pointing at `object`, as Stripe writes one (two spaces, its own order of keys); `over` its other fields. */
   const event = (type: string, object: string, over: Record<string, unknown> = {}) => JSON.stringify({
@@ -111,7 +116,7 @@ function world(start = T0) {
     return a.status;
   };
   return {
-    q, stripe, rows, handled, audit, mail, lines, asked, event, deliver,
+    q, stripe, rows, handled, audit, mail, lines, asked, follows, event, deliver, withDomain: () => { domain = true; },
     at: (t: number) => { now = t; }, get now() { return now; }, row: () => rows.get(USER) ?? null, plan: () => planOf(rows.get(USER) ?? null, now),
     offline: () => { live = null; },
   };
@@ -384,7 +389,7 @@ describe("the seven days after a renewal fails, on a clock the test moves (issue
     const { w, failure } = await failed();
     expect([w.plan(), w.row()?.graceUntil, w.audit]).toEqual(["pro", new Date(T0 + GRACE_MS), ["plan.start", "plan.payment-failed"]]);
     expect(planShown(w.row(), w.now)).toEqual({ kind: "grace", failed: new Date(T0), until: new Date(T0 + 7 * DAY) });
-    expect(w.mail).toEqual([{ to: "pia@example.com", ...paymentFailedEmail({ failed: new Date(T0), until: new Date(T0 + 7 * DAY), account: `${SITE}/account`, page: "pia", now: T0 }) }]);
+    expect(w.mail).toEqual([{ to: "pia@example.com", ...paymentFailedEmail({ failed: new Date(T0), until: new Date(T0 + 7 * DAY), account: `${SITE}/account`, page: "pia", domain: false, now: T0 }) }]);
     expect(w.mail[0]).toEqual({ to: "pia@example.com", subject: "Your payment for Scena Pro did not go through", text: [
       "Hello,", "Your payment for Scena Pro on 12 December did not go through.",
       "Pro stays on until 19 December. To keep it, update your card before then:\nhttps://app.scena.example/account",
@@ -429,6 +434,20 @@ describe("the seven days after a renewal fails, on a clock the test moves (issue
     unpaid.w.stripe.subs.set("sub_Pia1", SUB({ status: "unpaid", paidUntil: new Date(T0 + 365 * DAY) }));
     await unpaid.w.deliver(unpaid.w.event("customer.subscription.updated", "sub_Pia1"));
     expect([unpaid.w.plan(), planShown(unpaid.w.row(), unpaid.w.now).kind, offersPro(unpaid.w.row(), unpaid.w.now), unpaid.w.lines, unpaid.w.mail.length]).toEqual(["free", "lapsed", false, [USER], 1]);
+  });
+
+  test("the account's domain follows every write (item 22): on Pro, Pro; found Free after the seven days ran out, however late the event, Pro ended at their end, the day \"Your plan\" names; an end Stripe tells of, at its event", async () => {
+    const unpaid = await failed();
+    expect(unpaid.w.follows).toEqual([`${USER} pro`, `${USER} pro`, `${USER} pro`]);
+    unpaid.w.at(T0 + 9 * DAY);
+    unpaid.w.stripe.subs.set("sub_Pia1", SUB({ status: "unpaid", paidUntil: new Date(T0 + 365 * DAY) }));
+    await unpaid.w.deliver(unpaid.w.event("customer.subscription.updated", "sub_Pia1"));
+    expect([unpaid.w.follows.at(-1), planShown(unpaid.w.row(), unpaid.w.now)]).toEqual([`${USER} free ${new Date(T0 + 7 * DAY).toISOString()}`, { kind: "lapsed", failed: new Date(T0), ended: new Date(T0 + 7 * DAY) }]);
+    const gaveUp = await failed();
+    gaveUp.w.at(T0 + 9 * DAY);
+    gaveUp.w.stripe.subs.set("sub_Pia1", SUB({ status: "canceled", paidUntil: new Date(T0 + 365 * DAY) }));
+    await gaveUp.w.deliver(gaveUp.w.event("customer.subscription.deleted", "sub_Pia1"));
+    expect(gaveUp.w.follows.at(-1)).toBe(`${USER} free ${new Date(T0 + 9 * DAY).toISOString()}`);
   });
 
   test("the seven days begin at whichever event first finds the renewal failed, Stripe keeping no order: the subscription's first or the invoice's first, Pro with the seven days after it, recorded once, one email in all; unpaid at first sight, the same", async () => {

@@ -28,8 +28,8 @@ describe("what is published of a page", () => {
   test("a page row that names no live revision is answered from the row alone, its take-down too", async () => {
     const down = { by: "admin", at: new Date(0), reason: "spam" } as const;
     for (const status of ["draft", "unpublished"] as const) {
-      expect(await publicationOf(untouchable, { id: PAGE_ID, userId: USER_ID, handle: "pia", status, publishedRevisionId: null, takenDown: null })).toEqual({ status, live: null, before: null, takenDown: null });
-      expect(await publicationOf(untouchable, { id: PAGE_ID, userId: USER_ID, handle: "pia", status, publishedRevisionId: null, takenDown: down })).toEqual({ status, live: null, before: null, takenDown: down });
+      expect(await publicationOf(untouchable, { id: PAGE_ID, userId: USER_ID, handle: "pia", status, publishedRevisionId: null, takenDown: null })).toEqual({ status, live: null, before: null, takenDown: null, domain: null });
+      expect(await publicationOf(untouchable, { id: PAGE_ID, userId: USER_ID, handle: "pia", status, publishedRevisionId: null, takenDown: down })).toEqual({ status, live: null, before: null, takenDown: down, domain: null });
     }
   });
 });

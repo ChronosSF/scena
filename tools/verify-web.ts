@@ -17,7 +17,8 @@
 // visitors (tools/speed-checks.ts); the Privacy and Terms pages with the
 // links to them (tools/legal-checks.ts); the account page, its export and its deletion
 // (tools/account-checks.ts); Pro, paid for at a stand-in for Stripe's pages (tools/pro-checks.ts), and
-// what follows the payment, from Stripe's events (tools/webhook-checks.ts);
+// what follows the payment, from Stripe's events (tools/webhook-checks.ts); a domain of one's own,
+// against a stand-in for Cloudflare's custom hostnames (tools/domain-checks.ts);
 // and the accessibility pass: axe on the app's pages and the studio as
 // mounted, each form by the keyboard alone (tools/a11y-web-checks.ts, docs/research/a11y-m2.md).
 // Screenshots go to tools/out/.
@@ -53,6 +54,7 @@ import { takeDownChecks } from "./takedown-checks.ts";
 import { themeFaceChecks } from "./theme-face-checks.ts";
 import { tryChecks } from "./try-checks.ts";
 import { webhookChecks } from "./webhook-checks.ts";
+import { domainChecks } from "./domain-checks.ts";
 import { TWO_FRAMES } from "./typeface-checks.ts";
 import { NO_SIGN_IN, answers, serveWeb, type WebServer } from "./web-server.ts";
 
@@ -564,6 +566,10 @@ if (!signInSkipped) {
     const eventsStarted = Date.now();
     await webhookChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
     console.log(`NOTE  the events' checks took ${Math.round((Date.now() - eventsStarted) / 1000)} s`);
+    console.log("NOTE  a domain of one's own: connected, checked, live at the local Worker, removed, its 14 days after Pro, deleted, against a stand-in for Cloudflare's custom hostnames");
+    const domainsStarted = Date.now();
+    await domainChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
+    console.log(`NOTE  the domains' checks took ${Math.round((Date.now() - domainsStarted) / 1000)} s`);
     if (server) {
       // the server's own log, which says why a payment failed (billing/pro.ts): read, and holding no key
       const said = server.said();
@@ -575,6 +581,11 @@ if (!signInSkipped) {
       check("the server's log says of Stripe's events only what the checks provoked, an event it could not handle never among them, and holds the signing secret nowhere",
         JSON.stringify(events) === JSON.stringify(["billing: a request to the events' route was refused: its signature does not hold", "billing: a request to the events' route was refused: its signature does not hold",
           "billing: an event of live mode was not handled, the key being of test mode"]) && !said.includes(here.env.SCENA_STRIPE_WEBHOOK_SECRET!), events);
+      // what it said of domains: the two the checks provoked (Cloudflare not answering a connect, a connect on Free), and the token nowhere
+      const domains = said.split("\n").filter((l) => /^domains: /.test(l)).sort();
+      check("the server's log says of domains only what the checks provoked, and holds the domains' token nowhere",
+        JSON.stringify(domains) === JSON.stringify(["domains: a domain was asked for by an account that is not on Pro, and refused", "domains: the domain was not connected: Cloudflare answered 503 (10503)"])
+        && !said.includes(here.env.SCENA_DOMAINS_API_TOKEN!), domains);
     }
     console.log("NOTE  the accessibility pass: axe, the keyboard alone, the live regions, reduced motion");
     await a11yWebChecks({ chrome, origin, stack, check, out, here });

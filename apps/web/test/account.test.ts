@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, changeHandle, createPage, createUser, deleteAccount, endHolds, fileReport, followAddress, followPlan, forgetAccount, forgetSubscription, getPageByUser, getUser, notePublished, noteSeen, noteStep, noteSubscription, OTHERS, subscriptionOf, publicationOf, publishPage, publishVersionBefore, saveDraft, setDayCounts, takePageDown, takePublishTurn, unpublishPage, writeAudit, type AccountExport, type Database, type Deleted, type TellEdge, type ToDelete } from "@scena/db";
 import { planOf } from "../account/plan.ts";
-import { cardKey, handleKey, pageFiles, pageKey } from "@scena/edge/contract";
+import { cardKey, handleKey, hostKey, pageFiles, pageKey } from "@scena/edge/contract";
 import { HANDLE_HOLD_DAYS } from "@scena/scene";
 import { PIA_PAGE } from "@scena/scenes";
 import { ASIDE_KEY, ASIDE_WHY_KEY, SAVED_KEY } from "@scena/studio/saved";
@@ -121,6 +121,13 @@ const piaData = (): AccountExport => ({
       { day: "2026-12-07", slotId: "*", device: "", referrerHost: "", count: 2 },
       { day: "2026-12-07", slotId: "shop", device: "", referrerHost: "", count: 5 },
     ],
+    // since item 22: her own domain, connected and live, and one she removed, held
+    domains: [
+      { hostname: "links.piamorandi.it", cloudflareId: "cf-1", status: "active", sslStatus: "active", checkedAt: new Date("2026-12-08T09:59:00.5Z"), connectedAt: new Date("2026-12-07T13:00:00Z"),
+        liveSince: new Date("2026-12-07T13:04:00Z"), disconnectAt: null, heldUntil: null },
+      { hostname: "pia.example.org", cloudflareId: null, status: "pending", sslStatus: "pending_validation", checkedAt: new Date("2026-12-07T12:30:00Z"), connectedAt: new Date("2026-12-07T12:20:00Z"),
+        liveSince: null, disconnectAt: null, heldUntil: new Date("2027-01-06T12:40:00Z") },
+    ],
   },
   activity: [
     { at: new Date("2026-11-20T08:05:00Z"), action: "handle.choose", meta: { to: "pia" } },
@@ -159,6 +166,11 @@ describe("the export (account/export.ts)", () => {
           { day: "2026-12-07", views: 3, device: "wider", from: "other sites" },
           { day: "2026-12-07", clicks: 2, link: "other links" },
           { day: "2026-12-07", clicks: 5, link: "shop" },
+        ],
+        // since item 22: each domain as its row keeps it; the keys are not drawn, and were approved by the founder on 16 December 2026 ("Approve"; docs/adr/0023-domains.md)
+        domains: [
+          { name: "links.piamorandi.it", connected: "2026-12-07T13:00:00Z", liveSince: "2026-12-07T13:04:00Z", status: "active", certificate: "active", checked: "2026-12-08T09:59:00Z" },
+          { name: "pia.example.org", connected: "2026-12-07T12:20:00Z", status: "pending", certificate: "pending_validation", checked: "2026-12-07T12:30:00Z", heldUntil: "2027-01-06T12:40:00Z" },
         ],
       },
       activity: [
@@ -248,7 +260,7 @@ describe("the work kept in this browser (account/here.ts)", () => {
 
 /** A file under Pia's page that no row names: an upload whose publish failed. */
 const STRAY = pageKey(PAGE, "aaaaaaaa-0000-4000-8000-000000000009");
-const PIA_TO_DELETE: ToDelete["page"] = { id: PAGE, handle: "pia", previousHandle: "pia-old", handleChangedAt: new Date(), status: "published", publishedRevisionId: REV2, revisions: [REV1, REV2] };
+const PIA_TO_DELETE: ToDelete["page"] = { id: PAGE, handle: "pia", previousHandle: "pia-old", handleChangedAt: new Date(), domain: null, status: "published", publishedRevisionId: REV2, revisions: [REV1, REV2] };
 
 /**
  * A deletion with stand-ins: each call written down in order, each one doing what `over` says.
@@ -258,7 +270,10 @@ const PIA_TO_DELETE: ToDelete["page"] = { id: PAGE, handle: "pia", previousHandl
 function deletion(over: Partial<DeleteQueries> = {}, page: ToDelete["page"] = PIA_TO_DELETE, perList = 1000, paid: string | null = null) {
   const calls: string[] = [], mails: unknown[] = [];
   const stored = new Set(page ? [...page.revisions.flatMap((r) => [pageKey(page.id, r), cardKey(page.id, r)]), STRAY] : []);
-  const done = (changed = true): Deleted => ({ ok: true, changed, at: new Date(2026, 11, 8, 10, 15), held: page?.handle ? { handle: page.handle, until: new Date(2027, 0, 7, 10, 15) } : null });
+  const done = (changed = true): Deleted => ({
+    ok: true, changed, at: new Date(2026, 11, 8, 10, 15), held: page?.handle ? { handle: page.handle, until: new Date(2027, 0, 7, 10, 15) } : null,
+    atCloudflare: changed && page?.domain ? [{ hostname: page.domain, cloudflareId: "cf-1" }] : [],
+  });
   // the account's customer at Stripe (`paid`) until it is deleted there and its row with it
   let customer = paid;
   const q: DeleteQueries = {
@@ -268,7 +283,7 @@ function deletion(over: Partial<DeleteQueries> = {}, page: ToDelete["page"] = PI
     unpublish: async (input, tell) => {
       calls.push(`unpublish ${input.pageId}${input.closing ? " closing" : ""}`);
       if (page) await tell({ ...page, status: "unpublished", publishedRevisionId: null });
-      return { ok: true, changed: true, publication: { status: "unpublished", live: null, before: null, takenDown: null } };
+      return { ok: true, changed: true, publication: { status: "unpublished", live: null, before: null, takenDown: null, domain: null } };
     },
     remove: async (input, forget) => { calls.push(`transaction ${input.userId} ${input.seen.join(",")}`); if (page) await forget?.(page); return done(); },
     removeSignIn: async (id) => { calls.push(`sign-in ${id}`); },
@@ -281,6 +296,7 @@ function deletion(over: Partial<DeleteQueries> = {}, page: ToDelete["page"] = PI
     },
     signOut: async () => { calls.push("sign out"); },
     mail: { send: async (e) => { calls.push("email"); mails.push(e); } },
+    dropDomains: async (rows) => { calls.push(`cloudflare ${rows.map((r) => `${r.hostname} ${r.cloudflareId}`).join(",")}`); return 0; },
     ...over,
   };
   return { q, calls, mails, done, stored };
@@ -306,6 +322,23 @@ describe("the deletion's order and each place it can stop (account/delete.ts), w
     expect(calls).toEqual(ORDER);
     expect(stored.size).toBe(0);
     expect(mails).toEqual([{ to: "Pia@Example.com", ...deletedEmail("Pia@Example.com", new Date(2026, 11, 8, 10, 15), { handle: "pia", until: new Date(2027, 0, 7, 10, 15) }) }]);
+  });
+
+  test("a page with a domain connected (item 22): its pointer told at the unpublish and taken away in the transaction with the others; then its hostname deleted at Cloudflare, after the transaction and before the sign-in; Cloudflare failing changes nothing of the rest, the nightly job's to finish", async () => {
+    const page = { ...PIA_TO_DELETE!, domain: "links.piamorandi.it" };
+    const { q, calls } = deletion({}, page);
+    expect(await deleteAccountFor(q, right)).toEqual(GONE);
+    expect(calls).toEqual([
+      "who", `read ${USER}`,
+      `unpublish ${PAGE} closing`, `point ${handleKey("pia")}`, `point ${handleKey("pia-old")}`, `point ${hostKey("links.piamorandi.it")}`,
+      ...ORDER.slice(5, ORDER.indexOf(`forget ${handleKey("pia-old")}`) + 1), `forget ${hostKey("links.piamorandi.it")}`,
+      "cloudflare links.piamorandi.it cf-1", `sign-in ${USER}`, `row ${USER}`, "sign out", "email",
+    ]);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = deletion({ dropDomains: async () => { throw new Error("Cloudflare answered 503 (10503)"); } }, page);
+    expect(await deleteAccountFor(failing.q, right)).toEqual(GONE);
+    expect(failing.calls.slice(-4)).toEqual([`sign-in ${USER}`, `row ${USER}`, "sign out", "email"]);
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["account: the deleted page's domain is still at Cloudflare: Cloudflare answered 503 (10503)"]);
   });
 
   test("storage's listing, a thousand at most an answer, is asked again until it is empty; removals eight at a time, each eight waited for whole; a file listed again once removed stops the deletion", async () => {
@@ -369,7 +402,7 @@ describe("the deletion's order and each place it can stop (account/delete.ts), w
     const noPublishing = deletion({ outside: null });
     expect(await deleteAccountFor(noPublishing.q, right)).toEqual({ ...UNASKED, problem: DELETE.notSetUp, typed: right.get("email") });
     expect(noPublishing.calls).toEqual(["who", `read ${USER}`]);
-    const never: ToDelete["page"] = { id: PAGE, handle: "pia", previousHandle: null, handleChangedAt: new Date(), status: "draft", publishedRevisionId: null, revisions: [] };
+    const never: ToDelete["page"] = { id: PAGE, handle: "pia", previousHandle: null, handleChangedAt: new Date(), domain: null, status: "draft", publishedRevisionId: null, revisions: [] };
     const draft = deletion({ outside: null }, never);
     expect(await deleteAccountFor(draft.q, right)).toEqual(GONE);
     expect(draft.calls).toEqual(["who", `read ${USER}`, `transaction ${USER} `, `sign-in ${USER}`, `row ${USER}`, "sign out", "email"]);
@@ -440,11 +473,11 @@ describe("the deletion's order and each place it can stop (account/delete.ts), w
   test("a publish from another tab between the files' removal and the transaction: the page read again, unpublished again, the new version's files removed, and the transaction asked again; three times over, said as unfinished", async () => {
     let tries = 0;
     const REV3 = "aaaaaaaa-0000-4000-8000-000000000003";
-    const later: ToDelete["page"] = { id: PAGE, handle: "pia", previousHandle: null, handleChangedAt: new Date(), status: "published", publishedRevisionId: REV3, revisions: [REV1, REV2, REV3] };
+    const later: ToDelete["page"] = { id: PAGE, handle: "pia", previousHandle: null, handleChangedAt: new Date(), domain: null, status: "published", publishedRevisionId: REV3, revisions: [REV1, REV2, REV3] };
     const { q, calls, stored } = deletion({
       remove: async (input) => {
         calls.push(`transaction ${input.seen.length}`);
-        if (++tries > 1) return { ok: true, changed: true, at: new Date(), held: null };
+        if (++tries > 1) return { ok: true, changed: true, at: new Date(), held: null, atCloudflare: [] };
         // the other tab's publish: its version and its files, after this one's were removed
         stored.add(pageKey(PAGE, REV3)); stored.add(cardKey(PAGE, REV3));
         return { ok: false, reason: "moved", problems: [] };
@@ -483,7 +516,7 @@ describe("the deletion's order and each place it can stop (account/delete.ts), w
     ]);
     expect(said.join(" ")).not.toMatch(/pia@|Pia@/i);
     // two at once: the second finds it done, removes what is left, and sends nothing
-    const second = deletion({ remove: async () => ({ ok: true, changed: false, at: new Date(), held: null }) });
+    const second = deletion({ remove: async () => ({ ok: true, changed: false, at: new Date(), held: null, atCloudflare: [] }) });
     expect(await deleteAccountFor(second.q, right)).toEqual(GONE);
     expect(second.calls.slice(-3)).toEqual([`sign-in ${USER}`, `row ${USER}`, "sign out"]);
   });
@@ -545,7 +578,7 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     remove: (input, forget) => deleteAccount(db, input, forget),
     removeSignIn: async (id) => { if (auth.fail) throw new Error("Supabase Auth answered 503"); auth.removed.push(id); },
     forgetAccount: (id) => forgetAccount(db, id),
-    outside, endBilling: null, signOut: async () => {}, mail,
+    outside, endBilling: null, signOut: async () => {}, mail, dropDomains: async () => 0,
     ...over,
   });
 
@@ -589,6 +622,10 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
       "subscriptions.current_period_end": "account.plan.paidUntil", "subscriptions.cancel_at_period_end": "account.plan.renews (its opposite)",
       "subscriptions.grace_until": "account.plan.graceUntil (when there is one)", "subscriptions.stripe_customer_id": "account.plan.stripeCustomer",
       "subscriptions.stripe_subscription_id": "account.plan.stripeSubscription",
+      // since item 22: the page's own domains, the one connected and those it holds
+      "domains.hostname": "page.domains[].name", "domains.connected_at": "page.domains[].connected", "domains.live_since": "page.domains[].liveSince (when there is one)",
+      "domains.status": "page.domains[].status", "domains.ssl_status": "page.domains[].certificate", "domains.checked_at": "page.domains[].checked",
+      "domains.disconnect_at": "page.domains[].disconnects (when there is one)", "domains.held_until": "page.domains[].heldUntil (when there is one)",
     };
     /** What the file leaves out, and why (docs/adr/0017-legal-and-privacy.md says the same). */
     const LEFT_OUT: Record<string, string> = {
@@ -630,6 +667,8 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
       "handles_held.handle": "nobody's: an address a deleted account's page had, with nothing of whose it was", "handles_held.held_until": "as handles_held.handle",
       "page_stats_daily.page_id": "the page's id, as pages.id",
       "page_stats_days.day": "nobody's: the days the nightly rollup has counted for every page", "page_stats_days.counted_at": "as page_stats_days.day",
+      "pages.domain": "the page's domain while it is connected: page.domains[] has it, the one with no heldUntil",
+      "domains.page_id": "the page's id, as pages.id", "domains.cloudflare_id": "Cloudflare's id for the domain's hostname: the app's reference there, which names it and says nothing of it",
     };
     const columns = (await db.$client<{ c: string }[]>`select table_name || '.' || column_name as c from information_schema.columns where table_schema = 'public' order by 1`).map((r) => r.c);
     expect(columns.filter((c) => !(c in IN_THE_FILE) && !(c in LEFT_OUT)), "neither in the file nor named as left out").toEqual([]);

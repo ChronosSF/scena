@@ -114,7 +114,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
       { day: "2026-12-07", slotId: "", device: "phone", referrerHost: "l.instagram.com", count: 12 },
       { day: "2026-12-07", slotId: "", device: "wider", referrerHost: OTHERS, count: 3 },
       { day: "2026-12-08", slotId: "shop", device: "", referrerHost: "", count: 2 },
-    ] });
+    ], domains: [] });
     expect(data.page!.draft.links.newsletter!.title).toBe("Draft after");
     expect(data.activity.map((a) => a.action)).toEqual(["handle.choose", "handle.change", "page.publish", "page.publish", "page.take-down", "page.allow-publishing"]);
     expect(data.activity[1]).toEqual({ at: expect.any(Date), action: "handle.change", meta: { from: "ex-pia-old", to: "ex-pia" } });
@@ -171,7 +171,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     expect(r.changed).toBe(true);
     expect(r.at.getTime()).toBeGreaterThanOrEqual(new Date(now).getTime());
     expect(r.held).toEqual({ handle: "del-pia", until: new Date(r.at.getTime() + HANDLE_HOLD_DAYS * DAY_MS) });
-    expect(told).toEqual([{ id: pia.pageId, handle: "del-pia", previousHandle: "del-pia-old", handleChangedAt: expect.any(Date), status: "unpublished", publishedRevisionId: null }]);
+    expect(told).toEqual([{ id: pia.pageId, handle: "del-pia", previousHandle: "del-pia-old", handleChangedAt: expect.any(Date), domain: null, status: "unpublished", publishedRevisionId: null }]);
 
     const after = await everythingOf(pia.user.id, pia.pageId);
     expect([after.page, after.revisions, after.reports, after.counts]).toEqual([[], [], [], []]);
@@ -197,7 +197,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
 
     // asked again (a stop after it, or two at once): nothing written, nothing told
     const once = await everythingOf(pia.user.id, pia.pageId);
-    expect(ok(await deleteNow(pia.user.id, async (page) => { told.push(page); }))).toEqual({ ok: true, changed: false, at: r.at, held: null });
+    expect(ok(await deleteNow(pia.user.id, async (page) => { told.push(page); }))).toEqual({ ok: true, changed: false, at: r.at, held: null, atCloudflare: [] });
     expect(await everythingOf(pia.user.id, pia.pageId)).toEqual(once);
     expect(told).toHaveLength(1);
     // the address is free for a new account, whose id is another
@@ -211,7 +211,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     const pia = await someone("del-moved");
     await publish(pia);
     const toDelete = (await accountToDelete(db, pia.user.id))!;
-    expect(toDelete).toEqual({ email: pia.user.email, marked: false, page: { id: pia.pageId, handle: "del-moved", previousHandle: null, handleChangedAt: expect.any(Date), status: "published", publishedRevisionId: expect.any(String), revisions: [expect.any(String)] }, customer: null });
+    expect(toDelete).toEqual({ email: pia.user.email, marked: false, page: { id: pia.pageId, handle: "del-moved", previousHandle: null, handleChangedAt: expect.any(Date), domain: null, status: "published", publishedRevisionId: expect.any(String), revisions: [expect.any(String)] }, customer: null });
     // another tab publishes between the files' removal and the transaction
     await save(pia.user.id, "From another tab");
     await publish(pia);
@@ -264,7 +264,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
   test("an account with no page, and one whose page has no address: marked, nothing held, its entries with no address", async () => {
     const bare = ok(await createUser(db, { id: randomUUID(), email: "del-bare@example.com" })).user;
     await writeAudit(db, { userId: bare.id, action: "handle.release", target: `page:${randomUUID()}`, meta: { handle: "someone-elses-unused" } });
-    expect(ok(await deleteNow(bare.id))).toEqual({ ok: true, changed: true, at: expect.any(Date), held: null });
+    expect(ok(await deleteNow(bare.id))).toEqual({ ok: true, changed: true, at: expect.any(Date), held: null, atCloudflare: [] });
     expect((await db.select({ meta: auditLog.meta }).from(auditLog).where(eq(auditLog.userId, bare.id))).map((e) => e.meta)).toEqual([{}]);
     const draft = await someone(null);
     expect(ok(await deleteNow(draft.user.id)).held).toBeNull();

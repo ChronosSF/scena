@@ -32,7 +32,11 @@
 // account; each text's date the day of the approval. In item 20's review the same day one sentence
 // was added on the Privacy page, that Stripe is given the email address to open its page, approved by
 // the founder the same day ("Approve", to "Approve item 20's undrawn words and the added Privacy
-// sentence?"), the date staying that day. A sentence that changes here changes its test (test/legal.test.ts) and its date, and every sentence of the
+// sentence?"), the date staying that day. For item 22 (a domain of one's own), the founder approved
+// with sheet AF on 15 December 2026 ("Approve") the words of both texts in the sheet's table: in the
+// Terms, the domain's 14 days in "Free and Pro" and its hold in "Your page's address"; on the
+// Privacy page, the record and the domain given to Cloudflare, Cloudflare's part, and the domain's
+// hold after a deletion; each text's date the day of the approval. A sentence that changes here changes its test (test/legal.test.ts) and its date, and every sentence of the
 // Privacy text is to be true of the code: docs/adr/0017-legal-and-privacy.md has the table.
 
 import { OPERATOR, type Operator } from "./operator.ts";
@@ -59,8 +63,9 @@ const RUN_BY: Detail = { detail: "runBy" }, WRITE_TO: Detail = { detail: "writeT
 export const PRIVACY: LegalText = {
   title: "Privacy",
   // changed for item 17 from "10 December 2026", with the line on the counts below, approved by the founder on 11 December 2026 ("Approve");
-  // for item 20 (Pro) from "11 December 2026", with the three places below, approved by the founder with sheet AD on 12 December 2026 ("Approve")
-  updated: "12 December 2026",
+  // for item 20 (Pro) from "11 December 2026", with the three places below, approved by the founder with sheet AD on 12 December 2026 ("Approve");
+  // for item 22 (a domain of one's own) from "12 December 2026", with the three places below, approved by the founder with sheet AF on 15 December 2026 ("Approve")
+  updated: "15 December 2026",
   short: [
     "A published page sets no cookies and keeps nothing about who visits it.",
     "For an account we keep your email address, your page, and the few things signing in needs.",
@@ -77,7 +82,8 @@ export const PRIVACY: LegalText = {
       "If you report a page, we keep what you type: the reason, your words and, if you give one, your email address. The page's owner never sees them. We remove your email address once the report is settled.",
     ] },
     { heading: "People with an account", body: [
-      "We keep your email address, the page you make, each version you publish, and a record of what you did when (published, unpublished, changed your page's address).",
+      // ", connected or removed a domain" and the sentence on one's own domain added for item 22 on 15 December 2026, approved by the founder with sheet AF the same day ("Approve")
+      "We keep your email address, the page you make, each version you publish, and a record of what you did when (published, unpublished, changed your page's address, connected or removed a domain). If you connect your own domain, we keep its name and give it to Cloudflare, which shows your page there and gets the certificate for it.",
       "You sign in with a link or a code sent to your address, or with Google, which then tells us your email address and the name on your Google account. Cookies on app.scena.example sign you in and keep you signed in. They are the only cookies we set. Each time you sign in, our sign-in service notes the IP address and the browser you signed in from.",
       "When you publish, and once a day while your page is published, we send the web addresses of your links to Google's Web Risk service, to check that they are safe. Nothing else about you or your page goes with them.",
       // "If you buy Pro, …" added for item 20 on 12 December 2026, approved by the founder with sheet AD the same day ("Approve");
@@ -94,8 +100,9 @@ export const PRIVACY: LegalText = {
       { list: [
         "Supabase: the database and sign-in.",
         "Vercel: runs the app.",
-        // "and times" added for item 19b on 11 December 2026, approved by the founder the same day ("Approve", sheet AC)
-        "Cloudflare: delivers published pages, stores their files and keeps their counts and times.",
+        // "and times" added for item 19b on 11 December 2026, approved by the founder the same day ("Approve", sheet AC);
+        // ", at your own domain too" added for item 22 on 15 December 2026, approved by the founder with sheet AF the same day ("Approve")
+        "Cloudflare: delivers published pages, at your own domain too, stores their files and keeps their counts and times.",
         "Resend: sends our emails.",
         `Google: checks links (Web Risk), and signs you in if you choose "Continue with Google".`,
       ] },
@@ -106,7 +113,8 @@ export const PRIVACY: LegalText = {
       { list: [
         // ", your plan" and the sentence on Stripe's records added for item 20 on 12 December 2026, approved by the founder with sheet AD the same day ("Approve")
         "Your account, your plan and your page: until you delete your account. Stripe keeps the records of what you paid for as long as tax law requires.",
-        "After you delete it: your page's address is held for 30 days, so that nobody else can take it at once. The record of what was done stays, without saying who did it.",
+        // "and your domain's name are" and "them" for "is" and "it" changed for item 22 on 15 December 2026, approved by the founder with sheet AF the same day ("Approve")
+        "After you delete it: your page's address and your domain's name are held for 30 days, so that nobody else can take them at once. The record of what was done stays, without saying who did it.",
         // changed for item 17 from "A published page's counts: three months.", approved by the founder on 11 December 2026 ("Approve");
         // for item 19b the same day, "and times" and "the counts' totals" (from "its totals"), approved by the founder the same day ("Approve", sheet AC)
         "A published page's counts and times: three months; the counts' totals for each day, without the country, until its owner deletes their account.",
@@ -126,8 +134,9 @@ export const PRIVACY: LegalText = {
 
 export const TERMS: LegalText = {
   title: "Terms",
-  // for item 20 (Pro) from "8 December 2026", with "Free and Pro" and "Ending your account", approved by the founder with sheet AD on 12 December 2026 ("Approve")
-  updated: "12 December 2026",
+  // for item 20 (Pro) from "8 December 2026", with "Free and Pro" and "Ending your account", approved by the founder with sheet AD on 12 December 2026 ("Approve");
+  // for item 22 (a domain of one's own) from "12 December 2026", with "Your page's address" and "Free and Pro", approved by the founder with sheet AF on 15 December 2026 ("Approve")
+  updated: "15 December 2026",
   short: [
     "Your page and what you put on it are yours.",
     "Do not use a page to deceive or harm anyone.",
@@ -158,15 +167,17 @@ export const TERMS: LegalText = {
       "Anyone can report a page. If we find that a page breaks these rules, we take it down and email you the reason; it cannot be published again until we allow it. If you think we were wrong, reply to that email and a person will look at it again.",
     ] },
     { heading: "Your page's address", body: [
-      "Addresses go to whoever asks first. You may not take an address to pass for someone else, and some words are kept back. When you change your address, the old one is held for 30 days. An address that was never published and has not been used for 90 days may go to someone else.",
+      // "On Pro you can connect …" added for item 22 on 15 December 2026, approved by the founder with sheet AF the same day ("Approve")
+      "Addresses go to whoever asks first. You may not take an address to pass for someone else, and some words are kept back. When you change your address, the old one is held for 30 days. An address that was never published and has not been used for 90 days may go to someone else. On Pro you can connect one domain of your own; it must be yours to use. When you remove it, it is held for 30 days.",
     ] },
     // "Free and Pro", for "The free plan", for item 20 on 12 December 2026, approved by the founder with sheet AD the same day ("Approve"). The
     // prices are PRICES' (billing/messages.ts), in words dated with the text; test/legal.test.ts holds the two the same. The sheet's
     // sentence on a failed payment ("If a payment fails, we email you and try again; after 7 days without payment your account goes
     // back to Free.") added for item 21 the same day, which makes it true (billing/webhook.ts), after "…we return what you paid.",
-    // approved with sheet AD and again with sheet AE ("Approve")
+    // approved with sheet AD and again with sheet AE ("Approve"). "A domain of your own keeps working …" added for item 22 on 15
+    // December 2026 after "…everything a free page has.", approved by the founder with sheet AF the same day ("Approve")
     { heading: "Free and Pro", body: [
-      `A free page carries "Made with Scena" at its foot, and stays free. Pro costs €7 a month or €60 a year, VAT included. You pay in advance on Stripe's page, and Pro renews for the same time until you cancel. You can cancel at any time from your account page: Pro then stays until the end of the time you paid for, and nothing more is charged. If you bought Pro less than 14 days ago and have changed your mind, write to us and we return what you paid. If a payment fails, we email you and try again; after 7 days without payment your account goes back to Free. When Pro ends, your page stays online with everything a free page has. If the price changes, we email you at least 30 days before your next payment.`,
+      `A free page carries "Made with Scena" at its foot, and stays free. Pro costs €7 a month or €60 a year, VAT included. You pay in advance on Stripe's page, and Pro renews for the same time until you cancel. You can cancel at any time from your account page: Pro then stays until the end of the time you paid for, and nothing more is charged. If you bought Pro less than 14 days ago and have changed your mind, write to us and we return what you paid. If a payment fails, we email you and try again; after 7 days without payment your account goes back to Free. When Pro ends, your page stays online with everything a free page has. A domain of your own keeps working for 14 days more, and is then disconnected. If the price changes, we email you at least 30 days before your next payment.`,
     ] },
     { heading: "If something goes wrong", body: [
       "We work to keep pages online and your work safe, but we cannot promise that the service never stops or never loses anything; keep your own copy of what matters (you can export your page and download your data). As far as the law allows, we are not liable for losses that follow from using Scena. Nothing here takes away rights the law gives you as a consumer.",

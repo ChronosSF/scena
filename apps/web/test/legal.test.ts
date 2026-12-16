@@ -61,10 +61,12 @@ async function given(operator: { name: string; postalAddress: string; privacyEma
 // list, the plan and Stripe's records in how long), the date that day, approved by the founder with the sheet the same day ("Approve");
 // and "To open that page we give Stripe your email address.", added in item 20's review that day, approved by the founder the same day ("Approve");
 // and, for item 21 the same day, "Stripe tells us when a payment goes through or fails; if one fails, we email you.", the date the same,
-// approved by the founder with sheet AE ("Approve")
+// approved by the founder with sheet AE ("Approve"); and, for item 22 on 15 December 2026, sheet AF's three places (the record and the domain given
+// to Cloudflare, Cloudflare's part at one's own domain, the domain's name held after a deletion), the date that day, approved by the founder
+// with sheet AF the same day ("Approve")
 const PRIVACY_DRAFT = `# Privacy
 
-Last updated on 12 December 2026.
+Last updated on 15 December 2026.
 
 **In short**
 
@@ -84,7 +86,7 @@ If you report a page, we keep what you type: the reason, your words and, if you 
 
 ## People with an account
 
-We keep your email address, the page you make, each version you publish, and a record of what you did when (published, unpublished, changed your page's address).
+We keep your email address, the page you make, each version you publish, and a record of what you did when (published, unpublished, changed your page's address, connected or removed a domain). If you connect your own domain, we keep its name and give it to Cloudflare, which shows your page there and gets the certificate for it.
 
 You sign in with a link or a code sent to your address, or with Google, which then tells us your email address and the name on your Google account. Cookies on app.scena.example sign you in and keep you signed in. They are the only cookies we set. Each time you sign in, our sign-in service notes the IP address and the browser you signed in from.
 
@@ -102,7 +104,7 @@ These companies work for us, under contract, and may not use your data for anyth
 
 - Supabase: the database and sign-in.
 - Vercel: runs the app.
-- Cloudflare: delivers published pages, stores their files and keeps their counts and times.
+- Cloudflare: delivers published pages, at your own domain too, stores their files and keeps their counts and times.
 - Resend: sends our emails.
 - Google: checks links (Web Risk), and signs you in if you choose "Continue with Google".
 
@@ -111,7 +113,7 @@ Stripe takes the payments for Pro and works out the VAT. To prevent fraud and to
 ## How long we keep it
 
 - Your account, your plan and your page: until you delete your account. Stripe keeps the records of what you paid for as long as tax law requires.
-- After you delete it: your page's address is held for 30 days, so that nobody else can take it at once. The record of what was done stays, without saying who did it.
+- After you delete it: your page's address and your domain's name are held for 30 days, so that nobody else can take them at once. The record of what was done stays, without saying who did it.
 - A published page's counts and times: three months; the counts' totals for each day, without the country, until its owner deletes their account.
 - A reporter's email address: until the report is settled.
 
@@ -128,10 +130,11 @@ When this page changes, the date at its top changes. If a change matters to you,
 // legal-terms.md, as approved on 8 December 2026: without the note at its top, "[date]", "[16]" and "[Italian]" given; and, for item 20
 // (Pro) on 12 December 2026, "Free and Pro" for "The free plan" and Pro's end in "Ending your account", the date that day, approved by the
 // founder with sheet AD the same day ("Approve"); and the sheet's sentence on a failed payment, which item 21 makes true, the date
-// staying that day (sheet AE, "Approve")
+// staying that day (sheet AE, "Approve"); and, for item 22 on 15 December 2026, the domain's hold in "Your page's address" and its 14 days in
+// "Free and Pro", the date that day, approved by the founder with sheet AF the same day ("Approve")
 const TERMS_DRAFT = `# Terms
 
-Last updated on 12 December 2026.
+Last updated on 15 December 2026.
 
 **In short**
 
@@ -169,11 +172,11 @@ Anyone can report a page. If we find that a page breaks these rules, we take it 
 
 ## Your page's address
 
-Addresses go to whoever asks first. You may not take an address to pass for someone else, and some words are kept back. When you change your address, the old one is held for 30 days. An address that was never published and has not been used for 90 days may go to someone else.
+Addresses go to whoever asks first. You may not take an address to pass for someone else, and some words are kept back. When you change your address, the old one is held for 30 days. An address that was never published and has not been used for 90 days may go to someone else. On Pro you can connect one domain of your own; it must be yours to use. When you remove it, it is held for 30 days.
 
 ## Free and Pro
 
-A free page carries "Made with Scena" at its foot, and stays free. Pro costs €7 a month or €60 a year, VAT included. You pay in advance on Stripe's page, and Pro renews for the same time until you cancel. You can cancel at any time from your account page: Pro then stays until the end of the time you paid for, and nothing more is charged. If you bought Pro less than 14 days ago and have changed your mind, write to us and we return what you paid. If a payment fails, we email you and try again; after 7 days without payment your account goes back to Free. When Pro ends, your page stays online with everything a free page has. If the price changes, we email you at least 30 days before your next payment.
+A free page carries "Made with Scena" at its foot, and stays free. Pro costs €7 a month or €60 a year, VAT included. You pay in advance on Stripe's page, and Pro renews for the same time until you cancel. You can cancel at any time from your account page: Pro then stays until the end of the time you paid for, and nothing more is charged. If you bought Pro less than 14 days ago and have changed your mind, write to us and we return what you paid. If a payment fails, we email you and try again; after 7 days without payment your account goes back to Free. When Pro ends, your page stays online with everything a free page has. A domain of your own keeps working for 14 days more, and is then disconnected. If the price changes, we email you at least 30 days before your next payment.
 
 ## If something goes wrong
 
@@ -200,9 +203,9 @@ describe("the two pages' words (legal/texts.ts), as LegalPage.tsx draws them", (
     expect(await page("TERMS")).toBe(TERMS_DRAFT);
   });
 
-  test("each says when it was last changed: both on 12 December 2026, with Pro (approved by the founder with sheet AD that day)", async () => {
+  test("each says when it was last changed: both on 15 December 2026, with one's own domain (approved by the founder with sheet AF that day)", async () => {
     const { PRIVACY, TERMS } = await import("../legal/texts.ts");
-    expect([PRIVACY.updated, TERMS.updated]).toEqual(["12 December 2026", "12 December 2026"]);
+    expect([PRIVACY.updated, TERMS.updated]).toEqual(["15 December 2026", "15 December 2026"]);
   });
 
   test("the Terms say Pro's prices as the pages charge them (billing/messages.ts, PRICES): a change of either is a change of both, with the Terms' date", async () => {

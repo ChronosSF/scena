@@ -2,8 +2,9 @@
 // and not proxy.ts, which runs in front of every request and needs no database.
 
 import "server-only";
-import { connect, createUser, getUser, subscriptionOf, type Database } from "@scena/db";
+import { connect, createUser, getPageByUser, getUser, subscriptionOf, type Database } from "@scena/db";
 import { planOf, type Plan } from "../account/plan.ts";
+import { authConfig } from "./env.ts";
 import type { ProfileQueries } from "./profile.ts";
 
 // Kept on globalThis and not in a variable of this module: the dev server loads the module
@@ -25,6 +26,23 @@ export function database(): Database {
  * both import it; the stats page's, the studio's and a publish's, which read nothing else of billing.
  */
 export const planNow = async (userId: string): Promise<Plan> => planOf(await subscriptionOf(database(), userId), Date.now());
+
+// What an email to an account's owner is made of, read one way for every email the app sends them
+// (a take-down's, a failed payment's, a domain's 14 days'): publishing/, billing/ and domains/ queries.
+
+/** The account's own address, the one it signs in with, or null when it has none any more. */
+export const emailOf = async (userId: string): Promise<string | null> => (await getUser(database(), userId))?.email ?? null;
+
+/** The account's page's address while the page is published, or null. */
+export const liveAt = async (userId: string): Promise<string | null> => {
+  const page = await getPageByUser(database(), userId);
+  return page?.status === "published" ? page.handle : null;
+};
+
+/** The app's own origin, or null without sign-in (a configuration that is wrong is said where sign-in reads it, auth/server.ts). */
+export function appOrigin(): string | null {
+  try { return authConfig()?.siteOrigin ?? null; } catch { return null; }
+}
 
 /** The two queries a sign-in needs, on this server's database. */
 export const profileQueries = (): ProfileQueries => {

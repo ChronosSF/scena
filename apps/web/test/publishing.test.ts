@@ -24,6 +24,7 @@ const publication = (over: Partial<Publication> = {}): Publication => ({
   live: { id: LIVE, number: 3, work: 3, sceneId: "desk", sceneVersion: PIA_PAGE.scene.version, document: clone(PIA_PAGE), publishedAt: AT, publishedBy: USER, htmlSha256: "0".repeat(64) },
   before: { id: BEFORE, number: 2, publishedAt: BEFORE_AT },
   takenDown: null,
+  domain: null,
   ...over,
 });
 /** The same, as the browser is told it. */
@@ -39,7 +40,7 @@ function queries(over: Partial<PublishingQueries> = {}) {
     // as publishedPage says it: the page's live revision, read with its owner
     published: async (page) => { asked.push(`published ${page.id} ${page.userId}`); return publishedOf(publication()); },
     publish: async (input) => { asked.push(`publish ${input.pageId} ${input.userId} ${input.revision}`); return done(true); },
-    unpublish: async (input) => { asked.push(`unpublish ${input.pageId} ${input.userId}`); return done(true, { status: "unpublished", live: null, before: null, takenDown: null }); },
+    unpublish: async (input) => { asked.push(`unpublish ${input.pageId} ${input.userId}`); return done(true, { status: "unpublished", live: null, before: null, takenDown: null, domain: null }); },
     before: async (input) => { asked.push(`before ${input.pageId} ${input.userId} ${input.from}`); return done(true); },
     follow: async (input) => { asked.push(`follow ${input.pageId} ${input.userId}`); return done(false); },
     followPlan: async () => { throw new Error("the badge was given back, which nothing here does"); },
@@ -128,8 +129,10 @@ describe("what the server decides (publishing/decide.ts)", () => {
   test("what is published, as the browser is told it", () => {
     expect(publishedOf(publication())).toEqual(LIVE_SEEN);
     expect(publishedOf(publication({ before: null }))).toEqual({ ...LIVE_SEEN, before: null });
-    expect(publishedOf({ status: "unpublished", live: null, before: null, takenDown: null })).toEqual({ status: "unpublished" });
-    expect(publishedOf({ status: "draft", live: null, before: null, takenDown: null })).toEqual({ status: "draft" });
+    expect(publishedOf({ status: "unpublished", live: null, before: null, takenDown: null, domain: null })).toEqual({ status: "unpublished" });
+    expect(publishedOf({ status: "draft", live: null, before: null, takenDown: null, domain: null })).toEqual({ status: "draft" });
+    // its own domain while Cloudflare was last heard to say it is live (item 22): the dialog after Publish hands it over
+    expect(publishedOf(publication({ domain: "links.piamorandi.it" }))).toEqual({ ...LIVE_SEEN, domain: "links.piamorandi.it" });
     expect(publishedOf(null)).toEqual({ status: "draft" });
   });
 });

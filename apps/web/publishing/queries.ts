@@ -6,8 +6,8 @@
 // /admin's buttons, with the admin's (reports.ts); and a visitor's report.
 // docs/adr/0014-publish-pipeline.md, docs/adr/0016-abuse-controls.md
 
-import { allowPublishing, dismissReports, fileReport, followAddress, followPlan, getPageById, getPageByUser, getUser, notePublished, noteLinksChecked, pagesAstray, pagesToCheck, publishPage, publishVersionBefore, takePageDown, takePublishTurn, unpublishPage } from "@scena/db";
-import { database, planNow } from "../auth/db.ts";
+import { allowPublishing, dismissReports, fileReport, followAddress, followPlan, getPageById, getPageByUser, notePublished, noteLinksChecked, pagesAstray, pagesToCheck, publishPage, publishVersionBefore, takePageDown, takePublishTurn, unpublishPage } from "@scena/db";
+import { database, emailOf, planNow } from "../auth/db.ts";
 import { authConfig } from "../auth/env.ts";
 import { currentAccount, whoIsAsking } from "../auth/server.ts";
 import { FONTS_DIR } from "../typefaces.ts";
@@ -40,7 +40,7 @@ export const takeDownQueries = (): TakeDownQueries => ({
   toCheck: () => pagesToCheck(database()),
   checked: (pageId) => noteLinksChecked(database(), pageId),
   astray: () => pagesAstray(database()),
-  emailOf: async (userId) => (await getUser(database(), userId))?.email ?? null,
+  emailOf,
   mail: emailing(),
 });
 

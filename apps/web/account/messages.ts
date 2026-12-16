@@ -35,14 +35,18 @@ export const ACCOUNT = {
   exportFailed: "Your data could not be gathered just now, so nothing was downloaded. Try again in a moment.",
   remove: "Delete your account",
   /**
-   * What a deletion does; the address and its hold only for a page that has an address; and, for an
-   * account on Pro, that Pro ends with it (sheet AD, approved by the founder on 12 December 2026).
+   * What a deletion does; the address and its hold only for a page that has an address; for an
+   * account on Pro, that Pro ends with it (sheet AD, approved by the founder on 12 December 2026); and
+   * for a page with a domain connected, that it goes offline there too and the domain is held with the
+   * address (sheet AF, approved on 15 December 2026).
    */
-  removeText: (address: string | null, pro = false) => [
-    "Your page goes offline at once.",
+  removeText: (address: string | null, pro = false, domain: string | null = null) => [
+    domain ? `Your page goes offline at once, at ${domain} too.` : "Your page goes offline at once.",
     ...(pro ? ["Pro ends at once, and nothing more is charged."] : []),
     "Your work, every version you published and your account are removed from our servers, and you are signed out.",
-    ...(address ? [`Your address, ${at(address)}, is held for ${HANDLE_HOLD_DAYS} days; after that anyone can take it.`] : []),
+    ...(address ? [domain
+      ? `Your address, ${at(address)}, and your domain are held for ${HANDLE_HOLD_DAYS} days; after that anyone can take them.`
+      : `Your address, ${at(address)}, is held for ${HANDLE_HOLD_DAYS} days; after that anyone can take it.`] : []),
     "This cannot be undone.",
   ].join(" "),
   removeOpen: "Delete my account…",

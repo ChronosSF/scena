@@ -22,7 +22,8 @@ function ownLook(declaration: string): string | null {
   const at = declaration.indexOf(":");
   const property = declaration.slice(0, at).trim().toLowerCase(), value = declaration.slice(at + 1);
   if (/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i.test(value) || NAMED.test(value)) return "a colour";
-  if (property === "font" || property === "font-family") return "a font stack";
+  // a face is the theme's to name: one of its stacks, by its token (the record's mono, sheet AF), or none
+  if (property === "font" || (property === "font-family" && !/^\s*var\(--ui-(font|mono)\)\s*$/.test(value))) return "a font stack";
   if (property.endsWith("radius") && !/^\s*var\(--ui-r[a-z-]*\)\s*$/.test(value)) return "a radius";
   return null;
 }
@@ -44,7 +45,8 @@ describe("the web app's stylesheets", () => {
       "font: 400 1rem / 1.5 system-ui", "font-family: Inter", "border-radius: 0.5rem", "border-top-left-radius: 12px"].map(ownLook))
       .toEqual(["a colour", "a colour", "a colour", "a colour", "a colour", "a colour", "a colour", "a font stack", "a font stack", "a radius", "a radius"]);
     expect(["color: var(--ui-text)", "border-radius: var(--ui-r-xl)", "font-size: var(--ui-md)", "font-weight: 600", "border-top: 1px solid var(--ui-line)",
-      "white-space: nowrap", "transition: color 120ms", "background: var(--ui-red-soft)", "color: inherit"].map(ownLook))
-      .toEqual([null, null, null, null, null, null, null, null, null]);
+      "white-space: nowrap", "transition: color 120ms", "background: var(--ui-red-soft)", "color: inherit", "font-family: var(--ui-mono)"].map(ownLook))
+      .toEqual([null, null, null, null, null, null, null, null, null, null]);
+    expect(["font-family: var(--ui-mono), serif", "font-family: var(--my-mono)"].map(ownLook)).toEqual(["a font stack", "a font stack"]);
   });
 });

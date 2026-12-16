@@ -20,7 +20,9 @@
 // with the sheets' sample numbers: Pia's on Free in light, dark and on a phone, and that account on
 // Pro at 30 days, its counts from a stand-in for Analytics Engine's SQL API (tools/outside.ts); then
 // what follows the payment (sheet AE): the inspector's "Made with Scena" row on Pro and on Free, and
-// the account on Pro whose renewal fails at the stand-in, in its seven days and after them.
+// the account on Pro whose renewal fails at the stand-in, in its seven days and after them; and a
+// domain of one's own (sheet AF): the account page's section in each of its states, its hostname at a
+// stand-in for Cloudflare's custom hostnames, the days it names fixed ones.
 
 import { createHash, randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -93,8 +95,10 @@ const found = stackStatus();
 const PORT = 3193;
 // the stats page's counts: a stand-in for Analytics Engine's SQL API (tools/outside.ts); and /pro's payment, a stand-in for Stripe
 const stand = "stack" in found ? await startOutside(memoryStore().store, `http://localhost:${PORT}`) : null;
-const OUTSIDE = ["SCENA_ANALYTICS_API_TOKEN", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_STRIPE_SECRET_KEY", "SCENA_STRIPE_PRICE_YEAR", "SCENA_STRIPE_PRICE_MONTH", "SCENA_STRIPE_URL", "SCENA_STRIPE_WEBHOOK_SECRET"].map((k) => [k, stand?.env[k] ?? ""]);
+const OUTSIDE = ["SCENA_ANALYTICS_API_TOKEN", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_CLOUDFLARE_ZONE_ID", "SCENA_DOMAINS_API_TOKEN", "SCENA_DOMAINS_TARGET", "SCENA_STRIPE_SECRET_KEY", "SCENA_STRIPE_PRICE_YEAR", "SCENA_STRIPE_PRICE_MONTH", "SCENA_STRIPE_URL", "SCENA_STRIPE_WEBHOOK_SECRET"].map((k) => [k, stand?.env[k] ?? ""]);
 const PRO = "shots-pro@example.com";
+/** The domain the account page's section shows in its pictures, the sheet's (AF). */
+const SHOTS_DOMAIN = "links.yourname.com";
 const server = "stack" in found
   ? await serveWeb(PORT, { ...appEnv(found.stack, `http://localhost:${PORT}`), SCENA_GOOGLE_SIGN_IN: "off", ...Object.fromEntries(OUTSIDE) }).catch((e: Error) => { console.log(`skipped the sign-in shots: ${e.message}`); return null; })
   : (console.log(`skipped the sign-in shots: ${found.why}`), null);
@@ -136,6 +140,8 @@ if (server) {
   if ("stack" in found) {
     const h = accountPeople({ chrome, origin: server.origin, stack: found.stack });
     try {
+      // the domain the shots of item 22 connect, before the accounts whose page it was (its hold outlives a page)
+      await h.sql`delete from domains where hostname = ${SHOTS_DOMAIN}`;
       await h.sql`delete from users where email like 'shots-%@example.com'`;
       const pia = await h.person();
       await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -366,6 +372,70 @@ if (server) {
       // the clock: the seven days over
       await h.sql`update subscriptions set grace_until = now() - interval '1 minute' where user_id = (select id from users where email = ${PRO})`;
       await pageShot(proPerson, "/account", "app-account-plan-lapsed.png", 1024, '[data-ui="plan-update"]');
+
+      // ── a domain of one's own (sheet AF): the account page's section in each of its states ──
+      // links.yourname.com, as the sheet has it, its hostname at the stand-in for Cloudflare and its
+      // row in the database written as each state has them, every day the section names a fixed one
+      // (the sheet's 15 December, 2 January, 1 February); the section alone, at twice the scale.
+      // The Pro account for the states on Pro, back on Pro; Pia, on Free, for Pro ended and after.
+      await h.sql`update subscriptions set status = 'active', grace_until = null, current_period_end = now() + interval '300 days' where user_id = (select id from users where email = ${PRO})`;
+      const at = (p: typeof pia) => async (path = "/account", ready = '[data-ui="account-domain"]', dark = false, width = 1024) => {
+        const phone = width < 600;
+        await p.page.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
+        await p.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+        if (path) await p.page.goto(`${server.origin}${path}`);
+        await settled(() => p.page.call<boolean>(`(ready) => !!document.querySelector(ready)`, ready), (ok) => ok, 10_000);
+        await p.page.eval(`document.fonts.ready`);
+      };
+      const domainShot = async (p: typeof pia, name: string, opts: { path?: string; ready?: string; dark?: boolean; width?: number } = {}) => {
+        await at(p)(opts.path, opts.ready, opts.dark, opts.width);
+        await p.page.eval(`document.activeElement?.blur(); document.querySelector('[data-ui="account-domain"]').scrollIntoView({ block: "center" })`);
+        await sleep(400); // past the colours' transitions
+        // beyond the viewport the clip is in the document's coordinates, so the scroll is added
+        const box = await p.page.eval<{ x: number; y: number; width: number; height: number }>(`(() => { const r = document.querySelector('[data-ui="account-domain"]').getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY - 8, width: r.width, height: r.height + 16 }; })()`);
+        const { data } = await p.page.send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 2 }, captureBeyondViewport: true });
+        writeFileSync(join(out, name), Buffer.from(data, "base64"));
+        console.log(`wrote docs/design/${name}`);
+      };
+      /** The domain on `email`'s page, its hostname at the stand-in saying `status` and `ssl`, its row's times as given (SQL's own words), read an hour ago so that the page reads it again. */
+      const domainAs = async (email: string, status: string, ssl: string, times: { connected?: string; live?: string | null; disconnect?: string | null; held?: string | null } = {}) => {
+        const id = "6c3d5c8e-0000-4000-8000-0000000000af";
+        stand!.domains.hostnames.set(id, { id, hostname: SHOTS_DOMAIN, status, ssl, created: new Date().toISOString() });
+        const pageId = (await ownPage(email)).id;
+        await h.sql`update pages set domain = null where domain = ${SHOTS_DOMAIN}`;
+        await h.sql`delete from domains where hostname = ${SHOTS_DOMAIN}`;
+        await h.sql`insert into domains (hostname, page_id, cloudflare_id, status, ssl_status, checked_at, connected_at, live_since, disconnect_at, held_until)
+          values (${SHOTS_DOMAIN}, ${pageId}, ${id}, ${status}, ${ssl}, now() - interval '1 hour', ${times.connected ?? "2026-12-15 10:00:00+00"}::timestamptz, ${times.live ?? null}::timestamptz, ${times.disconnect ?? null}::timestamptz, ${times.held ?? null}::timestamptz)`;
+        if (!times.held) await h.sql`update pages set domain = ${SHOTS_DOMAIN} where id = ${pageId}`;
+      };
+      await h.sql`update pages set domain = null where domain = ${SHOTS_DOMAIN}`;
+      await h.sql`delete from domains where hostname = ${SHOTS_DOMAIN}`;
+      await domainShot(proPerson, "app-account-domain.png");
+      await proPerson.keys.typeInto("#domain-name", "links.yourname,com");
+      await proPerson.keys.clickOn('[data-ui="domain-connect"]');
+      await settled(() => proPerson.page.eval<boolean>(`!!document.querySelector('[data-ui="account-domain"] .field-msg')`), (ok) => ok, 10_000);
+      await domainShot(proPerson, "app-account-domain-refused.png", { path: "" });
+      await domainAs(PRO, "pending", "pending_validation");
+      await h.sql`update domains set connected_at = now() where hostname = ${SHOTS_DOMAIN}`;
+      await domainShot(proPerson, "app-account-domain-waiting.png");
+      await domainShot(proPerson, "app-account-domain-waiting-dark.png", { dark: true });
+      await domainShot(proPerson, "app-account-domain-waiting-375.png", { width: 375 });
+      await domainAs(PRO, "active", "pending_validation");
+      await h.sql`update domains set connected_at = now() where hostname = ${SHOTS_DOMAIN}`;
+      await domainShot(proPerson, "app-account-domain-almost.png");
+      await domainAs(PRO, "active", "active", { live: "2026-12-15 10:04:00+00" });
+      await domainShot(proPerson, "app-account-domain-live.png");
+      await domainShot(proPerson, "app-account-domain-remove.png", { path: "/account?remove-domain", ready: '[data-ui="domain-ask"]' });
+      await domainAs(PRO, "pending", "pending_validation", { connected: "2026-12-10 10:00:00+00" });
+      await domainShot(proPerson, "app-account-domain-not-found.png");
+      await domainAs(PRO, "moved", "active", { live: "2026-12-15 10:04:00+00" });
+      await domainShot(proPerson, "app-account-domain-gone.png");
+      // Pia, on Free: Pro ended on 19 December, the domain kept until 2 January; then disconnected, held until 1 February
+      await domainAs("shots-pia@example.com", "active", "active", { live: "2026-12-15 10:04:00+00", disconnect: "2027-01-02 10:00:00+00" });
+      await domainShot(pia, "app-account-domain-ending.png");
+      await domainAs("shots-pia@example.com", "active", "active", { live: "2026-12-15 10:04:00+00", disconnect: "2027-01-02 10:00:00+00", held: "2027-02-01 10:00:00+00" });
+      await domainShot(pia, "app-account-domain-disconnected.png");
+      await h.sql`delete from domains where hostname = ${SHOTS_DOMAIN}`;
     } finally {
       await h.done();
     }

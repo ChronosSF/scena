@@ -399,15 +399,17 @@ an account page from which a person downloads their data and deletes their accou
 sells Pro, paid for on Stripe's hosted page and managed on Stripe's billing page, and hears from
 Stripe's webhooks what happens to it after (a failed renewal's seven days and its email, the badge
 back when Pro ends), built and checked against a local stand-in for Stripe, with no Stripe account
-yet (ADR 0021, ADR 0022); and has no hosting, no Supabase project, no Cloudflare account and no
+yet (ADR 0021, ADR 0022); lets an owner on Pro show their page at a domain of their own, one CNAME
+record at their DNS provider, through Cloudflare for SaaS, built and checked against a local
+stand-in for its custom hostnames (ADR 0023); and has no hosting, no Supabase project, no Cloudflare account and no
 Google key yet: publishing is built and checked against local stand-ins and the Worker run
 locally, and has never reached Cloudflare or Google (what a first real publish needs is in
 [ADR 0014](docs/adr/0014-publish-pipeline.md)). Next come
 the link preview image (item 8) and a person's own scene on the server (65). Also not built: the
 pinboard and the shop window (the scene picker lists the desk alone until they are
 drawn); keeping a page's links when another scene is chosen (it starts a new page, after
-asking); the Open Graph image; the plan's rules beyond the badge (the palettes, item 27; custom
-domains, item 22); the landing page the badge leads to (issue 48: until then, the app's home page);
+asking); the Open Graph image; the plan's rules beyond the badge and the domain (the palettes, item
+27); the landing page the badge leads to (issue 48: until then, the app's home page);
 drawing a custom tap-area shape (the format supports it); gradients painted with
 the sentinel colours; `<symbol>` in uploaded SVG; and, for frame animation, motion presets (float,
 sway, blink), path motion and Lottie- or Rive-style runtimes, which are out of scope. Touch input uses pointer events, but only

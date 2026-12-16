@@ -16,6 +16,7 @@ export { accountExport, accountsBeingDeleted, accountToDelete, deleteAccount, en
 export { accountOfSubscription, ended, eventHandled, EVENTS_KEPT_DAYS, forgetEvents, forgetSubscription, graceAfter, noteSubscription, paidFor, payingAt, recordLapses, subscriptionOf, SUBSCRIPTION_STATUSES, thank, type Noted, type Subscription, type SubscriptionStatus } from "./billing.ts";
 export { countsBy, countsByDay, daysCounted, hasCounts, noteDayCounted, OTHERS, pagesCounted, setDayCounts, type CountedBy, type DayCount } from "./stats.ts";
 export { activationFunnel, notePublished, noteStep, type Activation, type BrowserStep } from "./activation.ts";
+export { clearDisconnectDay, connectDomain, connectedDomains, domainNamed, domainsOf, domainsToForget, endDomainHolds, explained, forgotAtCloudflare, noteDomainSeen, releaseDomain, seenAs, setDisconnectDay, type AtCloudflare, type Domain, type Seen } from "./domains.ts";
 export { handleProblem, heldHandle, type HandleAvailability } from "./handles.ts";
 export { RESERVED_HANDLES } from "./reserved.ts";
 export { DRAFT_MAX_BYTES } from "./draft.ts";

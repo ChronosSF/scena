@@ -18,8 +18,13 @@
 //
 // Counting, the nightly job's counts of each day from Analytics Engine, is set up on its own too
 // (readCountingConfig): its token, on publishing's account. docs/adr/0018-nightly-rollup.md
+//
+// Domains, an owner's own name for their page through Cloudflare for SaaS, are set up on their own
+// too (readDomainsConfig): the zone's id, a token of their own and the record's target.
+// docs/adr/0023-domains.md
 
 import { isLoopback, type Env } from "../auth/config.ts";
+import { labelsOf } from "../domains/name.ts";
 
 export interface PublishConfig {
   /** R2's S3-compatible API: https://<account>.r2.cloudflarestorage.com/<bucket>, signed with the key's two halves. */
@@ -128,6 +133,40 @@ export function readCountingConfig(env: Env): { ok: true; config: CountingConfig
   const api = address("SCENA_CLOUDFLARE_API_URL", value("SCENA_CLOUDFLARE_API_URL") || "https://api.cloudflare.com/client/v4", problems);
   if (problems.length) return { ok: false, problems };
   return { ok: true, config: { url: `${api}/accounts/${account}/analytics_engine/sql`, token: value("SCENA_ANALYTICS_API_TOKEN") } };
+}
+
+/**
+ * Cloudflare for SaaS's custom hostnames on the zone pages are served from (item 22): the API's
+ * https://api.cloudflare.com/client/v4/zones/<zone>/custom_hostnames, with a token of its own that
+ * may do nothing but custom hostnames ("SSL and Certificates: Edit" on that zone alone), and the name
+ * owners point their record at (the CNAME target, which the account page's record shows).
+ */
+export interface DomainsConfig {
+  url: string;
+  token: string;
+  target: string;
+}
+
+/** The variables that must all be set for domains to be set up. */
+export const DOMAINS_VARIABLES = ["SCENA_CLOUDFLARE_ZONE_ID", "SCENA_DOMAINS_API_TOKEN", "SCENA_DOMAINS_TARGET"] as const;
+
+/**
+ * Domains as the environment sets them up (docs/adr/0023-domains.md, Decision 13): null when none of
+ * the three is set, a server where owners connect no domain (the account page shows no section for
+ * it); some of them set, or one wrong, what is wrong by name and never by value, and no domains. At
+ * Cloudflare's API where publishing has it (SCENA_CLOUDFLARE_API_URL), which the stand-in takes.
+ */
+export function readDomainsConfig(env: Env): { ok: true; config: DomainsConfig } | { ok: false; problems: string[] } | null {
+  const value = (name: string) => env[name]?.trim() ?? "";
+  if (DOMAINS_VARIABLES.every((name) => value(name) === "")) return null;
+  const problems = DOMAINS_VARIABLES.filter((name) => value(name) === "").map((name) => `${name} is not set`);
+  const zone = value("SCENA_CLOUDFLARE_ZONE_ID"), target = value("SCENA_DOMAINS_TARGET").toLowerCase();
+  if (zone && !PART.test(zone)) problems.push("SCENA_CLOUDFLARE_ZONE_ID has characters an id or a bucket name does not");
+  // a hostname, as the domains' own rule reads one
+  if (target && !labelsOf(target)) problems.push("SCENA_DOMAINS_TARGET must be a hostname, such as domains.scena.example");
+  const api = address("SCENA_CLOUDFLARE_API_URL", value("SCENA_CLOUDFLARE_API_URL") || "https://api.cloudflare.com/client/v4", problems);
+  if (problems.length) return { ok: false, problems };
+  return { ok: true, config: { url: `${api}/zones/${zone}/custom_hostnames`, token: value("SCENA_DOMAINS_API_TOKEN"), target } };
 }
 
 /**

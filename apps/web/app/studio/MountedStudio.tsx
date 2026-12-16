@@ -177,6 +177,9 @@ const noKept = () => false;
 const noQuestion = () => null;
 const noPublished = () => null;
 
+/** The page's own domain while the server last said it is live there too (item 22, sheet AF): what the dialog after Publish hands over. */
+const liveDomain = (published: Published | null): string | null => (published?.status === "published" ? published.domain ?? null : null);
+
 /** What the address row says under an address of the account's: whether the page is published, and when, and whether the work has moved on since; or when it was taken down. */
 function publishedHint(published: Published | null, differs: boolean): string {
   if (published?.status !== "published") return published?.down ? HINT.down(published.down.at, Date.now()) : published?.status === "unpublished" ? HINT.unpublished : HINT.draft;
@@ -349,7 +352,7 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
     try {
       const answer = await keeper.publish();
       const address = keeper.getAddress();
-      show(answer.ok && address ? { kind: "live", address } : { kind: "stopped", answer: answer.ok ? { ok: false, reason: "unavailable" } : answer, address });
+      show(answer.ok && address ? { kind: "live", address, domain: liveDomain(keeper.getPublished()) } : { kind: "stopped", answer: answer.ok ? { ok: false, reason: "unavailable" } : answer, address });
     } finally {
       working.current = false;
       setPublishing(false);
@@ -358,7 +361,7 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
   const openLive = () => {
     const address = keeper?.getAddress();
     if (!keeper || !address || keeper.getQuestion() || open.current || asking.current || showing.current) return;
-    show({ kind: "live", address });
+    show({ kind: "live", address, domain: liveDomain(keeper.getPublished()) });
   };
   const unshow = () => {
     show(null);

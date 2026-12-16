@@ -1,10 +1,12 @@
-// Publishing as this server process has it set up, with email and counting. Server code only: the
-// server actions of publishing, of the address picker, of a report and of /admin, and the nightly
-// job's route. Nothing a browser loads may import this file, or anything that does
-// (test/boundary.test.ts holds the app to that): the keys, the tokens and email's key are here.
+// Publishing as this server process has it set up, with email, counting and domains. Server code
+// only: the server actions of publishing, of the address picker, of a report, of /admin and of a
+// domain, the account page and the nightly job's route. Nothing a browser loads may import this file,
+// or anything that does (test/boundary.test.ts holds the app to that): the keys, the tokens and
+// email's key are here.
 
 import "server-only";
-import { readCountingConfig, readEmailConfig, readPublishConfig } from "./config.ts";
+import { customHostnamesOf, type CustomHostnames } from "../domains/cloudflare.ts";
+import { readCountingConfig, readDomainsConfig, readEmailConfig, readPublishConfig } from "./config.ts";
 import { analyticsOf, mailerOf, outsideOf, type AskAnalytics, type Mailer, type Outside } from "./outside.ts";
 
 let outside: Outside | null | undefined;
@@ -57,4 +59,21 @@ export function counting(): AskAnalytics | null {
     analytics = setup?.ok ? analyticsOf(setup.config) : null;
   }
   return analytics;
+}
+
+let domains: { api: CustomHostnames; target: string } | null | undefined;
+
+/**
+ * Cloudflare's custom hostnames as the environment sets them up, with the name owners point their
+ * record at (docs/adr/0023-domains.md, Decision 13), or null when it does not: a server where no
+ * domain is connected, whose account page has no section for one. A configuration that is wrong is
+ * said once in the server's log, by the variables' names, and is none.
+ */
+export function domainsSetUp(): { api: CustomHostnames; target: string } | null {
+  if (domains === undefined) {
+    const setup = readDomainsConfig(process.env);
+    if (setup && !setup.ok) console.error(`domains: not set up on this server: ${setup.problems.join("; ")}`);
+    domains = setup?.ok ? { api: customHostnamesOf(setup.config), target: setup.config.target } : null;
+  }
+  return domains;
 }

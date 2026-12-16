@@ -30,11 +30,12 @@ export type Down = TakenDownAt<number>;
  * for abuse (`down`); or a revision live at its address, with its page document (which the studio
  * compares its work with, and goes back to) and what "the version before" goes to, if there is
  * one: the work published before it (packages/db, Publication). `at` is when the person published
- * the work shown.
+ * the work shown. `domain`, the page's own domain while Cloudflare was last heard to say it is live
+ * there too (item 22): what the dialog after Publish hands over in place of the address.
  */
 export type Published =
   | { status: "draft" | "unpublished"; down?: Down }
-  | ({ status: "published"; page: PageDocument; before: RevisionSeen | null } & RevisionSeen);
+  | ({ status: "published"; page: PageDocument; before: RevisionSeen | null; domain?: string } & RevisionSeen);
 
 /** What is published, as the server reads it (packages/db, getPublication), told to the browser; a page that is not there has published nothing. */
 export function publishedOf(p: Publication | null): Published {
@@ -42,7 +43,10 @@ export function publishedOf(p: Publication | null): Published {
     const status = p?.status === "unpublished" ? "unpublished" : "draft", down = p?.takenDown;
     return down ? { status, down: { ...down, at: down.at.getTime() } } : { status };
   }
-  return { status: "published", revision: p.live.id, at: p.live.publishedAt.getTime(), page: p.live.document, before: p.before && { revision: p.before.id, at: p.before.publishedAt.getTime() } };
+  return {
+    status: "published", revision: p.live.id, at: p.live.publishedAt.getTime(), page: p.live.document, before: p.before && { revision: p.before.id, at: p.before.publishedAt.getTime() },
+    ...(p.domain ? { domain: p.domain } : {}),
+  };
 }
 
 /**

@@ -18,8 +18,9 @@
 // links to them (tools/legal-checks.ts); the account page, its export and its deletion
 // (tools/account-checks.ts); Pro, paid for at a stand-in for Stripe's pages (tools/pro-checks.ts), and
 // what follows the payment, from Stripe's events (tools/webhook-checks.ts); a domain of one's own,
-// against a stand-in for Cloudflare's custom hostnames (tools/domain-checks.ts);
-// and the accessibility pass: axe on the app's pages and the studio as
+// against a stand-in for Cloudflare's custom hostnames (tools/domain-checks.ts); Gate 1's numbers, the
+// list offered in the studio and the one question, on a server and a database of their own
+// (tools/gate-checks.ts); and the accessibility pass: axe on the app's pages and the studio as
 // mounted, each form by the keyboard alone (tools/a11y-web-checks.ts, docs/research/a11y-m2.md).
 // Screenshots go to tools/out/.
 //
@@ -55,6 +56,7 @@ import { themeFaceChecks } from "./theme-face-checks.ts";
 import { tryChecks } from "./try-checks.ts";
 import { webhookChecks } from "./webhook-checks.ts";
 import { domainChecks } from "./domain-checks.ts";
+import { gateChecks } from "./gate-checks.ts";
 import { TWO_FRAMES } from "./typeface-checks.ts";
 import { NO_SIGN_IN, answers, serveWeb, type WebServer } from "./web-server.ts";
 
@@ -570,6 +572,10 @@ if (!signInSkipped) {
     const domainsStarted = Date.now();
     await domainChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
     console.log(`NOTE  the domains' checks took ${Math.round((Date.now() - domainsStarted) / 1000)} s`);
+    console.log("NOTE  Gate 1's numbers: the list offered in the studio, joined and left; /admin's \"Pages and Pro\" and the one question, on a server and a database of their own, with the stand-in for Resend");
+    const gateStarted = Date.now();
+    await gateChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
+    console.log(`NOTE  Gate 1's checks took ${Math.round((Date.now() - gateStarted) / 1000)} s`);
     if (server) {
       // the server's own log, which says why a payment failed (billing/pro.ts): read, and holding no key
       const said = server.said();

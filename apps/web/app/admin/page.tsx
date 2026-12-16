@@ -4,7 +4,9 @@
 // down for abuse (sheet R, docs/adr/0016-abuse-controls.md), with the admin's buttons
 // (CaseActions.tsx), whose action asks again who pressed; then the activation funnel for Gate 1
 // (plan §9.2, docs/adr/0010-try-before-sign-up.md): the four steps from a visit to a publish over
-// the range chosen, and the two facts Gate 1 asks about; and last, the speed of published pages for
+// the range chosen, and the two facts Gate 1 asks about; then Gate 1's six facts of the pages that
+// are online, of who pays and of what people say, today (sheet AG, gate/numbers.ts,
+// docs/adr/0024-gate-numbers.md); and last, the speed of published pages for
 // their visitors by the week, with Gate 1's two targets for it (sheet AC, stats/speed.ts,
 // docs/adr/0020-speed-for-visitors.md). What else it will hold (reviewing scenes) arrives with the
 // work that needs it. Its moments are written on the server, in its time zone.
@@ -12,9 +14,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Check, TriangleAlert } from "lucide-react";
-import { activationFunnel, openReports, pagesTakenDown, type Activation, type Reported } from "@scena/db";
+import { activationFunnel, gateNumbers, openReports, pagesTakenDown, type Activation, type Reported } from "@scena/db";
 import { RANGES, WORDS, funnelView, rangeOf, type Fact as GateFact } from "../../activation/funnel.ts";
 import { database } from "../../auth/db.ts";
+import { PAGES, pagesView } from "../../gate/numbers.ts";
+import { BIO_HOSTS } from "../../stats/view.ts";
 import { currentAccount } from "../../auth/server.ts";
 import { whatFailed } from "../../drafts/save.ts";
 import type { Down } from "../../publishing/answer.ts";
@@ -104,13 +108,14 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const days = rangeOf((await searchParams).days);
   // the SQL API, asked afresh at each visit (the admin's alone); none where counting is not set up, which reads as not read
   const ask = counting(), now = Date.now();
-  const [reported, down, numbers, weeks] = await Promise.all([
+  const [reported, down, numbers, gate, weeks] = await Promise.all([
     read("the reports", () => openReports(database())),
     read("the pages taken down", () => pagesTakenDown(database())),
     read<Activation>("the activation numbers", () => activationFunnel(database(), { days })),
+    read("the pages and Pro numbers", () => gateNumbers(database(), { bioHosts: BIO_HOSTS })),
     ask ? read("the speed for visitors", () => speedOf(ask, now)) : null,
   ]);
-  const view = numbers ? funnelView(numbers) : null, speed = weeks ? speedView(weeks) : null;
+  const view = numbers ? funnelView(numbers) : null, pages = gate ? pagesView(gate) : null, speed = weeks ? speedView(weeks) : null;
   return (
     <Shell wide>
       <h1 className={styles.title} data-ui="admin">Admin</h1>
@@ -147,6 +152,21 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
             </div>
           </>
         ) : <Message text={WORDS.failed} />}
+      </section>
+      <section className={styles.section} aria-labelledby="pages-h" data-ui="pages-pro">
+        <div className={styles.head}>
+          <h2 className={styles.heading} id="pages-h">{PAGES.title}</h2>
+          {pages ? <span className={styles.tally} data-ui="tally">{PAGES.tally}</span> : null}
+        </div>
+        {pages ? (
+          <>
+            <p className={styles.about} data-ui="pages-about">{PAGES.about}</p>
+            <div className={`${styles.facts} ${styles.stack}`}>
+              {pages.map((fact) => <Fact key={fact.title} title={fact.title} value={fact.value} of={fact.of} ui="pages-fact"><Target fact={fact} /></Fact>)}
+            </div>
+            <p className={styles.note} data-ui="pages-note">{PAGES.note}</p>
+          </>
+        ) : <Message text={PAGES.unread} />}
       </section>
       <section className={styles.section} aria-labelledby="speed-h" data-ui="speed">
         <div className={styles.head}>

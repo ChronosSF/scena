@@ -22,10 +22,13 @@
 // what follows the payment (sheet AE): the inspector's "Made with Scena" row on Pro and on Free, and
 // the account on Pro whose renewal fails at the stand-in, in its seven days and after them; and a
 // domain of one's own (sheet AF): the account page's section in each of its states, its hostname at a
-// stand-in for Cloudflare's custom hostnames, the days it names fixed ones.
+// stand-in for Cloudflare's custom hostnames, the days it names fixed ones; and Gate 1's numbers
+// (sheet AG): the list's strip in its three forms, then, on a server and a database of their own
+// (tools/gate-checks.ts), /admin's "Pages and Pro" with the sheet's numbers, light, dark and on a
+// phone, and the one question's page, its "Thank you." and a link that does not work, none naming a day.
 
 import { createHash, randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { changeHandle, noteDayCounted, OTHERS, publishPage, setDayCounts, unpublishPage, type DayCount } from "@scena/db";
@@ -38,6 +41,7 @@ import { fixture, launch, sleep } from "./cdp.ts";
 import { input, settled } from "./checks.ts";
 import { accountPeople } from "./autosave-checks.ts";
 import { memoryStore, startOutside, type Point } from "./outside.ts";
+import { ownServer, seed, seedSheet } from "./gate-checks.ts";
 import { SAMPLE_WEEKS, weekPoint } from "./speed-checks.ts";
 import { appEnv, stackStatus } from "./stack.ts";
 import { serveWeb } from "./web-server.ts";
@@ -436,6 +440,109 @@ if (server) {
       await domainAs("shots-pia@example.com", "active", "active", { live: "2026-12-15 10:04:00+00", disconnect: "2027-01-02 10:00:00+00", held: "2027-02-01 10:00:00+00" });
       await domainShot(pia, "app-account-domain-disconnected.png");
       await h.sql`delete from domains where hostname = ${SHOTS_DOMAIN}`;
+
+      // ── Gate 1's numbers (sheet AG): the list's strip in its three forms ─────────────────────
+      // A visitor on drawings of their own, a sample on the canvas and a name typed: the strip in the
+      // sign-in strip's place; signed in from it, the offer (which waits for something of the person's
+      // own on the canvas); "Tell me when it can" pressed, the joined form. At 1280 px, light; and, for
+      // the founder alone (the sheet draws no phone), the offer and the joined form at 375 px, into
+      // tools/out/item-23b-evidence.
+      const lister = await h.person();
+      await lister.page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await lister.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
+      await lister.page.goto(`${server.origin}/studio`);
+      await h.studioReady(lister);
+      await lister.keys.clickOn('[data-ui="samples"]');
+      await lister.keys.clickOn('[data-sample="cat"]');
+      await lister.page.eval(`sceneStudio.store.select(null)`);
+      await lister.keys.typeInto('#inspector [name="display-name"]', "Pia Morandi");
+      await h.pressBeside(lister);
+      const listStrip = (ui: string) => settled(() => lister.page.call<boolean>(`(ui) => !!document.querySelector('[data-ui="notice"] [data-ui="' + ui + '"]')`, ui), (ok) => ok, 10_000);
+      await listStrip("list-sign-in");
+      await sleep(3800); // the toast has gone
+      await shot1280(lister, "studio-list-sign-in.png");
+      await h.signIn(lister, "shots-list@example.com", '[data-ui="list-sign-in"]');
+      await listStrip("list-join");
+      // the studio opened again after the sign-in, with the drawing selected: nothing selected, as before
+      await lister.page.eval(`sceneStudio.store.select(null)`);
+      await lister.page.eval(`document.activeElement?.blur()`);
+      await sleep(3800);
+      await shot1280(lister, "studio-list-offer.png");
+      /** The studio at 375 px, into the evidence alone (the sheet draws no phone): then back at 1280. */
+      const phoneShot = async (name: string) => {
+        await lister.page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+        await sleep(800); // the studio lays itself out for a phone
+        mkdirSync(join(root, "tools", "out", "item-23b-evidence"), { recursive: true });
+        writeFileSync(join(root, "tools", "out", "item-23b-evidence", name), await lister.page.screenshot());
+        console.log(`wrote tools/out/item-23b-evidence/${name}`);
+        await lister.page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        await sleep(800);
+      };
+      await phoneShot("studio-list-offer-375.png");
+      await lister.keys.clickOn('[data-ui="list-join"]');
+      await listStrip("list-leave");
+      await lister.page.eval(`document.activeElement?.blur()`);
+      // the pointer off the button it pressed, so that it is drawn at rest
+      await lister.page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 640, y: 600 });
+      await sleep(3800);
+      await shot1280(lister, "studio-list-joined.png");
+      await phoneShot("studio-list-joined-375.png");
+
+      // ── Gate 1's numbers (sheet AG): /admin's "Pages and Pro" and the one question, on a server
+      // and a database of their own (tools/gate-checks.ts), with sheet AG's numbers; the email at
+      // the stand-in for Resend, its link opened, and "Very disappointed" pressed ──────────────
+      const gateSecret = randomUUID(), gateServer = await ownServer(found.stack, stand!.env, gateSecret, PORT + 1);
+      const g = accountPeople({ chrome, origin: gateServer.origin, stack: found.stack });
+      try {
+        await seedSheet(gateServer.sql);
+        const gateAdmin = await g.person();
+        await gateAdmin.page.goto(`${gateServer.origin}/studio`);
+        await g.studioReady(gateAdmin);
+        await g.signIn(gateAdmin, "shots-gate-admin@example.com");
+        await gateServer.sql`update users set is_admin = true where email = 'shots-gate-admin@example.com'`;
+        for (const [name, width, scheme] of [["app-admin-pages-light.png", 1024, "light"], ["app-admin-pages-dark.png", 1024, "dark"], ["app-admin-pages-375.png", 375, "light"]] as const) {
+          await gateAdmin.page.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: width === 375 ? 2 : 1, mobile: width === 375 });
+          await gateAdmin.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: scheme }] });
+          await gateAdmin.page.goto(`${gateServer.origin}/admin`);
+          await settled(() => gateAdmin.page.eval<number>(`document.querySelectorAll('[data-ui="pages-fact"]').length`), (n) => n === 6, 10_000);
+          await gateAdmin.page.eval(`document.fonts.ready`);
+          // the section alone, as speed's pictures have theirs, the page as tall as it is
+          const height = await gateAdmin.page.eval<number>(`document.documentElement.scrollHeight`);
+          await gateAdmin.page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: width === 375 ? 2 : 1, mobile: width === 375 });
+          await sleep(400); // past the colours' transitions
+          const clip = await gateAdmin.page.eval<{ x: number; y: number; width: number; height: number }>(`(() => { const s = document.querySelector('[data-ui="pages-pro"]').getBoundingClientRect(), c = document.querySelector('[data-ui="pages-pro"]').parentElement.getBoundingClientRect(), m = ${width === 375 ? 0 : 24};
+            return { x: Math.max(0, c.left - m), y: s.top - 32, width: Math.min(innerWidth, c.width + 2 * m), height: s.height + 32 + 24 }; })()`);
+          const png = await gateAdmin.page.send("Page.captureScreenshot", { format: "png", clip: { ...clip, scale: 1 } });
+          writeFileSync(join(out, name), Buffer.from(png.data, "base64"));
+          console.log(`wrote docs/design/${name}`);
+        }
+        // the question: an account whose page went online 30 days ago, asked by the nightly job; its link, then a press
+        await seed(gateServer.sql, "shots-asked", 1, 30.01);
+        const mailFrom = stand!.mail.length;
+        await fetch(`${gateServer.origin}/nightly`, { headers: { "user-agent": "vercel-cron/1.0", authorization: `Bearer ${gateSecret}` } });
+        const asked = await settled(() => Promise.resolve(stand!.mail.slice(mailFrom).find((m) => m.subject === "One question about Scena")), (m) => !!m, 15_000);
+        const key = /\/question\/([0-9a-f]{32})\n/.exec(asked?.text ?? "")?.[1];
+        if (!key) throw new Error("the question's email did not come to the stand-in");
+        const link = `${gateServer.origin}/question/${key}`;
+        const answerer = await g.person();
+        for (const [path, name, ready] of [[link, "app-question.png", '[data-ui="answer-very"]'], [`${gateServer.origin}/question/${"0".repeat(32)}`, "app-question-gone.png", '[data-ui="question-gone"]']] as const) {
+          await answerer.page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
+          await answerer.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
+          await answerer.page.goto(path);
+          await settled(() => answerer.page.call<boolean>(`(ready) => !!document.querySelector(ready)`, ready), (ok) => ok, 10_000);
+          await answerer.page.eval(`document.fonts.ready`);
+          await shot1280(answerer, name);
+        }
+        await answerer.page.goto(link);
+        await settled(() => answerer.page.eval<boolean>(`!!document.querySelector('[data-ui="answer-very"]')`), (ok) => ok, 10_000);
+        await answerer.keys.clickOn('[data-ui="answer-very"]');
+        await settled(() => answerer.page.eval<boolean>(`!!document.querySelector('[data-ui="question-thanks"]')`), (ok) => ok, 10_000);
+        await answerer.page.eval(`document.activeElement?.blur()`);
+        await shot1280(answerer, "app-question-thanks.png");
+      } finally {
+        await g.done();
+        await gateServer.close();
+      }
     } finally {
       await h.done();
     }

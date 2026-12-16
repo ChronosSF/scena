@@ -18,7 +18,7 @@ import { createTestDatabase, DATABASE_URL, type TestDatabase } from "../../../pa
 import { memoryStore, startOutside, type StandIns } from "../../../tools/outside.ts";
 import { readCountingConfig } from "../publishing/config.ts";
 import { analyticsOf, type AskAnalytics } from "../publishing/outside.ts";
-import { ROLLUP, countBatch, countDays, countable, dayNamed, groupsQuery, totalsQuery, type CountQueries } from "../stats/rollup.ts";
+import { ROLLUP, bioQuery, countBatch, countDays, countable, dayNamed, groupsQuery, totalsQuery, type CountQueries } from "../stats/rollup.ts";
 import { point, publishedOn } from "./stand-ins.ts";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -55,10 +55,10 @@ describe("the query, as it is built from the edge's contract (stats/rollup.ts)",
   });
 });
 
-/** A stand-in for the SQL API that answers each query from `groups` and `totals`, and keeps the queries it was asked. */
-function asking(groups: Record<string, unknown>[], totals: Record<string, unknown>[]) {
+/** A stand-in for the SQL API that answers each query from `groups` and `totals` (and Instagram's and TikTok's views from `bio`, or none), and keeps the queries it was asked. */
+function asking(groups: Record<string, unknown>[], totals: Record<string, unknown>[], bio: Record<string, unknown>[] = []) {
   const asked: string[] = [];
-  const ask: AskAnalytics = async (query) => { asked.push(query); return query.includes("GROUP BY page, kind, slot") ? groups : totals; };
+  const ask: AskAnalytics = async (query) => { asked.push(query); return query.includes("blob4 IN (") ? bio : query.includes("GROUP BY page, kind, slot") ? groups : totals; };
   return { ask, asked };
 }
 const g = (page: string, kind: string, slot: string, referrer: string, device: string, total: number | string) => ({ page, kind, slot, referrer, device, total });
@@ -72,7 +72,7 @@ describe("the answer, held to the Worker's rules, and the bound (stats/rollup.ts
       [t(A, "view", "phone", "12"), t(A, "view", "wider", 3), t(A, "click", "", 6), t(B, "view", "tablet", 1)],
     );
     const rows = await countBatch(ask, "2026-12-10", [A, B]);
-    expect(asked).toEqual([groupsQuery("2026-12-10", [A, B]), totalsQuery("2026-12-10", [A, B])]);
+    expect(asked).toEqual([groupsQuery("2026-12-10", [A, B]), bioQuery("2026-12-10", [A, B]), totalsQuery("2026-12-10", [A, B])]);
     expect(rows).toEqual<DayCount[]>([
       { pageId: A, slotId: "", device: "phone", referrerHost: "l.instagram.com", count: 12 },
       { pageId: A, slotId: "shop", device: "", referrerHost: "", count: 5 },
@@ -109,6 +109,29 @@ describe("the answer, held to the Worker's rules, and the bound (stats/rollup.ts
     expect(ofA.length).toBeLessThanOrEqual(2 * ROLLUP.kept + VIEWPORTS_AND_CLICKS);
     // B, beyond what the answer held: counted all the same, together
     expect(rows.filter((r) => r.pageId === B)).toEqual([{ pageId: B, slotId: "", device: "wider", referrerHost: OTHERS, count: 4 }, { pageId: B, slotId: OTHERS, device: "", referrerHost: "", count: 2 }]);
+  });
+
+  test("Instagram's and TikTok's views are kept by name whatever a stranger posted (item 23b): asked for on their own, kept beside the hundred largest and never folded into the rest, one row a host and device; a group in both answers is one row", async () => {
+    // a stranger's 150 made-up referrers, each larger than the one view from Instagram's link, which the groups' answer does not hold at all (past its limit)
+    const flood = Array.from({ length: 150 }, (_, i) => g(A, "view", "", `flood-${String(i).padStart(3, "0")}.example`, "phone", 5));
+    const bio = [g(A, "view", "", "l.instagram.com", "phone", 1), g(A, "view", "", "com.zhiliaoapp.musically", "tablet", 2), g(A, "view", "", "tiktok.com", "phone", 5)];
+    // TikTok's own host is in both answers: one row of it
+    const rows = await countBatch(asking([...flood, bio[2]!], [t(A, "view", "phone", 150 * 5 + 1 + 5), t(A, "view", "tablet", 2)], bio).ask, "2026-12-10", [A]);
+    const named = (host: string) => rows.filter((r) => r.referrerHost === host);
+    expect([named("l.instagram.com"), named("com.zhiliaoapp.musically"), named("tiktok.com")]).toEqual([
+      [{ pageId: A, slotId: "", device: "phone", referrerHost: "l.instagram.com", count: 1 }],
+      [{ pageId: A, slotId: "", device: "tablet", referrerHost: "com.zhiliaoapp.musically", count: 2 }],
+      [{ pageId: A, slotId: "", device: "phone", referrerHost: "tiktok.com", count: 5 }],
+    ]);
+    // the hundred largest of the rest by name, the others together: the day stays whole
+    expect(rows.filter((r) => r.referrerHost.startsWith("flood-")).length).toBe(ROLLUP.kept);
+    expect(rows.reduce((n, r) => n + r.count, 0)).toBe(150 * 5 + 1 + 5 + 2);
+    expect(bioQuery("2026-12-10", [A])).toBe("SELECT index1 AS page, blob2 AS kind, blob3 AS slot, blob4 AS referrer, blob5 AS device, SUM(_sample_interval) AS total FROM scena_beacons"
+      + ` WHERE timestamp >= toDateTime('2026-12-10 00:00:00', 'Etc/UTC') AND timestamp < toDateTime('2026-12-11 00:00:00', 'Etc/UTC') AND index1 IN ('${A}')`
+      + " AND blob2 = 'view' AND blob4 IN ('instagram.com', 'www.instagram.com', 'l.instagram.com', 'com.instagram.android', 'tiktok.com', 'www.tiktok.com', 'm.tiktok.com', 'com.zhiliaoapp.musically')"
+      + " GROUP BY page, kind, slot, referrer, device FORMAT JSON");
+    // its answer is held to the same rules as the others'
+    await expect(countBatch(asking([], [], [g(A, "view", "", "Not A Host", "phone", 1)]).ask, "2026-12-10", [A])).rejects.toThrow(/^Analytics Engine answered/);
   });
 
   test("an answer that is not what the Worker writes is kept nowhere: a page not asked for, a count that is not one, a view with a slot, a click with a device or a referrer, a host that is not one, a device the Worker has not, a column missing", async () => {

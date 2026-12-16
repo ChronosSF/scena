@@ -91,7 +91,17 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     }
 
     // ── a visitor's first opening ─────────────────────────────────────────────────────────
+    // On the desk, a ready-made scene, as the studio saved it in this browser on an earlier visit
+    // with nothing changed since: the strip there is the sign-in strip, as these checks are about
+    // (on drawings of one's own the list's takes its place: item 23b, tools/gate-checks.ts). The
+    // desk's work is the studio's own, chosen in a browser of its own.
+    const source = await person();
+    await toStudio(source);
+    await chooseDesk(source);
+    const deskWork = await source.page.eval<string>(`localStorage.getItem("scene-studio/v1")`);
     const ivy = await counted();
+    await ivy.page.goto(`${origin}/`);
+    await ivy.page.call(`(work) => { localStorage.setItem("scene-studio/v1", work); }`, deskWork);
     await toStudio(ivy);
     const ivyId = await settled(() => visitorOf(ivy), (id) => !!id, 10_000);
     const opened = await settled(() => stepsOf(ivyId), (rows) => rows.length > 0, 10_000);
@@ -201,6 +211,17 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
       !still.notice && !dragging.notice && dragging.stage.y === still.stage.y && dropped.came && dropped.x !== still.x && dropped.stage.y === still.stage.y + 40
       && scrubbing.changed !== null && scrubbing.x !== before.x && !scrubbing.notice && scrubbing.stage.y === before.stage.y && letGo.came && letGo.stage.y === before.stage.y + 40,
       { drag: { held: { ...dragging.stage, notice: !!dragging.notice }, dropped }, scrub: { x: [before.x, scrubbing.x], changed: scrubbing.changed !== null, held: { y: scrubbing.stage.y, notice: !!scrubbing.notice }, letGo } });
+
+    // From here the strip is the sign-in strip's own, on a ready-made scene: on drawings of one's
+    // own the list's takes its place (item 23b, tools/gate-checks.ts). The desk, opened over Pia's.
+    await rex.keys.clickOn('[data-ui="more"]');
+    await rex.keys.clickOn('[data-ui="menu-scenes"]');
+    const rexDesk = 'dialog.picker[open] [data-scene="desk"] [data-ui="scene-use"]';
+    await rex.keys.stillCenter(rexDesk, 10_000);
+    await rex.keys.clickOn(rexDesk);
+    await settled(() => rex.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="replace-ok"]')`), (open) => open, 5000);
+    await rex.keys.clickOn('dialog[open] [data-ui="replace-ok"]');
+    await settled(() => savedWork(rex), (w) => w?.license === "builtin", 10_000);
 
     // ── where the page is with the strip and without it ───────────────────────────────────
     // At each width and in each view the strip is there as the studio opens (it was due before),

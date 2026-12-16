@@ -28,6 +28,7 @@ import { DOWN, EMAIL, HINT, REASONS, STOPPED, said } from "../publishing/message
 import { mailerOf, outsideOf, WAIT_MS, type Mailer, type Outside } from "../publishing/outside.ts";
 import type { CountQueries } from "../stats/rollup.ts";
 import type { NightlyQueries } from "../domains/domains.ts";
+import type { AskQueries } from "../gate/question.ts";
 import { adminFor, reportFor, type AdminQueries, type ReportQueries } from "../publishing/reports.ts";
 import { NIGHTLY, nightly, takeDownFor, type TakeDownQueries } from "../publishing/takedown.ts";
 import type { FinishingQueries } from "../account/delete.ts";
@@ -178,6 +179,9 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
   const NO_PLANS: PlansQueries = { lapses: async () => 0, forget: async () => 0, withoutBadge: async () => [], plan: async () => null, note: async () => { throw new Error("a row was written"); }, stripe: null, now: () => Date.now(), lineBack: null };
   /** The domains' part with nothing to do (domains/domains.ts): no domain connected, none to delete at Cloudflare, no hold over. */
   const NO_DOMAINS = { connected: async () => [], toForget: async () => [], endHolds: async () => 0 } as unknown as NightlyQueries;
+  /** The one question's part with no one due (gate/question.ts, item 23b). */
+  const NO_QUESTIONS = { due: async () => [] } as unknown as AskQueries;
+  const QUESTIONS = { asked: 0, failed: 0, waiting: 0 }, QUESTIONS_SAID = "asked the question 0, not taken by the email service 0, still waiting 0";
   const DOMAINS = { read: 0, ending: 0, kept: 0, disconnected: 0, dropped: 0, holdsEnded: 0, waiting: 0 }, DOMAINS_SAID = "domains read 0, 14 days begun 0, kept 0, disconnected 0, deleted at Cloudflare 0, holds ended 0, still waiting 0";
 
   /** The counts' part with nothing due (stats/rollup.ts), counting `asked` each time it is run. */
@@ -199,6 +203,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     vi.doMock("../stats/queries.ts", () => ({ countQueries: () => counting(counted) }));
     vi.doMock("../billing/queries.ts", () => ({ plansQueries: () => NO_PLANS }));
     vi.doMock("../domains/queries.ts", () => ({ domainsNightlyQueries: () => NO_DOMAINS }));
+    vi.doMock("../gate/queries.ts", () => ({ askQueries: () => ({ q: NO_QUESTIONS }) }));
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       vi.resetModules();
@@ -213,27 +218,28 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       expect([built, ran, finished, counted.n]).toEqual([0, 0, 0, 0]);
       const answer = await asks(`Bearer ${SECRET}`) as Response;
       const body = await answer.json();
-      expect([answer.status, body, built, ran, finished, counted.n]).toEqual([200, { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0, plans: { lapsed: 0, lines: 0, waiting: 0, forgotten: 0 }, domains: DOMAINS, deletions: { finished: 0, waiting: 0, holdsEnded: 1 }, counts: { days: 80, waiting: 0 } }, 1, 1, 1, 1]);
-      expect(String(log.mock.calls[0]?.[0])).toMatch(/^nightly: Pro ended by the clock 0, lines given back 0, still waiting 0, events forgotten 0; domains read 0, 14 days begun 0, kept 0, disconnected 0, deleted at Cloudflare 0, holds ended 0, still waiting 0; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 1; days counted 80, still waiting 0; in \d+\.\d s$/);
+      expect([answer.status, body, built, ran, finished, counted.n]).toEqual([200, { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0, plans: { lapsed: 0, lines: 0, waiting: 0, forgotten: 0 }, domains: DOMAINS, deletions: { finished: 0, waiting: 0, holdsEnded: 1 }, counts: { days: 80, waiting: 0 }, questions: QUESTIONS }, 1, 1, 1, 1]);
+      expect(String(log.mock.calls[0]?.[0])).toMatch(/^nightly: Pro ended by the clock 0, lines given back 0, still waiting 0, events forgotten 0; domains read 0, 14 days begun 0, kept 0, disconnected 0, deleted at Cloudflare 0, holds ended 0, still waiting 0; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 1; days counted 80, still waiting 0; asked the question 0, not taken by the email service 0, still waiting 0; in \d+\.\d s$/);
       expect(JSON.stringify([body, log.mock.calls])).not.toContain(SECRET);
       // Next.js reads the limit as written in the route; the job stops starting work well inside it,
       // and the links' part stops 120 s before that, kept for the deletions and the counts
       expect(route.maxDuration).toBe(NIGHTLY.seconds);
       expect(NIGHTLY.seconds * 1000 - NIGHTLY.startMs).toBeGreaterThanOrEqual(30_000);
       expect(NIGHTLY.startMs - NIGHTLY.linksMs).toBeGreaterThanOrEqual(120_000);
-      // the SQL API is given 10 s a query, and a day's batch asks it twice: inside what is left after the last start
-      expect(2 * WAIT_MS.analytics).toBeLessThan(NIGHTLY.seconds * 1000 - NIGHTLY.startMs);
+      // the SQL API is given 10 s a query, and a day's batch asks it three times at once (item 23b); the
+      // question's email 5 s: each inside what is left after the last start
+      expect(Math.max(WAIT_MS.analytics, WAIT_MS.email)).toBeLessThan(NIGHTLY.seconds * 1000 - NIGHTLY.startMs);
     } finally {
       vi.unstubAllEnvs();
-      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts", "../domains/queries.ts"]) vi.doUnmock(name);
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts", "../domains/queries.ts", "../gate/queries.ts"]) vi.doUnmock(name);
     }
   });
 
-  test("each part runs whatever came of the others: the deletions and the counts on a server with no publishing (503, after them) and after a links' part that stopped (500, after them); a deletions' part that stops leaves the others' numbers said, and answers 500; on a server that does not count, the others run and it answers 503; a counts' part that stops answers 500", async () => {
+  test("each part runs whatever came of the others: the deletions and the counts on a server with no publishing (503, after them) and after a links' part that stopped (500, after them); a deletions' part that stops leaves the others' numbers said, and answers 500; on a server that does not count, the others run and it answers 503; a counts' part that stops answers 500; the question's part that cannot run says why (item 23b)", async () => {
     const SECRET = "the-job's-secret-" + randomUUID();
     let finished = 0, failing = false;
     const counted = { n: 0 };
-    let fake = { outside: null } as unknown as TakeDownQueries, counts = counting(counted);
+    let fake = { outside: null } as unknown as TakeDownQueries, counts = counting(counted), asking: { q: AskQueries } | { why: string } = { q: NO_QUESTIONS };
     const finishing: FinishingQueries = {
       beingDeleted: async () => { finished++; if (failing) throw new Error("connection refused"); return []; },
       removeSignIn: null, forgetAccount: async () => false, endHolds: async () => 2,
@@ -245,6 +251,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     vi.doMock("../stats/queries.ts", () => ({ countQueries: () => counts }));
     vi.doMock("../billing/queries.ts", () => ({ plansQueries: () => NO_PLANS }));
     vi.doMock("../domains/queries.ts", () => ({ domainsNightlyQueries: () => NO_DOMAINS }));
+    vi.doMock("../gate/queries.ts", () => ({ askQueries: () => asking }));
     const log = vi.spyOn(console, "log").mockImplementation(() => {}), error = quiet();
     try {
       vi.resetModules();
@@ -255,32 +262,43 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       const DAYS = "days counted 80, still waiting 0", PLANS = `Pro ended by the clock 0, lines given back 0, still waiting 0, events forgotten 0; ${DOMAINS_SAID}`;
       // no publishing: the deletions and the counts all the same, then 503
       expect([(await asks()).status, finished, counted.n]).toEqual([503, 1, 1]);
-      expect(said()).toEqual([[`nightly: ${PLANS}; deletions finished 0, still waiting 0, holds ended 2; ${DAYS}; in … s`], ["nightly: publishing is not set up on this server, so no link was checked and no page followed"]]);
+      expect(said()).toEqual([[`nightly: ${PLANS}; deletions finished 0, still waiting 0, holds ended 2; ${DAYS}; ${QUESTIONS_SAID}; in … s`], ["nightly: publishing is not set up on this server, so no link was checked and no page followed"]]);
       log.mockClear(); error.mockClear();
       // the links' part stops: the deletions and the counts all the same, then 500
       fake = { outside, toCheck: async () => { throw new Error("connection refused"); }, astray: async () => [] } as unknown as TakeDownQueries;
       expect([(await asks()).status, finished, counted.n]).toEqual([500, 2, 2]);
-      expect(said()).toEqual([[`nightly: ${PLANS}; deletions finished 0, still waiting 0, holds ended 2; ${DAYS}; in … s`], ["nightly: the run stopped: connection refused"]]);
+      expect(said()).toEqual([[`nightly: ${PLANS}; deletions finished 0, still waiting 0, holds ended 2; ${DAYS}; ${QUESTIONS_SAID}; in … s`], ["nightly: the run stopped: connection refused"]]);
       log.mockClear(); error.mockClear();
       // the deletions' part stops: the others' numbers said, then 500
       fake = { outside, toCheck: async () => [], astray: async () => [] } as unknown as TakeDownQueries;
       failing = true;
       expect([(await asks()).status, finished, counted.n]).toEqual([500, 3, 3]);
-      expect(said()).toEqual([[`nightly: ${PLANS}; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; ${DAYS}; in … s`], ["nightly: the deletions could not be finished: connection refused"]]);
+      expect(said()).toEqual([[`nightly: ${PLANS}; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; ${DAYS}; ${QUESTIONS_SAID}; in … s`], ["nightly: the deletions could not be finished: connection refused"]]);
       log.mockClear(); error.mockClear();
       failing = false;
       // a server that does not count: the links and the deletions, then 503
       counts = counting(counted, null);
       expect([(await asks()).status, finished, counted.n]).toEqual([503, 4, 3]);
-      expect(said()).toEqual([[`nightly: ${PLANS}; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 2; in … s`], ["nightly: counting is not set up on this server, so no day was counted"]]);
+      expect(said()).toEqual([[`nightly: ${PLANS}; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 2; ${QUESTIONS_SAID}; in … s`], ["nightly: counting is not set up on this server, so no day was counted"]]);
       log.mockClear(); error.mockClear();
       // the counts' part stops (the database, reading the days counted): the others said, then 500
       counts = { ...counting(counted), counted: async () => { throw new Error("connection refused"); } };
       expect((await asks()).status).toBe(500);
-      expect(said()).toEqual([[`nightly: ${PLANS}; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 2; in … s`], ["nightly: the counts could not be made: connection refused"]]);
+      expect(said()).toEqual([[`nightly: ${PLANS}; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 2; ${QUESTIONS_SAID}; in … s`], ["nightly: the counts could not be made: connection refused"]]);
+      log.mockClear(); error.mockClear();
+      // the question's part with no email service, or no address of the app's own for its link: nobody asked, the log says which, and the run answers as the others do
+      counts = counting(counted);
+      const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+      for (const why of ["email is not set up on this server", "this server has no address of its own for the link (sign-in is not set up)"]) {
+        asking = { why };
+        expect((await asks()).status).toBe(200);
+        expect(warned.mock.calls.at(-1)?.[0]).toBe(`nightly: ${why}, so nobody was asked the question`);
+        expect(said()[0]![0]).not.toContain("asked the question");
+        log.mockClear();
+      }
     } finally {
       vi.unstubAllEnvs();
-      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts", "../domains/queries.ts"]) vi.doUnmock(name);
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts", "../domains/queries.ts", "../gate/queries.ts"]) vi.doUnmock(name);
     }
   });
 
@@ -304,6 +322,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     vi.doMock("../stats/queries.ts", () => ({ countQueries: () => counts }));
     vi.doMock("../billing/queries.ts", () => ({ plansQueries: () => NO_PLANS }));
     vi.doMock("../domains/queries.ts", () => ({ domainsNightlyQueries: () => NO_DOMAINS }));
+    vi.doMock("../gate/queries.ts", () => ({ askQueries: () => ({ q: NO_QUESTIONS }) }));
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.UTC(2026, 11, 11, 3));
@@ -313,11 +332,11 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       vi.stubEnv("CRON_SECRET", SECRET);
       const answer = await route.GET(new Request("http://app.example/nightly", { headers: { authorization: `Bearer ${SECRET}` } }));
       expect([answer.status, await answer.json(), removed, counted]).toEqual([200,
-        { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 8, plans: { lapsed: 0, lines: 0, waiting: 0, forgotten: 0 }, domains: DOMAINS, deletions: { finished: 1, waiting: 0, holdsEnded: 0 }, counts: { days: 1, waiting: 0 } }, [USER], ["2026-12-10"]]);
+        { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 8, plans: { lapsed: 0, lines: 0, waiting: 0, forgotten: 0 }, domains: DOMAINS, deletions: { finished: 1, waiting: 0, holdsEnded: 0 }, counts: { days: 1, waiting: 0 }, questions: QUESTIONS }, [USER], ["2026-12-10"]]);
     } finally {
       vi.useRealTimers();
       vi.unstubAllEnvs();
-      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts", "../domains/queries.ts"]) vi.doUnmock(name);
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts", "../domains/queries.ts", "../gate/queries.ts"]) vi.doUnmock(name);
     }
   });
 });

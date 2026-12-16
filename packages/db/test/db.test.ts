@@ -12,7 +12,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate as applyMigrations } from "drizzle-orm/postgres-js/migrator";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, allowPublishing, changeHandle, connectDomain, countsBy, countsByDay, createPage, createUser, daysCounted, dismissReports, hasCounts, fileReport, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, noteSubscription, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
+import { activationFunnel, allowPublishing, changeHandle, claimQuestion, connectDomain, countsBy, countsByDay, createPage, createUser, daysCounted, dismissReports, hasCounts, fileReport, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, noteSubscription, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
@@ -23,7 +23,7 @@ import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const draftAt = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
-const TABLES = ["activation_steps", "audit_log", "domains", "handles_held", "handles_reserved", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "publish_attempts", "reports", "stripe_events", "subscriptions", "users"];
+const TABLES = ["activation_steps", "audit_log", "domains", "handles_held", "handles_reserved", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "publish_attempts", "questions", "reports", "stripe_events", "subscriptions", "users"];
 /** A revision made ready, as the publish pipeline makes one before it publishes: an id, and its file's hash. */
 const made = (): Made => ({ id: randomUUID(), htmlSha256: createHash("sha256").update(randomUUID()).digest("hex") });
 /** An answer that went through, or the test fails with what it was. */
@@ -134,7 +134,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const type = (table: string, column: string) => columns.find((c) => c.table_name === table && c.column_name === column)?.udt_name;
       for (const [table, column] of [["users", "email"], ["pages", "handle"], ["pages", "previous_handle"], ["handles_reserved", "handle"], ["handles_held", "handle"]]) expect(type(table!, column!), `${table}.${column}`).toBe("citext");
       const times = columns.filter((c) => c.column_name.endsWith("_at"));
-      expect(times).toHaveLength(18);
+      expect(times).toHaveLength(20);
       for (const c of times) expect(c.data_type, `${c.table_name}.${c.column_name}`).toBe("timestamp with time zone");
       expect(type("pages", "draft")).toBe("jsonb");
     });
@@ -144,7 +144,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     test("are made and read back", async () => {
       const id = randomUUID();
       const made = await createUser(db, { id, email: "Ada@Example.com", displayName: "  Ada  ", locale: "it-IT" });
-      expect(made).toEqual({ ok: true, user: { id, email: "Ada@Example.com", displayName: "Ada", locale: "it-IT", isAdmin: false, createdAt: expect.any(Date), lastSeenAt: null } });
+      expect(made).toEqual({ ok: true, user: { id, email: "Ada@Example.com", displayName: "Ada", locale: "it-IT", isAdmin: false, createdAt: expect.any(Date), lastSeenAt: null, waitingSince: null } });
       expect(await getUser(db, id)).toEqual(made.ok ? made.user : null);
       expect(await getUser(db, randomUUID())).toBeNull();
       expect(await getUser(db, "not-a-uuid")).toBeNull();
@@ -1331,8 +1331,9 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         writeFileSync(join(folder, "meta", "_journal.json"), JSON.stringify(journal));
         for (const e of journal.entries) copyFileSync(join(MIGRATIONS_FOLDER, `${e.tag}.sql`), join(folder, `${e.tag}.sql`));
         await applyMigrations(t.db, { migrationsFolder: folder });
-        const user = await createUser(t.db, { id: randomUUID(), email: "older@example.com" });
-        if (!user.ok) throw new Error("no user");
+        // the account by hand too: the package writes the columns of migrations since (item 23b's users.waiting_since)
+        const user = { user: { id: randomUUID() } };
+        await t.db.execute(sql`insert into users (id, email) values (${user.user.id}, 'older@example.com')`);
         // the page at its address, by hand: the package writes the columns of migrations since
         const page = { page: { id: randomUUID() } };
         await t.db.execute(sql`insert into pages (id, user_id, handle, handle_changed_at, draft) values (${page.page.id}, ${user.user.id}, 'older', now(), ${JSON.stringify(draftAt("older"))}::jsonb)`);
@@ -2152,6 +2153,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       await noteDayCounted(db, "2026-12-07");
       await noteSubscription(db, user.id, { customer: "cus_Private1", subscription: "sub_Private1", plan: "pro", every: "year", status: "active", paidUntil: new Date(Date.now() + 60_000), cancelling: false }, { event: "evt_Private1" });
       expect((await connectDomain(db, { pageId: page.id, userId: user.id, hostname: "links.private-page.com", at: { cloudflareId: "cf-private", status: "pending", sslStatus: "pending_validation" } })).ok).toBe(true);
+      expect(await claimQuestion(db, { userId: user.id, keySha256: "c".repeat(64) })).toBe(true);
       for (const table of TABLES) {
         const [{ n }] = await rows<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`) as [{ n: number }];
         expect(n, `rows in ${table}, as the owner`).toBeGreaterThan(0);

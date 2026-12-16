@@ -8,7 +8,9 @@
 // takes effect; after a renewal's payment failed, the problem and "Update your card" alone, Pro for
 // seven days and Free after them (sheet AE: never a second subscription beside an unpaid one); the
 // first payment not yet confirmed, said as on the way back (sheet AD); "Download my
-// data", a form that posts to the export's route; and "Delete your account", whose "Delete my
+// data", a form that posts to the export's route, and for someone on the list of people waiting to
+// publish their own drawings, the way off it (item 23b, not drawn, approved by the founder on 16
+// December 2026: docs/adr/0024-gate-numbers.md); and "Delete your account", whose "Delete my
 // account…" opens, in the section's place, the form that asks once more (DeleteForm.tsx; ?delete in
 // the address, so that it opens without JavaScript too). Back from Stripe's pages it reads Stripe
 // first (?checkout, ?billing; billing/pro.ts), each request given a few seconds at most, and is
@@ -33,6 +35,8 @@ import { readAgain, returnFrom } from "../../billing/pro.ts";
 import { billingQueries } from "../../billing/queries.ts";
 import { domainFor } from "../../domains/domains.ts";
 import { domainQueries } from "../../domains/queries.ts";
+import { leaveTheListHere } from "../../gate/actions.ts";
+import { LIST } from "../../gate/messages.ts";
 import { publishedPage } from "../../publishing/decide.ts";
 import { domainsSetUp } from "../../publishing/env.ts";
 import { Message, PageAddress, Shell } from "../_ui/Shell.tsx";
@@ -54,7 +58,8 @@ export const maxDuration = 60;
 
 /**
  * What the page asks: the deletion's form open (?delete), the export that could not be made
- * (?notice=export) or Stripe's billing page that could not be opened (?notice=billing), and the
+ * (?notice=export), Stripe's billing page that could not be opened (?notice=billing) or the list
+ * that could not be left (?notice=list), and the
  * ways back from Stripe's payment page (?checkout=<its id>) and its billing page (?billing).
  */
 type Search = Promise<Record<string, string | string[] | undefined>>;
@@ -77,7 +82,8 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
   const notice = firstOf(search.notice);
   // the first payment not yet confirmed is said as the way back says it, on every load until it is
   const message = returned === "pro" ? { text: PLAN.thanks, kind: "news" as const } : returned === "confirming" || shown.kind === "confirming" ? { text: PLAN.confirming, kind: "news" as const }
-    : notice === "export" ? { text: ACCOUNT.exportFailed, kind: "problem" as const } : notice === "billing" ? { text: PLAN.billingUnreached, kind: "problem" as const } : null;
+    : notice === "export" ? { text: ACCOUNT.exportFailed, kind: "problem" as const } : notice === "billing" ? { text: PLAN.billingUnreached, kind: "problem" as const }
+    : notice === "list" ? { text: LIST.leaveFailed, kind: "problem" as const } : null;
   // a form that posts: Stripe's billing page, with JavaScript or without; "Update your card" opens the same
   const toBilling = (words: string = PLAN.billing, ui = "plan-billing") => <form action={openBilling} className={styles.acts}><button type="submit" className="btn" data-ui={ui}>{words}</button></form>;
   return (
@@ -143,6 +149,13 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
         <form method="post" action="/account/export" className={styles.acts}>
           <button type="submit" className="btn" data-ui="download">{ACCOUNT.download}</button>
         </form>
+        {/* not drawn (item 23b, approved on 16 December 2026): for someone on the list, the strip's words and the way off it, wherever the strip was closed */}
+        {account.profile.waitingSince ? (
+          <div className={styles.apart} data-ui="account-list">
+            <p className={styles.lead}>{LIST.joined} {LIST.joinedText(account.email)}</p>
+            <form action={leaveTheListHere} className={styles.tool}><button type="submit" className="btn btn-ghost" data-ui="list-leave-here">{LIST.leave}</button></form>
+          </div>
+        ) : null}
       </section>
       <section className={styles.section} aria-labelledby="delete-h" data-ui="account-delete">
         <h2 className={styles.heading} id="delete-h">{ACCOUNT.remove}</h2>

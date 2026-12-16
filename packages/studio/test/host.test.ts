@@ -256,10 +256,15 @@ describe("the save indicator", () => {
 // publish"). When it shows, and that it moves nothing under a pointer or a typing person, is
 // checked in a browser (tools/try-checks.ts).
 describe("the host's strip under the top bar", () => {
-  test("draws the host's words, the whole of them where there is room and the few on a phone, its control, and an X; it is no live region and takes no focus", () => {
+  test("draws the host's words, the whole of them where there is room and the few on a phone, its control, and an X; it is no live region and takes no focus; a region named by its first sentence (item 23b)", () => {
     const notice = { icon: CloudOff, lead: "Saved here only.", text: "Sign in to keep it.", short: "Here only", action: createElement("a", { href: "/sign-in" }, "Sign in"), onHide: () => {} };
     const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(NoticeBar, { notice })));
-    expect(html).toContain('<b class="hide-narrow">Saved here only.</b><span class="hide-narrow"> Sign in to keep it.</span><b class="show-narrow">Here only</b>');
+    const named = /^<section class="notice-bar" data-ui="notice"[^>]* aria-labelledby="([^"]+)">/.exec(html)?.[1];
+    expect(named).toBeTruthy();
+    expect(html).toContain(`<b class="hide-narrow" id="${named}">Saved here only.</b><span class="hide-narrow"> Sign in to keep it.</span><b class="show-narrow">Here only</b>`);
+    // with no few words, the one first sentence names it
+    const wrapping = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(NoticeBar, { notice: { ...notice, short: undefined } })));
+    expect(wrapping).toMatch(/aria-labelledby="([^"]+)"[\s\S]*<b id="\1">Saved here only\.<\/b>/);
     expect(html).toContain('<a href="/sign-in">Sign in</a>');
     expect(html).toMatch(/<button type="button" aria-label="Hide" class="icon-btn"[^>]*data-ui="notice-hide"/);
     // said once through the studio's live region as it appears (an effect), not by itself

@@ -64,8 +64,9 @@ export const PRIVACY: LegalText = {
   title: "Privacy",
   // changed for item 17 from "10 December 2026", with the line on the counts below, approved by the founder on 11 December 2026 ("Approve");
   // for item 20 (Pro) from "11 December 2026", with the three places below, approved by the founder with sheet AD on 12 December 2026 ("Approve");
-  // for item 22 (a domain of one's own) from "12 December 2026", with the three places below, approved by the founder with sheet AF on 15 December 2026 ("Approve")
-  updated: "15 December 2026",
+  // for item 22 (a domain of one's own) from "12 December 2026", with the three places below, approved by the founder with sheet AF on 15 December 2026 ("Approve");
+  // for item 23b (Gate 1's list and question) from "15 December 2026", with the two sentences below, approved by the founder with sheet AG on 16 December 2026 ("Approve")
+  updated: "16 December 2026",
   short: [
     "A published page sets no cookies and keeps nothing about who visits it.",
     "For an account we keep your email address, your page, and the few things signing in needs.",
@@ -89,8 +90,10 @@ export const PRIVACY: LegalText = {
       // "If you buy Pro, …" added for item 20 on 12 December 2026, approved by the founder with sheet AD the same day ("Approve");
       // "To open that page we give Stripe your email address." added in item 20's review the same day, approved by the founder the
       // same day ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 5's table); "Stripe tells us when a payment goes through or
-      // fails; if one fails, we email you." added for item 21 the same day, approved by the founder with sheet AE ("Approve")
-      "If your page is taken down, we email you to say why. If you buy Pro, you pay on Stripe's page: we never see your card's number. To open that page we give Stripe your email address. We keep which plan you are on, until when it is paid, and Stripe's reference for you. Stripe tells us when a payment goes through or fails; if one fails, we email you.",
+      // fails; if one fails, we email you." added for item 21 the same day, approved by the founder with sheet AE ("Approve");
+      // "If you ask to be told when your own drawings can be published, …" and "Once your page has been online for 30 days, …"
+      // added for item 23b on 16 December 2026, approved by the founder with sheet AG the same day ("Approve")
+      "If your page is taken down, we email you to say why. If you buy Pro, you pay on Stripe's page: we never see your card's number. To open that page we give Stripe your email address. We keep which plan you are on, until when it is paid, and Stripe's reference for you. Stripe tells us when a payment goes through or fails; if one fails, we email you. If you ask to be told when your own drawings can be published, we keep that with your account until you leave the list. Once your page has been online for 30 days, we email you one question about Scena; if you answer, we keep your answer with your account.",
     ] },
     { heading: "What the app counts", body: [
       `To see whether Scena is easy to start with, the app counts how many browsers arrive from a page's "Made with Scena" link, open the app, start a page, sign up and publish. For that it keeps a random number in your browser's storage on app.scena.example. It is not a cookie, it is never sent to a published page, and by itself it says nothing about you. Once you sign up, these steps are linked to your account until you delete it.`,

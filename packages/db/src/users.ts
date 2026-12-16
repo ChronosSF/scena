@@ -20,6 +20,8 @@ export interface User {
   createdAt: Date;
   /** When the studio last opened for them, signed in (noteSeen); null before it first did. */
   lastSeenAt: Date | null;
+  /** Since when they are on the list of people waiting to publish their own drawings (gate.ts), or null: what the studio's strip offers by. */
+  waitingSince: Date | null;
 }
 
 export interface NewUser {
@@ -55,7 +57,7 @@ function fits(text: string, max: number): string {
   return out.trim();
 }
 
-const PROFILE = { id: users.id, email: users.email, displayName: users.displayName, locale: users.locale, isAdmin: users.isAdmin, createdAt: users.createdAt, lastSeenAt: users.lastSeenAt };
+const PROFILE = { id: users.id, email: users.email, displayName: users.displayName, locale: users.locale, isAdmin: users.isAdmin, createdAt: users.createdAt, lastSeenAt: users.lastSeenAt, waitingSince: users.waitingSince };
 
 /** Makes the profile for a newly signed-in person. */
 export async function createUser(db: Database, input: NewUser): Promise<Result<{ user: User }>> {

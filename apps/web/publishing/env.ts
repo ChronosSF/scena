@@ -10,7 +10,7 @@ import { readCountingConfig, readDomainsConfig, readEmailConfig, readPublishConf
 import { analyticsOf, mailerOf, outsideOf, type AskAnalytics, type Mailer, type Outside } from "./outside.ts";
 
 let outside: Outside | null | undefined;
-let email: { mailer: Mailer; founder: string | null } | undefined;
+let email: { mailer: Mailer; founder: string | null; on: boolean } | undefined;
 
 /**
  * Storage, the pointers and Web Risk as the environment sets them up, or null when it does
@@ -32,18 +32,20 @@ export function publishingOutside(): Outside | null {
  * where replies go (config.ts, EmailConfig.replyTo), which a report is emailed to (reports.ts), or
  * null where email is not set up.
  */
-function emailSetup(): { mailer: Mailer; founder: string | null } {
+function emailSetup(): { mailer: Mailer; founder: string | null; on: boolean } {
   if (email === undefined) {
     const setup = readEmailConfig(process.env);
     if (setup && !setup.ok) console.error(`email: not set up on this server: ${setup.problems.join("; ")}`);
     const config = setup?.ok ? setup.config : null;
-    email = { mailer: mailerOf(config), founder: config?.replyTo ?? null };
+    email = { mailer: mailerOf(config), founder: config?.replyTo ?? null, on: !!config };
   }
   return email;
 }
 
 export const emailing = (): Mailer => emailSetup().mailer;
 export const founder = (): string | null => emailSetup().founder;
+/** The email service only where it is set up, or null: for the one question (gate/question.ts), which writes that an account was asked, and must not write it for an email that went nowhere. */
+export const emailingForReal = (): Mailer | null => (emailSetup().on ? emailSetup().mailer : null);
 
 let analytics: AskAnalytics | null | undefined;
 

@@ -103,8 +103,8 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
 
     const data = (await accountExport(db, pia.user.id))!;
     const profile = (await getUser(db, pia.user.id))!;
-    // never paid: no plan (since item 20; test/billing.test.ts has one that did)
-    expect(data.account).toEqual({ email: profile.email, displayName: profile.displayName, createdAt: profile.createdAt, lastSeenAt: profile.lastSeenAt, plan: null });
+    // never paid: no plan (since item 20; test/billing.test.ts has one that did); not on the list, never asked (item 23b; test/gate.test.ts has both)
+    expect(data.account).toEqual({ email: profile.email, displayName: profile.displayName, createdAt: profile.createdAt, lastSeenAt: profile.lastSeenAt, plan: null, waitingSince: null, question: null });
     expect([data.account.displayName, data.account.lastSeenAt]).toEqual([expect.stringMatching(/^Person \d+$/), expect.any(Date)]);
     const page = await pageNow(pia.user.id);
     expect(data.page).toEqual({ handle: "ex-pia", status: "unpublished", draft: page.draft, revisions: [
@@ -126,7 +126,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     for (const other of ["reporter@example.com", "a reporter's words", "page.dismiss-reports", admin.user.id, admin.user.email, bob.user.email, "ex-bob", bob.pageId, "bob-referrer.example", "phishing", "\"by\"", hers, his, anyone]) expect(text, other).not.toContain(other);
     // an account with no page; none; one marked deleted
     const bare = ok(await createUser(db, { id: randomUUID(), email: "bare@example.com" })).user;
-    expect(await accountExport(db, bare.id)).toEqual({ account: { email: "bare@example.com", displayName: null, createdAt: bare.createdAt, lastSeenAt: null, plan: null }, page: null, activity: [], steps: [] });
+    expect(await accountExport(db, bare.id)).toEqual({ account: { email: "bare@example.com", displayName: null, createdAt: bare.createdAt, lastSeenAt: null, plan: null, waitingSince: null, question: null }, page: null, activity: [], steps: [] });
     expect(await accountExport(db, randomUUID())).toBeNull();
     expect(await accountExport(db, "not-an-id")).toBeNull();
     await db.update(users).set({ deletedAt: new Date() }).where(eq(users.id, bare.id));

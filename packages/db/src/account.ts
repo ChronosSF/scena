@@ -3,7 +3,8 @@
 // docs/adr/0017-legal-and-privacy.md
 //
 // - **The export** (accountExport) reads the account's own, in one snapshot: its profile and its
-//   subscription as last read from Stripe (billing.ts), its page
+//   subscription as last read from Stripe (billing.ts), whether it is on the list of people waiting
+//   to publish their own drawings and its one question (gate.ts), its page
 //   with its draft, every revision, its counts of each day and its own domains, the audit entries that name it and
 //   the take-downs of its page and their lifting, and the counted steps linked to it. Nothing of
 //   anyone else's: no report,
@@ -12,7 +13,8 @@
 // - **The deletion** is the web app's to order (apps/web/account/delete.ts), around storage, the
 //   pointers and Supabase Auth, which are other servers. What the database does of it is two
 //   writes, each safe to ask for again: deleteAccount, one transaction that removes the page (its
-//   drafts, revisions, reports and counts with it), holds its addresses, takes the addresses and links out
+//   drafts, revisions, reports and counts with it) and its question, takes it off the list, holds its
+//   addresses, takes the addresses and links out
 //   of the audit entries' details, and marks the account deleted; then, once the account's sign-in
 //   is gone at Supabase Auth, forgetAccount removes the account's row. An account marked deleted is
 //   gone to the app (users.ts: no profile to read, none to make, its address free for a new
@@ -27,15 +29,24 @@ import type { AtTheEdge, PageStatus } from "./pages.ts";
 import { isUuid, refuse, type Result } from "./result.ts";
 import { subscriptionOf, type Subscription } from "./billing.ts";
 import { domainsOf, type Domain } from "./domains.ts";
-import { activationSteps, auditLog, domains, handlesHeld, pageRevisions, pageStatsDaily, pages, subscriptions, users } from "./schema.ts";
+import type { Answer } from "./gate.ts";
+import { activationSteps, auditLog, domains, handlesHeld, pageRevisions, pageStatsDaily, pages, questions, subscriptions, users } from "./schema.ts";
 import type { DayCount } from "./stats.ts";
 
 type Reader = Pick<Database, "select">;
 
 /** Everything the database keeps of an account and its page that the export holds (docs/adr/0017-legal-and-privacy.md says what it leaves out, and why). */
 export interface AccountExport {
-  /** The account, and its subscription as last read from Stripe (billing.ts), or null for an account that never paid. */
-  account: { email: string; displayName: string | null; createdAt: Date; lastSeenAt: Date | null; plan: Subscription | null };
+  /**
+   * The account, and its subscription as last read from Stripe (billing.ts), or null for an account
+   * that never paid; since item 23b (gate.ts), since when it is on the list of people waiting to
+   * publish their own drawings, or null, and its one question: when it was sent (null while on its
+   * way) and its answer and when, or null for an account never asked.
+   */
+  account: {
+    email: string; displayName: string | null; createdAt: Date; lastSeenAt: Date | null; plan: Subscription | null; waitingSince: Date | null;
+    question: { sentAt: Date | null; answer: Answer | null; answeredAt: Date | null } | null;
+  };
   /** The account's page, or null for an account that has none. */
   page: {
     handle: string | null;
@@ -85,10 +96,11 @@ const AT_THE_EDGE = {
 export async function accountExport(db: Database, userId: string): Promise<AccountExport | null> {
   if (!isUuid(userId)) return null;
   return db.transaction(async (tx) => {
-    const [account] = await tx.select({ email: users.email, displayName: users.displayName, createdAt: users.createdAt, lastSeenAt: users.lastSeenAt })
+    const [account] = await tx.select({ email: users.email, displayName: users.displayName, createdAt: users.createdAt, lastSeenAt: users.lastSeenAt, waitingSince: users.waitingSince })
       .from(users).where(and(eq(users.id, userId), isNull(users.deletedAt)));
     if (!account) return null;
     const plan = await subscriptionOf(tx, userId);
+    const [question] = await tx.select({ sentAt: questions.sentAt, answer: questions.answer, answeredAt: questions.answeredAt }).from(questions).where(eq(questions.userId, userId));
     const [page] = await tx.select({ id: pages.id, handle: pages.handle, status: pages.status, draft: pages.draft }).from(pages).where(eq(pages.userId, userId));
     const revisions = page
       ? await tx.select({ number: pageRevisions.number, publishedAt: pageRevisions.publishedAt, document: pageRevisions.document }).from(pageRevisions)
@@ -111,7 +123,7 @@ export async function accountExport(db: Database, userId: string): Promise<Accou
       .where(or(eq(activationSteps.userId, userId), inArray(activationSteps.visitor, browsers)))
       .orderBy(asc(activationSteps.createdAt), asc(activationSteps.step));
     return {
-      account: { ...account, plan },
+      account: { ...account, plan, question: question ?? null },
       page: page ? { handle: page.handle, status: page.status, draft: migrate(page.draft, "page"), revisions: revisions.map((r) => ({ ...r, document: migrate(r.document, "page") })), counts, domains: owned } : null,
       activity,
       steps,
@@ -170,6 +182,9 @@ export type Deleted = Result<{ changed: boolean; at: Date; held: { handle: strin
  *   details, a domain's entries not its name, and the nightly check's take-down keeps its revision
  *   but not the links it found;
  * - the page goes, and with it its draft, its revisions, the reports of it and its counts of each day;
+ * - the account's one question (item 23b, gate.ts), asked or answered, goes, and the account leaves
+ *   the list of people waiting to publish their own drawings: neither is kept past the mark, nor
+ *   counted on /admin;
  * - the account is marked deleted, its row kept until its sign-in is gone (forgetAccount).
  *
  * `forget`, when given, is called inside the transaction with the page as it was locked, after the
@@ -216,7 +231,8 @@ export async function deleteAccount(db: Database, input: { userId: string; seen:
       .set({ meta: sql`case when ${auditLog.action} like 'handle.%' then ${auditLog.meta} - array['from', 'to', 'handle'] when ${auditLog.action} like 'domain.%' then ${auditLog.meta} - 'domain' else ${auditLog.meta} - 'links' end` })
       .where(and(about, or(sql`${auditLog.action} like 'handle.%'`, sql`${auditLog.action} like 'domain.%'`, sql`jsonb_exists(${auditLog.meta}, 'links')`)));
     if (page) await tx.delete(pages).where(eq(pages.id, page.id));
-    await tx.update(users).set({ deletedAt: now }).where(eq(users.id, input.userId));
+    await tx.delete(questions).where(eq(questions.userId, input.userId));
+    await tx.update(users).set({ deletedAt: now, waitingSince: null }).where(eq(users.id, input.userId));
     if (page) await forget?.(page);
     return { ok: true, changed: true, at: now, held, atCloudflare };
   });

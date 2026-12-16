@@ -3,7 +3,7 @@
 // a row of the layout, so what is under it moves down as it comes and back up as it goes: it comes
 // and goes at a moment the person is not in the middle of something, never under a pointer that
 // is down or while they type, and it takes no focus. docs/adr/0010-try-before-sign-up.md
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { safeHref } from "@scena/scene";
 import type { StudioNotice } from "../host.ts";
@@ -69,14 +69,17 @@ function Linked({ text, link }: Pick<StudioNotice, "text" | "link">) {
 
 /**
  * The strip, while it is shown. Said once, politely, in the studio's live region, as it appears;
- * App.tsx draws a strip of other news (another first sentence) as a new one, which is said too.
+ * App.tsx draws a strip of other news (another first sentence) as a new one, which is said too. A
+ * region of its own, named by its first sentence, as everything else in the studio is in a landmark
+ * (item 23b: axe found it outside one, with the list's strip, and the others' with it).
  */
 export function NoticeBar({ notice }: { notice: StudioNotice }) {
   const { icon: Icon, tone, lead, text, link, short, action, onHide } = notice;
+  const leadId = useId();
   useEffect(() => { announce(`${lead} ${text}`); }, []);
   // The focus may be in the strip as it goes (its X, pressed by the keyboard): before the strip
   // leaves the page, it goes to the More button, not to the top of the page.
-  const bar = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLElement>(null);
   useLayoutEffect(() => () => { if (bar.current?.contains(document.activeElement)) focusMoreButton(); }, []);
   // A strip whose words wrap is as tall as they are: what is placed under the bar and the strip
   // (the Preview's frame, the toast) is told its height (--ui-h-strip, studio.css).
@@ -91,19 +94,19 @@ export function NoticeBar({ notice }: { notice: StudioNotice }) {
     return () => { resized.disconnect(); root.removeProperty("--ui-h-strip"); };
   }, [wraps]);
   return (
-    <div className="notice-bar" data-ui="notice" data-tone={tone} data-wrap={wraps || undefined} ref={bar}>
+    <section className="notice-bar" data-ui="notice" data-tone={tone} data-wrap={wraps || undefined} ref={bar} aria-labelledby={leadId}>
       <Icon aria-hidden="true" strokeWidth={1.75} />
       {/* both sentences on one line from 900 px, where the layout is a desktop's; a phone has the few words; news with no few words wraps */}
       {wraps ? (
-        <span className="notice-words"><b>{lead}</b> <Linked text={text} link={link} /></span>
+        <span className="notice-words"><b id={leadId}>{lead}</b> <Linked text={text} link={link} /></span>
       ) : (
         <span className="notice-words">
-          <b className="hide-narrow">{lead}</b><span className="hide-narrow"> <Linked text={text} link={link} /></span>
+          <b className="hide-narrow" id={leadId}>{lead}</b><span className="hide-narrow"> <Linked text={text} link={link} /></span>
           <b className="show-narrow">{short}</b>
         </span>
       )}
       {action}
       {onHide ? <IconButton icon={X} label="Hide" onClick={onHide} data-ui="notice-hide" /> : null}
-    </div>
+    </section>
   );
 }

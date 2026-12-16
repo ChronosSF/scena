@@ -56,7 +56,9 @@ const REFUSED_PACKAGES = [/^@scena\/db$/, /^@supabase\//, /^next\/headers$/, /^s
 const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/auth/supabase.ts", "apps/web/auth/server.ts", "apps/web/auth/session.ts", "apps/web/auth/config.ts",
   "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts", "apps/web/publishing/job.ts", "apps/web/account/queries.ts", "apps/web/stats/queries.ts",
   "apps/web/account/plan.ts", "apps/web/billing/config.ts", "apps/web/billing/queries.ts", "apps/web/billing/stripe.ts", "apps/web/billing/pro.ts",
-  "apps/web/billing/webhook.ts", "apps/web/billing/nightly.ts", "apps/web/domains/queries.ts", "apps/web/domains/cloudflare.ts", "apps/web/domains/domains.ts"];
+  "apps/web/billing/webhook.ts", "apps/web/billing/nightly.ts", "apps/web/domains/queries.ts", "apps/web/domains/cloudflare.ts", "apps/web/domains/domains.ts",
+  // item 23b: the list's and the question's queries, and the question's keys and its nightly part
+  "apps/web/gate/queries.ts", "apps/web/gate/question.ts"];
 
 const onDisk = (file: string) => readFileSync(file, "utf8");
 

@@ -14,3 +14,6 @@ export { Dialog } from "./components/Dialog.tsx";
 export { Button } from "./components/ui.tsx";
 export { showMoreFaces } from "./more-faces.ts";
 export { exposeForChecks } from "./handle.ts";
+// whether the work holds something of the person's own (a drawing, a background or a lettered name
+// of theirs, words they typed): the web app offers its list on drawings of one's own by it (item 23b)
+export { hasWork } from "./model.ts";

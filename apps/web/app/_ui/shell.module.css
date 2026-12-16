@@ -153,6 +153,11 @@
 .steps .done { color: var(--ui-text); }
 .steps .done svg { color: var(--ui-ok); }
 
+/* The one question's three answers (sheet AG, app/question): the theme's buttons at the page's
+   scale, one under another at the card's full width, their words at the start */
+.answers { display: grid; gap: var(--ui-2); }
+.answers :global(.btn) { width: 100%; justify-content: flex-start; }
+
 /* News and problems (Message in Shell.tsx), in the theme's block (.message). The live region
    around it is in the page from the start, and out of the flow while it shows nothing, so that
    it takes no room in the card. */

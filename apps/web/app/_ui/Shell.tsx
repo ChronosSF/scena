@@ -80,12 +80,17 @@ export function CountRows({ rows, ui, ordered = false }: { rows: readonly CountR
   );
 }
 
-/** A fact (/admin's Gate 1, the stats page's views and clicks): its name, its value, and the line under it. */
-export function Fact({ title, value, children, ui }: { title: string; value: string; children: ReactNode; ui: string }) {
+/**
+ * A fact (/admin's Gate 1, the stats page's views and clicks): its name, its value, and the line under
+ * it; for a share, what it is a share of (`of`), quietly, between the two (/admin's "Pages and Pro",
+ * sheet AG's `.of`: the note's colour and size).
+ */
+export function Fact({ title, value, of, children, ui }: { title: string; value: string; of?: string | undefined; children: ReactNode; ui: string }) {
   return (
     <div className={styles.fact} data-ui={ui}>
       <p className={styles.factTitle}>{title}</p>
       <p className={styles.value}>{value}</p>
+      {of ? <p className={styles.note} data-ui="fact-of">{of}</p> : null}
       {children}
     </div>
   );

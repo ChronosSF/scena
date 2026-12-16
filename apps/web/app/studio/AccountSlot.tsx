@@ -17,6 +17,8 @@ export interface SignedIn {
   email: string;
   /** Whether the account is on Pro as the studio opened (auth/db.ts, planNow): its "Made with Scena" may be switched off. */
   pro: boolean;
+  /** Whether the account is on the list of people waiting to publish their own drawings as the studio opened (item 23b): the strip offers it only to someone who is not. */
+  waiting: boolean;
 }
 
 /** The way to sign in from the studio, and back to it. */

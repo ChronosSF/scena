@@ -25,6 +25,11 @@
 //   the rest together (OTHERS), by device for the views; and one answer holds ROLLUP.rowsAQuery
 //   groups of its pages at most, the largest. The totals by page, kind and device are asked for on
 //   their own, so that what is not kept by name is still counted, and a day's totals are whole.
+// - **Instagram's and TikTok's views are always kept by name** (item 23b): Gate 1's "Still in a
+//   bio" looks for a view from one of their hosts (view.ts, BIO_HOSTS), and a stranger's flood of
+//   made-up referrers must not fold one into OTHERS. They are asked for on their own too (bioQuery),
+//   a page's eight hosts and three devices at most, and kept beside the ROLLUP.kept largest, never
+//   counted among them. docs/adr/0024-gate-numbers.md, Decision 1
 // - **The query's text** is ours alone: the dataset's name and the columns from the edge's contract
 //   (DATASET, BLOBS by place), the day and the pages' ids held to their shapes. Nothing the dataset
 //   holds goes into it; what it answers is held to the rules the Worker wrote it by before it is kept.
@@ -35,6 +40,11 @@ import { isSafeId } from "@scena/scene";
 import { whatFailed } from "../drafts/save.ts";
 import type { AskAnalytics } from "../publishing/outside.ts";
 import { DAY_MS, DEVICES, PAGES_A_QUERY, countOf, dayOf, daysOf, where } from "./analytics.ts";
+import { BIO_HOSTS } from "./view.ts";
+
+// the hosts are this repository's constants, written into a query as they are: each held to the referrer's rule first
+if (!BIO_HOSTS.every((h) => h !== "" && isHost(h))) throw new Error("BIO_HOSTS holds something that is not a host");
+const BIO = new Set(BIO_HOSTS);
 
 /** How the rollup counts. */
 export const ROLLUP = {
@@ -88,6 +98,21 @@ export function groupsQuery(day: string, pageIds: readonly string[]): string {
   ].join(" ");
 }
 
+/**
+ * The day's views of `pageIds` from Instagram's and TikTok's hosts (BIO_HOSTS), as groups of the same
+ * columns as groupsQuery's: a page's eight hosts and three devices at most, whatever was posted, so
+ * no limit; kept by name beside the largest (rowsOf).
+ */
+export function bioQuery(day: string, pageIds: readonly string[]): string {
+  return [
+    `SELECT index1 AS page, ${blobColumn("kind")} AS kind, ${blobColumn("slot")} AS slot, ${blobColumn("referrer")} AS referrer, ${blobColumn("device")} AS device, SUM(_sample_interval) AS total`,
+    `FROM ${DATASET}`,
+    `${where(day, day, pageIds)} AND ${blobColumn("kind")} = 'view' AND ${blobColumn("referrer")} IN (${BIO_HOSTS.map((h) => `'${h}'`).join(", ")})`,
+    "GROUP BY page, kind, slot, referrer, device",
+    "FORMAT JSON",
+  ].join(" ");
+}
+
 /** The day's totals of `pageIds`, by page, kind and device: four a page at most, whatever was posted. */
 export function totalsQuery(day: string, pageIds: readonly string[]): string {
   return [
@@ -124,14 +149,15 @@ const larger = (a: Group, b: Group) => b.total - a.total || (a.kind < b.kind ? -
   || (a.referrer < b.referrer ? -1 : a.referrer > b.referrer ? 1 : 0) || (a.device < b.device ? -1 : a.device > b.device ? 1 : 0);
 
 /**
- * A page's rows of the day, from its groups and its totals by kind and device: its ROLLUP.kept
- * largest groups of views, and of clicks, by name; and, for each kind and device, what its totals
- * hold beyond them, counted together under OTHERS (in a view's referrer, a click's slot).
+ * A page's rows of the day, from its groups and its totals by kind and device: its views from
+ * Instagram's and TikTok's hosts by name, whatever else; its ROLLUP.kept largest other groups of
+ * views, and of clicks, by name; and, for each kind and device, what its totals hold beyond them,
+ * counted together under OTHERS (in a view's referrer, a click's slot).
  */
 function rowsOf(pageId: string, groups: readonly Group[], totals: ReadonlyMap<string, number>): DayCount[] {
   const rows: DayCount[] = [], left = new Map(totals), taken = { view: 0, click: 0 };
   for (const g of [...groups].sort(larger)) {
-    if (taken[g.kind]++ >= ROLLUP.kept) continue;
+    if (!(g.kind === "view" && BIO.has(g.referrer)) && taken[g.kind]++ >= ROLLUP.kept) continue;
     rows.push({ pageId, slotId: g.slot, device: g.device, referrerHost: g.referrer, count: g.total });
     left.set(keyOf(g), (left.get(keyOf(g)) ?? 0) - g.total);
   }
@@ -142,20 +168,24 @@ function rowsOf(pageId: string, groups: readonly Group[], totals: ReadonlyMap<st
   return rows;
 }
 
-/** The rows of `day` for `pageIds`, one query's worth of pages: their groups, the largest by name, and their totals, from the SQL API. */
+/** The rows of `day` for `pageIds`, one query's worth of pages: their groups, the largest by name, their views from Instagram and TikTok, and their totals, from the SQL API. */
 export async function countBatch(ask: AskAnalytics, day: string, pageIds: readonly string[]): Promise<DayCount[]> {
   const asked = new Set(pageIds);
-  const groups = new Map<string, Group[]>(), totals = new Map<string, Map<string, number>>();
-  for (const row of await ask(groupsQuery(day, pageIds))) {
-    const g = groupOf(row, asked);
-    groups.set(g.page, [...(groups.get(g.page) ?? []), g]);
+  const groups = new Map<string, Map<string, Group>>(), totals = new Map<string, Map<string, number>>();
+  // the three asked at once, so that a batch takes one query's time at most (publishing/takedown.ts, NIGHTLY)
+  const [largest, bio, all] = await Promise.all([ask(groupsQuery(day, pageIds)), ask(bioQuery(day, pageIds)), ask(totalsQuery(day, pageIds))]);
+  // a group in both answers is one group: the two queries read the same points
+  for (const row of [...largest, ...bio]) {
+    const g = groupOf(row, asked), page = groups.get(g.page) ?? new Map<string, Group>();
+    page.set(JSON.stringify([g.kind, g.slot, g.referrer, g.device]), g);
+    groups.set(g.page, page);
   }
-  for (const row of await ask(totalsQuery(day, pageIds))) {
+  for (const row of all) {
     const t = totalOf(row, asked), page = totals.get(t.page) ?? new Map<string, number>();
     page.set(keyOf(t), (page.get(keyOf(t)) ?? 0) + t.total);
     totals.set(t.page, page);
   }
-  return [...new Set([...groups.keys(), ...totals.keys()])].flatMap((page) => rowsOf(page, groups.get(page) ?? [], totals.get(page) ?? new Map()));
+  return [...new Set([...groups.keys(), ...totals.keys()])].flatMap((page) => rowsOf(page, [...(groups.get(page)?.values() ?? [])], totals.get(page) ?? new Map()));
 }
 
 /** What the counts' part needs: the database's queries, Analytics Engine's SQL API, and a clock. */

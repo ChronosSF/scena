@@ -1,7 +1,8 @@
 // "Download my data" (sheet X, approved by the founder on 8 December 2026, the take-downs and the
 // steps added by the founder's answer that day, "Add two, say the third"): one JSON file with what
 // the database keeps of the signed-in account (packages/db, accountExport), in the shape the sheet
-// draws: when it was made; the account; its page, with the draft as last saved and every version
+// draws: when it was made; the account (since item 23b with whether it is on the list and its one
+// question); its page, with the draft as last saved and every version
 // published, and, since item 17, its counts of each day; what the account did when, with the take-downs of its page; and the steps the app
 // counted as the account's. What the sign-in service notes at each sign-in is not in it, as the
 // Privacy page says. What it leaves out, and why, is held by a test that walks the schema
@@ -17,6 +18,7 @@ import { isHandle } from "@scena/scene";
 import { OTHERS, type AccountExport } from "@scena/db";
 import { at } from "../address/messages.ts";
 import { COUNTS } from "./messages.ts";
+import { QUESTION } from "../gate/messages.ts";
 import { whatFailed, type Asking } from "../drafts/save.ts";
 
 /** A moment as the export writes it: ISO 8601, in UTC, to the second, as sheet X draws it. */
@@ -41,6 +43,17 @@ export function exportOf(data: AccountExport, made: Date) {
         name: account.plan.plan, every: account.plan.every, status: account.plan.status, paidUntil: moment(account.plan.paidUntil), renews: !account.plan.cancelling,
         ...(account.plan.graceUntil ? { graceUntil: moment(account.plan.graceUntil) } : {}),
         stripeCustomer: account.plan.customer, stripeSubscription: account.plan.subscription,
+      },
+      // Since item 23b (sheet AG: "the file gains whether you are on the list and your answer, under
+      // 'your account'"; the keys not drawn, approved on 16 December 2026,
+      // docs/adr/0024-gate-numbers.md): since when the account is on the list of people waiting to
+      // publish their own drawings, or null; and its one question, when it was sent (null while on its
+      // way), its answer in the page's words and when, or null for an account never asked.
+      list: account.waitingSince ? { joined: moment(account.waitingSince) } : null,
+      question: account.question && {
+        sent: account.question.sentAt ? moment(account.question.sentAt) : null,
+        answer: account.question.answer ? QUESTION.answers[account.question.answer].toLowerCase() : null,
+        answered: account.question.answeredAt ? moment(account.question.answeredAt) : null,
       },
     },
     page: page && {

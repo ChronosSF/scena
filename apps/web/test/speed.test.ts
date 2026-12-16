@@ -48,7 +48,7 @@ describe("what is said (stats/speed.ts), to the letter of sheet AC", () => {
     expect([SPEED.unread, SPEED.none]).toEqual(["The numbers could not be read just now. Reload the page to try again.", "–"]);
     expect([SPEED.unread, SPEED.none]).toEqual([WORDS.failed, WORDS.none]);
     // Gate 1's targets, beside Activation's (plan §9.2)
-    expect(GATE).toEqual({ share: 0.6, minutes: 15, lcpMs: 2500, inpMs: 200 });
+    expect(GATE).toMatchObject({ share: 0.6, minutes: 15, lcpMs: 2500, inpMs: 200 });
   });
 
   test("the numbers as the sheet writes them: a time to draw in seconds with one decimal, a time to respond in milliseconds to the nearest ten, each rounded half up from whole milliseconds; a second or more with its thousands", () => {

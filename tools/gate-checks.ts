@@ -225,7 +225,7 @@ export async function gateChecks({ chrome, origin, stack, check, out, here, secr
   await axeLooks(lia.page, "web account list", found);
   await lia.keys.clickOn('[data-ui="list-leave-here"]');
   const offLine = await settled(() => lia.page.eval<boolean>(`document.readyState === "complete" && !!document.querySelector('[data-ui="account-data"]') && !document.querySelector('[data-ui="account-list"]')`).catch(() => false), (gone) => gone, 10_000);
-  check("the account page's \"Your data\", for someone on the list (not drawn, for the founder): the strip's two sentences and \"Leave the list\", which takes her off it, the page drawn again without the line; Bo's untouched",
+  check("the account page's \"Your data\", for someone on the list (not drawn, approved on 16 December 2026): the strip's two sentences and \"Leave the list\", which takes her off it, the page drawn again without the line; Bo's untouched",
     !!line && line.includes(`${LIST.joined} ${LIST.joinedText(liaAddress)}`) && line.includes(LIST.leave) && offLine && (await listed(liaAddress)) === null && (await listed(boAddress)) === null, { line, offLine });
 
   // ── the offer again; by the keyboard, joined and left ────────────────────────────────────────────

@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { noteStep, type Activation, type Database, type Result } from "@scena/db";
 import type { StepAnswer } from "../activation/answer.ts";
-import { GATE, RANGES, WORDS, duration, funnelView, percent, rangeOf } from "../activation/funnel.ts";
+import { GATE, RANGES, WORDS, duration, funnelView, pc, percent, rangeOf, reaches } from "../activation/funnel.ts";
 import { signInStep, visitStep, type StepQueries } from "../activation/note.ts";
 import { CHANGED_KEY, HIDDEN_KEY, VISITOR_KEY, Visitor, type VisitorBrowser } from "../activation/visitor.ts";
 import { OTHER, USER, signedIn, untouchable } from "./stand-ins.ts";
@@ -233,6 +233,13 @@ describe("what /admin's funnel says (activation/funnel.ts)", () => {
       { title: "Sign-ups that publish", value: "61%", target: "Gate 1 asks for 60% or more", met: true },
       { title: "Median time, first visit to publish", value: "17 min", target: "Gate 1 asks for under 15 minutes", met: false }]);
     expect([GATE.share, GATE.minutes]).toEqual([0.6, 15]);
+  });
+
+  test("the share is judged as it is shown, as every share on /admin is (reaches): 179 of 300 (59.67%) shows \"60%\" and is met; 177 of 300 shows \"59%\" and is missed; its target written as \"Pages and Pro\" writes theirs (pc)", () => {
+    const at = (published: number) => funnelView(numbers({ signUps: 300, published })).facts[0];
+    expect([at(179), at(177), at(180)].map((f) => [f.value, f.met])).toEqual([["60%", true], ["59%", false], ["60%", true]]);
+    expect([reaches(179, 300, GATE.share), reaches(118, 300, 0.4), reaches(119, 300, 0.4)]).toEqual([true, false, true]);
+    expect([pc(GATE.share), pc(0.05), WORDS.shareTarget]).toEqual(["60%", "5%", "Gate 1 asks for 60% or more"]);
   });
 
   test("a bar is never wider than its track, and a share above nothing never reads as 0", () => {

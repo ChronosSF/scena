@@ -51,11 +51,13 @@ export async function accountOfSubscription(db: Pick<Database, "select">, id: st
 
 /**
  * Paid for, as far as Stripe says: `active` or `trialing`. The one place the rule is written: the
- * record of a plan's start (planChange), which plan an account is on (apps/web/account/plan.ts), and
- * which subscription the way back from a payment page may write (apps/web/billing/pro.ts).
+ * record of a plan's start (planChange), which plan an account is on (apps/web/account/plan.ts),
+ * which subscription the way back from a payment page may write (apps/web/billing/pro.ts), and (as
+ * PAID, in SQL) /admin's paying customers (gate.ts).
  */
-export const paidFor = (status: SubscriptionStatus): boolean => status === "active" || status === "trialing";
-/** Paid for, and the time paid for not over at `now`: a status says nothing of a time it does not cover (apps/web/account/plan.ts). */
+export const PAID: readonly SubscriptionStatus[] = ["active", "trialing"];
+export const paidFor = (status: SubscriptionStatus): boolean => PAID.includes(status);
+/** Paid for, and the time paid for not over at `now`: a status says nothing of a time it does not cover (apps/web/account/plan.ts; in SQL, gate.ts, payingNow). */
 export const payingAt = (sub: Pick<Subscription, "status" | "paidUntil">, now: number): boolean => paidFor(sub.status) && sub.paidUntil.getTime() > now;
 /** Ended at Stripe, for good: no grace, and nothing more to pay. */
 export const ended = (status: SubscriptionStatus): boolean => status === "canceled" || status === "incomplete_expired";

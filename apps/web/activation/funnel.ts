@@ -14,8 +14,17 @@ export type Range = (typeof RANGES)[number];
 /** The range a query string asks for, looked up in the list by equality: anything else is `otherwise`, 30 days for /admin (the stats page's is 7). */
 export const rangeOf = (asked: unknown, otherwise: Range = 30): Range => RANGES.find((d) => String(d) === asked) ?? otherwise;
 
-/** Gate 1's targets (plan §9.2): Activation's two, and the two of "Speed for visitors" (stats/speed.ts), p75 LCP and INP in milliseconds. */
-export const GATE = { share: 0.6, minutes: 15, lcpMs: 2500, inpMs: 200 } as const;
+/**
+ * Gate 1's targets (plan §9.2): Activation's two; the two of "Speed for visitors" (stats/speed.ts),
+ * p75 LCP and INP in milliseconds; and the six of "Pages and Pro" (gate/numbers.ts, item 23b):
+ * published pages, the share still in a bio and the share on Pro of the pages online for 30 days,
+ * paying customers, accounts waiting to publish their own drawings, and the share of answers "very
+ * disappointed", judged from `answers` answers.
+ */
+export const GATE = { share: 0.6, minutes: 15, lcpMs: 2500, inpMs: 200, published: 300, inBio: 0.4, onPro: 0.05, paying: 30, waiting: 50, very: 0.4, answers: 30 } as const;
+
+/** A target share as /admin writes it, in whole percents: "60%", "40%", "5%". */
+export const pc = (share: number): string => `${Math.round(share * 100)}%`;
 
 export const WORDS = {
   title: "Activation",
@@ -25,7 +34,7 @@ export const WORDS = {
   /** What each step's share is of: the step before it. */
   of: ["visits", "drafts", "sign-ins"],
   shareTitle: "Sign-ups that publish",
-  shareTarget: `Gate 1 asks for ${GATE.share * 100}% or more`,
+  shareTarget: `Gate 1 asks for ${pc(GATE.share)} or more`,
   shareNone: "No one signed up in this range.",
   timeTitle: "Median time, first visit to publish",
   timeTarget: `Gate 1 asks for under ${GATE.minutes} minutes`,
@@ -41,6 +50,14 @@ export function percent(part: number, whole: number): string {
   return p > 0 && p < 0.5 ? "<1%" : `${Math.round(p)}%`;
 }
 
+/**
+ * Whether `part` of `whole` reaches `target` as the share is shown (percent, in whole percents): a
+ * mark never disagrees with its number, as speed's do (stats/speed.ts), so "60%" is never shown
+ * missed and "59%" never met. Every share on /admin is judged so: Activation's, and since item 23b
+ * "Pages and Pro"'s (gate/numbers.ts).
+ */
+export const reaches = (part: number, whole: number, target: number): boolean => Math.round((part / whole) * 100) >= Math.round(target * 100);
+
 /** A time to publish in the words of the page: "under a minute", "17 min", "2 h 5 min", "3 days". */
 export function duration(seconds: number): string {
   const minutes = Math.round(seconds / 60);
@@ -51,8 +68,8 @@ export function duration(seconds: number): string {
 }
 
 export interface Row { label: string; count: number; share: string | null; width: number }
-/** A fact, its value, and its target: met, not met, or nothing to go by (`none` says why). */
-export interface Fact { title: string; value: string; target: string; met: boolean | null }
+/** A fact, its value, and its target: met, not met, or nothing to go by (`none` says why); `of`, for a share, what it is a share of (item 23b's quiet line under the value). */
+export interface Fact { title: string; value: string; target: string; met: boolean | null; of?: string }
 
 /** What the section shows for these numbers. */
 export function funnelView(a: Activation): { rows: Row[]; facts: [Fact, Fact] } {
@@ -67,7 +84,7 @@ export function funnelView(a: Activation): { rows: Row[]; facts: [Fact, Fact] } 
   }));
   const share: Fact = a.signUps === 0
     ? { title: WORDS.shareTitle, value: WORDS.none, target: WORDS.shareNone, met: null }
-    : { title: WORDS.shareTitle, value: percent(a.published, a.signUps), target: WORDS.shareTarget, met: a.published / a.signUps >= GATE.share };
+    : { title: WORDS.shareTitle, value: percent(a.published, a.signUps), target: WORDS.shareTarget, met: reaches(a.published, a.signUps, GATE.share) };
   const time: Fact = a.medianToPublish === null
     ? { title: WORDS.timeTitle, value: WORDS.none, target: WORDS.timeNone, met: null }
     : { title: WORDS.timeTitle, value: duration(a.medianToPublish), target: WORDS.timeTarget, met: a.medianToPublish < GATE.minutes * 60 };

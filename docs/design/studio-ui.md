@@ -358,7 +358,30 @@ the preview only, never to the export.
     focus is in a field that takes text; then as the pointer comes up or the focus leaves the
     field. It takes no focus and has no field, so no phone raises its keyboard for it. It is
     reached by Tab just after the top bar, and said once, politely, in the studio's live region
-    as it appears, never at a change.
+    as it appears, never at a change. Every strip is a region of its own, named by its first
+    sentence (item 23b), as everything else in the studio is in a landmark.
+  - **On drawings of one's own** (sheet AG, item 23b; [ADR 0024](../adr/0024-gate-numbers.md)),
+    where no page can be published yet, the strip offers the list of people waiting to publish
+    their own drawings: the same strip, a bell for its icon, its words wrapping where they need to.
+    Not signed in, once they have changed something, in the sign-in strip's place: "A page on your
+    own drawings cannot be published yet. Sign in and we can email you when it can." and "Sign
+    in", back to the studio. Signed in: "… We can email you when it can." and "Tell me when it
+    can", once each opening until they have joined, and only once the work holds something of the
+    person's own (the studio's own rule, `hasWork`: a drawing, a background or a lettered name of
+    theirs, words they typed), never on an untouched empty canvas; after the press, a check,
+    "You are on the list. We will email … when a page on your own drawings can be published." and
+    "Leave the list" (a ghost button). Each has its X, for that opening (the visitor's for the
+    visit, as the sign-in strip's). On a ready-made scene nothing of it. On a phone its words wrap,
+    to four lines for the offer and five for the joined form, with no shorter wording. What the sheet
+    does not draw of it (the offer waiting for work of one's own, the offer again after a leave, a
+    press that did not go through said as a toast, the strip as a region named by its first
+    sentence, its wrapping on a phone) the founder approved on 16 December 2026 ([ADR
+    0024](../adr/0024-gate-numbers.md), The words and states the sheet does not draw). The pictures
+    have a sample drawing on the canvas and a name typed.
+
+    <img src="studio-list-sign-in.png" alt="Not signed in, on drawings of their own: the list's strip in the sign-in strip's place" width="560">
+    <img src="studio-list-offer.png" alt="Signed in, on drawings of their own: the offer, Tell me when it can" width="560">
+    <img src="studio-list-joined.png" alt="After the press: You are on the list, and Leave the list" width="560">
   - **The question.** After sign-in, or at any opening, when the account has a page and this
     browser other work on it: "Which version do you want to keep?", "Your account has a page,
     and this browser has other work on it.", then two of the export dialog's choice rows, "The

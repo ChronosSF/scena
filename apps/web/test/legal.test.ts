@@ -63,10 +63,11 @@ async function given(operator: { name: string; postalAddress: string; privacyEma
 // and, for item 21 the same day, "Stripe tells us when a payment goes through or fails; if one fails, we email you.", the date the same,
 // approved by the founder with sheet AE ("Approve"); and, for item 22 on 15 December 2026, sheet AF's three places (the record and the domain given
 // to Cloudflare, Cloudflare's part at one's own domain, the domain's name held after a deletion), the date that day, approved by the founder
-// with sheet AF the same day ("Approve")
+// with sheet AF the same day ("Approve"); and, for item 23b on 16 December 2026, sheet AG's two sentences after "…if one fails, we email you."
+// (the list kept until it is left, and the one question with its answer), the date that day, approved by the founder with sheet AG the same day ("Approve")
 const PRIVACY_DRAFT = `# Privacy
 
-Last updated on 15 December 2026.
+Last updated on 16 December 2026.
 
 **In short**
 
@@ -92,7 +93,7 @@ You sign in with a link or a code sent to your address, or with Google, which th
 
 When you publish, and once a day while your page is published, we send the web addresses of your links to Google's Web Risk service, to check that they are safe. Nothing else about you or your page goes with them.
 
-If your page is taken down, we email you to say why. If you buy Pro, you pay on Stripe's page: we never see your card's number. To open that page we give Stripe your email address. We keep which plan you are on, until when it is paid, and Stripe's reference for you. Stripe tells us when a payment goes through or fails; if one fails, we email you.
+If your page is taken down, we email you to say why. If you buy Pro, you pay on Stripe's page: we never see your card's number. To open that page we give Stripe your email address. We keep which plan you are on, until when it is paid, and Stripe's reference for you. Stripe tells us when a payment goes through or fails; if one fails, we email you. If you ask to be told when your own drawings can be published, we keep that with your account until you leave the list. Once your page has been online for 30 days, we email you one question about Scena; if you answer, we keep your answer with your account.
 
 ## What the app counts
 
@@ -203,9 +204,9 @@ describe("the two pages' words (legal/texts.ts), as LegalPage.tsx draws them", (
     expect(await page("TERMS")).toBe(TERMS_DRAFT);
   });
 
-  test("each says when it was last changed: both on 15 December 2026, with one's own domain (approved by the founder with sheet AF that day)", async () => {
+  test("each says when it was last changed: the Privacy page on 16 December 2026, with Gate 1's list and question (approved by the founder with sheet AG that day); the Terms on 15 December 2026, with one's own domain (sheet AF)", async () => {
     const { PRIVACY, TERMS } = await import("../legal/texts.ts");
-    expect([PRIVACY.updated, TERMS.updated]).toEqual(["15 December 2026", "15 December 2026"]);
+    expect([PRIVACY.updated, TERMS.updated]).toEqual(["16 December 2026", "15 December 2026"]);
   });
 
   test("the Terms say Pro's prices as the pages charge them (billing/messages.ts, PRICES): a change of either is a change of both, with the Terms' date", async () => {

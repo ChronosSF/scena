@@ -5,7 +5,9 @@
 // (docs/adr/0016-abuse-controls.md), the addresses a deleted account's page held
 // (docs/adr/0017-legal-and-privacy.md), each day's counts of a page
 // (docs/adr/0018-nightly-rollup.md), an account's subscription at Stripe
-// (docs/adr/0021-pro.md), and a page's own domain (docs/adr/0023-domains.md), in plain Postgres. drizzle-kit writes
+// (docs/adr/0021-pro.md), a page's own domain (docs/adr/0023-domains.md), and Gate 1's list of
+// people waiting to publish their own drawings and its one question (docs/adr/0024-gate-numbers.md),
+// in plain Postgres. drizzle-kit writes
 // migrations/ from this file (`pnpm db:generate`), and `pnpm db:check` fails when the two
 // disagree. Why each column is the way it is: docs/adr/0005-database-package.md.
 //
@@ -50,6 +52,11 @@ export const users = pgTable("users", {
   // their page nor they have been seen for a while (handles.ts). Null until they first are, and
   // the release then goes by the page alone, as it did before this was kept. docs/adr/0008-handles.md
   lastSeenAt: at("last_seen_at"),
+  // Since when the account is on the list of people waiting to publish their own drawings (item
+  // 23b, gate.ts), or null: one fact of the account's own and when, written by its own press alone
+  // (the studio's strip, the account page) and cleared by "Leave the list" and by the deletion.
+  // docs/adr/0024-gate-numbers.md
+  waitingSince: at("waiting_since"),
 }, (t) => [
   // One live account per address. An account marked deleted lets go of its address, so the
   // person can sign up again while the deletion is carried out.
@@ -381,6 +388,30 @@ export const stripeEvents = pgTable("stripe_events", {
   id: text("id").primaryKey(),
   handledAt: at("handled_at").notNull().defaultNow(),
 }).enableRLS();
+
+export const questionAnswer = pgEnum("question_answer", ["very", "somewhat", "not"]);
+
+/**
+ * The one question of Gate 1 (plan §9.2, item 23b; gate.ts), one row an account and for good, so that
+ * an account is asked once: the SHA-256 of the random key its email's link carries (the key itself is
+ * kept nowhere, so that the table does not hold the links that answer it), when the email went (null
+ * while it is on its way, or was left so by a run that stopped between the two writes, and then never
+ * sent again), and the answer and when, which the page the link opens records and changes. No entry
+ * in audit_log. The row goes with its account, and before it, at the deletion's mark
+ * (account.ts, deleteAccount). docs/adr/0024-gate-numbers.md
+ */
+export const questions = pgTable("questions", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  keySha256: text("key_sha256").notNull(),
+  sentAt: at("sent_at"),
+  answer: questionAnswer("answer"),
+  answeredAt: at("answered_at"),
+}, (t) => [
+  unique("questions_key_unique").on(t.keySha256),
+  check("questions_key_rule", sql`${t.keySha256} ~ '^[0-9a-f]{64}$'`),
+  // an answer comes with when it was given
+  check("questions_answer_rule", sql`(${t.answer} is null) = (${t.answeredAt} is null)`),
+]).enableRLS();
 
 /** What was done, by whom, to what: publishes, domain changes, plan changes (plan §5). */
 export const auditLog = pgTable("audit_log", {

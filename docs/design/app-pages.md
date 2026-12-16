@@ -100,7 +100,7 @@ For whoever has the admin flag, the four steps from a visit to a publish, for Ga
 ## /admin: Speed for visitors
 
 Sheet AC, approved by the founder on 11 December 2026 ([ADR 0020](../adr/0020-speed-for-visitors.md)):
-a fourth section, last, under Activation: how fast published pages were for the people who opened
+a section, last, under Activation (and since item 23b under Pages and Pro): how fast published pages were for the people who opened
 them, by the week (Gate 1: p75 LCP under 2.5 s, p75 INP under 200 ms). Nothing new in the theme but
 one rule: the shell's section, heading and tally, `Fact` with Activation's target, and the stats
 page's table of days, which now lives in the shell for both (`.days`).
@@ -128,6 +128,51 @@ page's table of days, which now lives in the shell for both (`.days`).
   nothing else. The numbers could not be read (the SQL API failing, or no token for it, as on every
   server until the Cloudflare account exists): Activation's own news block.
 - Only the admin sees it; a page's owner does not.
+
+## /admin: Pages and Pro
+
+Sheet AG, approved by the founder on 16 December 2026 ([ADR 0024](../adr/0024-gate-numbers.md)):
+a section between Activation and Speed for visitors, with the rest of Gate 1's numbers (plan §9.2).
+Nothing new in the theme but one line: the shell's section, heading and tally, and `Fact` with
+Activation's target, `Fact` gaining the sheet's quiet line under a share's value (`of`, drawn as the
+shell's `.note`: `--ui-text-3` at 13 / 20). The pictures are the sheet's numbers, put into a database
+of their own (`tools/design-shots.ts`).
+
+<img src="app-admin-pages-light.png" alt="/admin's Pages and Pro with sheet AG's numbers: six facts, three met and three missed" width="560">
+<img src="app-admin-pages-dark.png" alt="The same, dark" width="560">
+<img src="app-admin-pages-375.png" alt="The same on a phone, 375 px" width="300">
+
+- "Pages and Pro" and "Today" in the tally's style; one sentence of what Gate 1 asks (`.about`);
+  six facts, two a row, one above the other on a phone: "Published pages", "Still in a bio", "On
+  Pro", "Paying customers", "Waiting to publish their own drawings", "Would be very disappointed
+  without Scena", each with Gate 1's target as Activation's facts have theirs (the check in
+  `--ui-ok`, the triangle in `--ui-warn`); the three shares with what they are a share of under the
+  value ("57 of 150 pages online for 30 days had Instagram or TikTok visits in the last 7 days");
+  "The pilot with eight illustrators is counted by hand." under them, as speed's closing note.
+- A share is met as it is shown, in whole percents, as speed's marks are and, since this item,
+  Activation's.
+- Nothing to go by: no page online for 30 days, "None yet" and "No page has been online for 30 days."
+  quietly for the two shares of the pages online; fewer than 30 answers, the share and its line, the
+  target quietly; no answer at all, "None yet" (not drawn; approved by the founder on 16 December
+  2026, with the other undrawn words of item 23b). The numbers could not be read: Activation's
+  own news block.
+
+## The one question's page
+
+Sheet AG ([ADR 0024](../adr/0024-gate-numbers.md)): `/question/<key>`, the page the one question's
+email links to, in the shell's card, no sign-in. The question as the card's title, and its three
+answers as the theme's buttons at the page's scale, one under another at the card's width, their
+words at the start (`.answers`, the sheet's, in the shell's stylesheet). A press: "Thank you." and the
+answer given, in lower case. A link that does not work, whatever the reason: "This link does not
+work any more." and "There is nothing to do: thank you all the same.", with the footer as every app
+page has it (the sheet's frame leaves it out). What the sheet does not draw here (the footer, the
+tab's name "One question about Scena", and "Your answer could not be recorded just now. Try again in
+a moment." above the buttons when a press is not recorded) the founder approved on 16 December 2026
+(ADR 0024, The words and states the sheet does not draw).
+
+<img src="app-question.png" alt="The question's page: How would you feel if you could no longer use Scena? and its three buttons" width="420">
+<img src="app-question-thanks.png" alt="After a press: Thank you. Your answer: very disappointed." width="420">
+<img src="app-question-gone.png" alt="A link that does not work any more" width="420">
 
 ## /admin: Reports and Taken down
 

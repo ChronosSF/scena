@@ -27,12 +27,17 @@
 // (docs/adr/0019-stats-page.md). And, for the same person, the last row of the inspector's "Words",
 // "Made with Scena" (StudioProps.badge, sheet AE): a switch on Pro, held on with the way to /pro on
 // Free, the plan as the server read it when the studio opened (docs/adr/0022-webhooks.md).
+// On drawings of one's own, which no page can be published on yet, the list of people waiting to
+// publish them (sheet AG, item 23b): offered in the strip to a signed-in person not on it, once each
+// opening, "Tell me when it can" joining it and "Leave the list" leaving it; and, to a visitor who has
+// changed something there, in the sign-in strip's place, with the way to sign in
+// (docs/adr/0024-gate-numbers.md, Decision 2).
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { unstable_isUnrecognizedActionError as isUnknownAction, useRouter } from "next/navigation";
-import { ChartColumn, CloudOff, ExternalLink, EyeOff, History, PenLine, TriangleAlert } from "lucide-react";
+import { Bell, ChartColumn, Check, CloudOff, ExternalLink, EyeOff, History, PenLine, TriangleAlert } from "lucide-react";
 import { suggestHandle } from "@scena/scene";
-import { Button, Studio, exposeForChecks, type StudioAddress, type StudioBadge, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving } from "@scena/studio";
+import { Button, Studio, exposeForChecks, hasWork, type StudioAddress, type StudioBadge, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving, type StudioWork } from "@scena/studio";
 import { browserStorage, visitorHere } from "../../activation/here.ts";
 import type { Visitor } from "../../activation/visitor.ts";
 import { checkAddress, claimAddress } from "../../address/actions.ts";
@@ -41,8 +46,10 @@ import { AddressPicker, notePutOff, putOff } from "../../address/picker.ts";
 import type { AccountPage } from "../../drafts/answer.ts";
 import { accountDraftRevision, saveDraftToAccount } from "../../drafts/actions.ts";
 import { BADGE } from "../../billing/messages.ts";
-import { AccountAutosave, CHANNEL, type Heard, type Keep } from "../../drafts/autosave.ts";
+import { AccountAutosave, CHANNEL, onReadyMadeScene, type Heard, type Keep } from "../../drafts/autosave.ts";
 import { BAR } from "../../drafts/messages.ts";
+import { joinTheList, leaveTheList } from "../../gate/actions.ts";
+import { LIST } from "../../gate/messages.ts";
 import { publishPage, publishVersionBefore, unpublishPage } from "../../publishing/actions.ts";
 import type { Published } from "../../publishing/answer.ts";
 import { DOWN, HINT, MENU, STRIP, revertSaid, said, type Face } from "../../publishing/messages.ts";
@@ -85,7 +92,7 @@ const timers = {
  * and asks the server at once what the account has now. Memory of this document, not storage: a
  * tab that only hears of a publish writes nothing in this browser.
  */
-const thisDocument = { opened: new Set<string>(), published: new Map<string, Published>() };
+const thisDocument = { opened: new Set<string>(), published: new Map<string, Published>(), listed: new Map<string, boolean>() };
 
 /** The page the route hands in, with what this document heard last is published of it. */
 const asLastHeard = (saved: AccountPage | null, email: string): AccountPage | null => {
@@ -164,10 +171,22 @@ function useAccountSaving(signedIn: SignedIn | null, saved: AccountPage | null, 
   // signed out while the studio is open (the slot's Sign out, or a session that ended)
   useEffect(() => { if (keeper && !signedIn) keeper.stop(); }, [keeper, signedIn]);
 
+  // The work open, as the studio last said (item 23b): whether it is on drawings of one's own (no
+  // ready-made scene), for a visitor's strip, null until the studio has opened and said; and whether
+  // it holds something of the person's own (the studio's own rule, hasWork: a drawing, a background
+  // or a lettered name of theirs, words they typed), for a signed-in person's offer of the list.
+  // Read as it opens, at each change, and at each save in this browser, which also follows work the
+  // host opened in place of what was open (the account's page, the work set aside).
+  const [ownHere, setOwnHere] = useState<boolean | null>(null);
+  const [workHere, setWorkHere] = useState(false);
+  const seeing = (work: StudioWork) => { setOwnHere(!onReadyMadeScene(work.scene)); setWorkHere(hasWork(work.scene, work.page)); };
   const saving: StudioSaving | undefined = keeper && signedIn
-    ? { words, onChange: (work) => { visitor?.changed(); keeper.changed(work); }, onSaved: keeper.saved, onOpen: (control) => { studio.current = control; keeper.open(control); } }
-    : visitor ? { words: null, onChange: visitor.changed } : undefined;
-  return { keeper, saving };
+    ? {
+      words, onChange: (work) => { visitor?.changed(); keeper.changed(work); seeing(work); }, onSaved: (work) => { keeper.saved(work); seeing(work); },
+      onOpen: (control) => { studio.current = control; keeper.open(control); seeing(control.work()); },
+    }
+    : visitor ? { words: null, onChange: (work) => { visitor.changed(); seeing(work); }, onOpen: (control) => seeing(control.work()) } : undefined;
+  return { keeper, saving, ownHere, workHere };
 }
 
 const noSubscribe = () => () => {};
@@ -264,22 +283,46 @@ function publishedMenu(published: Published | null, address: string | null, ask:
 }
 
 /**
- * The strip for a visitor who is not signed in, on a server with sign-in, once the work in this
- * browser has changed since the account last had it, until they hide it for this visit: the work
- * is in this browser only, and signing in keeps it in their account. Only a server with sign-in
- * has a Visitor (useVisitor), which is what says the work has changed. "Sign in" is a link the
- * router follows inside this document, as the top bar's is (AccountSlot.tsx).
+ * A visitor's strip, on a server with sign-in, once the work in this browser has changed since the
+ * account last had it, until they hide it for this visit; none until the studio has said which work
+ * it is open on (for someone signed out in place, their autosave's last word). Only a server with
+ * sign-in has a Visitor (useVisitor), which is what says the work has changed. On a ready-made scene
+ * the sign-in strip (signInBar); on drawings of their own the list's in its place (listSignInBar,
+ * item 23b). Each control is a link the router follows inside this document, as the top bar's is
+ * (AccountSlot.tsx), and comes back to the studio.
  */
-function signInBar(signedIn: boolean, changed: boolean, hidden: boolean, hide: () => void): StudioNotice | undefined {
-  if (signedIn || !changed || hidden) return undefined;
-  return {
-    icon: CloudOff, lead: BAR.lead, text: BAR.text, short: BAR.short, onHide: hide,
-    action: (
-      <Link className="btn" href={SIGN_IN} prefetch={false} data-ui="bar-sign-in">
-        <span className="hide-narrow">{BAR.action}</span><span className="show-narrow">{BAR.actionShort}</span>
-      </Link>
-    ),
-  };
+const visitorBar = (signedIn: boolean, ownHere: boolean | null, changed: boolean, hidden: boolean, hide: () => void): StudioNotice | undefined =>
+  signedIn || ownHere === null || !changed || hidden ? undefined : (ownHere ? listSignInBar : signInBar)(hide);
+
+/** On a ready-made scene: the work is in this browser only, and signing in keeps it in their account. */
+const signInBar = (hide: () => void): StudioNotice => ({
+  icon: CloudOff, lead: BAR.lead, text: BAR.text, short: BAR.short, onHide: hide,
+  action: (
+    <Link className="btn" href={SIGN_IN} prefetch={false} data-ui="bar-sign-in">
+      <span className="hide-narrow">{BAR.action}</span><span className="show-narrow">{BAR.actionShort}</span>
+    </Link>
+  ),
+});
+
+/** On drawings of their own: the list needs an account, so its control is the way to sign in, back to the studio, where the offer then is. */
+const listSignInBar = (hide: () => void): StudioNotice =>
+  ({ icon: Bell, lead: LIST.lead, text: LIST.signInText, onHide: hide, action: <Link className="btn" href={SIGN_IN} prefetch={false} data-ui="list-sign-in">{LIST.signIn}</Link> });
+
+/**
+ * The list's strip (sheet AG) for a person signed in when the studio opened, on drawings of their own
+ * (`kept` false: the account keeps a page on a ready-made scene alone) once the work holds something
+ * of theirs (`workHere`: the studio's own hasWork, so not on an untouched empty canvas, where nobody
+ * is working on drawings of their own yet), as this opening has it: the offer, with "Tell me when it
+ * can"; after the press, that they are on it, with the account's own address and "Leave the list"
+ * (quiet); or none, for someone on the list as the studio opened, or once it was closed. Its X closes
+ * it for this opening alone: the offer is there again at the next.
+ */
+type ListShown = "offer" | "joined" | "none";
+function listBar(email: string | null, kept: boolean, workHere: boolean, shown: ListShown, busy: boolean, press: (join: boolean) => void, close: () => void): StudioNotice | undefined {
+  if (email === null || kept || !workHere || shown === "none") return undefined;
+  return shown === "offer"
+    ? { icon: Bell, lead: LIST.lead, text: LIST.text, onHide: close, action: <Button onClick={() => press(true)} disabled={busy} data-ui="list-join">{LIST.join}</Button> }
+    : { icon: Check, lead: LIST.joined, text: LIST.joinedText(email), onHide: close, action: <Button variant="ghost" onClick={() => press(false)} disabled={busy} data-ui="list-leave">{LIST.leave}</Button> };
 }
 
 export default function MountedStudio({ signIn, signedIn, saved }: MountedStudioProps) {
@@ -288,7 +331,7 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
   }, []);
   const studio = useRef<StudioControl | null>(null);
   const visitor = useVisitor(signIn, !!signedIn);
-  const { keeper, saving } = useAccountSaving(signIn ? signedIn : null, saved, studio, visitor);
+  const { keeper, saving, ownHere, workHere } = useAccountSaving(signIn ? signedIn : null, saved, studio, visitor);
   const address = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getAddress ?? noAddress, noAddress);
   const kept = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getKept ?? noKept, noKept);
   const question = useSyncExternalStore(keeper?.subscribe ?? noSubscribe, keeper?.getQuestion ?? noQuestion, noQuestion);
@@ -299,6 +342,28 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
   const hidden = useSyncExternalStore(visitor?.subscribe ?? noSubscribe, visitor?.getHidden ?? noKept, noKept);
   // what this document heard last, for the studio opening again in it (thisDocument)
   useEffect(() => { if (signedIn && published) thisDocument.published.set(signedIn.email, published); }, [signedIn, published]);
+
+  // The list's strip for this opening (listBar): offered unless the account is on the list, as the
+  // server read it or as this document last heard (an old copy of the route says what it said then).
+  const [list, setList] = useState<ListShown>(() => (signedIn && !(thisDocument.listed.get(signedIn.email) ?? signedIn.waiting) ? "offer" : "none"));
+  const [listBusy, setListBusy] = useState(false);
+  const listing = useRef(false);
+  const pressList = async (join: boolean) => {
+    if (listing.current || !signedIn) return;
+    listing.current = true;
+    setListBusy(true);
+    try {
+      // an action the server does not know (a tab from before a deploy), or no answer: not done
+      const answer = await (join ? joinTheList() : leaveTheList()).catch(() => null);
+      if (answer?.ok) {
+        thisDocument.listed.set(signedIn.email, join);
+        setList(join ? "joined" : "offer");
+      } else studio.current?.say(join ? LIST.joinFailed : LIST.leaveFailed, "error");
+    } finally {
+      listing.current = false;
+      setListBusy(false);
+    }
+  };
 
   // the picker while it is open, and the address the page had when it opened; the ref is the
   // same, for the handlers, which may run before the next render
@@ -450,7 +515,8 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
   return (
     <>
       <Studio account={signIn ? <AccountSlot signedIn={signedIn} /> : undefined} saving={saving} address={addressRow(signIn, signedIn ? keeper : null, address, kept, account, publishedHint(published, differs), pick)} badge={badge}
-        notice={signInBar(!!signedIn, changed, hidden, () => visitor?.hide()) ?? takenDownBar(account, kept) ?? unpublishedBar(account, differs, address, revert)}
+        notice={visitorBar(!!signedIn, ownHere ?? (keeper ? !kept : null), changed, hidden, () => visitor?.hide()) ?? takenDownBar(account, kept) ?? unpublishedBar(account, differs, address, revert)
+          ?? listBar(signedIn && keeper ? signedIn.email : null, kept, workHere, list, listBusy, (join) => void pressList(join), () => setList("none"))}
         menu={moreMenu(signedIn && narrowBar ? () => router.push(STATS_PATH) : null, account, address, confirm)} publish={publishButton} fonts={fontsHere()} />
       {keeper ? <KeepDialog question={question} onKeep={keep} /> : null}
       {keeper ? <AddressDialog picker={picking?.picker ?? null} current={picking?.current ?? null} onClose={close} /> : null}

@@ -616,6 +616,8 @@ Build phase 2 only if most of these hold:
 
 If retention and monetisation hit but the phase 2 pull does not, the better next step may be more preset scenes and audiences rather than uploads. If retention misses, no amount of phase 2 fixes it; go back to the scene and the onboarding.
 
+Each signal but the pilot has a live number on `/admin`: activation (item 16, ADR 0010), performance in the field (item 19b, ADR 0020), and the rest in "Pages and Pro" (item 23b, ADR 0024): published pages; the retention proxy, of the pages online for 30 days (first published 30 or more days ago and published now) those with a view from Instagram's or TikTok's hosts in the 7 latest days counted; on Pro and paying customers, paid for now, the seven days after a failed payment not counted; the waitlist, offered in the studio to someone working on their own drawings, joined with an account; and the question, asked once by email 30 days after a page is first published and answered by a button on a page. The pilot is counted by hand.
+
 ### 9.3 Phase 2 outline (≈ 4 months at the same pace)
 
 Upload and processing pipeline (section 7.4), a canvas editor (place, scale, rotate, order, hotspot), slot creation from objects, palette mapping for sentinel colours, the scene lint with a visible score, private scenes per account. Test before building: the manual pilot above, plus three sessions watching illustrators try to prepare files (expect Procreate PNG exports, not SVG, which is why raster support is in scope from the start of phase 2).

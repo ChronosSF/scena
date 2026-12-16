@@ -48,9 +48,18 @@ export function linkRows(onPage: readonly { slot: string; name: string }[], clic
  * browser names it, or an app as Chrome on Android names the one a page was opened from
  * (android-app://com.instagram.android/). Any other host is shown as its address.
  */
+const INSTAGRAM = { name: "Instagram", hosts: ["instagram.com", "www.instagram.com", "l.instagram.com", "com.instagram.android"] } as const;
+const TIKTOK = { name: "TikTok", hosts: ["tiktok.com", "www.tiktok.com", "m.tiktok.com", "com.zhiliaoapp.musically"] } as const;
+/**
+ * Instagram's and TikTok's hosts, the one list of them: a view whose referrer's host is one of these,
+ * compared whole, is a visit from a bio, for Gate 1's "Still in a bio" (gate/numbers.ts, item 23b),
+ * and the rollup keeps their views by name whatever else a day holds (rollup.ts).
+ * docs/adr/0024-gate-numbers.md, Decision 1
+ */
+export const BIO_HOSTS: readonly string[] = [...INSTAGRAM.hosts, ...TIKTOK.hosts];
 export const SITES: readonly { name: string; hosts: readonly string[] }[] = [
-  { name: "Instagram", hosts: ["instagram.com", "www.instagram.com", "l.instagram.com", "com.instagram.android"] },
-  { name: "TikTok", hosts: ["tiktok.com", "www.tiktok.com", "m.tiktok.com", "com.zhiliaoapp.musically"] },
+  INSTAGRAM,
+  TIKTOK,
   { name: "Facebook", hosts: ["facebook.com", "www.facebook.com", "m.facebook.com", "l.facebook.com", "lm.facebook.com", "com.facebook.katana"] },
   { name: "Threads", hosts: ["threads.net", "www.threads.net", "l.threads.net", "threads.com", "www.threads.com", "l.threads.com", "com.instagram.barcelona"] },
   { name: "YouTube", hosts: ["youtube.com", "www.youtube.com", "m.youtube.com", "com.google.android.youtube"] },

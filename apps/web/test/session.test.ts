@@ -180,15 +180,20 @@ describe("a page", () => {
       cookie = cookieValue(session(600));
       read = async () => profile;
       vi.resetModules();
-      const opened = { signIn: true, signedIn: { email: USER.email, pro: false }, saved: { pageId: page.id, revision: 4, page: page.draft, address: "pia", savedAt: Date.UTC(2026, 10, 24, 13, 2), published: { status: "draft" } } };
+      const opened = { signIn: true, signedIn: { email: USER.email, pro: false, waiting: false }, saved: { pageId: page.id, revision: 4, page: page.draft, address: "pia", savedAt: Date.UTC(2026, 10, 24, 13, 2), published: { status: "draft" } } };
       expect(await (await import("../auth/server.ts")).studioAccount()).toEqual(opened);
       // the studio opening counts as the person being seen, from the profile just read: no second read
       expect(seen).toEqual([profile]);
       // on Pro, as the row says it now
       sub = { plan: "pro", status: "active", paidUntil: new Date(Date.now() + 86_400_000), graceUntil: null };
       vi.resetModules();
-      expect((await (await import("../auth/server.ts")).studioAccount()).signedIn).toEqual({ email: USER.email, pro: true });
+      expect((await (await import("../auth/server.ts")).studioAccount()).signedIn).toEqual({ email: USER.email, pro: true, waiting: false });
       sub = null;
+      // on the list of people waiting to publish their own drawings (item 23b), as the profile says it: the studio offers it no more
+      read = async () => ({ ...profile, waitingSince: new Date() });
+      vi.resetModules();
+      expect((await (await import("../auth/server.ts")).studioAccount()).signedIn).toEqual({ email: USER.email, pro: false, waiting: true });
+      read = async () => profile;
       seen.length = 1;
       // and a last-seen time that cannot be written keeps nothing from opening, and goes to the log
       noteSeen = async () => { throw new Error("connection refused"); };

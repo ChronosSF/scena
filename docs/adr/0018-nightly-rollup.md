@@ -149,6 +149,10 @@ beacons for a page's ids, so how many groups a page's day has is in a stranger's
   that link into "other links" for the day; and a flood on one page can push the smallest groups of
   the other pages of its batch past the answer's 10,000, which are then counted, for that day, as
   their page's rest. Totals, devices and kinds are never lost.
+- **Except Instagram's and TikTok's views (item 23b)**, which Gate 1's "Still in a bio" looks for:
+  asked for on their own, a third query a batch (`bioQuery`, their eight hosts and three devices a
+  page at most, so no limit), and kept by name beside the 100 largest, never folded into the rest. At
+  most 24 rows more a page a day, so 228 ([ADR 0024](0024-gate-numbers.md), Decision 1).
 
 ## Decision 6: counting, and the SQL API
 
@@ -277,12 +281,14 @@ first deploy with the token set, and once a day with views has been counted (the
 
 ## Costs and risks
 
-- **Queries**: two a batch of 200 pages a day counted. At the plan's scale (10,000 pages ever
-  published, §6.5) a night is 100 queries; how long each takes is not known without the account. A
+- **Queries**: two a batch of 200 pages a day counted; three since item 23b, asked at once, the
+  third for Instagram's and TikTok's views, kept by name whatever else a day holds ([ADR
+  0024](0024-gate-numbers.md), Decision 1). At the plan's scale (10,000 pages ever
+  published, §6.5) a night is 100 queries (150 since item 23b); how long each takes is not known without the account. A
   first run after a deploy, or after a long outage, has up to 80 days to count and takes as many nights
   as its time allows. Each POST to the SQL API is a read query, the same price whatever it reads
   (Cloudflare's pricing page, 11 December 2026: Workers Paid includes a million a month, then $1 a
-  million; not billed yet): some 3,000 a month at that scale, inside what is included, beside the
+  million; not billed yet): some 3,000 a month at that scale (4,500 since item 23b), inside what is included, beside the
   dashboard's own.
 - **The links' part gives up 120 s of each run** to the deletions and the counts (Decision 1): at
   scale it reaches fewer pages a night than it would with the whole run, and its `waiting` says when

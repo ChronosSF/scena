@@ -38,13 +38,15 @@ import { addressesToCheck, sceneOf, unsafeStops } from "./rules.ts";
  * route's limit (app/nightly/route.ts, maxDuration, `seconds`), which Vercel allows on every plan,
  * less the longest one piece can take (a page's Web Risk lookups, 4 s; a take-down's KV write, and
  * the mend of one that failed, 5 s each; the email, 5 s; or a render's drawing, its two uploads and
- * its KV write; a day's batch of counts, two SQL API queries of 10 s at most and a write), so that
+ * its KV write; a day's batch of counts, three SQL API queries asked at once, 10 s at most, and a
+ * write; the one question's email, 5 s, and its two writes), so that
  * the run answers before it is cut off. `linksMs`: how long the links' part (the links, then the
  * addresses) may go on starting a page's work: every live page is due each night and the part would
  * use the whole run once there are more than it can reach, so the last 120 s of starts are kept for
  * what follows it, the deletions that stopped and the counts (docs/adr/0018-nightly-rollup.md), which
- * otherwise would get none, night after night. A steady night's counts at the plan's scale are some
- * 100 queries; a deletion to finish is rare. Pro's ends the clock brings (billing/nightly.ts, a
+ * otherwise would get none, night after night, and the one question last (gate/question.ts). A steady
+ * night's counts at the plan's scale are some 150 queries (100 before item 23b kept Instagram's and
+ * TikTok's views by name); a deletion to finish is rare. Pro's ends the clock brings (billing/nightly.ts, a
  * render each, as an address's) go first, within the links' share.
  */
 export const NIGHTLY = { seconds: 300, startMs: 270_000, linksMs: 150_000 } as const;

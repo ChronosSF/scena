@@ -22,8 +22,11 @@
 // they were. The links' part starts pages only during its share of the run (NIGHTLY.linksMs, 150 s),
 // since every live page is due each night and it would otherwise take the whole run once there are
 // more than one run reaches; the deletions and the counts start work until the run's own mark
-// (NIGHTLY.startMs, 270 s). What any part could not reach waits, said as `waiting` in the answer and
-// the log. Its answer is the run's numbers, which go to the server's log too; it names no page,
+// (NIGHTLY.startMs, 270 s). Last, with what time the others leave, Gate 1's one question, asked by
+// email of each account whose page has been online for 30 days, once, ASKED_A_NIGHT at most
+// (gate/question.ts, askQuestions; docs/adr/0024-gate-numbers.md): on a server with no email service,
+// or no address of its own for the link, nobody, which the log says, and why. What any part could
+// not reach waits, said as `waiting` in the answer and the log. Its answer is the run's numbers, which go to the server's log too; it names no page,
 // link, address or account. A part that could not run or stopped makes it answer an error (503 for
 // no publishing or no counting, 500 for a stop), after the others have run.
 //
@@ -40,6 +43,8 @@ import { plansQueries } from "../../billing/queries.ts";
 import { domainsNightly, type DomainsRun } from "../../domains/domains.ts";
 import { domainsNightlyQueries } from "../../domains/queries.ts";
 import { whatFailed } from "../../drafts/save.ts";
+import { askQueries } from "../../gate/queries.ts";
+import { askQuestions, type AskedRun } from "../../gate/question.ts";
 import { followPlanFor } from "../../publishing/decide.ts";
 import { mayRun } from "../../publishing/job.ts";
 import { takeDownQueries } from "../../publishing/queries.ts";
@@ -115,17 +120,29 @@ export async function GET(request: Request): Promise<Response> {
       console.error(`nightly: the counts could not be made: ${whatFailed(e)}`);
     }
   }
+  // the one question, last: what it does not reach in time waits for the next night
+  let questions: AskedRun | null = null;
+  const aq = askQueries();
+  if ("why" in aq) console.warn(`nightly: ${aq.why}, so nobody was asked the question`);
+  else {
+    try {
+      questions = await askQuestions(aq.q, inTime);
+    } catch (e) {
+      console.error(`nightly: nobody could be asked the question: ${whatFailed(e)}`);
+    }
+  }
   const said = [
     plans && `Pro ended by the clock ${plans.lapsed}, lines given back ${plans.lines}, still waiting ${plans.waiting}, events forgotten ${plans.forgotten}`,
     domains && `domains read ${domains.read}, 14 days begun ${domains.ending}, kept ${domains.kept}, disconnected ${domains.disconnected}, deleted at Cloudflare ${domains.dropped}, holds ended ${domains.holdsEnded}, still waiting ${domains.waiting}`,
     run && `checked ${run.checked}, taken down ${run.takenDown}, could not be checked ${run.unchecked}, followed ${run.followed}, still waiting ${run.waiting}`,
     deletions && `deletions finished ${deletions.finished}, still waiting ${deletions.waiting}, holds ended ${deletions.holdsEnded}`,
     counts && countsSaid(counts),
+    questions && `asked the question ${questions.asked}, not taken by the email service ${questions.failed}, still waiting ${questions.waiting}`,
   ].filter(Boolean);
   if (said.length) console.log(`nightly: ${said.join("; ")}; ${took()}`);
   if (!q.outside || !c.ask) return new Response(null, { status: 503 });
-  if (!plans || !domains || !run || !deletions || !counts) return new Response(null, { status: 500 });
-  return Response.json({ ...run, plans, domains, deletions, counts });
+  if (!plans || !domains || !run || !deletions || !counts || ("q" in aq && !questions)) return new Response(null, { status: 500 });
+  return Response.json({ ...run, plans, domains, deletions, counts, questions });
 }
 
 /** Every other method: nothing here. */

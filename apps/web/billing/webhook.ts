@@ -26,14 +26,15 @@
 //    begins the seven days (packages/db, graceAfter): Stripe keeps no order among its events.
 // 8. After the answer (the route's `after`), what is slow and can wait, by what the write came to
 //    (afterWrite, one rule for the five): the email when the write began the seven days, and the
-//    page's "Made with Scena" back when the row as written makes the account Free. Either failing is
-//    logged, and the change stands; the nightly job puts the line back where this could not
-//    (nightly.ts).
+//    page's "Made with Scena" back when the row as written makes the account Free; and the account's
+//    domain following the plan (item 22): its 14 days begun on Free, their day cleared on Pro. Any of
+//    them failing is logged, and the change stands; the nightly job puts the line back, and begins or
+//    ends the 14 days, where this could not (nightly.ts, domains/domains.ts).
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Noted, Subscription } from "@scena/db";
 import { ACCOUNT_PATH } from "../account/answer.ts";
-import { GRACE_MS, planOf } from "../account/plan.ts";
+import { GRACE_MS, planOf, proEndedAt, type Plan } from "../account/plan.ts";
 import { whatFailed } from "../drafts/save.ts";
 import type { Mailer } from "../publishing/outside.ts";
 import { paymentFailedEmail } from "./messages.ts";
@@ -92,6 +93,10 @@ export interface EventQueries extends BillingQueries {
   mail: Mailer;
   /** The account's page given its badge back, the account being Free (publishing/decide.ts, followPlanFor), where publishing is set up; nothing for a page that has it. */
   lineBack(userId: string): Promise<void>;
+  /** What follows the plan for the account's domain (domains/domains.ts, domainFollows): on Free its 14 days begun from `ended`, when Pro ended (account/plan.ts, proEndedAt), once, with their email; on Pro their day cleared. */
+  domainFollows(userId: string, plan: Plan, ended: number): Promise<void>;
+  /** Whether the account's page has a domain connected (item 22): the failed payment's email then says it keeps working for its 14 days. */
+  hasDomain(userId: string): Promise<boolean>;
 }
 
 /** The answer's status, and what is done after it has gone. */
@@ -120,15 +125,19 @@ async function rowAgain(q: EventQueries, stripe: NonNullable<EventQueries["strip
  * What is done after the answer, by what a handler's write came to, the one rule for the five: the
  * write began the seven days (`plan.payment-failed`), the email, once; the row as written makes the
  * account Free (an end, the tries run out after the seven days, a first payment not confirmed), the
- * page's "Made with Scena" back, which does nothing for a page that has it. Nothing when the write
- * was another's (`seen`) or kept out (`kept`).
+ * page's "Made with Scena" back, which does nothing for a page that has it. And for the account's
+ * domain (item 22), whatever the plan the row makes: on Free its 14 days begun by the first write to
+ * find it so, from when Pro ended (the seven days' end when they ran out, otherwise this write's
+ * moment: account/plan.ts, proEndedAt), with their email, and on Pro their day cleared, each nothing
+ * for an account with no domain. Nothing when the write was another's (`seen`) or kept out (`kept`).
  */
 function afterWrite(q: EventQueries, done: Written | null): After {
   if (!done || done.noted.seen || done.noted.kept) return undefined;
-  const { userId, row, now } = done, until = row.graceUntil;
-  if (done.noted.recorded === "plan.payment-failed" && until) return () => emailOwner(q, userId, now, until);
-  if (planOf(row, now) === "free") return () => q.lineBack(userId).catch((e: unknown) => { console.error(`billing: the page was not given its badge back: ${whatFailed(e)}`); });
-  return undefined;
+  const { userId, row, now } = done, until = row.graceUntil, plan = planOf(row, now);
+  const domain = () => q.domainFollows(userId, plan, proEndedAt(row, now)).catch((e: unknown) => { console.error(`billing: the domain did not follow the plan: ${whatFailed(e)}`); });
+  if (done.noted.recorded === "plan.payment-failed" && until) return async () => { await emailOwner(q, userId, now, until); await domain(); };
+  if (plan === "free") return async () => { await q.lineBack(userId).catch((e: unknown) => { console.error(`billing: the page was not given its badge back: ${whatFailed(e)}`); }); await domain(); };
+  return domain;
 }
 
 /** A subscription's, or an invoice's subscription's, event: the row's read again and written, and what follows it. */
@@ -167,7 +176,7 @@ async function emailOwner(q: EventQueries, userId: string, failed: number, until
     const to = await q.emailOf(userId);
     if (to === null) { console.error("billing: the account has no address any more, so nobody was emailed of its failed payment"); return; }
     if (!q.site) throw new Error("this server has no address of its own to send the account to");
-    await q.mail.send({ to, ...paymentFailedEmail({ failed: new Date(failed), until, account: `${q.site}${ACCOUNT_PATH}`, page: await q.liveAt(userId), now: q.now() }) });
+    await q.mail.send({ to, ...paymentFailedEmail({ failed: new Date(failed), until, account: `${q.site}${ACCOUNT_PATH}`, page: await q.liveAt(userId), domain: await q.hasDomain(userId), now: q.now() }) });
   } catch (e) {
     console.error(`billing: the account was not emailed of its failed payment: ${whatFailed(e)}`);
   }

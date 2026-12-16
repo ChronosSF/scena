@@ -1,0 +1,19 @@
+/* Controls the studio's dialogs and the app's own pages share, in the theme's tokens alone. */
+
+/* A button's faces laid over each other, each its icon and words, centred, so that the button is as
+   wide as the widest and nothing beside it moves as it changes: the Publish button's three
+   (PublishButton.tsx, sheet G) and "Copy" and "Copied" (CopyButton.tsx: the dialog after Publish,
+   sheet I, and a domain's record, sheet AF). */
+.faces { display: inline-grid; }
+/* they change places at once (the theme's reduced-motion rule would give visibility a transition) */
+.face { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: none; }
+/* the faces not shown keep their room */
+.room { visibility: hidden; }
+.ok { color: var(--ui-ok); }
+
+/* A field with its button beside it: the dialog after Publish's address and "Copy" (sheet I), and the
+   account page's domain and "Connect" (sheet AF). A grid item of the field: it may be narrower than
+   what is in it, and the field gives way, not the button. */
+.beside { display: flex; gap: var(--ui-2); min-width: 0; }
+.beside > :global(.input) { flex: 1; min-width: 0; }
+.beside > :global(.btn) { flex: none; }

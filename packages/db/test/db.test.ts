@@ -12,18 +12,18 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate as applyMigrations } from "drizzle-orm/postgres-js/migrator";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, allowPublishing, changeHandle, countsBy, countsByDay, createPage, createUser, daysCounted, dismissReports, hasCounts, fileReport, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, noteSubscription, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
+import { activationFunnel, allowPublishing, changeHandle, connectDomain, countsBy, countsByDay, createPage, createUser, daysCounted, dismissReports, hasCounts, fileReport, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, noteSubscription, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
 import { brokenUnique, serverError } from "../src/result.ts";
 import { LINKS_CHECKED_EVERY_HOURS } from "../src/revisions.ts";
-import { activationSteps, auditLog, handlesHeld, handlesReserved, pageRevisions, pageStatsDaily, pageStatsDays, pages, publishAttempts, reports, subscriptions, users } from "../src/schema.ts";
+import { activationSteps, auditLog, domains, handlesHeld, handlesReserved, pageRevisions, pageStatsDaily, pageStatsDays, pages, publishAttempts, reports, subscriptions, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const draftAt = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
-const TABLES = ["activation_steps", "audit_log", "handles_held", "handles_reserved", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "publish_attempts", "reports", "stripe_events", "subscriptions", "users"];
+const TABLES = ["activation_steps", "audit_log", "domains", "handles_held", "handles_reserved", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "publish_attempts", "reports", "stripe_events", "subscriptions", "users"];
 /** A revision made ready, as the publish pipeline makes one before it publishes: an id, and its file's hash. */
 const made = (): Made => ({ id: randomUUID(), htmlSha256: createHash("sha256").update(randomUUID()).digest("hex") });
 /** An answer that went through, or the test fails with what it was. */
@@ -134,7 +134,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const type = (table: string, column: string) => columns.find((c) => c.table_name === table && c.column_name === column)?.udt_name;
       for (const [table, column] of [["users", "email"], ["pages", "handle"], ["pages", "previous_handle"], ["handles_reserved", "handle"], ["handles_held", "handle"]]) expect(type(table!, column!), `${table}.${column}`).toBe("citext");
       const times = columns.filter((c) => c.column_name.endsWith("_at"));
-      expect(times).toHaveLength(15);
+      expect(times).toHaveLength(18);
       for (const c of times) expect(c.data_type, `${c.table_name}.${c.column_name}`).toBe("timestamp with time zone");
       expect(type("pages", "draft")).toBe("jsonb");
     });
@@ -963,7 +963,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await publicationOf(db, page!)).toEqual(r.publication);
       expect((await entries(pia)).at(-1)).toEqual({ action: "page.publish", userId: pia.user.id, meta: { revision: live.id, number: 1 } });
       // another person's page is no one's to read
-      expect(await publicationOf(db, { ...page!, userId: (await person()).id })).toEqual({ status: "published", live: null, before: null, takenDown: null });
+      expect(await publicationOf(db, { ...page!, userId: (await person()).id })).toEqual({ status: "published", live: null, before: null, takenDown: null, domain: null });
     });
 
     test("publishing what is live already changes nothing and writes nothing, also after a draft typed back to it; a draft that differs is a new revision, numbered on", async () => {
@@ -1040,7 +1040,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const pia = await pageFor("rev-down");
       const live = published(await publish(pia)).publication.live!;
       const down = published(await unpublish(pia));
-      expect([down.changed, down.publication]).toEqual([true, { status: "unpublished", live: null, before: null, takenDown: null }]);
+      expect([down.changed, down.publication]).toEqual([true, { status: "unpublished", live: null, before: null, takenDown: null, domain: null }]);
       const page = await getPageByUser(db, pia.user.id);
       expect([page!.status, page!.publishedRevisionId, page!.handle, page!.draftRevision]).toEqual(["unpublished", null, "rev-down", pia.page.draftRevision]);
       expect((await revisionsOf(pia)).map((r) => r.id)).toEqual([live.id]);
@@ -1051,7 +1051,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       // never published: it stays a draft, so that its address is released as an unused one's is (handles.ts)
       const fresh = await pageFor("rev-never");
       const untouched = await everything(fresh);
-      expect(published(await unpublish(fresh))).toEqual({ ok: true, changed: false, publication: { status: "draft", live: null, before: null, takenDown: null } });
+      expect(published(await unpublish(fresh))).toEqual({ ok: true, changed: false, publication: { status: "draft", live: null, before: null, takenDown: null, domain: null } });
       expect(await everything(fresh)).toEqual(untouched);
       // and published again, it is a new revision
       expect(published(await publish(pia)).publication).toMatchObject({ status: "published", live: { number: 2 } });
@@ -1210,7 +1210,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(ok(await follow(pia, null))).toMatchObject({ changed: false, publication: { status: "unpublished", live: null } });
       const fresh = await pageFor("fol-never");
       await claim(fresh, "fol-never-2");
-      expect(ok(await follow(fresh, null))).toEqual({ ok: true, changed: false, publication: { status: "draft", live: null, before: null, takenDown: null } });
+      expect(ok(await follow(fresh, null))).toEqual({ ok: true, changed: false, publication: { status: "draft", live: null, before: null, takenDown: null, domain: null } });
     });
 
     test("the walk: A, then B; a change of address; from B, the version before is A, rendered at the page's address; from A, no earlier; the same request twice changes nothing; forward by a new publish, then back through B and A at this address; back to a held address, A as it was there", async () => {
@@ -1371,7 +1371,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const told: (AtTheEdge & { seenOutside: string | null })[] = [];
       const tell: TellEdge = async (page) => {
         const [outside] = await db.select({ live: pages.publishedRevisionId }).from(pages).where(eq(pages.id, page.id));
-        told.push({ id: page.id, handle: page.handle, previousHandle: page.previousHandle, handleChangedAt: page.handleChangedAt, status: page.status, publishedRevisionId: page.publishedRevisionId, seenOutside: outside?.live ?? null });
+        told.push({ id: page.id, handle: page.handle, previousHandle: page.previousHandle, handleChangedAt: page.handleChangedAt, domain: page.domain, status: page.status, publishedRevisionId: page.publishedRevisionId, seenOutside: outside?.live ?? null });
         if (fail) throw fail;
       };
       return { told, tell };
@@ -1540,7 +1540,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect((await entries(pia)).at(-1)).toEqual({ action: "page.take-down", userId: null, meta: { by: "check", links: LINKS, revision: live.id } });
       expect(told).toEqual([{ live: null, status: "unpublished", outside: live.id }]);
       // what is published of it says so, read from its row
-      expect(await publicationOf(db, page)).toEqual({ status: "unpublished", live: null, before: null, takenDown: page.takenDown });
+      expect(await publicationOf(db, page)).toEqual({ status: "unpublished", live: null, before: null, takenDown: page.takenDown, domain: null });
       // asked twice (two runs at once, one after the other): nothing changes, the edge told again
       const once = await everything(pia);
       expect(ok(await byCheck(pia, live.id, tell))).toMatchObject({ changed: false, publication: { takenDown: page.takenDown } });
@@ -1602,7 +1602,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       // allowed again
       const allowed = ok(await allowPublishing(db, { pageId: pia.page.id, adminId: admin.id }));
       const after = (await getPageByUser(db, pia.user.id))!;
-      expect([allowed.changed, allowed.publication, after.status, after.takenDown]).toEqual([true, { status: "unpublished", live: null, before: null, takenDown: null }, "unpublished", null]);
+      expect([allowed.changed, allowed.publication, after.status, after.takenDown]).toEqual([true, { status: "unpublished", live: null, before: null, takenDown: null, domain: null }, "unpublished", null]);
       expect((await entries(pia)).at(-1)).toEqual({ action: "page.allow-publishing", userId: admin.id, meta: { reason: "phishing" } });
       const once = await everything(pia);
       expect(ok(await allowPublishing(db, { pageId: pia.page.id, adminId: admin.id })).changed).toBe(false);
@@ -2151,6 +2151,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       await setDayCounts(db, { day: "2026-12-07", pageIds: [page.id], rows: [{ pageId: page.id, slotId: "", device: "phone", referrerHost: "", count: 1 }] });
       await noteDayCounted(db, "2026-12-07");
       await noteSubscription(db, user.id, { customer: "cus_Private1", subscription: "sub_Private1", plan: "pro", every: "year", status: "active", paidUntil: new Date(Date.now() + 60_000), cancelling: false }, { event: "evt_Private1" });
+      expect((await connectDomain(db, { pageId: page.id, userId: user.id, hostname: "links.private-page.com", at: { cloudflareId: "cf-private", status: "pending", sslStatus: "pending_validation" } })).ok).toBe(true);
       for (const table of TABLES) {
         const [{ n }] = await rows<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`) as [{ n: number }];
         expect(n, `rows in ${table}, as the owner`).toBeGreaterThan(0);
@@ -2192,7 +2193,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         pageStatsDaily: await tx.select().from(pageStatsDaily),
         pageStatsDays: await tx.select().from(pageStatsDays),
         subscriptions: await tx.select().from(subscriptions),
-      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [], reports: [], handlesHeld: [], pageStatsDaily: [], pageStatsDays: [], subscriptions: [] });
+        domains: await tx.select().from(domains),
+      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [], reports: [], handlesHeld: [], pageStatsDaily: [], pageStatsDays: [], subscriptions: [], domains: [] });
 
       // changes: nothing to change
       expect(await asOutsider(async (tx) => [
@@ -2215,7 +2217,9 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         await tx.update(pageStatsDaily).set({ count: 1_000_000 }).returning({ day: pageStatsDaily.day }),
         await tx.delete(pageStatsDaily).returning({ day: pageStatsDaily.day }),
         await tx.delete(pageStatsDays).returning({ day: pageStatsDays.day }),
-      ])).toEqual([[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []]);
+        await tx.update(domains).set({ heldUntil: new Date(0) }).returning({ hostname: domains.hostname }),
+        await tx.delete(domains).returning({ hostname: domains.hostname }),
+      ])).toEqual([[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []]);
 
       // inserts: refused by the row-level security check, not by a missing privilege
       const refusedBySecurity = /new row violates row-level security policy/;
@@ -2228,6 +2232,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await refusal(asOutsider((tx) => tx.insert(publishAttempts).values({ userId: user.id })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(reports).values({ pageId: page.id, reason: "other", text: "" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(handlesHeld).values({ handle: "intruder", heldUntil: new Date() })))).toMatch(refusedBySecurity);
+      expect(await refusal(asOutsider((tx) => tx.insert(domains).values({ hostname: "intruder.com", heldUntil: new Date() })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(pageStatsDaily).values({ pageId: page.id, day: "2026-12-08", slotId: "", device: "phone", referrerHost: "intruder.example", count: 1 })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(pageStatsDays).values({ day: "2026-12-08" })))).toMatch(refusedBySecurity);
 

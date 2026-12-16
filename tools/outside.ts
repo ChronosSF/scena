@@ -69,6 +69,20 @@
 //   Each event and the app's answer to it is kept in `events`. With no app given, an event is kept and
 //   sent nowhere.
 //
+// - Cloudflare for SaaS's custom hostnames (item 22, apps/web/domains/cloudflare.ts), as its public
+//   pages say them (read on 15 December 2026; tools/out/handouts/item-22-cloudflare-notes.md): under
+//   /client/v4/zones/<zone>/custom_hostnames, a zone id and a token of their own made up at each start,
+//   the token as a bearer token, answers in Cloudflare's envelope (`success`, `errors`, `result`).
+//   POST makes one of a `hostname` with `ssl` { method: "http", type: "dv" } and nothing else, `pending`
+//   with its certificate `pending_validation`; one of that name already is 409 with 1406, past the
+//   zone's quota (`quota`, 100 as the plans include) 403 with 1404, a name with a letter that is not
+//   ASCII 400 with 1408, and a name the pages say Cloudflare refuses (an IP address, a reserved ending,
+//   example.com and its kind, the zone's own) 400. GET by `hostname` lists it, GET by id reads it,
+//   PATCH by id with the same `ssl` asks again (`again` counts it), DELETE by id removes it; an id it
+//   has not, 404. What happens to a hostname is the checks' to say (DomainsHere.say): its record found
+//   (`active`), its certificate issued (`ssl` `active`), its record gone (`moved`), blocked. What it was
+//   sent is kept in `seen` without the token.
+//
 // `store` is the local Worker's own KV and R2 (apps/edge/local.ts), so that a page the pipeline
 // publishes is then served by the Worker at its address; or maps of a test's own (memoryStore).
 // Each request is kept in `seen`, as the wire carried it, and `fail` makes a service fail as a
@@ -81,6 +95,7 @@ import type { AddressInfo } from "node:net";
 import type { LocalBindings } from "../apps/edge/local.ts";
 import { DATASET, SPEED_DATASET } from "../apps/edge/src/contract.ts";
 import { BACK, PRICES, proPath, WEBHOOK_PATH, type Every } from "../apps/web/billing/messages.ts";
+import { publicUrl } from "@scena/scene";
 
 /** The version of Stripe's API the stand-in answers as (its reference's current one on 12 December 2026): a request that pins another is refused, and the stand-in taught the new one's shapes first. */
 const STRIPE_VERSION = "2026-11-18.endive";
@@ -121,8 +136,25 @@ export function memoryStore() {
 
 /** How a service fails, when a check asks it to: a status in place of its answer, no answer until the server closes, or (KV) the write done and then a 500. */
 export type Failing = number | "hang" | "after";
-/** A request as it came (Stripe's without its Authorization header: the key is kept nowhere here). */
-export interface Seen { service: "r2" | "kv" | "web-risk" | "email" | "analytics" | "stripe"; method: string; path: string; query: string; headers: Record<string, string>; body: string }
+/** A request as it came (Stripe's and the domains' without their Authorization header: the key and the token are kept nowhere here). */
+export interface Seen { service: "r2" | "kv" | "web-risk" | "email" | "analytics" | "stripe" | "domains"; method: string; path: string; query: string; headers: Record<string, string>; body: string }
+
+/** A custom hostname as the stand-in keeps it and answers it: its id, its name, its two words, and when it was made. */
+export interface CustomHostnameHere { id: string; hostname: string; status: string; ssl: string; created: string }
+
+/** What the stand-in for Cloudflare's custom hostnames holds, for the checks to read and to change. */
+export interface DomainsHere {
+  /** The hostnames, by id. */
+  hostnames: Map<string, CustomHostnameHere>;
+  /** The hostname of a name, or undefined. */
+  named(hostname: string): CustomHostnameHere | undefined;
+  /** What happens to the hostname of a name, as Cloudflare would see it: its status (`active`, the record found; `moved`, gone; `blocked`), its certificate's. */
+  say(hostname: string, change: { status?: string; ssl?: string }): void;
+  /** How many hostnames the zone may have: 100, as Cloudflare's plans include. */
+  quota: number;
+  /** How many times a hostname was asked again (PATCH). */
+  again: number;
+}
 /** An email the Resend stand-in took. */
 export interface Mail { from: string; to: string; replyTo: string; subject: string; text: string }
 /**
@@ -181,8 +213,9 @@ export interface StandIns {
   env: Record<string, string>;
   /** The addresses Web Risk lists, each with the list it is on (a ThreatType). */
   unsafe: Map<string, string>;
-  fail: { r2?: Failing; kv?: Failing; webRisk?: Failing; email?: Failing; analytics?: Failing; stripe?: Failing };
+  fail: { r2?: Failing; kv?: Failing; webRisk?: Failing; email?: Failing; analytics?: Failing; stripe?: Failing; domains?: Failing };
   stripe: StripeHere;
+  domains: DomainsHere;
   seen: Seen[];
   /** The emails sent, in order. */
   mail: Mail[];
@@ -764,16 +797,91 @@ function stripeStandIn(made: (bytes: number) => string, origin: () => string, ap
   return { here, byEvery, page, answerApi };
 }
 
+/** Cloudflare's envelope, as its API answers: success and the result, or the errors, each a code and words of the stand-in's own. */
+type CloudflareAnswer = { status: number; value: unknown };
+const cloudflareError = (status: number, code: number, message: string): CloudflareAnswer => ({ status, value: { success: false, errors: [{ code, message }], messages: [], result: null } });
+const cloudflareResult = (status: number, result: unknown): CloudflareAnswer => ({ status, value: { success: true, errors: [], messages: [], result } });
+
+/**
+ * The stand-in for Cloudflare's custom hostnames (the header has what it answers), on the zone `zone`
+ * whose own name is `own`: its hostnames, the API's answers, and what the checks make happen to them.
+ */
+function domainsStandIn(own: string) {
+  const hostnames = new Map<string, CustomHostnameHere>();
+  const here: DomainsHere = {
+    hostnames, quota: 100, again: 0,
+    named: (hostname) => [...hostnames.values()].find((h) => h.hostname === hostname),
+    say(hostname, change) {
+      const h = here.named(hostname);
+      if (!h) throw new Error("the stand-in has no hostname of that name");
+      Object.assign(h, change.status ? { status: change.status } : {}, change.ssl ? { ssl: change.ssl } : {});
+    },
+  };
+  /** A hostname as the API's reference shapes one, with what the app reads of it and a little more. */
+  const shown = (h: CustomHostnameHere) => ({
+    id: h.id, hostname: h.hostname, status: h.status, ssl: { status: h.ssl, method: "http", type: "dv", validation_records: [] }, created_at: h.created,
+    ownership_verification: { type: "txt", name: `_cf-custom-hostname.${h.hostname}`, value: h.id },
+  });
+  /** Why Cloudflare's pages say it refuses a name, or null: not ASCII (1408), and an IP address, a reserved ending, example.com and its kind, or the zone's own (400). */
+  function refused(hostname: string): CloudflareAnswer | null {
+    for (let i = 0; i < hostname.length; i++) if (hostname.charCodeAt(i) >= 0x80) return cloudflareError(400, 1408, "Hostname must be ASCII: send it in punycode.");
+    const labels = hostname.split(".");
+    const ending = (tail: string) => { const t = tail.split("."); return t.length <= labels.length && t.every((l, i) => labels[labels.length - t.length + i] === l); };
+    if (labels.length < 2 || labels.some((l) => !/^[a-z0-9-]{1,63}$/.test(l)) || /^[0-9]+$/.test(labels.at(-1)!)) return cloudflareError(400, 1400, "Invalid custom hostname.");
+    if (["test", "example", "invalid", "localhost", "example.com", "example.net", "example.org", own].some(ending)) return cloudflareError(400, 1400, "This hostname is not allowed.");
+    return null;
+  }
+  /** One request of the API under the zone's custom_hostnames (`rest`: "" or "/<id>"), the token and the zone held by the caller. */
+  function api(method: string, rest: string, query: URLSearchParams, body: string): CloudflareAnswer {
+    const id = rest.slice(1), h = id ? hostnames.get(id) : undefined;
+    // what the app sends, and nothing else: ssl validated over http by the CNAME, a DV certificate
+    const sslHolds = (ssl: unknown) => JSON.stringify(ssl) === JSON.stringify({ method: "http", type: "dv" });
+    let sent: Record<string, unknown> = {};
+    if (body) { try { sent = JSON.parse(body) as Record<string, unknown>; } catch { return cloudflareError(400, 1000, "The body is not JSON."); } }
+    if (method === "POST" && !id) {
+      if (query.size) return cloudflareError(400, 1000, "A create takes no query.");
+      const keys = Object.keys(sent).sort();
+      if (JSON.stringify(keys) !== JSON.stringify(["hostname", "ssl"]) || typeof sent.hostname !== "string" || !sslHolds(sent.ssl)) return cloudflareError(400, 1000, "The stand-in takes hostname and ssl { method: \"http\", type: \"dv\" }, as the app sends them, and nothing else.");
+      const hostname = sent.hostname;
+      const no = refused(hostname);
+      if (no) return no;
+      if (here.named(hostname)) return cloudflareError(409, 1406, "Duplicate custom hostname found.");
+      if (hostnames.size >= here.quota) return cloudflareError(403, 1404, "The zone's custom hostnames are all used.");
+      const made: CustomHostnameHere = { id: randomUUID(), hostname, status: "pending", ssl: "pending_validation", created: new Date().toISOString() };
+      hostnames.set(made.id, made);
+      return cloudflareResult(201, shown(made));
+    }
+    if (method === "GET" && !id) {
+      const names = [...query.keys()];
+      if (names.some((n) => n !== "hostname") || query.getAll("hostname").length !== 1) return cloudflareError(400, 1000, "The stand-in lists by hostname alone.");
+      const found = here.named(query.get("hostname")!);
+      return { status: 200, value: { success: true, errors: [], messages: [], result: found ? [shown(found)] : [], result_info: { page: 1, per_page: 20, count: found ? 1 : 0, total_count: found ? 1 : 0 } } };
+    }
+    if (!id || query.size) return cloudflareError(404, 7003, "Could not route to the path.");
+    if (!h) return cloudflareError(404, 1436, "The custom hostname was not found.");
+    if (method === "GET" && !body) return cloudflareResult(200, shown(h));
+    if (method === "PATCH") {
+      if (JSON.stringify(Object.keys(sent)) !== JSON.stringify(["ssl"]) || !sslHolds(sent.ssl)) return cloudflareError(400, 1000, "The stand-in is asked again with the same ssl, as the app sends it.");
+      here.again++;
+      return cloudflareResult(200, shown(h));
+    }
+    if (method === "DELETE" && !body) { hostnames.delete(h.id); return cloudflareResult(200, { id: h.id }); }
+    return cloudflareError(405, 10405, "Method not allowed.");
+  }
+  return { here, api };
+}
+
 export async function startOutside(store: Store, app?: string): Promise<StandIns> {
   const made = (bytes: number) => randomBytes(bytes).toString("hex");
   const secrets = {
     account: made(16), bucket: "scena-files", keyId: made(16), secret: made(32), namespace: made(16), token: made(20), webRiskKey: `AIza${made(16)}`, resendKey: `re_${made(16)}`, analyticsToken: made(20),
-    stripeKey: `sk_test_${made(16)}`, stripeSigning: `whsec_${made(16)}`,
+    stripeKey: `sk_test_${made(16)}`, stripeSigning: `whsec_${made(16)}`, zone: made(16), domainsToken: made(20),
   };
   const unsafe = new Map<string, string>(), seen: Seen[] = [], fail: StandIns["fail"] = {}, mail: Mail[] = [], points: Point[] = [], speed: Timing[] = [];
   const hanging = new Set<ServerResponse>();
   let origin = "";
   const stripe = stripeStandIn(made, () => origin, app, secrets.stripeSigning);
+  const domains = domainsStandIn(new URL(publicUrl("x")).hostname);
 
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -785,12 +893,12 @@ export async function startOutside(store: Store, app?: string): Promise<StandIns
 
   async function answer(req: IncomingMessage, res: ServerResponse, body: Buffer) {
     const url = new URL(req.url ?? "/", "http://stand-in");
-    const service = url.pathname.startsWith("/r2/") ? "r2" : url.pathname.endsWith("/analytics_engine/sql") ? "analytics" : url.pathname.startsWith("/client/v4/") ? "kv"
+    const service = url.pathname.startsWith("/r2/") ? "r2" : url.pathname.endsWith("/analytics_engine/sql") ? "analytics" : url.pathname.startsWith("/client/v4/zones/") ? "domains" : url.pathname.startsWith("/client/v4/") ? "kv"
       : url.pathname === "/v1/uris:search" ? "web-risk" : url.pathname === "/emails" ? "email" : url.pathname.startsWith("/stripe/") ? "stripe" : null;
     if (!service) return json(res, 404, { error: "no such service here" });
-    // Stripe's key is kept nowhere here: its header is left out of what was seen
+    // Stripe's key and the domains' token are kept nowhere here: their header is left out of what was seen
     seen.push({ service, method: req.method ?? "", path: url.pathname, query: url.search, body: body.toString("utf8"),
-      headers: Object.fromEntries(Object.entries(req.headers).filter(([k]) => service !== "stripe" || k !== "authorization").map(([k, v]) => [k, String(v)])) });
+      headers: Object.fromEntries(Object.entries(req.headers).filter(([k]) => (service !== "stripe" && service !== "domains") || k !== "authorization").map(([k, v]) => [k, String(v)])) });
     // a browser on one of Stripe's two pages; anything else under /stripe is its API
     if (service === "stripe" && !url.pathname.startsWith("/stripe/v1/")) {
       if (!stripe.page(req, res, url.pathname, body.toString("utf8"))) res.writeHead(404, { "Content-Type": "text/plain" }).end("No such page here.");
@@ -801,6 +909,16 @@ export async function startOutside(store: Store, app?: string): Promise<StandIns
     if (service === "stripe") {
       if (typeof failing === "number") return json(res, failing, { error: { type: "api_error", message: "The stand-in was asked to fail." } });
       const { status, value } = stripe.answerApi(req, url, body.toString("utf8"), secrets.stripeKey);
+      return json(res, status, value);
+    }
+    if (service === "domains") {
+      // the zone's own address, the token as a bearer token; asked to fail, Cloudflare's envelope with the status
+      const m = /^\/client\/v4\/zones\/([^/]+)\/custom_hostnames(\/[^/]+)?$/.exec(url.pathname);
+      if (typeof failing === "number") return json(res, failing, { success: false, errors: [{ code: 10000 + failing, message: "The stand-in was asked to fail." }], messages: [], result: null });
+      if (req.headers.authorization !== `Bearer ${secrets.domainsToken}`) return json(res, 403, { success: false, errors: [{ code: 10000, message: "Authentication error" }], messages: [], result: null });
+      if (!m || m[1] !== secrets.zone) return json(res, 404, { success: false, errors: [{ code: 7003, message: "Could not route to the path" }], messages: [], result: null });
+      if ((req.method === "POST" || req.method === "PATCH") && !String(req.headers["content-type"]).startsWith("application/json")) return json(res, 400, { success: false, errors: [{ code: 1000, message: "The body must be JSON." }], messages: [], result: null });
+      const { status, value } = domains.api(req.method ?? "", m[2] ?? "", url.searchParams, body.toString("utf8"));
       return json(res, status, value);
     }
     if (typeof failing === "number") {
@@ -911,8 +1029,9 @@ export async function startOutside(store: Store, app?: string): Promise<StandIns
       SCENA_ANALYTICS_API_TOKEN: secrets.analyticsToken,
       SCENA_STRIPE_SECRET_KEY: secrets.stripeKey, SCENA_STRIPE_PRICE_YEAR: stripe.byEvery.year.id, SCENA_STRIPE_PRICE_MONTH: stripe.byEvery.month.id, SCENA_STRIPE_URL: `${origin}/stripe`,
       SCENA_STRIPE_WEBHOOK_SECRET: secrets.stripeSigning,
+      SCENA_CLOUDFLARE_ZONE_ID: secrets.zone, SCENA_DOMAINS_API_TOKEN: secrets.domainsToken, SCENA_DOMAINS_TARGET: `domains.${new URL(publicUrl("x")).hostname}`,
     },
-    unsafe, fail, seen, mail, points, speed, stripe: stripe.here,
+    unsafe, fail, seen, mail, points, speed, stripe: stripe.here, domains: domains.here,
     close: async () => {
       for (const res of hanging) res.destroy();
       server.closeAllConnections();

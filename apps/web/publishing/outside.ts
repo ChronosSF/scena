@@ -26,9 +26,10 @@ import { oneLine } from "./messages.ts";
  * How long each service is given. Together they stay well inside the function's own limit
  * (app/studio/page.tsx, maxDuration). Stripe's (billing/stripe.ts) is given to each request: a page
  * that reads Stripe as it renders (the account page, on the way back from Stripe) is never held
- * longer than that, and is drawn as it would be without the answer.
+ * longer than that, and is drawn as it would be without the answer. Cloudflare's custom hostnames
+ * (domains/cloudflare.ts) likewise, which the account page reads as it renders a domain.
  */
-export const WAIT_MS = { r2: 5000, kv: 5000, webRisk: 4000, email: 5000, analytics: 10_000, stripe: 5000 } as const;
+export const WAIT_MS = { r2: 5000, kv: 5000, webRisk: 4000, email: 5000, analytics: 10_000, stripe: 5000, cloudflare: 5000 } as const;
 
 /** One email, plain text, to one address. */
 export interface Email {

@@ -31,11 +31,12 @@ import { and, desc, eq, gt, isNotNull, lt, max, sql } from "drizzle-orm";
 import { migrate, type PageDocument } from "@scena/scene";
 import { writeAudit } from "./audit.ts";
 import type { Database } from "./client.ts";
+import { seenAs } from "./domains.ts";
 import { withHandle, type CheckedDraft } from "./draft.ts";
 import { notFound, takenDownOf, TAKE_DOWN_REASONS, type ListedLink, type Page, type PageStatus, type TakeDownReason, type TakenDown, type TellEdge } from "./pages.ts";
 import { closeReports } from "./reports.ts";
 import { isUuid, refuse, type Refusal, type Result } from "./result.ts";
-import { pageRevisions, pages, subscriptions } from "./schema.ts";
+import { domains, pageRevisions, pages, subscriptions } from "./schema.ts";
 
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type Reader = Pick<Database, "select">;
@@ -100,6 +101,12 @@ export interface Publication {
   before: { id: string; number: number; publishedAt: Date } | null;
   /** Why the page is not live, when it was taken down; null otherwise, and always while a revision is live. */
   takenDown: TakenDown | null;
+  /**
+   * The page's own domain while a revision is live and Cloudflare last said the domain is live too
+   * (domains.ts, seenAs): where the page is shown and shared from too; null otherwise. Nothing is
+   * asked of Cloudflare for it.
+   */
+  domain: string | null;
 }
 
 /**
@@ -154,7 +161,7 @@ async function lockPage(tx: Tx, input: { pageId: string; userId: string | null }
   // Read in a statement of its own, once the lock is held: a statement that waited for the lock
   // sees the page as the write before it left it, but not the revision that write made.
   const [row] = await tx.select({
-    id: pages.id, userId: pages.userId, handle: pages.handle, previousHandle: pages.previousHandle, handleChangedAt: pages.handleChangedAt,
+    id: pages.id, userId: pages.userId, handle: pages.handle, previousHandle: pages.previousHandle, handleChangedAt: pages.handleChangedAt, domain: pages.domain,
     draft: pages.draft, draftRevision: pages.draftRevision, status: pages.status, publishedRevisionId: pages.publishedRevisionId, takenDown: pages.takenDown,
     liveWork: workNumber, liveHandle: handleOf,
   }).from(pages)
@@ -209,16 +216,19 @@ async function versionBefore(db: Reader, page: { id: string; handle: string | nu
  * before" goes to. While the row names none, which is every page until it is first published, the
  * database is not asked. Otherwise one statement reads the live revision, still only of the page's
  * owner, and two more what is before it. A take-down is said while no revision is live, from the
- * row: a publish that goes through clears it (pages_taken_down_rule).
+ * row: a publish that goes through clears it (pages_taken_down_rule). The page's domain, while a
+ * revision is live, from its row as Cloudflare was last heard (one statement more, for a page that
+ * has one).
  */
-export async function publicationOf(db: Reader, page: Pick<Page, "id" | "userId" | "handle" | "status" | "publishedRevisionId" | "takenDown">): Promise<Publication> {
-  if (page.publishedRevisionId === null) return { status: page.status, live: null, before: null, takenDown: page.takenDown };
+export async function publicationOf(db: Reader, page: Pick<Page, "id" | "userId" | "handle" | "status" | "publishedRevisionId" | "takenDown"> & { domain?: string | null }): Promise<Publication> {
+  if (page.publishedRevisionId === null) return { status: page.status, live: null, before: null, takenDown: page.takenDown, domain: null };
   const [row] = await db.select({ live: pageRevisions }).from(pageRevisions)
     .innerJoin(pages, eq(pages.id, pageRevisions.pageId))
     .where(and(eq(pageRevisions.id, page.publishedRevisionId), eq(pages.id, page.id), eq(pages.userId, page.userId)));
   const live = row ? toRevision(row.live) : null;
   const before = live ? (await versionBefore(db, page, live.work))?.revision : undefined;
-  return { status: page.status, live, before: before ? { id: before.id, number: before.number, publishedAt: before.publishedAt } : null, takenDown: null };
+  const [own] = live && page.domain ? await db.select({ status: domains.status, ssl: domains.sslStatus }).from(domains).where(and(eq(domains.hostname, page.domain), eq(domains.pageId, page.id))) : [];
+  return { status: page.status, live, before: before ? { id: before.id, number: before.number, publishedAt: before.publishedAt } : null, takenDown: null, domain: own && seenAs(own.status, own.ssl) === "live" ? page.domain! : null };
 }
 
 /** What every answer of a locked page says: the page's publication as it is now. */

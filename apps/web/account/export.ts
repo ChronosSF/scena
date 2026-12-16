@@ -55,6 +55,15 @@ export function exportOf(data: AccountExport, made: Date) {
       counts: page.counts.map((c) => (c.slotId === ""
         ? { day: c.day, views: c.count, device: c.device, from: c.referrerHost === OTHERS ? COUNTS.otherSites : c.referrerHost || null }
         : { day: c.day, clicks: c.count, link: c.slotId === OTHERS ? COUNTS.otherLinks : c.slotId })),
+      // Its own domains (since item 22; docs/adr/0023-domains.md, Decision 12): the one connected, and
+      // those it holds after a removal or the 14 days, each as its row keeps it: what Cloudflare last
+      // said of its name and of its certificate, and when; when it last went live; the day it is to be
+      // disconnected, and until when it is held, when there is one.
+      domains: page.domains.map((d) => ({
+        name: d.hostname, connected: moment(d.connectedAt), ...(d.liveSince ? { liveSince: moment(d.liveSince) } : {}),
+        status: d.status, certificate: d.sslStatus, checked: d.checkedAt ? moment(d.checkedAt) : null,
+        ...(d.disconnectAt ? { disconnects: moment(d.disconnectAt) } : {}), ...(d.heldUntil ? { heldUntil: moment(d.heldUntil) } : {}),
+      })),
     },
     // each entry's details (the addresses of a change, a publish's version, a take-down's reason or links) when it has any
     activity: data.activity.map((a) => ({ at: moment(a.at), what: a.action, ...(Object.keys(a.meta).length ? { details: a.meta } : {}) })),

@@ -47,9 +47,12 @@ export function Shell({ children, back, wide = false }: { children: ReactNode; b
  * it is live, with the icon that says so, and its words alone otherwise. `ui` names it for the checks.
  */
 export function PageAddress({ handle, live, ui }: { handle: string; live: boolean; ui: string }) {
-  return live
-    ? <a className={styles.addr} href={publicUrl(handle)} target="_blank" rel="noopener noreferrer" data-ui={ui}>{at(handle)}<ExternalLink aria-hidden="true" strokeWidth={1.75} /></a>
-    : <span className={styles.addr} data-ui={ui}>{at(handle)}</span>;
+  return live ? <AddressOut href={publicUrl(handle)} words={at(handle)} ui={ui} /> : <span className={styles.addr} data-ui={ui}>{at(handle)}</span>;
+}
+
+/** An address that opens in a new tab, with the icon that says so: a page's while it is live (PageAddress), and its own domain's (the account page, sheet AF). */
+export function AddressOut({ href, words, ui }: { href: string; words: string; ui: string }) {
+  return <a className={styles.addr} href={href} target="_blank" rel="noopener noreferrer" data-ui={ui}>{words}<ExternalLink aria-hidden="true" strokeWidth={1.75} /></a>;
 }
 
 /** A row of counts: its name (quieter for a name the app gives a row that is no one thing), its count as written, its share ("" or null for none), and how wide its bar is, in percent of its track. */

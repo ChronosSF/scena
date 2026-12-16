@@ -237,7 +237,7 @@ export async function webhookChecks({ chrome, origin, stack, check, out, here, s
   const failure = stand.stripe.events.slice(failed.from).find((e) => e.type === "invoice.payment_failed")!;
   const twice = await stand.stripe.resend(failure.id);
   const grace = graced?.grace ?? 0, now = Date.now();
-  const email = paymentFailedEmail({ failed: new Date(grace - 7 * DAY), until: new Date(grace), account: `${origin}/account`, page: handle, now });
+  const email = paymentFailedEmail({ failed: new Date(grace - 7 * DAY), until: new Date(grace), account: `${origin}/account`, page: handle, domain: false, now });
   check("a renewal's payment fails, the subscription's event let go before the invoice's (Stripe keeps no order), the invoice's then sent twice: the seven days begun at the first, \"Your plan\" as sheet AD draws it (\"Pro\", the problem with the two days, \"Update your card\" alone), recorded once",
     JSON.stringify(failed.let) === JSON.stringify(["customer.subscription.updated"]) && graced?.status === "past_due" && Math.abs(grace - (now + 7 * DAY)) < 120_000 && firstMails.length === 1
     && failAnswers.every((a) => a === 200) && twice.answer === 200 && (await rowOf(userId))?.grace === grace && failedSeen?.tally === PLAN.pro

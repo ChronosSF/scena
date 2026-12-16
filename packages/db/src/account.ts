@@ -4,7 +4,7 @@
 //
 // - **The export** (accountExport) reads the account's own, in one snapshot: its profile and its
 //   subscription as last read from Stripe (billing.ts), its page
-//   with its draft, every revision and its counts of each day, the audit entries that name it and
+//   with its draft, every revision, its counts of each day and its own domains, the audit entries that name it and
 //   the take-downs of its page and their lifting, and the counted steps linked to it. Nothing of
 //   anyone else's: no report,
 //   whose words are a reporter's, no other entry of the admin's about the page, and nothing of who
@@ -26,7 +26,8 @@ import { heldHandle, holdEnds } from "./handles.ts";
 import type { AtTheEdge, PageStatus } from "./pages.ts";
 import { isUuid, refuse, type Result } from "./result.ts";
 import { subscriptionOf, type Subscription } from "./billing.ts";
-import { activationSteps, auditLog, handlesHeld, pageRevisions, pageStatsDaily, pages, subscriptions, users } from "./schema.ts";
+import { domainsOf, type Domain } from "./domains.ts";
+import { activationSteps, auditLog, domains, handlesHeld, pageRevisions, pageStatsDaily, pages, subscriptions, users } from "./schema.ts";
 import type { DayCount } from "./stats.ts";
 
 type Reader = Pick<Database, "select">;
@@ -45,6 +46,8 @@ export interface AccountExport {
     revisions: { number: number; publishedAt: Date; document: PageDocument }[];
     /** Its counts of each day (stats.ts), the first day first, a day's views before its clicks. */
     counts: (Omit<DayCount, "pageId"> & { day: string })[];
+    /** Its own domains (item 22, domains.ts): the one connected, and those it holds, as their rows have them. */
+    domains: Omit<Domain, "pageId">[];
   } | null;
   /**
    * What was done, in the order it was written: the audit entries that name the account, and the
@@ -60,8 +63,18 @@ export interface AccountExport {
   steps: { at: Date; step: string }[];
 }
 
-/** The entries about a page that are its owner's to know of though another wrote them: a take-down of it, and its lifting. */
-const ABOUT_THE_PAGE = ["page.take-down", "page.allow-publishing"];
+/**
+ * The entries about a page that are its owner's to know of though another wrote them: a take-down of
+ * it, and its lifting; and (item 22) its domain going live, which Cloudflare did, and its domain
+ * disconnected by the nightly job, 14 days after Pro ended (domains.ts).
+ */
+const ABOUT_THE_PAGE = ["page.take-down", "page.allow-publishing", "domain.live", "domain.disconnect"];
+
+/** A page's columns that say what its addresses show (pages.ts, AtTheEdge), as the deletion reads them. */
+const AT_THE_EDGE = {
+  id: pages.id, handle: pages.handle, previousHandle: pages.previousHandle, handleChangedAt: pages.handleChangedAt, domain: pages.domain,
+  status: pages.status, publishedRevisionId: pages.publishedRevisionId,
+};
 
 /**
  * What the export holds of a live account, read in one snapshot so that a save or a publish in
@@ -86,6 +99,7 @@ export async function accountExport(db: Database, userId: string): Promise<Accou
       ? await tx.select({ day: s.day, slotId: s.slotId, device: s.device, referrerHost: s.referrerHost, count: s.count }).from(s)
         .where(eq(s.pageId, page.id)).orderBy(asc(s.day), asc(s.slotId), asc(s.device), asc(s.referrerHost))
       : [];
+    const owned = page ? (await domainsOf(tx, page.id)).map(({ pageId: _, ...d }) => d) : [];
     // a take-down's `by` says whether the nightly check or the admin took the page down: who did it, which the file leaves out
     const activity = await tx.select({ at: auditLog.createdAt, action: auditLog.action, meta: sql`case when ${auditLog.action} = 'page.take-down' then ${auditLog.meta} - 'by' else ${auditLog.meta} end`.mapWith(auditLog.meta) })
       .from(auditLog)
@@ -98,7 +112,7 @@ export async function accountExport(db: Database, userId: string): Promise<Accou
       .orderBy(asc(activationSteps.createdAt), asc(activationSteps.step));
     return {
       account: { ...account, plan },
-      page: page ? { handle: page.handle, status: page.status, draft: migrate(page.draft, "page"), revisions: revisions.map((r) => ({ ...r, document: migrate(r.document, "page") })), counts } : null,
+      page: page ? { handle: page.handle, status: page.status, draft: migrate(page.draft, "page"), revisions: revisions.map((r) => ({ ...r, document: migrate(r.document, "page") })), counts, domains: owned } : null,
       activity,
       steps,
     };
@@ -125,8 +139,7 @@ export async function accountToDelete(db: Reader, userId: string): Promise<ToDel
   const [account] = await db.select({ email: users.email, deletedAt: users.deletedAt, customer: subscriptions.stripeCustomerId }).from(users)
     .leftJoin(subscriptions, eq(subscriptions.userId, users.id)).where(eq(users.id, userId));
   if (!account) return null;
-  const [page] = await db.select({ id: pages.id, handle: pages.handle, previousHandle: pages.previousHandle, handleChangedAt: pages.handleChangedAt, status: pages.status, publishedRevisionId: pages.publishedRevisionId })
-    .from(pages).where(eq(pages.userId, userId));
+  const [page] = await db.select(AT_THE_EDGE).from(pages).where(eq(pages.userId, userId));
   const revisions = page ? (await db.select({ id: pageRevisions.id }).from(pageRevisions).where(eq(pageRevisions.pageId, page.id)).orderBy(asc(pageRevisions.number))).map((r) => r.id) : [];
   return { email: account.email, marked: account.deletedAt !== null, page: page ? { ...page, revisions } : null, customer: account.customer };
 }
@@ -135,9 +148,10 @@ export async function accountToDelete(db: Reader, userId: string): Promise<ToDel
  * What deleteAccount did: removed the page and marked the account (`changed`), or found the account
  * marked already (a deletion asked for again, or two at once), nothing written; `at`, when the
  * account was marked, by the database's clock; and the page's address held, until when, when it had
- * one and this marked it.
+ * one and this marked it; and the hostnames of its domains still at Cloudflare, held by this (item 22),
+ * for the caller to delete there (apps/web/domains), the nightly job doing it where that fails.
  */
-export type Deleted = Result<{ changed: boolean; at: Date; held: { handle: string; until: Date } | null }>;
+export type Deleted = Result<{ changed: boolean; at: Date; held: { handle: string; until: Date } | null; atCloudflare: { hostname: string; cloudflareId: string }[] }>;
 
 /**
  * The deletion's transaction (docs/adr/0017-legal-and-privacy.md has its order): the account's row
@@ -149,9 +163,12 @@ export type Deleted = Result<{ changed: boolean; at: Date; held: { handle: strin
  *
  * - the page's address is held for HANDLE_HOLD_DAYS from now, and an address it left for as long as
  *   that one is still held for it, in handles_held, for nobody to take until then (pages.ts);
+ * - its domains (item 22), the one connected and any it holds, are held for HANDLE_HOLD_DAYS from now,
+ *   or as long as they were already, and are nobody's once the page goes (domains.ts);
  * - the audit entries that name the account, or are about its page, keep what was done and when but
  *   nothing that names the page's addresses or its links: a change of address keeps none of its
- *   details, and the nightly check's take-down keeps its revision but not the links it found;
+ *   details, a domain's entries not its name, and the nightly check's take-down keeps its revision
+ *   but not the links it found;
  * - the page goes, and with it its draft, its revisions, the reports of it and its counts of each day;
  * - the account is marked deleted, its row kept until its sign-in is gone (forgetAccount).
  *
@@ -166,11 +183,11 @@ export async function deleteAccount(db: Database, input: { userId: string; seen:
   return db.transaction(async (tx): Promise<Deleted> => {
     const [account] = await tx.select({ deletedAt: users.deletedAt, now: sql`now()`.mapWith(users.createdAt) }).from(users).where(eq(users.id, input.userId)).for("update");
     if (!account) return refuse("not-found", "There is no such account.");
-    if (account.deletedAt) return { ok: true, changed: false, at: account.deletedAt, held: null };
-    const [page] = await tx.select({ id: pages.id, handle: pages.handle, previousHandle: pages.previousHandle, handleChangedAt: pages.handleChangedAt, status: pages.status, publishedRevisionId: pages.publishedRevisionId })
-      .from(pages).where(eq(pages.userId, input.userId)).for("update");
+    if (account.deletedAt) return { ok: true, changed: false, at: account.deletedAt, held: null, atCloudflare: [] };
+    const [page] = await tx.select(AT_THE_EDGE).from(pages).where(eq(pages.userId, input.userId)).for("update");
     const now = account.now;
     let held: { handle: string; until: Date } | null = null;
+    let atCloudflare: { hostname: string; cloudflareId: string }[] = [];
     if (page) {
       const seen = new Set(input.seen);
       const revisions = await tx.select({ id: pageRevisions.id }).from(pageRevisions).where(eq(pageRevisions.pageId, page.id));
@@ -184,17 +201,24 @@ export async function deleteAccount(db: Database, input: { userId: string; seen:
       if (left) holds.push({ handle: left.handle, heldUntil: left.until });
       // a row an earlier deletion left for the same address, its hold over, is written over
       if (holds.length) await tx.insert(handlesHeld).values(holds).onConflictDoUpdate({ target: handlesHeld.handle, set: { heldUntil: sql`greatest(${handlesHeld.heldUntil}, excluded.held_until)` } });
+      // its domains held as a removed one is, from now (one held longer already keeps its end); the
+      // page's row goes below, and with it the page's own (pages.domain) and each row's page
+      const domainHeld = holdEnds(now);
+      atCloudflare = (await tx.update(domains).set({ heldUntil: sql`greatest(${domains.heldUntil}, ${domainHeld.toISOString()}::timestamptz)`, disconnectAt: null })
+        .where(eq(domains.pageId, page.id)).returning({ hostname: domains.hostname, cloudflareId: domains.cloudflareId }))
+        .flatMap((r) => (r.cloudflareId ? [{ hostname: r.hostname, cloudflareId: r.cloudflareId }] : []));
     }
-    // What the entries keep of an address or a link: a change of address names the two, and the
-    // nightly check's take-down the links it found, each with its name and where it opens.
+    // What the entries keep of an address or a link: a change of address names the two, a domain's
+    // entry its name, and the nightly check's take-down the links it found, each with its name and
+    // where it opens.
     const about = or(eq(auditLog.userId, input.userId), page ? eq(auditLog.target, `page:${page.id}`) : undefined);
     await tx.update(auditLog)
-      .set({ meta: sql`case when ${auditLog.action} like 'handle.%' then ${auditLog.meta} - array['from', 'to', 'handle'] else ${auditLog.meta} - 'links' end` })
-      .where(and(about, or(sql`${auditLog.action} like 'handle.%'`, sql`jsonb_exists(${auditLog.meta}, 'links')`)));
+      .set({ meta: sql`case when ${auditLog.action} like 'handle.%' then ${auditLog.meta} - array['from', 'to', 'handle'] when ${auditLog.action} like 'domain.%' then ${auditLog.meta} - 'domain' else ${auditLog.meta} - 'links' end` })
+      .where(and(about, or(sql`${auditLog.action} like 'handle.%'`, sql`${auditLog.action} like 'domain.%'`, sql`jsonb_exists(${auditLog.meta}, 'links')`)));
     if (page) await tx.delete(pages).where(eq(pages.id, page.id));
     await tx.update(users).set({ deletedAt: now }).where(eq(users.id, input.userId));
     if (page) await forget?.(page);
-    return { ok: true, changed: true, at: now, held };
+    return { ok: true, changed: true, at: now, held, atCloudflare };
   });
 }
 

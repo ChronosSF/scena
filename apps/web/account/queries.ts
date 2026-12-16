@@ -12,6 +12,8 @@ import { authConfig, secretKey } from "../auth/env.ts";
 import { endSession, whoIsAsking } from "../auth/server.ts";
 import { removeSignIn } from "../auth/supabase.ts";
 import { billing } from "../billing/queries.ts";
+import { dropAtCloudflare } from "../domains/domains.ts";
+import { domainQueries } from "../domains/queries.ts";
 import { emailing, publishingOutside } from "../publishing/env.ts";
 import type { DeleteQueries, FinishingQueries, FinishQueries } from "./delete.ts";
 import type { ExportQueries } from "./export.ts";
@@ -44,6 +46,7 @@ export const deleteQueries = (): DeleteQueries => ({
   endBilling: endingBilling(),
   signOut: endSession,
   mail: emailing(),
+  dropDomains: (rows) => dropAtCloudflare(domainQueries(), rows),
 });
 
 export const finishingQueries = (): FinishingQueries => ({

@@ -6,7 +6,8 @@
 // /fonts/, nothing asked of another origin, no cookie; an unknown handle is the styled 404, light and
 // dark, at a phone's width and a laptop's (the pictures go to tools/out/), with its layout shift;
 // and the pages keep serving with the app pointed at nothing: the Worker asks nothing of anything
-// but its bindings, which a control Worker shows would be seen. Then a custom hostname, the
+// but its bindings, which a control Worker shows would be seen. Then a custom hostname (and what its
+// page names: the same file, its addresses the public host's, item 22), the
 // address a page left, a page not published, a republish within the minute and not before the
 // pointer changes, a page served twice from one read of R2, a HEAD, the fonts, a page's link
 // preview image beside it, and the isolate's memory of pointers staying bounded. A page's two
@@ -24,7 +25,7 @@ import { request } from "node:http";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RUNTIME_JS, RUNTIME_SHA256 } from "@scena/renderer";
-import { DEFAULT_TYPEFACE, TYPEFACES, fontFile } from "@scena/scene";
+import { DEFAULT_TYPEFACE, TYPEFACES, fontFile, publicUrl } from "@scena/scene";
 import { BEACON_BYTES, CLICK_PATH, TIMES_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, cardKey, cardPath, fontKey, handleKey, hostKey, pageKey, type Pointer } from "../apps/edge/src/contract.ts";
@@ -280,6 +281,24 @@ try {
   check("at the address a page left, while the hold lasts, its link preview image is sent on to the same revision's at the page's address, as the page is, by a redirect nothing keeps; that is the PNG",
     leftImage.status === moved.status && same(own(leftImage), { location: cardPath("pia", PIA.rev), "cache-control": "no-store" }) && followed?.status === 200 && followed.body.equals(png),
     { status: leftImage.status, headers: own(leftImage), followed: followed?.status });
+
+  // What the page at a custom hostname names (item 22; docs/adr/0023-domains.md, Decision 11): the
+  // same file as at its address, so every address in it is the public host's (its link preview's
+  // address and image, "Made with Scena", "Report this page", "Privacy"), which serves each, and the
+  // typefaces' files are its own origin's, which the custom hostname serves as it takes the beacons;
+  // the image is not served at the custom hostname, and nothing in the page points there.
+  const customHtml = custom.body.toString(), publicHost = new URL(publicUrl("x")).hostname;
+  // the page's own addresses: its tags' and its foot's (its links are the person's)
+  const named = [...customHtml.matchAll(/<meta [^>]*content="(https?:\/\/[^"]+)"/g), ...(/<p class="foot">.*?<\/p>/.exec(customHtml)?.[0] ?? "").matchAll(/href="(https?:\/\/[^"]+)"/g)];
+  const absolute = named.map((m) => new URL(m[1]!.replace(/&amp;/g, "&")));
+  const relative = [...customHtml.matchAll(/(?:href|src)="(\/[^"]*)"/g)].map((m) => m[1]!);
+  const imageAt = new URL(/<meta property="og:image" content="([^"]+)">/.exec(customHtml)?.[1] ?? "https://nowhere.invalid/");
+  const [imagePublic, imageCustom] = [await ask(imageAt.pathname), await ask(imageAt.pathname, { host: `127.0.0.1:${port}` })];
+  const fontsCustom = await Promise.all(relative.filter((p) => p.startsWith("/fonts/")).map((p) => ask(p, { host: `127.0.0.1:${port}` })));
+  check("a custom hostname's page names what its address's does: its link preview's address and image, \"Made with Scena\", \"Report this page\" and \"Privacy\" on the public host, which serves the image, the custom hostname not; its typefaces at its own origin, which serves them",
+    absolute.length === 5 && absolute.every((u) => u.protocol === "https:" && u.hostname === publicHost) && relative.length > 0 && relative.every((p) => p.startsWith("/fonts/"))
+    && imagePublic.status === 200 && imagePublic.body.equals(png) && imageCustom.status === 404 && fontsCustom.every((f) => f.status === 200),
+    { absolute: absolute.map((u) => u.href), relative, image: [imagePublic.status, imageCustom.status], fonts: fontsCustom.map((f) => f.status) });
 
   // ── the second request for a page reads R2 no more ──────────────────────────────────────
   const first = await ask("/cached");

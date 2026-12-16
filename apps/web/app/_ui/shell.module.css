@@ -133,6 +133,26 @@
 .prose { display: grid; gap: var(--ui-3); }
 .prose > h2 { margin-top: var(--ui-2); }
 .prose p, .prose li { color: var(--ui-text-2); }
+/* The record a domain needs (the account page's "Your own domain", sheet AF): a row a part, its
+   name, its value in the theme's mono, and Copy smaller where the pointer is fine (a phone or a touch
+   screen keeps the page's, tall enough to tap, as .tool does); hairlines between the rows. */
+.rec { border: 1px solid var(--ui-line); border-radius: var(--ui-r); }
+.rec > div { display: flex; align-items: center; gap: var(--ui-3); min-height: var(--ui-10); padding: var(--ui-1) var(--ui-1) var(--ui-1) var(--ui-3); }
+.rec > div + div { border-top: 1px solid var(--ui-line); }
+.k { flex: none; width: 58px; color: var(--ui-text-2); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+.v { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--ui-mono); font-size: var(--ui-md); line-height: var(--ui-md-lh); color: var(--ui-text); }
+.rec :global(.btn) { padding: 0 var(--ui-2); font-size: var(--ui-md); }
+@media (min-width: 481px) and (pointer: fine) {
+  .rec :global(.btn) { height: 30px; }
+}
+/* The two things a domain waits for (sheet AF), a line each, its icon in the third text colour,
+   and the check of one done in the ok colour, its words in the text's. */
+.steps { display: grid; gap: var(--ui-2); font-size: var(--ui-md); line-height: var(--ui-md-lh); color: var(--ui-text-2); }
+.steps p { display: flex; align-items: flex-start; gap: var(--ui-2); }
+.steps svg { width: 16px; height: 16px; margin-top: 2px; flex: none; color: var(--ui-text-3); }
+.steps .done { color: var(--ui-text); }
+.steps .done svg { color: var(--ui-ok); }
+
 /* News and problems (Message in Shell.tsx), in the theme's block (.message). The live region
    around it is in the page from the start, and out of the flow while it shows nothing, so that
    it takes no room in the card. */

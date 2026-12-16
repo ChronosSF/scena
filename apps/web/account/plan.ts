@@ -62,3 +62,14 @@ export function planShown(sub: Subscription | null, now: number): PlanShown {
   const failed = new Date(sub.graceUntil.getTime() - GRACE_MS);
   return sub.graceUntil.getTime() > now ? { kind: "grace", failed, until: sub.graceUntil } : { kind: "lapsed", failed, ended: sub.graceUntil };
 }
+
+/**
+ * When Pro ended, for an account a write finds Free at `now`, for what counts from it (its domain's 14
+ * days, domains/domains.ts, domainFollows): the seven days' end when they have run out by the clock,
+ * the day "Your plan" names (planShown, "lapsed"), however late the write that finds it; otherwise
+ * `now`, the moment the write was made (an end Stripe tells of, which its event brings at once).
+ */
+export function proEndedAt(sub: Subscription | null, now: number): number {
+  const shown = planShown(sub, now);
+  return shown.kind === "lapsed" ? shown.ended.getTime() : now;
+}

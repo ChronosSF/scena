@@ -33,8 +33,8 @@ describe("what is said (billing/messages.ts), to the letter of sheet AD", () => 
     expect(PRO).toMatchObject({
       title: "Pro", lead: "Your page stays as it is. Pro adds to it.",
       head: ["", "Free", "Pro"],
-      // a row only once what it names is built: the stats (item 20) and the foot's line (item 21, sheet AE)
-      rows: [["Stats", "7 days of views and clicks", "30 and 90 days, with sites, screens and countries"], ["\"Made with Scena\" at the foot", "Always there", "You choose"]],
+      // a row only once what it names is built: the stats (item 20), the foot's line (item 21, sheet AE) and the address with one's own domain (item 22, sheet AF)
+      rows: [["Stats", "7 days of views and clicks", "30 and 90 days, with sites, screens and countries"], ["\"Made with Scena\" at the foot", "Always there", "You choose"], ["Address", "scena.example/pia", "Your own domain too"]],
       free: "Dark mode, reduced motion, the plain list of links and commission status are free for everyone.",
       get: "Get Pro", every: { year: "Yearly", month: "Monthly" },
       price: { year: "€60 a year", month: "€7 a month" },
@@ -58,7 +58,8 @@ describe("what is said (billing/messages.ts), to the letter of sheet AD", () => 
       "Pro until 12 December 2027", "Renews on 12 December 2027", "You cancelled. Your account goes back to Free on 12 December 2027, and nothing more is charged.",
     ]);
     // the sentence on Free names what is built: the stats and the foot's line, as sheet AE draws it; not drawn, approved by the founder on 12 December 2026 (docs/adr/0021-pro.md): the billing page not reached
-    expect(PLAN.freeText).toBe("Pro adds 30 and 90 days of stats with where your visitors come from, and a page without \"Made with Scena\" at its foot.");
+    // sheet AD's sentence whole since item 22 (sheet AF)
+    expect(PLAN.freeText).toBe("Pro adds 30 and 90 days of stats with where your visitors come from, a page without \"Made with Scena\" at its foot, and your own domain.");
     expect(PLAN.billingUnreached).toBe("Payments could not be reached just now, so nothing was changed. Try again in a moment.");
   });
 

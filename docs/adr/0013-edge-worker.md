@@ -424,7 +424,8 @@ the one place a request becomes a beacon, and the bot, the country and the devic
    pipeline (item 10) needs credentials of its own, for KV and R2 writes alone, and later
    Cloudflare for SaaS's custom hostnames: [ADR 0014](0014-publish-pipeline.md) lists them.
 7. For custom domains: Cloudflare for SaaS on the public zone, its fallback origin, and the Worker
-   route for custom hostnames (`*/*` on that zone); creating the hostnames is not part of this.
+   route for custom hostnames (`*/*` on that zone); creating the hostnames is the web app's since
+   item 22, and its list of what waits for the account is [ADR 0023](0023-domains.md)'s.
 8. **Analytics Engine** (item 16, Decision 14): nothing to create, as far as Cloudflare's
    documentation says: the dataset `scena_beacons` is made by the Worker's first data point, and so
    is `scena_speed`, a load's times' (item 19b: [ADR 0020](0020-speed-for-visitors.md), What waits for

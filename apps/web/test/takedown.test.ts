@@ -27,6 +27,7 @@ import { publishFor, versionBeforeFor, type PublishingQueries } from "../publish
 import { DOWN, EMAIL, HINT, REASONS, STOPPED, said } from "../publishing/messages.ts";
 import { mailerOf, outsideOf, WAIT_MS, type Mailer, type Outside } from "../publishing/outside.ts";
 import type { CountQueries } from "../stats/rollup.ts";
+import type { NightlyQueries } from "../domains/domains.ts";
 import { adminFor, reportFor, type AdminQueries, type ReportQueries } from "../publishing/reports.ts";
 import { NIGHTLY, nightly, takeDownFor, type TakeDownQueries } from "../publishing/takedown.ts";
 import type { FinishingQueries } from "../account/delete.ts";
@@ -175,6 +176,9 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
 
   /** Pro's part with nothing to do (billing/nightly.ts). */
   const NO_PLANS: PlansQueries = { lapses: async () => 0, forget: async () => 0, withoutBadge: async () => [], plan: async () => null, note: async () => { throw new Error("a row was written"); }, stripe: null, now: () => Date.now(), lineBack: null };
+  /** The domains' part with nothing to do (domains/domains.ts): no domain connected, none to delete at Cloudflare, no hold over. */
+  const NO_DOMAINS = { connected: async () => [], toForget: async () => [], endHolds: async () => 0 } as unknown as NightlyQueries;
+  const DOMAINS = { read: 0, ending: 0, kept: 0, disconnected: 0, dropped: 0, holdsEnded: 0, waiting: 0 }, DOMAINS_SAID = "domains read 0, 14 days begun 0, kept 0, disconnected 0, deleted at Cloudflare 0, holds ended 0, still waiting 0";
 
   /** The counts' part with nothing due (stats/rollup.ts), counting `asked` each time it is run. */
   const counting = (asked: { n: number }, ask: (() => Promise<never[]>) | null = async () => []): CountQueries => ({
@@ -194,6 +198,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     // every day of the window counted already but none: 80 due, and no page to count them for
     vi.doMock("../stats/queries.ts", () => ({ countQueries: () => counting(counted) }));
     vi.doMock("../billing/queries.ts", () => ({ plansQueries: () => NO_PLANS }));
+    vi.doMock("../domains/queries.ts", () => ({ domainsNightlyQueries: () => NO_DOMAINS }));
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       vi.resetModules();
@@ -208,8 +213,8 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       expect([built, ran, finished, counted.n]).toEqual([0, 0, 0, 0]);
       const answer = await asks(`Bearer ${SECRET}`) as Response;
       const body = await answer.json();
-      expect([answer.status, body, built, ran, finished, counted.n]).toEqual([200, { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0, plans: { lapsed: 0, lines: 0, waiting: 0, forgotten: 0 }, deletions: { finished: 0, waiting: 0, holdsEnded: 1 }, counts: { days: 80, waiting: 0 } }, 1, 1, 1, 1]);
-      expect(String(log.mock.calls[0]?.[0])).toMatch(/^nightly: Pro ended by the clock 0, lines given back 0, still waiting 0, events forgotten 0; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 1; days counted 80, still waiting 0; in \d+\.\d s$/);
+      expect([answer.status, body, built, ran, finished, counted.n]).toEqual([200, { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 0, plans: { lapsed: 0, lines: 0, waiting: 0, forgotten: 0 }, domains: DOMAINS, deletions: { finished: 0, waiting: 0, holdsEnded: 1 }, counts: { days: 80, waiting: 0 } }, 1, 1, 1, 1]);
+      expect(String(log.mock.calls[0]?.[0])).toMatch(/^nightly: Pro ended by the clock 0, lines given back 0, still waiting 0, events forgotten 0; domains read 0, 14 days begun 0, kept 0, disconnected 0, deleted at Cloudflare 0, holds ended 0, still waiting 0; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 1; days counted 80, still waiting 0; in \d+\.\d s$/);
       expect(JSON.stringify([body, log.mock.calls])).not.toContain(SECRET);
       // Next.js reads the limit as written in the route; the job stops starting work well inside it,
       // and the links' part stops 120 s before that, kept for the deletions and the counts
@@ -220,7 +225,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       expect(2 * WAIT_MS.analytics).toBeLessThan(NIGHTLY.seconds * 1000 - NIGHTLY.startMs);
     } finally {
       vi.unstubAllEnvs();
-      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts"]) vi.doUnmock(name);
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts", "../domains/queries.ts"]) vi.doUnmock(name);
     }
   });
 
@@ -239,6 +244,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     vi.doMock("../account/queries.ts", () => ({ finishingQueries: () => finishing }));
     vi.doMock("../stats/queries.ts", () => ({ countQueries: () => counts }));
     vi.doMock("../billing/queries.ts", () => ({ plansQueries: () => NO_PLANS }));
+    vi.doMock("../domains/queries.ts", () => ({ domainsNightlyQueries: () => NO_DOMAINS }));
     const log = vi.spyOn(console, "log").mockImplementation(() => {}), error = quiet();
     try {
       vi.resetModules();
@@ -246,7 +252,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       vi.stubEnv("CRON_SECRET", SECRET);
       const asks = () => route.GET(new Request("http://app.example/nightly", { headers: { authorization: `Bearer ${SECRET}` } }));
       const said = () => [log.mock.calls.map((c) => String(c[0]).replace(/in \d+\.\d s$/, "in … s")), error.mock.calls.map((c) => String(c[0]))];
-      const DAYS = "days counted 80, still waiting 0", PLANS = "Pro ended by the clock 0, lines given back 0, still waiting 0, events forgotten 0";
+      const DAYS = "days counted 80, still waiting 0", PLANS = `Pro ended by the clock 0, lines given back 0, still waiting 0, events forgotten 0; ${DOMAINS_SAID}`;
       // no publishing: the deletions and the counts all the same, then 503
       expect([(await asks()).status, finished, counted.n]).toEqual([503, 1, 1]);
       expect(said()).toEqual([[`nightly: ${PLANS}; deletions finished 0, still waiting 0, holds ended 2; ${DAYS}; in … s`], ["nightly: publishing is not set up on this server, so no link was checked and no page followed"]]);
@@ -274,7 +280,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       expect(said()).toEqual([[`nightly: ${PLANS}; checked 0, taken down 0, could not be checked 0, followed 0, still waiting 0; deletions finished 0, still waiting 0, holds ended 2; in … s`], ["nightly: the counts could not be made: connection refused"]]);
     } finally {
       vi.unstubAllEnvs();
-      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts"]) vi.doUnmock(name);
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts", "../domains/queries.ts"]) vi.doUnmock(name);
     }
   });
 
@@ -297,6 +303,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     vi.doMock("../account/queries.ts", () => ({ finishingQueries: () => finishing }));
     vi.doMock("../stats/queries.ts", () => ({ countQueries: () => counts }));
     vi.doMock("../billing/queries.ts", () => ({ plansQueries: () => NO_PLANS }));
+    vi.doMock("../domains/queries.ts", () => ({ domainsNightlyQueries: () => NO_DOMAINS }));
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.UTC(2026, 11, 11, 3));
@@ -306,11 +313,11 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
       vi.stubEnv("CRON_SECRET", SECRET);
       const answer = await route.GET(new Request("http://app.example/nightly", { headers: { authorization: `Bearer ${SECRET}` } }));
       expect([answer.status, await answer.json(), removed, counted]).toEqual([200,
-        { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 8, plans: { lapsed: 0, lines: 0, waiting: 0, forgotten: 0 }, deletions: { finished: 1, waiting: 0, holdsEnded: 0 }, counts: { days: 1, waiting: 0 } }, [USER], ["2026-12-10"]]);
+        { checked: 0, takenDown: 0, unchecked: 0, followed: 0, waiting: 8, plans: { lapsed: 0, lines: 0, waiting: 0, forgotten: 0 }, domains: DOMAINS, deletions: { finished: 1, waiting: 0, holdsEnded: 0 }, counts: { days: 1, waiting: 0 } }, [USER], ["2026-12-10"]]);
     } finally {
       vi.useRealTimers();
       vi.unstubAllEnvs();
-      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts"]) vi.doUnmock(name);
+      for (const name of ["server-only", "next/navigation", "../publishing/queries.ts", "../account/queries.ts", "../stats/queries.ts", "../billing/queries.ts", "../domains/queries.ts"]) vi.doUnmock(name);
     }
   });
 });
@@ -328,7 +335,7 @@ describe("the nightly job's own rules, with stand-ins (publishing/takedown.ts)",
       toCheck: async () => ids,
       checked: async (id) => { asked.push(`checked ${id}`); },
       astray: async () => [],
-      takeDown: async (input) => { asked.push(`down ${input.pageId}`); return { ok: true, changed: true, publication: { status: "unpublished", live: null, before: null, takenDown: null } }; },
+      takeDown: async (input) => { asked.push(`down ${input.pageId}`); return { ok: true, changed: true, publication: { status: "unpublished", live: null, before: null, takenDown: null, domain: null } }; },
       emailOf: async () => "pia@example.com",
       mail: { send: async (e) => { sent.push(e); } },
       ...over,
@@ -364,7 +371,7 @@ describe("the nightly job's own rules, with stand-ins (publishing/takedown.ts)",
     const ids = ["00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-00000000000b"];
     const takenDown: unknown[] = [];
     const listed = [{ slot: "shop", name: PIA_PAGE.links.shop!.title, url: PIA_PAGE.links.shop!.url }];
-    const r = job(ids, 0, { takeDown: async (input) => { takenDown.push(input); return { ok: true, changed: input.pageId === ids[0], publication: { status: "unpublished", live: null, before: null, takenDown: null } }; } });
+    const r = job(ids, 0, { takeDown: async (input) => { takenDown.push(input); return { ok: true, changed: input.pageId === ids[0], publication: { status: "unpublished", live: null, before: null, takenDown: null, domain: null } }; } });
     expect(await nightly(r.q, r.unsafe, r.inTime)).toEqual({ checked: 2, takenDown: 1, unchecked: 0, followed: 0, waiting: 0 });
     expect(takenDown).toEqual(ids.map((pageId) => ({ pageId, by: "check", revision: LIVE, links: listed })));
     expect(r.sent).toEqual([{ to: "pia@example.com", ...EMAIL.checked("pia", listed) }]);
@@ -373,7 +380,7 @@ describe("the nightly job's own rules, with stand-ins (publishing/takedown.ts)",
     const failing = job(ids, 0, { mail: { send: async () => { throw new Error("Resend answered 500"); } } });
     expect(await nightly(failing.q, failing.unsafe, failing.inTime)).toEqual({ checked: 2, takenDown: 2, unchecked: 0, followed: 0, waiting: 0 });
     // the take-down fails for the first page (KV): it waits for the next run, unnoted; the second goes on
-    const broken = job(ids, 0, { takeDown: async (input) => { if (input.pageId === ids[0]) throw new Error("KV answered 500"); return { ok: true, changed: true, publication: { status: "unpublished", live: null, before: null, takenDown: null } }; } });
+    const broken = job(ids, 0, { takeDown: async (input) => { if (input.pageId === ids[0]) throw new Error("KV answered 500"); return { ok: true, changed: true, publication: { status: "unpublished", live: null, before: null, takenDown: null, domain: null } }; } });
     expect(await nightly(broken.q, broken.unsafe, broken.inTime)).toEqual({ checked: 1, takenDown: 1, unchecked: 0, followed: 0, waiting: 1 });
     expect(broken.asked.filter((a) => a.startsWith("checked"))).toEqual([`checked ${ids[1]}`]);
     expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["takedown: the page's owner was not emailed: Resend answered 500", "takedown: the page's owner was not emailed: Resend answered 500", "nightly: a page could not be checked or taken down: KV answered 500"]);

@@ -318,6 +318,42 @@ billing page) are Stripe's to draw; the checks press a local stand-in's, buttons
 <img src="app-account-plan-failed.png" alt="Your plan on Pro with the problem: your payment did not go through, Pro stays until a week on, and Update your card" width="560">
 <img src="app-account-plan-lapsed.png" alt="Your plan on Free after the seven days: your payment did not go through and Pro ended, Update your card alone" width="560">
 
+- **Your own domain** (sheet AF, item 22; [ADR 0023](../adr/0023-domains.md)): between "Your page"
+  and "Your plan", on Pro, and for an account whose Pro has ended while its domain is in its 14 days
+  or held after them. Its pieces are the page's own (`.head` and `.tally`, `.acts`, `Message`, the
+  domain a link as "Your page" has its address); the field with "Connect" beside it is the dialog
+  after Publish's (`controls.module.css`, `.beside`), and "Copy" is that dialog's one control
+  (`CopyButton.tsx`). New, in the theme's tokens: the record (`.rec`), a row a part, its value in the
+  theme's mono (`--ui-mono`, which `test/styles.test.ts` now lets a `font-family` name), Copy at 30 px
+  where the pointer is fine and the page's height on a phone; and the two lines of progress
+  (`.steps`), the clock in text-3 and a line done with its check in `--ui-ok`. None yet: the
+  sentence, the field (placeholder links.yourname.com) and the hint, or a refused name's sentence in
+  the hint's place, in the warning colour with its triangle. Connected: "Waiting for the record", the
+  record (Type, Name, Target), the note worked out from the name, the two lines, "Check now" and
+  "Remove domain" (quiet); "Not found" two days on, and "Not connected" once it was live, each the
+  problem above the record; "Almost ready", the record's line done; "Live", the domain a link, "Since
+  15 December", and where the page is. "Remove domain" asks once more in the section's place, its
+  heading the question, "Remove domain" the danger button and "Keep it". Pro ended: "Live until 2
+  January", the problem, "See Pro" (or "Update your card" while a payment is open) and "Remove
+  domain"; after the 14 days, "Disconnected" with its sentence and "See Pro", or "Connect again" back
+  on Pro. The states the sheet does not draw (a name Cloudflare has blocked, "Not allowed" with
+  "Remove domain" alone; Pro ended while the domain is not live, its own tally with the 14 days'
+  problem) and their words the founder approved on 16 December 2026 ("Approve"; ADR 0023, What the
+  founder was asked). The pictures are the section alone, its days fixed ones (the sheet's).
+
+<img src="app-account-domain.png" alt="Your own domain on Pro, none yet: the sentence, the Domain field with Connect beside it, and the hint" width="420">
+<img src="app-account-domain-refused.png" alt="A name it will not take: That is not a domain name. One looks like links.yourname.com, under the field in the warning colour" width="420">
+<img src="app-account-domain-waiting.png" alt="Connected: Waiting for the record, the record to add with Copy for its name and target, the note, the two lines, Check now and Remove domain" width="420">
+<img src="app-account-domain-waiting-dark.png" alt="The same, dark" width="420">
+<img src="app-account-domain-waiting-375.png" alt="The same on a phone" width="280">
+<img src="app-account-domain-almost.png" alt="Almost ready: the record is there, the secure connection being set up" width="420">
+<img src="app-account-domain-live.png" alt="Live: the domain a link, Since 15 December, where the page is, Remove domain" width="420">
+<img src="app-account-domain-not-found.png" alt="Not found: the problem after two days, the record again, Check now and Remove domain" width="420">
+<img src="app-account-domain-gone.png" alt="Not connected: the domain no longer points to Scena, the record again, Check now and Remove domain" width="420">
+<img src="app-account-domain-remove.png" alt="Remove links.yourname.com?, what it does, Remove domain and Keep it" width="420">
+<img src="app-account-domain-ending.png" alt="Pro ended: Live until 2 January, the domain a link, the problem, See Pro and Remove domain" width="420">
+<img src="app-account-domain-disconnected.png" alt="Disconnected: when, and until when nobody else can connect it, See Pro" width="420">
+
 <img src="app-pro-light.png" alt="/pro: the table of the two plans, what is free for everyone, Get Pro with Yearly chosen, €60 a year and its line, Continue to payment and the note" width="560">
 <img src="app-pro-dark.png" alt="The same, dark" width="560">
 <img src="app-pro-375.png" alt="/pro on a phone" width="280">

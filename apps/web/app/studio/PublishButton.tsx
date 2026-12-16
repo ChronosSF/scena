@@ -17,6 +17,7 @@
 // first face, dimmed as the middle one is, pressing it does nothing; the strip says why.
 import { Check, Globe, type LucideIcon } from "lucide-react";
 import { BUTTON, type Face } from "../../publishing/messages.ts";
+import faces from "../_ui/controls.module.css";
 import styles from "./publish.module.css";
 
 const FACES: { face: Face; Icon: LucideIcon }[] = [{ face: "publish", Icon: Globe }, { face: "publishing", Icon: Globe }, { face: "published", Icon: Check }];
@@ -26,10 +27,10 @@ export function PublishButton({ face, off, onPress }: { face: Face; off: boolean
   return (
     <button type="button" className={`btn${face === "published" ? "" : " btn-primary"} ${styles.publish}`} aria-disabled={idle || undefined} aria-busy={face === "publishing" || undefined}
       data-ui="publish" data-face={face} data-off={off || undefined} onClick={() => { if (!idle) onPress(); }}>
-      <span className={styles.faces}>
+      <span className={faces.faces}>
         {FACES.map(({ face: f, Icon }) => (
-          <span key={f} className={f === face ? styles.face : `${styles.face} ${styles.room}`}>
-            <Icon className={`hide-narrow${f === "published" ? ` ${styles.ok}` : ""}`} aria-hidden="true" strokeWidth={1.75} />
+          <span key={f} className={f === face ? faces.face : `${faces.face} ${faces.room}`}>
+            <Icon className={`hide-narrow${f === "published" ? ` ${faces.ok}` : ""}`} aria-hidden="true" strokeWidth={1.75} />
             {/* a phone's bar has room for Publish and Published: there the middle face keeps the first's word, dimmed */}
             {f === "publishing" ? <><span className="hide-narrow">{BUTTON.publishing}</span><span className="show-narrow">{BUTTON.publish}</span></> : BUTTON[f]}
           </span>

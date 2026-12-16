@@ -2,7 +2,8 @@
 // 12 December 2026): /account, one of the app's own pages in the shell's wide card, for whoever is
 // signed in; anyone else is sent to sign in and back here (auth/return-to.ts). Who is signed in,
 // with Sign out; their page's address, a link to it while it is published and since when, and the
-// way to the studio; their plan (account/plan.ts, planShown): Free with the way to /pro, Pro with its
+// way to the studio; their own domain, on Pro, as Cloudflare says now (sheet AF, item 22:
+// DomainSection.tsx, domains/); their plan (account/plan.ts, planShown): Free with the way to /pro, Pro with its
 // price, when it renews and the way to Stripe's billing page, or Pro until the day a cancellation
 // takes effect; after a renewal's payment failed, the problem and "Update your card" alone, Pro for
 // seven days and Free after them (sheet AE: never a second subscription beside an unpaid one); the
@@ -20,7 +21,7 @@ import { redirect } from "next/navigation";
 import { getPageByUser } from "@scena/db";
 import { ACCOUNT_PATH, ACCOUNT_SIGN_IN } from "../../account/answer.ts";
 import { ACCOUNT } from "../../account/messages.ts";
-import { planOf, planShown } from "../../account/plan.ts";
+import { planOf, planShown, unsettled } from "../../account/plan.ts";
 import { day } from "../../address/messages.ts";
 import { dayOf } from "../../drafts/messages.ts";
 import { firstOf } from "../../auth/return-to.ts";
@@ -30,11 +31,15 @@ import { openBilling } from "../../billing/actions.ts";
 import { PLAN, PRO } from "../../billing/messages.ts";
 import { readAgain, returnFrom } from "../../billing/pro.ts";
 import { billingQueries } from "../../billing/queries.ts";
+import { domainFor } from "../../domains/domains.ts";
+import { domainQueries } from "../../domains/queries.ts";
 import { publishedPage } from "../../publishing/decide.ts";
+import { domainsSetUp } from "../../publishing/env.ts";
 import { Message, PageAddress, Shell } from "../_ui/Shell.tsx";
 import styles from "../_ui/shell.module.css";
 import { SignOutButton } from "../sign-in/SignOutButton.tsx";
 import { DeleteForm } from "./DeleteForm.tsx";
+import { DomainSection } from "./DomainSection.tsx";
 
 export const metadata: Metadata = { title: `${ACCOUNT.title} · Scena`, robots: { index: false } };
 
@@ -64,8 +69,11 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
   const returned = search.checkout !== undefined ? await returnFrom(billing, account, firstOf(search.checkout)) : null;
   if (search.billing !== undefined) await readAgain(billing, account);
   const [page, sub] = await Promise.all([getPageByUser(database(), account.id), billing.plan(account.id)]);
-  const published = page ? await publishedPage(database(), page) : null;
   const now = Date.now(), pro = planOf(sub, now) === "pro", shown = planShown(sub, now);
+  // the page's own domain, as Cloudflare says now (read here, a few seconds at most, and drawn as it
+  // last said where it does not answer), where domains are set up and the page has an address
+  const domains = domainsSetUp(), domain = page?.handle && domains ? await domainFor(domainQueries(), page.id, { pro, owing: unsettled(sub) }) : null;
+  const published = page ? await publishedPage(database(), page) : null;
   const notice = firstOf(search.notice);
   // the first payment not yet confirmed is said as the way back says it, on every load until it is
   const message = returned === "pro" ? { text: PLAN.thanks, kind: "news" as const } : returned === "confirming" || shown.kind === "confirming" ? { text: PLAN.confirming, kind: "news" as const }
@@ -90,6 +98,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
         ) : <p className={styles.lead} data-ui="page-state">{ACCOUNT.noAddress}</p>}
         <div className={styles.acts}><Link className="btn" href="/studio" prefetch={false} data-ui="open-studio">{ACCOUNT.studio}</Link></div>
       </section>
+      {domain && page?.handle && domains ? <DomainSection shown={domain} asking={search["remove-domain"] !== undefined} address={page.handle} target={domains.target} now={now} /> : null}
       <section className={styles.section} aria-labelledby="plan-h" data-ui="account-plan">
         <div className={styles.head}>
           <h2 className={styles.heading} id="plan-h">{PLAN.title}</h2>
@@ -137,7 +146,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
       </section>
       <section className={styles.section} aria-labelledby="delete-h" data-ui="account-delete">
         <h2 className={styles.heading} id="delete-h">{ACCOUNT.remove}</h2>
-        <p className={styles.lead}>{ACCOUNT.removeText(page?.handle ?? null, pro)}</p>
+        <p className={styles.lead}>{ACCOUNT.removeText(page?.handle ?? null, pro, page?.domain ?? null)}</p>
         {asking
           ? <DeleteForm />
           : <div className={styles.acts}><Link className="btn btn-danger" href={`${ACCOUNT_PATH}?delete`} prefetch={false} scroll={false} data-ui="delete-open">{ACCOUNT.removeOpen}</Link></div>}

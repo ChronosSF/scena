@@ -246,7 +246,23 @@ describe("what stops a publish (publishing/rules.ts)", () => {
 });
 
 describe("the pointers (publishing/edge.ts)", () => {
-  const page = (over: Partial<AtTheEdge>): AtTheEdge => ({ id: randomUUID(), handle: "pia", previousHandle: null, handleChangedAt: null, status: "published", publishedRevisionId: null, ...over });
+  const page = (over: Partial<AtTheEdge>): AtTheEdge => ({ id: randomUUID(), handle: "pia", previousHandle: null, handleChangedAt: null, domain: null, status: "published", publishedRevisionId: null, ...over });
+  test("a page's own domain (item 22): from the moment it is connected, the same pointer as its address, published, unpublished or taken down (unpublished with why), the version before; none once it is let go, nor for a page never published", () => {
+    const rev = randomUUID(), before = randomUUID();
+    const p = page({ publishedRevisionId: rev, domain: "links.piamorandi.it" });
+    expect(pointersOf(p, new Date())).toEqual([["h:pia", { pageId: p.id, revisionId: rev }], ["d:links.piamorandi.it", { pageId: p.id, revisionId: rev }]]);
+    expect(pointersOf({ ...p, publishedRevisionId: before }, new Date())).toEqual([["h:pia", { pageId: p.id, revisionId: before }], ["d:links.piamorandi.it", { pageId: p.id, revisionId: before }]]);
+    // unpublished, or taken down (the row as revisions.ts writes it then): the domain says what the address says, "Nothing here yet"
+    expect(pointersOf({ ...p, status: "unpublished", publishedRevisionId: null }, new Date())).toEqual([["h:pia", { pageId: p.id, revisionId: null }], ["d:links.piamorandi.it", { pageId: p.id, revisionId: null }]]);
+    // with an address it left, the domain still shows the page, never the way on
+    const moved = pointersOf({ ...p, previousHandle: "pia-old", handleChangedAt: new Date() }, new Date());
+    expect(moved.map(([key]) => key)).toEqual(["h:pia", "h:pia-old", "d:links.piamorandi.it"]);
+    expect(moved.find(([key]) => key === "d:links.piamorandi.it")?.[1]).toEqual({ pageId: p.id, revisionId: rev });
+    // let go: no pointer of it (whatever let it go forgets the one there was); never published: none at all
+    expect(pointersOf({ ...p, domain: null }, new Date()).map(([key]) => key)).toEqual(["h:pia"]);
+    expect(pointersOf({ ...p, status: "draft", publishedRevisionId: null }, new Date())).toEqual([]);
+    for (const [, pointer] of pointersOf(p, new Date())) expect(readPointer(pointer)).toEqual(pointer);
+  });
   test("published, taken down, a page that left an address, one never published, and one with no address", () => {
     const rev = randomUUID(), changed = new Date(), until = new Date(changed.getTime() + HANDLE_HOLD_DAYS * 86_400_000);
     const p = page({ publishedRevisionId: rev, previousHandle: "pia-old", handleChangedAt: changed });
@@ -288,7 +304,7 @@ function account(start: Partial<Page> = {}) {
   // an address of its own, as the edge's pointers are by address, which its draft carries, as the database writes it into every draft it keeps
   const handle = start.handle === undefined ? `pia-${++accounts}` : start.handle;
   const page: Page = { id: randomUUID(), userId: USER, handle, previousHandle: null, handleChangedAt: null, draft: { ...clone(PIA_PAGE), handle: handle ?? PIA_PAGE.handle }, draftRevision: 3,
-    status: "draft", publishedRevisionId: null, takenDown: null, createdAt: new Date(0), updatedAt: new Date(0), ...start };
+    status: "draft", publishedRevisionId: null, takenDown: null, domain: null, createdAt: new Date(0), updatedAt: new Date(0), ...start };
   const revisions: { id: string; number: number; document: Page["draft"]; htmlSha256: string; at: Date }[] = [];
   const asked: string[] = [];
   let lock = Promise.resolve();
@@ -296,7 +312,7 @@ function account(start: Partial<Page> = {}) {
   const publication = () => {
     const i = revisions.findIndex((r) => r.id === page.publishedRevisionId), live = revisions[i];
     return { status: page.status, live: live ? { id: live.id, number: live.number, work: live.number, sceneId: "desk", sceneVersion: "1.0.0", document: live.document, publishedAt: live.at, publishedBy: USER, htmlSha256: live.htmlSha256 } : null,
-      before: i > 0 ? { id: revisions[i - 1]!.id, number: revisions[i - 1]!.number, publishedAt: revisions[i - 1]!.at } : null, takenDown: null };
+      before: i > 0 ? { id: revisions[i - 1]!.id, number: revisions[i - 1]!.number, publishedAt: revisions[i - 1]!.at } : null, takenDown: null, domain: null };
   };
   const ok = (changed: boolean) => ({ ok: true as const, changed, publication: publication() });
   /** The change happens on a copy, and counts once the edge has been told. */

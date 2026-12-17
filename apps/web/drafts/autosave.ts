@@ -42,14 +42,13 @@
 //
 // docs/adr/0007-server-autosave.md
 
-import { validatePage, type PageDocument, type SceneDocument } from "@scena/scene";
-import { BUILT_IN_SCENES } from "@scena/scenes";
+import { canonicalJson as canonical, validatePage, type PageDocument, type SceneDocument } from "@scena/scene";
+import { BUILT_IN_SCENES, currentOf } from "@scena/scenes";
 import type { SaveWords, StudioControl, StudioWork } from "@scena/studio";
 import type { ClaimAnswer } from "../address/answer.ts";
 import type { Published, PublishingAnswer } from "../publishing/answer.ts";
 import { REVERTED_ASIDE, type Reverted } from "../publishing/messages.ts";
 import type { AccountPage, DraftToSave, RevisionAnswer, SaveAnswer } from "./answer.ts";
-import { canonical } from "./canonical.ts";
 import { NOTICES, RECORD_KEY, WORDS, refusedNotice, refusedWords } from "./messages.ts";
 
 /** How long after the last change the page goes to the account. */
@@ -159,17 +158,23 @@ export { canonical };
 const withAddress = (json: string, address: string): string => canonical({ ...(JSON.parse(json) as object), handle: address });
 
 /**
- * The person's work in a page, to compare: its canonical JSON without the handle and the badge. The
- * handle is the account's address, which the account writes into every draft it keeps and the
- * studio takes in when it is given it (docs/adr/0008-handles.md), or, before there is one, text
- * nobody types in a studio that has an account. The badge is what the page was published with, the
- * account's plan's and its choice's together (publishing/rules.ts, asPublished), which the studio
- * has no control for. Two pages that differ by these alone are the same work, whichever address each
- * was saved or recorded with, and whether it is the published page or not. The choice itself,
- * "Made with Scena" switched off on Pro (`hideBadge`, the studio's row), is the person's work: a
- * change, saved as any other, and unpublished until the next Publish (docs/adr/0022-webhooks.md).
+ * The person's work in a page, to compare: its canonical JSON without the handle, the badge and
+ * the version of its scene. The handle is the account's address, which the account writes into
+ * every draft it keeps and the studio takes in when it is given it (docs/adr/0008-handles.md), or,
+ * before there is one, text nobody types in a studio that has an account. The badge is what the
+ * page was published with, the account's plan's and its choice's together (publishing/rules.ts,
+ * asPublished), which the studio has no control for. The version is the one of its ready-made
+ * scene the page was last saved on, which moves when the studio opens it on a newer one: no change
+ * of the person's (docs/adr/0025-scene-versions.md). Two pages that differ by these alone are the
+ * same work, whichever address and version each was saved or recorded with, and whether it is the
+ * published page or not. The choice itself, "Made with Scena" switched off on Pro (`hideBadge`,
+ * the studio's row), is the person's work: a change, saved as any other, and unpublished until the
+ * next Publish (docs/adr/0022-webhooks.md).
  */
-const workOf = (page: PageDocument | string): string => canonical({ ...(typeof page === "string" ? JSON.parse(page) as object : page), handle: null, badge: null });
+const workOf = (page: PageDocument | string): string => {
+  const p = (typeof page === "string" ? JSON.parse(page) : page) as PageDocument;
+  return canonical({ ...p, handle: null, badge: null, scene: { ...p.scene, version: null } });
+};
 
 /**
  * The published page as the work that a Publish would leave it as, to compare (workOf): on Pro, its
@@ -203,20 +208,36 @@ const newerThan = (account: AccountPage | null, record: InStep | null): record i
 const shipped = new Map(BUILT_IN_SCENES.map((b) => [b.scene.id, b.scene]));
 const asShipped = new WeakMap<SceneDocument, boolean>();
 /**
- * Whether the scene is one of the ready-made scenes as it ships. A copy of one made into a
+ * Whether the scene is one of the ready-made scenes as it ships now. A copy of one made into a
  * scene of the person's own ("Open Pia's finished desk") keeps the id and is not: on another
- * device the page would open on the ready-made scene, not on the copy. Worked out once for each
- * scene object, which the studio replaces whenever the scene changes.
+ * device the page would open on the ready-made scene, not on the copy; nor is a copy the person
+ * changed. Work saved on an earlier version, untouched, was moved onto this one as the studio
+ * opened it (packages/studio, store.ts, readSaved; docs/adr/0025-scene-versions.md). Worked out
+ * once for each scene object, which the studio replaces whenever the scene changes.
  */
 export function onReadyMadeScene(scene: SceneDocument): boolean {
   let known = asShipped.get(scene);
   if (known === undefined) {
-    const ready = shipped.get(scene.id);
-    known = scene.license === "builtin" && !!ready && canonical(ready) === canonical(scene);
+    known = currentOf(scene)?.version === scene.version;
     asShipped.set(scene, known);
   }
   return known;
 }
+
+/**
+ * A page of the account's, the draft or the one published, as the studio opens it here: pinned to
+ * the version of its ready-made scene this build ships, as the studio pins work it opens on that
+ * version (docs/adr/0025-scene-versions.md). The version alone is no change of the person's
+ * (workOf), and nothing is sent for it: the account's draft takes it with the next save of the work.
+ * It goes by the scene's id alone and pins whatever version the page has, an earlier major
+ * included, as the server's lookup does (checkDraft, publishing/rules.ts sceneOf): only the studio's
+ * loading holds a major back (currentOf). So a major's move of its pages (ADR 0025, Decision 1) has
+ * to be in place, here and on the server, before the major ships.
+ */
+const pinned =(page: PageDocument): PageDocument => {
+  const ready = shipped.get(page.scene.id);
+  return ready ? { ...page, scene: { id: ready.id, version: ready.version } } : page;
+};
 
 export type Opening =
   /** The account has no page yet: the work here opens, and its first save makes the page. */
@@ -367,7 +388,8 @@ export class AccountAutosave {
     this.pro = pro;
     this.pageId = account?.pageId ?? null;
     this.base = account?.revision ?? null;
-    this.acked = account ? canonical(account.page) : null;
+    // as the studio opens it here: on a newer version of its scene, the same page (pinned)
+    this.acked = account ? canonical(pinned(account.page)) : null;
     // Before the studio shows anything: the address of the newest version this browser knows.
     // The route handed in may be an old copy (Opening, "newer"), whose address the page may no
     // longer have; the record says what it has. A record from before addresses says nothing.
@@ -493,7 +515,7 @@ export class AccountAutosave {
       // checked here, so that a refusal from the studio can only mean a copy already kept aside
       const opens = !!ready && validatePage(page, ready).length === 0;
       // "moved-on": the account took the work here, and nothing was typed since, so none of it is only here
-      const done = opens ? studio.replace({ scene: structuredClone(ready), page: structuredClone(page) }, opening === "account" ? NOTICES["set-aside"] : null) : "refused";
+      const done = opens ? studio.replace({ scene: structuredClone(ready), page: structuredClone(pinned(page)) }, opening === "account" ? NOTICES["set-aside"] : null) : "refused";
       if (done === "refused") {
         const held = opens ? "held-aside" : "held-unopenable";
         this.stopped = true;
@@ -904,7 +926,7 @@ export class AccountAutosave {
     if (this.openWork === this.publishedWork) return "same";
     const ready = shipped.get(live.page.scene.id);
     if (!ready || validatePage(live.page, ready).length) return "unopenable";
-    const page = { ...structuredClone(asWork(live.page, this.pro)), badge: this.studio.work().page.badge };
+    const page = { ...structuredClone(asWork(pinned(live.page), this.pro)), badge: this.studio.work().page.badge };
     return this.studio.replace({ scene: structuredClone(ready), page }, REVERTED_ASIDE) === "refused" ? "refused" : "reverted";
   };
 

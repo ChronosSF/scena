@@ -165,6 +165,9 @@ device on the ready-made desk, not on the copy. The browser compares the scene w
 one (`onReadyMadeScene`, once per scene object, since the studio replaces the object whenever
 the scene changes). The server cannot see the scene, so it refuses a page whose scene id is not
 a ready-made one (`own-scene`), which a test checks with a database that fails if it is asked.
+*Since item 23c* ([ADR 0025](0025-scene-versions.md)): work saved on an earlier version of a
+ready-made scene, its copy untouched, is moved onto the version that ships as the studio opens it,
+so "as it ships" holds for it too; the comparison is `currentOf` (`@scena/scenes`).
 
 ## Decision 6: which work opens for a signed-in person
 

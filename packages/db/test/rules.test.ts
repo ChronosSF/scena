@@ -214,6 +214,16 @@ describe("a draft is validated before the database is asked anything", () => {
     expect(checkDraft({ ...clone(PIA_PAGE), profile: { displayName: "Pia", bio: "Draws desks 🖍" } }).ok).toBe(true);
   });
 
+  test("a draft on a ready-made scene is checked against the scene as it ships now, found by its id: the version it was saved on, earlier or one this build does not know, is kept and checks nothing (docs/adr/0025-scene-versions.md)", () => {
+    for (const version of ["1.0.0", PIA_PAGE.scene.version, "1.9.0"]) {
+      const r = checkDraft({ ...clone(PIA_PAGE), scene: { id: "desk", version } });
+      expect(r.ok, version).toBe(true);
+      if (r.ok) expect(r.draft.scene, version).toEqual({ id: "desk", version });
+    }
+    // and the scene as it ships is what it is held to: a palette it does not have is refused whatever the version
+    expect(checkDraft({ ...clone(PIA_PAGE), scene: { id: "desk", version: "1.0.0" }, theme: { palette: "neon", mode: "auto" } }).ok).toBe(false);
+  });
+
   test("a draft larger than a page can be is refused", async () => {
     // the validators read the fields they know, so a field they do not know could carry anything
     const r = await saveDraft(untouchable, { pageId: PAGE_ID, userId: USER_ID, draft: { ...clone(PIA_PAGE), notes: "x".repeat(DRAFT_MAX_BYTES) } });

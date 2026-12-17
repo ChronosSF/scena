@@ -26,6 +26,8 @@ const CHANGED: { was: string; now: string; why: string }[] = [
     why: "the envelope shows its status sign, \"open\", and its name ends with the sign's word (WCAG 2.5.3, label in name)" },
   { was: "outline:3px dashed var(--accent1);outline-offset:4px", now: "outline:3px dashed var(--line);outline-offset:4px",
     why: "the focus outline of the panel's button and the links is in the ink, as a drawing's ring is: accent1 on light paper is 1.95 to 2.70 to 1 in the five palettes, under the 3 to 1 WCAG 1.4.11 asks (packages/scene contrast(), the palettes' own colours)" },
+  { was: 'aria-label="Biscotto the cat: Monthly letter"', now: 'aria-label="Cat: Monthly letter"',
+    why: "the cat is named as the other four drawings are, \"Cat: {list}\" (the desk's 1.0.1): the prototype's \"{title} the cat: {list}\" read \"The cat the cat: The cat\" with the desk's own wording, and wrongly for any title that is not a name (issue 125, docs/adr/0025-scene-versions.md)" },
 ];
 
 /** Where the page `ported` differs from the prototype's with CHANGED applied, or null when it does not. */

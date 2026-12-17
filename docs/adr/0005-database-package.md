@@ -360,6 +360,9 @@ the issue that needs it.
   `handles_reserved`; the list in the code is still applied.
 - A draft on a ready-made scene is checked against that scene as it ships now. If a scene drops a
   palette, drafts that use it stop saving until they change it. Scene versions will need a rule.
+  *Since item 23c*, [ADR 0025](0025-scene-versions.md) is that rule: the draft is still checked against
+  the scene as it ships, found by its id, whatever version it was saved on; dropping or renaming a
+  palette is a major, which ships with what moves the pages that use it, so that none stops saving.
 - The validators do not refuse fields they do not know, so a draft can carry up to 64 KB of them.
 - The reserved table is read and the page is then written, with nothing locked between the two.
   A word added to the table at that instant leaves a page that has it, exactly as a page made a

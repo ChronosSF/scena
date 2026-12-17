@@ -40,8 +40,18 @@ describe("desk + Pia", () => {
     const objs = html.match(/<g class="obj[^"]*" data-k="[^"]+" role="button" tabindex="0" aria-pressed="false" aria-label="[^"]+"/g) || [];
     expect(objs).toHaveLength(5);
     for (const k of ["portfolio", "shop", "commissions", "social", "newsletter"]) expect(html).toMatch(new RegExp(`data-k="${k}" role="button"`));
-    expect(html).toContain('aria-label="Biscotto the cat: Monthly letter"');
+    expect(html).toContain('aria-label="Cat: Monthly letter"');
     expect(html).toContain('<svg viewBox="0 0 400 440" role="group" aria-label="Pia’s desk. Each object opens one of her links.">');
+  });
+
+  test("the cat is named as the other four drawings are, by what it is and its link: with the desk's own wording too, where its title is \"The cat\" (docs/adr/0025-scene-versions.md)", () => {
+    const page = clone(PIA);
+    const slot = desk.slots.find((s) => s.id === "newsletter")!;
+    page.links.newsletter = { enabled: true, title: slot.defaults.title, description: slot.defaults.description, cta: slot.defaults.cta, url: "" };
+    const named = renderPage(desk, page).html;
+    expect(named).toContain('aria-label="Cat: The cat"');
+    expect(named).not.toContain("the cat:");
+    expect(desk.slots.map((s) => s.a11yLabel)).toEqual(["Sketchbook: {list}", "Framed print: {list}", "Envelope: {list}", "Pencil cup: {list}", "Cat: {list}"]);
   });
 
   test("same positions as the prototype", () => {

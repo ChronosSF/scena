@@ -338,6 +338,7 @@ In the editor, the same function renders into an iframe `srcdoc` on every change
 
 - **Scene semver.** Patch: art changes only. Minor: new optional slots or parts. Major: slot removed or renamed; must ship a `slotMap` (`oldId → newId | null`) so pages can migrate.
 - **Pages pin a version.** The editor shows "A new version of this scene is available" and previews the change before the user accepts. Nothing moves under a published page.
+- **Ready-made scenes** ([ADR 0025](adr/0025-scene-versions.md)): a patch also covers words a page does not write, such as a drawing's name for a screen reader. Work saved on an earlier patch or minor, untouched, opens on the version that ships, with no prompt, and its page is pinned to it when next saved; a major is never crossed by itself. A published page keeps the scene it was rendered with until it is published again.
 - **Schema migrations** are pure functions `v1 → v2`, run lazily on read, tested against every stored document in CI.
 
 ---

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "desk",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "Illustrator's desk",
   "author": {
     "userId": "builtin",
@@ -282,7 +282,7 @@
         "description": "A monthly letter with new work.",
         "cta": "Get the letter"
       },
-      "a11yLabel": "{title} the cat: {list}",
+      "a11yLabel": "Cat: {list}",
       "optional": true
     }
   ],

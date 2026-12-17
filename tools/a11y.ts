@@ -22,7 +22,7 @@ const LEFT_OUT = [{
   rule: "label-content-name-mismatch",
   // the desk's cat: the only words in its drawing are its snore, asleep, and its purr, awake
   words: ["z z", "prrr"],
-  why: "the cat's words are part of its drawing, not a label (WCAG 2.5.3 is about labels); it is named \"… the cat: …\"",
+  why: "the cat's words are part of its drawing, not a label (WCAG 2.5.3 is about labels); it is named by what it is and its link, \"Cat: …\"",
 }];
 
 /** One finding: the rule, how bad axe says it is, and the elements, by the selector axe gives them. */

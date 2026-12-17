@@ -62,6 +62,9 @@ describe("the policy", () => {
 
   test("loads what the studio needs, and this origin's own files, and no more", () => {
     for (const [name, sources] of Object.entries(STUDIO_SOURCES)) expect(d[name], name).toEqual(["'self'", ...sources]);
+    // images from this origin, data: and blob: alone: the picture in "Your page is live" (item 24) is
+    // this app's own route's, never the public host's (docs/adr/0015-link-preview-image.md)
+    expect(d["img-src"]).toEqual(["'self'", "data:", "blob:"]);
     // frame-ancestors is the one directive the single-file build's <meta> cannot carry
     expect(Object.keys(d)).toEqual(["default-src", "script-src", ...Object.keys(STUDIO_SOURCES), "base-uri", "form-action", "frame-ancestors"]);
   });

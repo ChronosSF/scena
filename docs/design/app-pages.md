@@ -289,10 +289,22 @@ section under a hairline (`.section`) with its heading (`.heading`), a page's ad
   the tool's 28 px and 13 px where the pointer is fine (the page's 44 px on a phone or a touch
   screen, under the sentence where the line has no room for both).
 - **Your page**: the address at 500, underlined, a link to the page in a new tab with the
-  external-link icon in `--ui-text-3` while it is live, its words alone otherwise; "Published on 7
+  external-link icon in `--ui-text-3` while it is live, its words alone otherwise; while it is live,
+  **Copy** beside it (sheet AH, item 24, approved on 16 December 2026): the one Copy of the dialog
+  after Publish, at the size of the text it stands in (the theme's button with `--ui-md` type and a
+  14 px icon, at the tool's 28 px where the pointer is fine, the page's 44 px on a phone or a touch
+  screen, as Sign out; under the address, which stays whole on its line, where the two do not fit on
+  one, as on a phone), copying the address as a browser opens it (`https://…`), described to a
+  screen reader by the address it copies ("Copy", then the address), "Copied" in its
+  place for a moment, and with the clipboard refused the address selected; none while the address
+  shows nothing. What the sheet does not draw of it (the small Copy on a phone, none while
+  unpublished, the description, and the same beside a live domain) the founder approved as built on
+  17 December 2026 ("Approve", to "Approve the share panel's eight undrawn things as built?"). "Published on 7
   December" (or "Not published.") at 13 / 20 in `--ui-text-3` on the same line, under it on a phone;
   "Your page has no address yet." in the address's place when it has none. Then "Open the studio"
   (outline).
+
+  <img src="app-account-copy.png" alt="Your page: the address with Copy beside it, and when it was published" width="420">
 - **Your data**: its sentence in `--ui-text-2` ("One file with what Scena keeps about you: …", as
   the founder changed it on 8 December 2026), and "Download my data" (outline), which saves one
   JSON file (sheet X): `scena-pia-2026-12-08.json`, `scena-2026-12-08.json` with no address. It
@@ -376,8 +388,10 @@ billing page) are Stripe's to draw; the checks press a local stand-in's, buttons
   the hint's place, in the warning colour with its triangle. Connected: "Waiting for the record", the
   record (Type, Name, Target), the note worked out from the name, the two lines, "Check now" and
   "Remove domain" (quiet); "Not found" two days on, and "Not connected" once it was live, each the
-  problem above the record; "Almost ready", the record's line done; "Live", the domain a link, "Since
-  15 December", and where the page is. "Remove domain" asks once more in the section's place, its
+  problem above the record; "Almost ready", the record's line done; "Live", the domain a link with
+  the small Copy beside it while the page is published, as "Your page" has it (sheet AH's note, item
+  24; not drawn, approved by the founder as built on 17 December 2026), "Since 15 December", and
+  where the page is. "Remove domain" asks once more in the section's place, its
   heading the question, "Remove domain" the danger button and "Keep it". Pro ended: "Live until 2
   January", the problem, "See Pro" (or "Update your card" while a payment is open) and "Remove
   domain"; after the 14 days, "Disconnected" with its sentence and "See Pro", or "Connect again" back
@@ -392,11 +406,11 @@ billing page) are Stripe's to draw; the checks press a local stand-in's, buttons
 <img src="app-account-domain-waiting-dark.png" alt="The same, dark" width="420">
 <img src="app-account-domain-waiting-375.png" alt="The same on a phone" width="280">
 <img src="app-account-domain-almost.png" alt="Almost ready: the record is there, the secure connection being set up" width="420">
-<img src="app-account-domain-live.png" alt="Live: the domain a link, Since 15 December, where the page is, Remove domain" width="420">
+<img src="app-account-domain-live.png" alt="Live: the domain a link with Copy beside it, Since 15 December, where the page is, Remove domain" width="420">
 <img src="app-account-domain-not-found.png" alt="Not found: the problem after two days, the record again, Check now and Remove domain" width="420">
 <img src="app-account-domain-gone.png" alt="Not connected: the domain no longer points to Scena, the record again, Check now and Remove domain" width="420">
 <img src="app-account-domain-remove.png" alt="Remove links.yourname.com?, what it does, Remove domain and Keep it" width="420">
-<img src="app-account-domain-ending.png" alt="Pro ended: Live until 2 January, the domain a link, the problem, See Pro and Remove domain" width="420">
+<img src="app-account-domain-ending.png" alt="Pro ended: Live until 2 January, the domain a link with Copy beside it, the problem, See Pro and Remove domain" width="420">
 <img src="app-account-domain-disconnected.png" alt="Disconnected: when, and until when nobody else can connect it, See Pro" width="420">
 
 <img src="app-pro-light.png" alt="/pro: the table of the two plans, what is free for everyone, Get Pro with Yearly chosen, €60 a year and its line, Continue to payment and the note" width="560">

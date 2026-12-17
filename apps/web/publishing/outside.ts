@@ -1,7 +1,8 @@
 // What publishing asks of the world outside, on the wire, from a Node function: Cloudflare R2
 // through its S3-compatible API (PutObject, signed with AWS Signature Version 4 by aws4fetch; and
 // DeleteObject, for the files of a revision that was not written and a deleted account's, and
-// ListObjectsV2, for the files under a deleted account's page), Cloudflare KV through Cloudflare's REST API (Write
+// ListObjectsV2, for the files under a deleted account's page, and GetObject, for the live page's
+// link preview image in its owner's "Your page is live"), Cloudflare KV through Cloudflare's REST API (Write
 // key-value pair; Delete key-value pair, to mend an edge told something its operation then undid,
 // and for a deleted account's page), and Google Web Risk's Lookup API (uris.search); to tell a
 // page's owner it was taken down, or an account's owner it was deleted, Resend's API (Send email);
@@ -56,6 +57,12 @@ export interface Outside {
    * already. Throws when R2 does neither.
    */
   put(key: string, body: string | Uint8Array<ArrayBuffer>, contentType: string, metadata?: Record<string, string>): Promise<"written" | "there">;
+  /**
+   * The bytes of the object under `key` in R2, or null when R2 says the key has none (NoSuchKey):
+   * a live page's link preview image, for its owner's "Your page is live" (decide.ts, liveCardFor).
+   * Throws when R2 does neither.
+   */
+  get(key: string): Promise<Uint8Array<ArrayBuffer> | null>;
   /** Deletes the object under `key` from R2, if there is one: a revision's that was not written (decide.ts), a deleted account's (account/delete.ts). Throws when R2 does not say it did. */
   remove(key: string): Promise<void>;
   /** The keys of the first objects under `prefix` in R2, as many as one answer holds (a thousand), in the order of their keys; none when there are none. Throws when R2 does not answer with a listing. */
@@ -82,8 +89,8 @@ const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((b) => b.toSt
 export const sha256Hex = async (body: string | Uint8Array<ArrayBuffer>): Promise<string> =>
   hex(await crypto.subtle.digest("SHA-256", typeof body === "string" ? new TextEncoder().encode(body) : body));
 
-/** A request that got no answer, as an error that names the service and the error's kind alone (billing/stripe.ts asks Stripe through it too). */
-export async function asked(what: string, request: () => Promise<Response>): Promise<Response> {
+/** A request that got no answer (or an answer's body that did not come whole), as an error that names the service and the error's kind alone (billing/stripe.ts asks Stripe through it too). */
+export async function asked<T>(what: string, request: () => Promise<T>): Promise<T> {
   try {
     return await request();
   } catch (e) {
@@ -169,6 +176,20 @@ export function outsideOf(config: PublishConfig): Outside {
       await res.body?.cancel();
       if (res.status === 200) return "written";
       if (res.status === 412) return "there";
+      throw new Error(`R2 answered ${res.status}`);
+    },
+
+    async get(key) {
+      // GetObject, its empty payload signed as DeleteObject's is: 200 with the bytes, or 404 with
+      // NoSuchKey for a key that has no object; any other answer (another 404 included) throws
+      const res = await asked("R2", async () => r2.fetch(object(key), {
+        headers: { "X-Amz-Content-Sha256": await sha256Hex(new Uint8Array(0)) },
+        signal: AbortSignal.timeout(WAIT_MS.r2),
+      }));
+      // its bytes read in the same few seconds: an object cut off is an answer that did not come
+      if (res.status === 200) return new Uint8Array(await asked("R2", () => res.arrayBuffer()));
+      const error = await res.text().catch(() => "");
+      if (res.status === 404 && error.includes("<Code>NoSuchKey</Code>")) return null;
       throw new Error(`R2 answered ${res.status}`);
     },
 

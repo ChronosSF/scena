@@ -107,7 +107,7 @@ Rationale: the scene is the hook, so people should touch it before giving an ema
 
 ### 2.5 Sharing
 
-- Share panel: copy URL; Open Graph card preview as it will appear in iMessage, WhatsApp and Instagram DMs; two-step instructions for putting the link in an Instagram and TikTok bio.
+- Share panel: copy URL; Open Graph card preview as it will appear in iMessage, WhatsApp and Instagram DMs; two-step instructions for putting the link in an Instagram and TikTok bio. Built in item 24 (sheet AH; ADR 0015, "What item 24 adds") as a section of "Your page is live", "How it looks in a message": the stored link preview image with the page's name, description and site under it, one picture for every app; the bio's instructions stay in words, with no screenshots (the founder's choice); and Copy beside the address on the account page.
 - The badge on free pages links to the landing page with a `?from=<handle>` parameter so badge-driven sign-ups can be measured.
 
 ### 2.6 Viewing analytics

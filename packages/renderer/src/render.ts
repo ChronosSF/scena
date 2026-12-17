@@ -649,13 +649,33 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
 const PUBLISHED_DESCRIPTION = "An illustrated page of links.";
 
 /**
+ * What a page says of itself, the one rule renderPage writes into its title, its description and
+ * og:title and og:description: its own title, else its name, else the scene's; its own description,
+ * else its bio, else, for a publish (`published`), PUBLISHED_DESCRIPTION. The web app's "Your page
+ * is live" shows a published page's two lines by it (docs/adr/0015-link-preview-image.md, item 24).
+ */
+export function pageWords(scene: SceneDocument, page: PageDocument, published: boolean): { title: string; description: string } {
+  return {
+    title: page?.seo?.title || page?.profile?.displayName || scene.name,
+    description: page?.seo?.description || page?.profile?.bio || (published ? PUBLISHED_DESCRIPTION : ""),
+  };
+}
+
+/**
+ * The words for whoever cannot see a page's link preview image, which a publish gives in
+ * og:image:alt and twitter:image:alt (cardTags), and the web app's "Your page is live" gives its
+ * picture: what the image shows, the name, the address, the bio and the drawing.
+ */
+export const cardAlt = (scene: SceneDocument, page: PageDocument): string =>
+  [`${plain(page.profile?.displayName || "")}, ${ADDRESS_PREFIX}${page.handle}.`, plain(page.profile?.bio || ""), `With the page's drawing, ${scene.name}.`].filter(Boolean).join(" ");
+
+/**
  * What a page published with its link preview image at `image` says of itself to a link preview,
  * beside the og:title and og:description every page has: its kind and its address, the image with
- * its type, size and words for whoever cannot see it, and the large card for X. The words are
- * what the image shows: the name, the address, the bio and the drawing.
+ * its type, size and words for whoever cannot see it (cardAlt), and the large card for X.
  */
 function cardTags(scene: SceneDocument, page: PageDocument, image: string): string {
-  const alt = [`${plain(page.profile?.displayName || "")}, ${ADDRESS_PREFIX}${page.handle}.`, plain(page.profile?.bio || ""), `With the page's drawing, ${scene.name}.`].filter(Boolean).join(" ");
+  const alt = cardAlt(scene, page);
   return [
     `<meta property="og:type" content="website">`,
     `<meta property="og:url" content="${esc(publicUrl(page.handle))}">`,
@@ -717,9 +737,8 @@ ${body}
 /** The complete, self-contained published page. */
 export function renderPage(scene: SceneDocument, page: PageDocument, opts: RenderOptions = {}): { html: string; warnings: string[] } {
   const p = renderParts(scene, page, { ...opts, scope: undefined, editor: false });
-  const title = page?.seo?.title || page?.profile?.displayName || scene.name;
   // a publish's page always has a description; every other render keeps to the page's own
-  const desc = page?.seo?.description || page?.profile?.bio || (opts.card === undefined ? "" : PUBLISHED_DESCRIPTION);
+  const { title, description: desc } = pageWords(scene, page, opts.card !== undefined);
   const own = p.header + p.svg + p.panel + p.list + p.foot;
   const tags = opts.card === undefined ? undefined : cardTags(scene, page, opts.card);
   const html = documentOf(scene, p, { title, desc, script: `'sha256-${RUNTIME_SHA256}'`, own, fonts: opts.fonts, tags, beacons: !!opts.ids }, `<main class="page">

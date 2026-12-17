@@ -31,6 +31,9 @@ export const LIVE = {
   label: "Your page's address",
   copy: "Copy",
   copied: "Copied",
+  /** The link as a message shows it (sheet AH, approved by the founder on 16 December 2026): its heading, and the sentence under the card. */
+  sent: "How it looks in a message",
+  sentText: "Most apps show your address like this when you send it. The picture is drawn from your page each time you publish.",
   bio: "Put it in your bio",
   steps: [
     { where: "Instagram.", how: "Edit profile, then Links, then Add external link. Paste the address." },

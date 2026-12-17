@@ -420,9 +420,29 @@ the preview only, never to the export.
   there is no Publish, and Export is the primary, as before.
   - **"Your page is live"**: the heading taking the focus, "Anyone with the address can see it
     now.", the address in the theme's field with `scena.example/` in `--ui-text-3` and Copy beside
-    it (which says "Copied" in its place for two seconds, its width kept), "Put it in your bio" and
-    the two steps for Instagram and TikTok under a hairline, then Done and the primary View page,
-    a link to the address in a new tab.
+    it (which says "Copied" in its place for two seconds, its width kept), then, under a hairline,
+    **"How it looks in a message"** (sheet AH, item 24, approved on 16 December 2026): a card on the
+    field's ground with the theme's hairline and large radius, the page's link preview image at
+    1200 by 630 (the file the publish drew, on the workspace's ground while it loads, its room kept),
+    and under it the page's name (`--ui-md`, 500, `--ui-text`), its description (`--ui-sm`,
+    `--ui-text-2`) and the site (`--ui-text-3`), each on one line and cut with an ellipsis; under the
+    card, in `--ui-sm` and `--ui-text-3`, "Most apps show your address like this when you send it.
+    The picture is drawn from your page each time you publish." With a domain of one's own live the
+    line under the picture names it. Without the picture the section leaves. Then "Put it in your
+    bio" and the two steps for Instagram and TikTok under a hairline, then Done and the primary View
+    page, a link to the address in a new tab. Where the screen is shorter than the dialog (a phone,
+    375 by 667) it scrolls whole, Done and View page at its foot, as the studio's other dialogs do
+    (the browser's own rule for a modal dialog; the sheet's buttons "staying at its foot" pin
+    nothing), and on a phone the dialog keeps its present sizes. A screen reader hears the picture
+    as the page's own words for link previews (`og:image:alt`), then the three lines. These, which
+    the sheet does not draw, the founder approved as built on 17 December 2026 ("Approve", to
+    "Approve the share panel's eight undrawn things as built?"). [ADR
+    0015](../adr/0015-link-preview-image.md), "What item 24 adds".
+
+    <img src="studio-share-light.png" alt="Your page is live with How it looks in a message: the link preview image, the page's name, its description and scena.example under it" width="560">
+    <img src="studio-share-dark.png" alt="The same, dark" width="560">
+    <img src="studio-share-375.png" alt="The same on a phone, 375 px" width="300">
+    <img src="studio-share-domain.png" alt="The same with a domain of one's own live: the field and the line under the picture name the domain" width="560">
   - **"This page cannot be published yet"**: one dialog for everything that stops a publish. A
     sentence of how many links need something first (or that one leads somewhere Google lists as
     unsafe), then a row for each cause, a bordered row with the alert in `--ui-danger`, the link's

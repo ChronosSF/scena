@@ -211,7 +211,10 @@ of Cloudflare at a publish), and the browser is told it (`Published.domain`). Th
 Publish then hands over the domain: its field holds it without the Scena prefix, "Copy" copies
 `https://` and it, "View page" opens it; nothing else changes, and the studio's "Page address" row
 still shows and changes the Scena address. "Copy" is one control (`app/_ui/CopyButton.tsx`), the
-dialog's and the record's two rows'.
+dialog's and the record's two rows'. *Since item 24* (sheet AH, [ADR 0015](0015-link-preview-image.md),
+"What item 24 adds") the line under the dialog's picture names the domain too, the picture being the
+same file, with the Scena address drawn in it; and on the account page the live domain, while the
+page is published, has the same Copy, small, beside it, as "Your page" has beside the address.
 
 ## Decision 11: the page at the domain is the same file
 

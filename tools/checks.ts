@@ -156,6 +156,12 @@ export const hide = (page: Page, hidden: boolean) =>
 /** Whether a face the browser names is the family's own, or one of its instances. */
 export const isFace = (name: string, family: string) => name === family || name.startsWith(`${family} `);
 
+/**
+ * The clipboard a check stands in for, in the page it is run in (`page.eval`): what Copy writes to it
+ * is kept in `window.__copied`, for the check to read, and the real clipboard is left alone.
+ */
+export const CLIPBOARD_HERE = `(() => { navigator.clipboard.writeText = async (text) => { window.__copied = text; }; })()`;
+
 /** `check` prints PASS or FAIL with its detail, and `failed()` says how many did not pass. */
 export function checks() {
   let failures = 0;

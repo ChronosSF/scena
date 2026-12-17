@@ -9,7 +9,8 @@
 // address a link to the account page, "Your account" and the address to a screen reader, the person icon in its
 // place where the bar is narrow), followed; the
 // account page at 1440 and 375 px, light and dark, its words to the letter of sheet U and its look
-// (/admin's sections, the theme's buttons), nothing off the side; "Download my data", the file saved
+// (/admin's sections, the theme's buttons), nothing off the side; Copy beside the address (sheet AH,
+// item 24), pressed, and pressed with the clipboard refused; "Download my data", the file saved
 // by its name and holding what the database keeps of the account; "Delete my account…", the section
 // asking once more, "Keep my account" closing it; a wrong address, said under the field as sign-in
 // says its own, what was typed kept, nothing touched; the right one: the page after it, signed out,
@@ -34,9 +35,11 @@ import { PLAN } from "../apps/web/billing/messages.ts";
 import { CHANGED_KEY, VISITOR_KEY } from "../apps/web/activation/visitor.ts";
 import { RECORD_KEY, WORDS } from "../apps/web/drafts/messages.ts";
 import { teller } from "../apps/web/publishing/edge.ts";
+import { LIVE } from "../apps/web/publishing/messages.ts";
+import type { Page } from "./cdp.ts";
 import { FIELD } from "./address-checks.ts";
 import { accountPeople } from "./autosave-checks.ts";
-import { settled } from "./checks.ts";
+import { CLIPBOARD_HERE, settled } from "./checks.ts";
 import { LEGAL_LINKS_NOW, footerAsDrawn, type LegalLinks } from "./legal-checks.ts";
 import { publishingPeople, type PipelineRun } from "./pipeline-checks.ts";
 
@@ -51,7 +54,43 @@ import { publishingPeople, type PipelineRun } from "./pipeline-checks.ts";
 interface AccountSeen {
   lines: string[]; card: number; title: string; sections: { line: boolean; head: string }[];
   address: { href: string | null; target: string | null; rel: string | null; underline: boolean; icon: boolean; weight: string } | null; state: { size: string; muted: boolean } | null;
+  copy: Beside | null;
   text: boolean; buttons: { words: string; height: number; full: boolean }[]; signOut: { height: number; size: string; fine: boolean }; danger: boolean; back: [string, string] | null; inside: boolean;
+}
+
+/**
+ * A small Copy beside an address (sheet AH; CopyBeside, app/_ui/CopyButton.tsx), as it is drawn: its
+ * height, its type's size, its icon's width, where it is (on the address's line after it,
+ * "beside", or, where the two do not fit on one line, under it at its start, "under"), and what a
+ * screen reader is told it is described by: the text of the element its aria-describedby names.
+ */
+export interface Beside { height: number; size: string; icon: number; place: "beside" | "under" | "elsewhere"; described: string | null }
+/** The same, for the Copy named `ui`, read in the page as a function of it. */
+export const BESIDE = `(ui) => { const c = document.querySelector('[data-ui="' + ui + '"]'); if (!c) return null; const r = c.getBoundingClientRect(), a = c.parentElement.firstElementChild.getBoundingClientRect();
+  const place = r.left >= a.right && Math.abs((r.top + r.bottom) / 2 - (a.top + a.bottom) / 2) < 2 ? "beside" : r.top >= a.bottom && Math.abs(r.left - a.left) < 1 ? "under" : "elsewhere";
+  const by = c.getAttribute("aria-describedby"), described = by ? document.getElementById(by) : null;
+  return { height: Math.round(r.height), size: getComputedStyle(c).fontSize, icon: Math.round(c.querySelector("svg").getBoundingClientRect().width), place, described: described ? described.textContent : null }; }`;
+
+/**
+ * A small Copy beside an address, pressed: what the clipboard was given, "Copied" in its place and
+ * said to a screen reader, its box before and as "Copied"; then, once it says Copy again, pressed
+ * with the clipboard refused (as a browser that keeps it to itself refuses): what is selected.
+ */
+export async function pressCopyBeside(page: Page, clickOn: (selector: string) => Promise<void>, ui: string) {
+  // its size, which a press may scroll the page under (where it is is not what is kept)
+  const at = (u: string) => page.call<{ clip: string; copied: boolean; said: string; box: string }>(`(ui) => { const c = document.querySelector('[data-ui="' + ui + '"]'), r = c.getBoundingClientRect();
+    return { clip: window.__copied || "", copied: c.dataset.copied === "true", said: document.querySelector('[data-ui="' + ui + '-said"]').textContent, box: r.width + " x " + r.height }; }`, u);
+  await page.eval(CLIPBOARD_HERE);
+  await page.eval(`getSelection().removeAllRanges()`);
+  const before = await at(ui);
+  await clickOn(`[data-ui="${ui}"]`);
+  const copied = await settled(() => at(ui), (c) => c.copied, 5000);
+  await settled(() => at(ui), (c) => !c.copied, 5000);
+  await page.eval(`(() => { navigator.clipboard.writeText = async () => { throw new DOMException("Write permission denied.", "NotAllowedError"); }; getSelection().removeAllRanges(); })()`);
+  await clickOn(`[data-ui="${ui}"]`);
+  const selected = await settled(() => page.eval<string>(`getSelection().toString()`), (s) => s !== "", 3000);
+  const refused = await at(ui);
+  return { before, copied, selected, refused };
 }
 const ACCOUNT_NOW = `(() => { const main = document.querySelector("main"), card = main && main.querySelector(":scope > div"); if (!card || !card.querySelector('[data-ui="account-title"]')) return null;
   const colour = (v) => { const p = document.createElement("span"); p.style.color = v; main.append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
@@ -63,8 +102,9 @@ const ACCOUNT_NOW = `(() => { const main = document.querySelector("main"), card 
     sections: [...card.querySelectorAll("section")].map((e) => ({ line: s(e).borderTopWidth === "1px" && s(e).borderTopColor === line("var(--ui-line)"), head: type(e.querySelector("h2")) })),
     address: a && a.tagName === "A" ? { href: a.getAttribute("href"), target: a.getAttribute("target"), rel: a.getAttribute("rel"), underline: s(a).textDecorationLine.includes("underline"), icon: !!a.querySelector("svg"), weight: s(a).fontWeight } : null,
     state: state && state.tagName === "SPAN" ? { size: s(state).fontSize + "/" + s(state).lineHeight, muted: s(state).color === colour("var(--ui-text-3)") } : null,
+    copy: (${BESIDE})("page-copy"),
     text: [...card.querySelectorAll("section > p")].every((p) => s(p).color === colour("var(--ui-text-2)") && s(p).fontSize === "15px"),
-    buttons: [...card.querySelectorAll("section .btn")].map((b) => ({ words: b.textContent, height: Math.round(b.getBoundingClientRect().height), full: Math.abs(b.getBoundingClientRect().width - inner) <= 1 })),
+    buttons: [...card.querySelectorAll('section .btn:not([data-ui="page-copy"])')].map((b) => ({ words: b.textContent, height: Math.round(b.getBoundingClientRect().height), full: Math.abs(b.getBoundingClientRect().width - inner) <= 1 })),
     signOut: { height: Math.round(out.getBoundingClientRect().height), size: s(out).fontSize, fine: matchMedia("(pointer: fine)").matches }, danger: [...card.querySelectorAll(".btn-danger")].every((b) => s(b).color === colour("var(--ui-danger)")),
     back: back ? [back.textContent, back.getAttribute("href")] : null,
     inside: document.documentElement.scrollWidth <= innerWidth && [...main.querySelectorAll("*")].every((e) => { const b = e.getBoundingClientRect(); return b.width === 0 || (b.left >= -0.5 && b.right <= innerWidth + 0.5); }) }; })()`;
@@ -172,16 +212,22 @@ export async function accountChecks({ chrome, origin, stack, check, out, here }:
   // ── the account page, as it opens (sheet U), at 1440 and 375 px, light and dark ───────────
   const [published] = await sql<{ at: string }[]>`select r.published_at::text as at from pages p join page_revisions r on r.id = p.published_revision_id where p.id = ${page.id}`;
   // "Your plan" (sheet AD, item 20) between "Your page" and "Your data": Pia is on Free
-  const lines = [ACCOUNT.title, `${ACCOUNT.signedIn} ${piaAddress}.`, "Sign out", ACCOUNT.page, `scena.example/${handle}`, ACCOUNT.published(new Date(published!.at).getTime(), Date.now()),
+  // (sheet AH, item 24: Copy beside the address while it shows the page)
+  const lines = [ACCOUNT.title, `${ACCOUNT.signedIn} ${piaAddress}.`, "Sign out", ACCOUNT.page, `scena.example/${handle}`, LIVE.copy, ACCOUNT.published(new Date(published!.at).getTime(), Date.now()),
     ACCOUNT.studio, PLAN.title, PLAN.free, PLAN.freeText, PLAN.see, ACCOUNT.data, ACCOUNT.dataText, ACCOUNT.download, ACCOUNT.remove, ACCOUNT.removeText(handle), ACCOUNT.removeOpen];
   for (const [width, scheme] of [[1440, "light"], [1440, "dark"], [375, "light"], [375, "dark"]] as const) {
     await at(pia, width, scheme);
     await pia.page.goto(`${origin}/account`);
     const s = await seen(pia), footer = await pia.page.eval<LegalLinks | null>(LEGAL_LINKS_NOW);
     const phone = width === 375;
-    check(`the account page at ${width} px, ${scheme}: its words to the letter of sheet U; the wide card; /admin's sections under hairlines; the address a link to the page, with its icon, and when it was published; the theme's buttons${phone ? ", each the card's width" : ""}; Sign out quiet; the way back and the footer; nothing off the side`,
+    check(`the account page at ${width} px, ${scheme}: its words to the letter of sheets U and AH; the wide card; /admin's sections under hairlines; the address a link to the page, with its icon, the small Copy ${phone ? "under it, the two not fitting on one line, tall enough to tap" : "beside it at the size of the text it stands in"}, described by the address it copies, and when it was published; the theme's buttons${phone ? ", each the card's width" : ""}; Sign out quiet; the way back and the footer; nothing off the side`,
       !!s && JSON.stringify(s.lines) === JSON.stringify(lines) && s.card === (phone ? 343 : 640) && s.title === "24px/30px 600" && s.sections.length === 4 && s.sections.every((x) => x.line && x.head === "15px/22px 600")
       && !!s.address && s.address.href === publicUrl(handle) && s.address.target === "_blank" && s.address.rel === "noopener noreferrer" && s.address.underline && s.address.icon && s.address.weight === "500"
+      // the tool's 28 px where the pointer is fine, as Sign out's below; the page's on a phone
+      // beside the address where they fit, and on a phone, where they do not, under it, the address whole on its line
+      && !!s.copy && s.copy.place === (phone ? "under" : "beside") && s.copy.height === (phone ? 44 : s.signOut.fine ? 28 : 40) && s.copy.size === "13px" && s.copy.icon === 14
+      // and described, to a screen reader, by the address it copies
+      && s.copy.described === `scena.example/${handle}`
       && !!s.state && s.state.size === "13px/20px" && s.state.muted && s.text
       && JSON.stringify(s.buttons.map((b) => b.words)) === JSON.stringify([ACCOUNT.studio, PLAN.see, ACCOUNT.download, ACCOUNT.removeOpen]) && s.buttons.every((b) => b.height === (phone ? 44 : 40) && b.full === phone)
       // the tool's 28 px is for a fine pointer (the shell's .tool); a browser that reports none, as the runner's headless Chrome does, keeps the page's 40
@@ -190,6 +236,11 @@ export async function accountChecks({ chrome, origin, stack, check, out, here }:
   }
   await at(pia, 1440, "light");
   await pia.page.goto(`${origin}/account`);
+  // Copy beside the address (sheet AH): the address as a browser opens it, not the words shown; "Copied" in its place and said, its width kept; refused, the address selected
+  const pressed = await pressCopyBeside(pia.page, pia.keys.clickOn, "page-copy");
+  check("Copy beside the page's address puts the address as a browser opens it (https://…) in the clipboard, says \"Copied\" in its place, its width kept, and to a screen reader; with the clipboard refused, the address as shown is selected, for the person to copy",
+    pressed.copied.clip === publicUrl(handle) && pressed.copied.said === LIVE.copied && pressed.before.box === pressed.copied.box
+    && pressed.selected === `scena.example/${handle}` && !pressed.refused.copied, pressed);
 
   // ── the export (sheet X) ───────────────────────────────────────────────────────────────────
   const downloads = join(out, `account-downloads-${run}`);

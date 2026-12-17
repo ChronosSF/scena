@@ -31,7 +31,8 @@ import type { Fact } from "../apps/web/activation/funnel.ts";
 import { BAR } from "../apps/web/drafts/messages.ts";
 import { LIST, QUESTION } from "../apps/web/gate/messages.ts";
 import { PAGES, pagesView } from "../apps/web/gate/numbers.ts";
-import { keyHashOf, newKey, questionEmail } from "../apps/web/gate/question.ts";
+import { questionEmail } from "../apps/web/gate/question.ts";
+import { keyHashOf, newKey } from "../apps/web/link-key.ts";
 import { BIO_HOSTS } from "../apps/web/stats/view.ts";
 import { axeLooks, keys, LOOKS, look, type AxeFinding } from "./a11y.ts";
 import { accountPeople } from "./autosave-checks.ts";
@@ -131,10 +132,11 @@ export async function seedSheet(sql: Database["$client"]): Promise<void> {
 /**
  * A database of these checks' own on the stack's Postgres, migrated, removed afterwards; and the
  * build served again on it, with sign-in against the stack, email at the stand-in for Resend (of the
- * stand-ins' variables, `stand`), and the job's secret, nothing else of the stand-ins: no publishing,
- * no counting, no billing. tools/design-shots.ts takes its pictures on one too.
+ * stand-ins' variables, `stand`), and the job's secret, nothing else of the stand-ins but the
+ * variables named in `also` (publishing's, for tools/onboard-checks.ts): no counting, no billing.
+ * tools/design-shots.ts takes its pictures on one too.
  */
-export async function ownServer(stack: PipelineRun["stack"], stand: Record<string, string>, secret: string, port = GATE_PORT) {
+export async function ownServer(stack: PipelineRun["stack"], stand: Record<string, string>, secret: string, port = GATE_PORT, also: readonly string[] = []) {
   const admin = connect(stack.dbUrl, { max: 1 }).$client, name = `scena_gate_${Date.now()}`;
   await admin`create database ${admin(name)}`;
   const url = new URL(stack.dbUrl);
@@ -144,7 +146,7 @@ export async function ownServer(stack: PipelineRun["stack"], stand: Record<strin
   const origin = `http://localhost:${port}`;
   // every stand-in's variable named, and left empty but email's: whatever the shell has set is replaced
   const none = Object.fromEntries(Object.keys(stand).map((k) => [k, ""]));
-  const email = Object.fromEntries(["SCENA_RESEND_API_KEY", "SCENA_EMAIL_FROM", "SCENA_EMAIL_REPLY_TO", "SCENA_RESEND_URL"].map((k) => [k, stand[k]!]));
+  const email = Object.fromEntries(["SCENA_RESEND_API_KEY", "SCENA_EMAIL_FROM", "SCENA_EMAIL_REPLY_TO", "SCENA_RESEND_URL", ...also].map((k) => [k, stand[k]!]));
   let server: Awaited<ReturnType<typeof serveWeb>> | null = null;
   try {
     server = await serveWeb(port, { ...appEnv(stack, origin), DATABASE_URL: url.toString(), SCENA_GOOGLE_SIGN_IN: "off", ...none, ...email, CRON_SECRET: secret });

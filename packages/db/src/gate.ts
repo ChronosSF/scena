@@ -15,7 +15,7 @@
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Database } from "./client.ts";
 import { PAID } from "./billing.ts";
-import { isUuid } from "./result.ts";
+import { isSha256, isUuid } from "./result.ts";
 import { pageRevisions, pageStatsDaily, pageStatsDays, pages, questions, subscriptions, users } from "./schema.ts";
 
 type Reader = Pick<Database, "select" | "execute">;
@@ -114,19 +114,18 @@ export const ANSWERS: readonly Answer[] = ["very", "somewhat", "not"];
 /**
  * The live accounts due the question, `limit` at most: whose page is online for ONLINE_DAYS and that
  * have no row (asked, or on its way), the page first published longest ago first; each with its own
- * address. An account that publishes later is due ONLINE_DAYS after that first publish.
+ * address. An account that publishes later is due ONLINE_DAYS after that first publish. Since item 25
+ * (sheet AI, decision 4), never an account that stopped the reminders (onboard.ts, stopEmails).
  */
 export async function dueForQuestion(db: Reader, limit: number): Promise<{ userId: string; email: string }[]> {
   if (!Number.isSafeInteger(limit) || limit < 1) return [];
   const rows = await db.execute(sql`
     select u.id::text as user_id, u.email::text as email from ${users} u join ${pages} p on p.user_id = u.id
-    where u.deleted_at is null and ${onlineSince} and not exists (select 1 from ${questions} q where q.user_id = u.id)
+    where u.deleted_at is null and u.emails_stopped_at is null and ${onlineSince} and not exists (select 1 from ${questions} q where q.user_id = u.id)
     order by (select r.published_at from ${pageRevisions} r where r.page_id = p.id and r.number = 1), u.id
     limit ${limit}`);
   return [...rows].map((r) => ({ userId: (r as { user_id: string }).user_id, email: (r as { email: string }).email }));
 }
-
-const SHA256 = /^[0-9a-f]{64}$/;
 
 /**
  * Writes the account's row before its email goes, with the SHA-256 of the link's key and no time
@@ -134,7 +133,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
  * sends. Answers whether it was written; false for an account that has a row, or is not live.
  */
 export async function claimQuestion(db: Database, input: { userId: string; keySha256: string }): Promise<boolean> {
-  if (!isUuid(input.userId) || !SHA256.test(input.keySha256)) return false;
+  if (!isUuid(input.userId) || !isSha256(input.keySha256)) return false;
   const rows = await db.execute(sql`insert into ${questions} (user_id, key_sha256)
     select u.id, ${input.keySha256} from ${users} u where u.id = ${input.userId} and u.deleted_at is null
     on conflict do nothing returning user_id`);
@@ -156,7 +155,7 @@ export async function unclaimQuestion(db: Database, input: { userId: string; key
 
 /** The row a key's SHA-256 names, of a live account: its answer, or null while there is none; `found` false for no such row. Nothing is written. */
 export async function questionByKey(db: Pick<Database, "select">, keySha256: string): Promise<{ found: false } | { found: true; answer: Answer | null }> {
-  if (!SHA256.test(keySha256)) return { found: false };
+  if (!isSha256(keySha256)) return { found: false };
   const [row] = await db.select({ answer: questions.answer }).from(questions).innerJoin(users, eq(users.id, questions.userId))
     .where(and(eq(questions.keySha256, keySha256), isNull(users.deletedAt)));
   return row ? { found: true, answer: row.answer } : { found: false };
@@ -164,7 +163,7 @@ export async function questionByKey(db: Pick<Database, "select">, keySha256: str
 
 /** Records, or changes, the answer of the row a key's SHA-256 names, of a live account, and when. Answers whether there was such a row. */
 export async function answerQuestion(db: Database, input: { keySha256: string; answer: Answer }): Promise<boolean> {
-  if (!SHA256.test(input.keySha256) || !ANSWERS.includes(input.answer)) return false;
+  if (!isSha256(input.keySha256) || !ANSWERS.includes(input.answer)) return false;
   const done = await db.update(questions).set({ answer: input.answer, answeredAt: sql`now()` })
     .where(and(eq(questions.keySha256, input.keySha256), sql`exists (select 1 from ${users} u where u.id = ${questions.userId} and u.deleted_at is null)`))
     .returning({ userId: questions.userId });

@@ -54,3 +54,8 @@ export const brokenReference = (e: unknown): boolean => serverError(e)?.code ===
 // which would otherwise fail on the cast. The pattern has fixed lengths, so it runs in linear time.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+
+// What the database keeps of a link's random key (the one question's, gate.ts; a reminder's,
+// onboard.ts): its SHA-256 in lowercase hex. Held to that shape before anything is asked.
+const SHA256 = /^[0-9a-f]{64}$/;
+export const isSha256 = (v: unknown): v is string => typeof v === "string" && SHA256.test(v);

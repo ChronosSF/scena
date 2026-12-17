@@ -401,7 +401,12 @@ Stripe's webhooks what happens to it after (a failed renewal's seven days and it
 back when Pro ends), built and checked against a local stand-in for Stripe, with no Stripe account
 yet (ADR 0021, ADR 0022); lets an owner on Pro show their page at a domain of their own, one CNAME
 record at their DNS provider, through Cloudflare for SaaS, built and checked against a local
-stand-in for its custom hostnames (ADR 0023); and has no hosting, no Supabase project, no Cloudflare account and no
+stand-in for its custom hostnames (ADR 0023); emails a welcome to a new account, two reminders to
+publish to one whose page is saved and not published, each with a page that stops them, and "Your
+page is live" at the first publish, built and checked against a local stand-in for Resend, with no
+Resend account yet (what the deploy needs, a sending domain and its records with open and click
+tracking left off, as Resend leaves them, is in
+[ADR 0026](docs/adr/0026-onboarding-emails.md)); and has no hosting, no Supabase project, no Cloudflare account and no
 Google key yet: publishing is built and checked against local stand-ins and the Worker run
 locally, and has never reached Cloudflare or Google (what a first real publish needs is in
 [ADR 0014](docs/adr/0014-publish-pipeline.md)). Next come

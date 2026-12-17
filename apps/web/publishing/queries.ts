@@ -6,10 +6,13 @@
 // /admin's buttons, with the admin's (reports.ts); and a visitor's report.
 // docs/adr/0014-publish-pipeline.md, docs/adr/0016-abuse-controls.md
 
+import { after } from "next/server";
 import { allowPublishing, dismissReports, fileReport, followAddress, followPlan, getPageById, getPageByUser, notePublished, noteLinksChecked, pagesAstray, pagesToCheck, publishPage, publishVersionBefore, takePageDown, takePublishTurn, unpublishPage } from "@scena/db";
 import { database, emailOf, planNow } from "../auth/db.ts";
 import { authConfig } from "../auth/env.ts";
 import { currentAccount, whoIsAsking } from "../auth/server.ts";
+import { pageIsLive } from "../onboard/emails.ts";
+import { sendQueries } from "../onboard/queries.ts";
 import { FONTS_DIR } from "../typefaces.ts";
 import { drawCard } from "./card.ts";
 import { publishedPage, type PublishingQueries } from "./decide.ts";
@@ -28,6 +31,8 @@ export const publishingQueries = (): PublishingQueries => ({
   followPlan: (input, tell) => followPlan(database(), input, tell),
   plan: planNow,
   notePublished: (userId) => notePublished(database(), userId),
+  // after the publish's answer has gone (item 25)
+  firstPublished: (userId, live) => after(() => pageIsLive(sendQueries(), userId, live)),
   turn: (userId) => takePublishTurn(database(), userId),
   outside: publishingOutside(),
   card: (scene, page) => drawCard(scene, page, FONTS_DIR),

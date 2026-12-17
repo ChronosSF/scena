@@ -4,11 +4,12 @@
 
 import "server-only";
 import { answerQuestion, claimQuestion, dueForQuestion, joinList, leaveList, questionByKey, questionSent, unclaimQuestion } from "@scena/db";
-import { appOrigin, database } from "../auth/db.ts";
+import { database } from "../auth/db.ts";
 import { whoIsAsking } from "../auth/server.ts";
-import { emailingForReal } from "../publishing/env.ts";
+import { newKey } from "../link-key.ts";
+import { emailingWithLinks } from "../publishing/env.ts";
 import type { ListQueries } from "./list.ts";
-import { newKey, type AnswerQueries, type AskQueries } from "./question.ts";
+import type { AnswerQueries, AskQueries } from "./question.ts";
 
 export const listQueries = (): ListQueries => ({ who: whoIsAsking, join: (userId) => joinList(database(), userId), leave: (userId) => leaveList(database(), userId) });
 
@@ -19,14 +20,13 @@ export const answerQueries = (): AnswerQueries => ({ find: (keySha256) => questi
  * why nobody can be asked there (nobody is, rather than an account marked asked with nothing sent).
  */
 export function askQueries(): { q: AskQueries } | { why: string } {
-  const mail = emailingForReal(), site = appOrigin();
-  if (!mail) return { why: "email is not set up on this server" };
-  if (!site) return { why: "this server has no address of its own for the link (sign-in is not set up)" };
+  const ready = emailingWithLinks();
+  if ("why" in ready) return ready;
   return { q: {
     due: (limit) => dueForQuestion(database(), limit),
     claim: (input) => claimQuestion(database(), input),
     sent: (input) => questionSent(database(), input),
     unclaim: (input) => unclaimQuestion(database(), input),
-    mail, site, newKey,
+    ...ready, newKey,
   } };
 }

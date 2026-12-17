@@ -161,8 +161,11 @@ this is not in it. The row goes with its account, and before that at the deletio
 ## Decision 4: who is asked, and when
 
 **The nightly job's last part** (`gate/question.ts`, `askQuestions`; `app/nightly/route.ts`), after
-the counts, within the time they leave (`NIGHTLY.startMs`): the live accounts whose page is online
-for 30 days and that have no row (`dueForQuestion`), the page first published longest ago first,
+the counts (and, since item 25, the reminders), within the time they leave (`NIGHTLY.startMs`): the
+live accounts whose page is online for 30 days and that have no row (`dueForQuestion`), and, since
+item 25 (sheet AI, decision 4, approved by the founder on 17 December 2026), **that have not stopped
+the reminders** (`users.emails_stopped_at`; an account asked already keeps its page and its answer;
+[ADR 0026](0026-onboarding-emails.md), Decision 8), the page first published longest ago first,
 **25 a night at most** (`ASKED_A_NIGHT`): the first night after this ships asks 25, however many are
 due, and the rest the nights after (300 pages due at once take 12 nights), well under Resend's
 documented 10 requests a second per team, the sends one after another.
@@ -190,7 +193,7 @@ fails:**
 
 **Two ways an account is skipped for good**, both needing the run to stop between two of its own
 steps, rows 3 and 4 of the table: the email service and the database failing at once, or the run cut
-after the row is written and before the email goes. **No email service set up** (`emailingForReal`,
+after the row is written and before the email goes. **No email service set up** (`emailingWithLinks`,
 null), **or no address of the app's own for the link** (no sign-in): nobody is asked, the log says
 which (`askQueries`), rather than every account due marked asked with nothing sent (the mailer that
 sends nothing answers as if it had).

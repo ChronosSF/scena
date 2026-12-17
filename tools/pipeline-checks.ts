@@ -356,7 +356,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     publish: (input, tell) => publishPage(db, input, tell), unpublish: (input, tell) => unpublishPage(db, input, tell), before: (input, tell) => publishVersionBefore(db, input, tell),
     follow: (input, tell) => followAddress(db, input, tell), followPlan: (input, tell) => followPlan(db, input, tell),
     plan: async (userId) => planOf(await subscriptionOf(db, userId), Date.now()),
-    notePublished: async () => 0, turn: async () => true, outside: here.outside, card: (scene, page) => drawCard(scene, page, FONTS_DIR),
+    notePublished: async () => 0, firstPublished: () => {}, turn: async () => true, outside: here.outside, card: (scene, page) => drawCard(scene, page, FONTS_DIR),
   });
   const publishElsewhere = async (email: string) => { const s = await stored(email); const a = await publishFor(elsewhere(s), { revision: s.revision }); if (!a.ok) throw new Error(`not published elsewhere: ${a.reason}`); return a; };
   /** The attempts the rate limit counts, taken away: the checks publish more often than a person does, and the limit is checked on its own. */

@@ -2,7 +2,8 @@
 // steps added by the founder's answer that day, "Add two, say the third"): one JSON file with what
 // the database keeps of the signed-in account (packages/db, accountExport), in the shape the sheet
 // draws: when it was made; the account (since item 23b with whether it is on the list and its one
-// question); its page, with the draft as last saved and every version
+// question, since item 25 with the emails of its first days and whether it stopped the reminders);
+// its page, with the draft as last saved and every version
 // published, and, since item 17, its counts of each day; what the account did when, with the take-downs of its page; and the steps the app
 // counted as the account's. What the sign-in service notes at each sign-in is not in it, as the
 // Privacy page says. What it leaves out, and why, is held by a test that walks the schema
@@ -19,6 +20,7 @@ import { OTHERS, type AccountExport } from "@scena/db";
 import { at } from "../address/messages.ts";
 import { COUNTS } from "./messages.ts";
 import { QUESTION } from "../gate/messages.ts";
+import { SUBJECT } from "../onboard/messages.ts";
 import { whatFailed, type Asking } from "../drafts/save.ts";
 
 /** A moment as the export writes it: ISO 8601, in UTC, to the second, as sheet X draws it. */
@@ -55,6 +57,12 @@ export function exportOf(data: AccountExport, made: Date) {
         answer: account.question.answer ? QUESTION.answers[account.question.answer].toLowerCase() : null,
         answered: account.question.answeredAt ? moment(account.question.answeredAt) : null,
       },
+      // Since item 25 (sheet AI: "the file gains when each of these emails was sent and whether you
+      // stopped them, under 'your account'"; the keys not drawn, told the founder with the undrawn words
+      // she approved on 17 December 2026, docs/adr/0026-onboarding-emails.md):
+      // each email of the account's first days that went, by its subject, and when; and when it
+      // stopped the reminders, or null.
+      emails: { sent: account.emails.map((e) => ({ email: SUBJECT[e.kind], at: moment(e.sentAt) })), stopped: account.emailsStoppedAt ? moment(account.emailsStoppedAt) : null },
     },
     page: page && {
       address: page.handle ? at(page.handle) : null,

@@ -4,7 +4,8 @@
 //
 // - **The export** (accountExport) reads the account's own, in one snapshot: its profile and its
 //   subscription as last read from Stripe (billing.ts), whether it is on the list of people waiting
-//   to publish their own drawings and its one question (gate.ts), its page
+//   to publish their own drawings and its one question (gate.ts), the emails of its first days and
+//   whether it stopped the reminders (onboard.ts), its page
 //   with its draft, every revision, its counts of each day and its own domains, the audit entries that name it and
 //   the take-downs of its page and their lifting, and the counted steps linked to it. Nothing of
 //   anyone else's: no report,
@@ -13,7 +14,8 @@
 // - **The deletion** is the web app's to order (apps/web/account/delete.ts), around storage, the
 //   pointers and Supabase Auth, which are other servers. What the database does of it is two
 //   writes, each safe to ask for again: deleteAccount, one transaction that removes the page (its
-//   drafts, revisions, reports and counts with it) and its question, takes it off the list, holds its
+//   drafts, revisions, reports and counts with it), its question and its emails' rows and its stop,
+//   takes it off the list, holds its
 //   addresses, takes the addresses and links out
 //   of the audit entries' details, and marks the account deleted; then, once the account's sign-in
 //   is gone at Supabase Auth, forgetAccount removes the account's row. An account marked deleted is
@@ -30,7 +32,8 @@ import { isUuid, refuse, type Result } from "./result.ts";
 import { subscriptionOf, type Subscription } from "./billing.ts";
 import { domainsOf, type Domain } from "./domains.ts";
 import type { Answer } from "./gate.ts";
-import { activationSteps, auditLog, domains, handlesHeld, pageRevisions, pageStatsDaily, pages, questions, subscriptions, users } from "./schema.ts";
+import type { EmailKind } from "./onboard.ts";
+import { activationSteps, auditLog, domains, handlesHeld, onboardingEmails, pageRevisions, pageStatsDaily, pages, questions, subscriptions, users } from "./schema.ts";
 import type { DayCount } from "./stats.ts";
 
 type Reader = Pick<Database, "select">;
@@ -41,11 +44,13 @@ export interface AccountExport {
    * The account, and its subscription as last read from Stripe (billing.ts), or null for an account
    * that never paid; since item 23b (gate.ts), since when it is on the list of people waiting to
    * publish their own drawings, or null, and its one question: when it was sent (null while on its
-   * way) and its answer and when, or null for an account never asked.
+   * way) and its answer and when, or null for an account never asked. Since item 25 (onboard.ts), the
+   * emails of its first days that went, the first first, and when it stopped the reminders, or null.
    */
   account: {
     email: string; displayName: string | null; createdAt: Date; lastSeenAt: Date | null; plan: Subscription | null; waitingSince: Date | null;
     question: { sentAt: Date | null; answer: Answer | null; answeredAt: Date | null } | null;
+    emails: { kind: EmailKind; sentAt: Date }[]; emailsStoppedAt: Date | null;
   };
   /** The account's page, or null for an account that has none. */
   page: {
@@ -96,11 +101,15 @@ const AT_THE_EDGE = {
 export async function accountExport(db: Database, userId: string): Promise<AccountExport | null> {
   if (!isUuid(userId)) return null;
   return db.transaction(async (tx) => {
-    const [account] = await tx.select({ email: users.email, displayName: users.displayName, createdAt: users.createdAt, lastSeenAt: users.lastSeenAt, waitingSince: users.waitingSince })
+    const [account] = await tx.select({ email: users.email, displayName: users.displayName, createdAt: users.createdAt, lastSeenAt: users.lastSeenAt, waitingSince: users.waitingSince, emailsStoppedAt: users.emailsStoppedAt })
       .from(users).where(and(eq(users.id, userId), isNull(users.deletedAt)));
     if (!account) return null;
     const plan = await subscriptionOf(tx, userId);
     const [question] = await tx.select({ sentAt: questions.sentAt, answer: questions.answer, answeredAt: questions.answeredAt }).from(questions).where(eq(questions.userId, userId));
+    // the emails that went: a row not sent (on its way, or a welcome the service did not take) is no email sent
+    const emails = (await tx.select({ kind: onboardingEmails.kind, sentAt: onboardingEmails.sentAt }).from(onboardingEmails)
+      .where(and(eq(onboardingEmails.userId, userId), isNotNull(onboardingEmails.sentAt))).orderBy(asc(onboardingEmails.sentAt), asc(onboardingEmails.kind)))
+      .map((e) => ({ kind: e.kind, sentAt: e.sentAt! }));
     const [page] = await tx.select({ id: pages.id, handle: pages.handle, status: pages.status, draft: pages.draft }).from(pages).where(eq(pages.userId, userId));
     const revisions = page
       ? await tx.select({ number: pageRevisions.number, publishedAt: pageRevisions.publishedAt, document: pageRevisions.document }).from(pageRevisions)
@@ -123,7 +132,7 @@ export async function accountExport(db: Database, userId: string): Promise<Accou
       .where(or(eq(activationSteps.userId, userId), inArray(activationSteps.visitor, browsers)))
       .orderBy(asc(activationSteps.createdAt), asc(activationSteps.step));
     return {
-      account: { ...account, plan, question: question ?? null },
+      account: { ...account, plan, question: question ?? null, emails },
       page: page ? { handle: page.handle, status: page.status, draft: migrate(page.draft, "page"), revisions: revisions.map((r) => ({ ...r, document: migrate(r.document, "page") })), counts, domains: owned } : null,
       activity,
       steps,
@@ -184,7 +193,8 @@ export type Deleted = Result<{ changed: boolean; at: Date; held: { handle: strin
  * - the page goes, and with it its draft, its revisions, the reports of it and its counts of each day;
  * - the account's one question (item 23b, gate.ts), asked or answered, goes, and the account leaves
  *   the list of people waiting to publish their own drawings: neither is kept past the mark, nor
- *   counted on /admin;
+ *   counted on /admin; and (item 25, onboard.ts) its emails' rows go, with their stop links' keys'
+ *   hashes, and its stop: a link of a reminder works no more;
  * - the account is marked deleted, its row kept until its sign-in is gone (forgetAccount).
  *
  * `forget`, when given, is called inside the transaction with the page as it was locked, after the
@@ -232,7 +242,8 @@ export async function deleteAccount(db: Database, input: { userId: string; seen:
       .where(and(about, or(sql`${auditLog.action} like 'handle.%'`, sql`${auditLog.action} like 'domain.%'`, sql`jsonb_exists(${auditLog.meta}, 'links')`)));
     if (page) await tx.delete(pages).where(eq(pages.id, page.id));
     await tx.delete(questions).where(eq(questions.userId, input.userId));
-    await tx.update(users).set({ deletedAt: now, waitingSince: null }).where(eq(users.id, input.userId));
+    await tx.delete(onboardingEmails).where(eq(onboardingEmails.userId, input.userId));
+    await tx.update(users).set({ deletedAt: now, waitingSince: null, emailsStoppedAt: null }).where(eq(users.id, input.userId));
     if (page) await forget?.(page);
     return { ok: true, changed: true, at: now, held, atCloudflare };
   });

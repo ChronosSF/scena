@@ -14,15 +14,16 @@
 //   answered an error, or nothing in time), the row is taken back and the account is due again the
 //   next night. What each failure leaves is in the ADR, Decision 4.
 // - **The key** is 128 random bits, 32 lowercase hex digits in the link, kept nowhere but in the
-//   email: the database keeps its SHA-256 alone. What a request carries is held to that shape before
-//   anything is asked or written.
+//   email: the database keeps its SHA-256 alone (link-key.ts, which a reminder's stop link takes too).
+//   What a request carries is held to that shape before anything is asked or written.
 // - **An answer is recorded by a press alone** (answerFor, a form posted): opening the link reads, and
 //   never writes. Every key that does not work (not one, no row, an account gone) is answered the same.
+// - **Since item 25**, an account that stopped the reminders is not asked (@scena/db, dueForQuestion).
 
-import { createHash, randomBytes } from "node:crypto";
 import { ANSWERS, ONLINE_DAYS, type Answer } from "@scena/db";
 import { field } from "../auth/sign-in-state.ts";
 import { whatFailed } from "../drafts/save.ts";
+import { isKey, keyHashOf } from "../link-key.ts";
 import type { Mailer } from "../publishing/outside.ts";
 import { ASKED, GONE, type QuestionState } from "./answer.ts";
 import { QUESTION } from "./messages.ts";
@@ -33,13 +34,6 @@ export const ASKED_A_NIGHT = 25;
 /** The question's page on the app's origin: /question/<key>. */
 export const QUESTION_PATH = "/question";
 
-const KEY = /^[0-9a-f]{32}$/;
-/** Whether `v` is a key as a link carries one: 32 lowercase hex digits, one way to match, a fixed length. */
-export const isKey = (v: unknown): v is string => typeof v === "string" && KEY.test(v);
-/** A new key: 128 random bits from the platform's generator. */
-export const newKey = (): string => randomBytes(16).toString("hex");
-/** What the database keeps of a key: its SHA-256, in hex. */
-export const keyHashOf = (key: string): string => createHash("sha256").update(key).digest("hex");
 const isAnswer = (v: string): v is Answer => (ANSWERS as readonly string[]).includes(v);
 
 /**

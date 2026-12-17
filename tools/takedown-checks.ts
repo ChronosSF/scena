@@ -255,10 +255,10 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     const mails = here.stand.mail.length;
     const started = Date.now();
     const answer = await job();
-    const took = Date.now() - started, { plans, domains, deletions, counts, questions, ...numbers } = await answer.json() as Record<string, number> & { plans: Record<string, number>; domains: Record<string, number>; deletions: Record<string, number>; counts: Record<string, number>; questions: Record<string, number> };
+    const took = Date.now() - started, { plans, domains, deletions, counts, emails, questions, ...numbers } = await answer.json() as Record<string, number> & { plans: Record<string, number>; domains: Record<string, number>; deletions: Record<string, number>; counts: Record<string, number>; emails: Record<string, number>; questions: Record<string, number> };
     const s2 = await stored(piaAddress), down = await downOf(s2.id);
     const links = [{ slot: "shop", name: s1.draft.links.shop!.title.trim() || "shop", url: shopUrl }];
-    // and, since item 12b, the deletions it finished (account/delete.ts, finishDeletions), since item 17 the days it counted (stats/rollup.ts), since item 21 Pro's ends the clock brought (billing/nightly.ts), since item 22 the domains it went through (domains/domains.ts), and since item 23b the accounts it asked the one question (gate/question.ts): numbers too
+    // and, since item 12b, the deletions it finished (account/delete.ts, finishDeletions), since item 17 the days it counted (stats/rollup.ts), since item 21 Pro's ends the clock brought (billing/nightly.ts), since item 22 the domains it went through (domains/domains.ts), since item 23b the accounts it asked the one question (gate/question.ts), and since item 25 the emails of accounts' first days it sent (onboard/emails.ts): numbers too
     check("one run of the nightly job, asked with its secret, answers its numbers and nothing else, and takes the page down in the database: not live, the address and the draft kept, taken down by the check for the shop link",
       untouched === "published" && answer.status === 200 && JSON.stringify(Object.keys(numbers)) === JSON.stringify(["checked", "takenDown", "unchecked", "followed", "waiting"]) && Object.values(numbers).every(Number.isInteger)
       && JSON.stringify(Object.keys(deletions ?? {})) === JSON.stringify(["finished", "waiting", "holdsEnded"]) && Object.values(deletions).every(Number.isInteger)
@@ -266,6 +266,7 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
       && JSON.stringify(Object.keys(plans ?? {})) === JSON.stringify(["lapsed", "lines", "waiting", "forgotten"]) && Object.values(plans).every(Number.isInteger)
       && JSON.stringify(Object.keys(domains ?? {})) === JSON.stringify(["read", "ending", "kept", "disconnected", "dropped", "holdsEnded", "waiting"]) && Object.values(domains).every(Number.isInteger)
       && JSON.stringify(Object.keys(questions ?? {})) === JSON.stringify(["asked", "failed", "waiting"]) && Object.values(questions).every(Number.isInteger)
+      && JSON.stringify(Object.keys(emails ?? {})) === JSON.stringify(["welcomed", "reminded", "failed", "waiting"]) && Object.values(emails).every(Number.isInteger)
       && numbers.takenDown! >= 1 && s2.status === "unpublished" && s2.live === null && s2.handle === handle && down?.by === "check"
       && JSON.stringify(down.links.map(({ slot, name, url }) => ({ slot, name, url }))) === JSON.stringify(links),
       { numbers, counts, status: s2.status, down });

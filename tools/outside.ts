@@ -22,8 +22,9 @@
 //   list it is on, when that list was asked about, and anything else with {}, as the API answers
 //   no match.
 // - Resend's API, Send email: a POST to /emails with the key as a bearer token and a JSON body of
-//   `from`, `to` (one address), `reply_to`, `subject` and `text`, each checked, and no HTML; what it
-//   was sent goes into `mail`, and it answers with the email's id.
+//   `from`, `to` (one address), `reply_to`, `subject` and `text`, each checked, and no HTML; and,
+//   when an email has any, `headers`, an object of names and values (item 25's reminders, read on 17
+//   December 2026); what it was sent goes into `mail`, and it answers with the email's id.
 // - Cloudflare's Analytics Engine SQL API, for the nightly rollup (apps/web/stats/rollup.ts), the
 //   stats page (apps/web/stats/read.ts) and /admin's speed for visitors (apps/web/stats/speed.ts): a
 //   POST to the account's analytics_engine/sql with its own token as a bearer token and the query as
@@ -161,8 +162,8 @@ export interface DomainsHere {
   /** How many times a hostname was asked again (PATCH). */
   again: number;
 }
-/** An email the Resend stand-in took. */
-export interface Mail { from: string; to: string; replyTo: string; subject: string; text: string }
+/** An email the Resend stand-in took; with its own headers, as it was sent them, when it had any (item 25's reminders). */
+export interface Mail { from: string; to: string; replyTo: string; subject: string; text: string; headers?: Record<string, string> }
 /**
  * A data point as the stand-in for Analytics Engine keeps it: its index and blobs as the Worker wrote
  * them (the line it logs of each), when it was written, and how many beacons it stands for: 1 unless
@@ -957,7 +958,12 @@ export async function startOutside(store: Store, app?: string): Promise<StandIns
       if (text("from") !== "Scena <scena@stand-in.example>" || !to || !text("reply_to") || !text("subject") || /[\r\n]/.test(text("subject")!) || text("text") === null || "html" in sent) {
         return refused(422, "validation_error", "from, to (one address), reply_to, subject (one line) and text are required, and html is not sent");
       }
-      mail.push({ from: text("from")!, to, replyTo: text("reply_to")!, subject: text("subject")!, text: text("text")! });
+      // an email's own headers, when it has any: an object of names and values, each value a string on one line, as Send email takes them
+      const headers = sent.headers;
+      if (headers !== undefined && (typeof headers !== "object" || headers === null || Array.isArray(headers) || Object.values(headers).some((v) => typeof v !== "string" || /[\r\n]/.test(v)))) {
+        return refused(422, "validation_error", "headers is an object of names and values, each value one line");
+      }
+      mail.push({ from: text("from")!, to, replyTo: text("reply_to")!, subject: text("subject")!, text: text("text")!, ...(headers ? { headers: headers as Record<string, string> } : {}) });
       return json(res, 200, { id: randomUUID() });
     }
 

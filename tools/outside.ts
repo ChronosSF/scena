@@ -10,9 +10,11 @@
 //   pipeline's library), and its payload hash from the body; If-None-Match: * is answered 412 when
 //   the key has an object, as R2 answers it. The object goes into `store.files` with its custom
 //   metadata (x-amz-meta-*) and its Content-Type and Cache-Control. And DeleteObject, signed the
-//   same way, which takes the key's object out of `store.files` and answers 204, there or not; and
+//   same way, which takes the key's object out of `store.files` and answers 204, there or not;
 //   ListObjectsV2 on the bucket (list-type=2), its query signed too, which answers the keys under
-//   `prefix` in their order, a thousand at most, and whether there are more (IsTruncated).
+//   `prefix` in their order, a thousand at most, and whether there are more (IsTruncated); and
+//   GetObject, signed the same way, which answers the object's bytes (as octet-stream, never
+//   sniffed), or 404 with NoSuchKey.
 // - Cloudflare's REST API, Write key-value pair and Delete key-value pair: the bearer token, the
 //   account and the namespace are checked, and the value goes into `store.pointers`, or out of it.
 // - Web Risk's Lookup API, uris.search: a GET with no body, the key in its header, one address
@@ -104,6 +106,8 @@ export interface Store {
   files: {
     put(key: string, value: Uint8Array, options: { customMetadata: Record<string, string>; httpMetadata: { contentType?: string; cacheControl?: string } }): Promise<unknown>;
     head(key: string): Promise<unknown | null>;
+    /** The object's bytes, or null when the key has none. */
+    get(key: string): Promise<Uint8Array | null>;
     delete(key: string): Promise<void>;
     /** The first `limit` keys under `prefix`, in their order, and whether there are more. */
     list(prefix: string, limit: number): Promise<{ keys: string[]; truncated: boolean }>;
@@ -115,6 +119,7 @@ export interface Store {
 export const workerStore = (b: LocalBindings): Store => ({
   files: {
     put: (key, value, options) => b.FILES.put(key, value, options), head: (key) => b.FILES.head(key), delete: (key) => b.FILES.delete(key),
+    get: async (key) => { const o = await b.FILES.get(key); return o ? new Uint8Array(await o.arrayBuffer()) : null; },
     list: async (prefix, limit) => { const l = await b.FILES.list({ prefix, limit }); return { keys: l.objects.map((o) => o.key), truncated: l.truncated }; },
   },
   pointers: { put: (key, value) => b.POINTERS.put(key, value), delete: (key) => b.POINTERS.delete(key) },
@@ -127,6 +132,7 @@ export function memoryStore() {
   const store: Store = {
     files: {
       put: async (key, value, options) => { files.set(key, { body: Buffer.from(value), ...options }); }, head: async (key) => files.get(key) ?? null, delete: async (key) => { files.delete(key); },
+      get: async (key) => { const f = files.get(key); return f ? new Uint8Array(f.body) : null; },
       list: async (prefix, limit) => { const under = [...files.keys()].filter((k) => k.startsWith(prefix)).sort(); return { keys: under.slice(0, limit), truncated: under.length > limit }; },
     },
     pointers: { put: async (key, value) => { pointers.set(key, value); }, delete: async (key) => { pointers.delete(key); } },
@@ -959,7 +965,7 @@ export async function startOutside(store: Store, app?: string): Promise<StandIns
       // path-style: /r2/<bucket>/<key>, or /r2/<bucket> for the bucket's listing
       const [, , bucket, ...key] = url.pathname.split("/");
       const listing = req.method === "GET" && key.length === 0;
-      if (req.method !== "PUT" && req.method !== "DELETE" && !listing) return xml(res, 405, "MethodNotAllowed");
+      if (req.method !== "PUT" && req.method !== "DELETE" && req.method !== "GET") return xml(res, 405, "MethodNotAllowed");
       const wrong = signedBy(req, url.pathname, url.searchParams, body, secrets.keyId, secrets.secret);
       if (wrong) return xml(res, 403, "SignatureDoesNotMatch");
       if (bucket !== secrets.bucket) return xml(res, 404, "NoSuchBucket");
@@ -973,6 +979,16 @@ export async function startOutside(store: Store, app?: string): Promise<StandIns
         return;
       }
       const name = key.map(decodeURIComponent).join("/");
+      // GetObject: the object's bytes, or 404 with NoSuchKey for a key that has none, as S3's page
+      // says and R2 answers. R2 would answer the type it was put with; the stand-in answers bytes
+      // alone, never sniffed, and no type a request chose: the app takes none from R2 (it serves a
+      // link preview image with its own headers, publishing/decide.ts)
+      if (req.method === "GET") {
+        const bytes = await store.files.get(name);
+        if (!bytes) return xml(res, 404, "NoSuchKey");
+        res.writeHead(200, { "Content-Type": "application/octet-stream", "X-Content-Type-Options": "nosniff", ETag: `"${createHash("md5").update(bytes).digest("hex")}"` }).end(bytes);
+        return;
+      }
       // DeleteObject: 204 No Content, whether or not the key had an object, as S3 answers it
       if (req.method === "DELETE") {
         await store.files.delete(name);

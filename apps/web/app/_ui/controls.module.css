@@ -3,13 +3,28 @@
 /* A button's faces laid over each other, each its icon and words, centred, so that the button is as
    wide as the widest and nothing beside it moves as it changes: the Publish button's three
    (PublishButton.tsx, sheet G) and "Copy" and "Copied" (CopyButton.tsx: the dialog after Publish,
-   sheet I, and a domain's record, sheet AF). */
+   sheet I, a domain's record, sheet AF, and the account page's addresses, sheet AH). */
 .faces { display: inline-grid; }
 /* they change places at once (the theme's reduced-motion rule would give visibility a transition) */
 .face { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: none; }
 /* the faces not shown keep their room */
 .room { visibility: hidden; }
 .ok { color: var(--ui-ok); }
+
+/* Copy at the size of the text it stands beside (CopyBeside: the account page's addresses, sheet
+   AH): the theme's button, the small type and the smaller icon, at the tool's height where the
+   pointer is fine; a phone or a touch screen keeps the page's height, tall enough to tap, as the
+   shell's .tool does */
+.small { padding: 0 var(--ui-2); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+.small :global(.lucide) { width: 14px; height: 14px; }
+@media (min-width: 481px) and (pointer: fine) {
+  .small { --ui-h-control: var(--ui-h-tool); }
+}
+/* the address and its Copy, on one line where they fit, centred on each other; where they do not
+   (a phone), Copy under the address, which stays whole on its line */
+.with { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--ui-2); min-width: 0; }
+.with > span:first-child { min-width: 0; }
+.with > :global(.btn) { flex: none; }
 
 /* A field with its button beside it: the dialog after Publish's address and "Copy" (sheet I), and the
    account page's domain and "Connect" (sheet AF). A grid item of the field: it may be narrower than

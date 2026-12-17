@@ -9,12 +9,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Clock } from "lucide-react";
-import { useActionState, useEffect, useRef, type RefObject } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { ACCOUNT_PATH } from "../../account/answer.ts";
 import { connectMyDomain, removeMyDomain } from "../../domains/actions.ts";
 import { TYPED_MAX, UNCONNECTED, UNREMOVED } from "../../domains/answer.ts";
 import { DOMAIN, WATCH_MS } from "../../domains/messages.ts";
-import { CopyButton } from "../_ui/CopyButton.tsx";
+import { CopyButton, selectIn } from "../_ui/CopyButton.tsx";
 import { FieldProblem, Message } from "../_ui/Shell.tsx";
 import controls from "../_ui/controls.module.css";
 import styles from "../_ui/shell.module.css";
@@ -71,9 +71,6 @@ export function RemoveForm() {
     </form>
   );
 }
-
-/** What a span shows, selected, for the person to copy where the browser keeps the clipboard to itself. */
-const selectIn = (el: RefObject<HTMLSpanElement | null>) => () => { const s = getSelection(); if (el.current && s) s.selectAllChildren(el.current); };
 
 /** The one record to add (sheet AF): its type, its name with Copy, its target with Copy; each Copy described by what it copies. */
 export function DomainRecord({ hostname, target }: { hostname: string; target: string }) {

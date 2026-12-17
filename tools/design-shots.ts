@@ -14,7 +14,10 @@
 // published, with a change since: the unpublished-changes strip, the row's hint, the More menu and
 // Revert's confirmation; then a visitor's strip under the top bar, the question of which version
 // to keep as they sign in to that account, and /admin's activation funnel, and its speed for visitors
-// with sheet AC's sample weeks, light, dark and on a phone; then Pro (sheet AD): Pia's account page
+// with sheet AC's sample weeks, light, dark and on a phone; then the share panel (sheet AH): "Your
+// page is live" opened from "Published", light, dark and on a phone, its link preview image read from
+// a stand-in for R2 (tools/outside.ts), and the account page's "Your page" with Copy beside the
+// address (and the dialog again with a domain live, among the domain's pictures); then Pro (sheet AD): Pia's account page
 // on Free with "Your plan", /pro in light, dark and on a phone, and an account paying at a stand-in
 // for Stripe (tools/outside.ts), back at its account page on Pro; then the stats page,
 // with the sheets' sample numbers: Pia's on Free in light, dark and on a phone, and that account on
@@ -34,7 +37,9 @@ import { dirname, join } from "node:path";
 import { changeHandle, noteDayCounted, OTHERS, publishPage, setDayCounts, unpublishPage, type DayCount } from "@scena/db";
 import { renderPage } from "@scena/renderer";
 import { DESK_SCENE } from "@scena/scenes";
-import { BLOBS } from "../apps/edge/src/contract.ts";
+import { BLOBS, CARD_HEADERS, cardKey } from "../apps/edge/src/contract.ts";
+import { drawCard } from "../apps/web/publishing/card.ts";
+import { PUBLISH_VARIABLES } from "../apps/web/publishing/config.ts";
 import { asPublished } from "../apps/web/publishing/rules.ts";
 import { weeksAt } from "../apps/web/stats/speed.ts";
 import { fixture, launch, sleep } from "./cdp.ts";
@@ -43,6 +48,7 @@ import { accountPeople } from "./autosave-checks.ts";
 import { memoryStore, startOutside, type Point } from "./outside.ts";
 import { ownServer, seed, seedSheet } from "./gate-checks.ts";
 import { SAMPLE_WEEKS, weekPoint } from "./speed-checks.ts";
+import { FONTS_DIR } from "./typefaces.ts";
 import { appEnv, stackStatus } from "./stack.ts";
 import { serveWeb } from "./web-server.ts";
 
@@ -98,8 +104,12 @@ await shot("studio-picker.png");
 const found = stackStatus();
 const PORT = 3193;
 // the stats page's counts: a stand-in for Analytics Engine's SQL API (tools/outside.ts); and /pro's payment, a stand-in for Stripe
-const stand = "stack" in found ? await startOutside(memoryStore().store, `http://localhost:${PORT}`) : null;
-const OUTSIDE = ["SCENA_ANALYTICS_API_TOKEN", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_CLOUDFLARE_ZONE_ID", "SCENA_DOMAINS_API_TOKEN", "SCENA_DOMAINS_TARGET", "SCENA_STRIPE_SECRET_KEY", "SCENA_STRIPE_PRICE_YEAR", "SCENA_STRIPE_PRICE_MONTH", "SCENA_STRIPE_URL", "SCENA_STRIPE_WEBHOOK_SECRET"].map((k) => [k, stand?.env[k] ?? ""]);
+// and the link preview images "Your page is live" shows (item 24), a stand-in for R2 that the app reads them from
+const files = memoryStore();
+const stand = "stack" in found ? await startOutside(files.store, `http://localhost:${PORT}`) : null;
+const OUTSIDE = ["SCENA_ANALYTICS_API_TOKEN", "SCENA_CLOUDFLARE_ACCOUNT_ID", "SCENA_CLOUDFLARE_API_URL", "SCENA_CLOUDFLARE_ZONE_ID", "SCENA_DOMAINS_API_TOKEN", "SCENA_DOMAINS_TARGET", "SCENA_STRIPE_SECRET_KEY", "SCENA_STRIPE_PRICE_YEAR", "SCENA_STRIPE_PRICE_MONTH", "SCENA_STRIPE_URL", "SCENA_STRIPE_WEBHOOK_SECRET",
+  // publishing's too, every address the stand-in's (R2's, KV's on the Cloudflare API's above, Web Risk's): nothing reaches Cloudflare or Google
+  ...PUBLISH_VARIABLES, "SCENA_R2_URL", "SCENA_WEB_RISK_URL"].map((k) => [k, stand?.env[k] ?? ""]);
 const PRO = "shots-pro@example.com";
 /** The domain the account page's section shows in its pictures, the sheet's (AF). */
 const SHOTS_DOMAIN = "links.yourname.com";
@@ -183,11 +193,14 @@ if (server) {
       // that there is a version before; then a change typed since. Its revisions are written as the
       // pipeline writes them, with the hash of the page rendered from the draft as the account
       // publishes it (the badge, publishing/rules.ts); these pictures need
-      // no edge, so nothing is uploaded (docs/adr/0014-publish-pipeline.md).
+      // no edge, so nothing is uploaded (docs/adr/0014-publish-pipeline.md) but the link preview image,
+      // put into the stand-in for R2, which "Your page is live" shows (item 24).
       const ownPage = async (email = "shots-pia@example.com") => (await h.sql<{ id: string; user: string; revision: number; draft: Parameters<typeof renderPage>[1] }[]>`select p.id::text as id, p.user_id::text as user, p.draft_revision as revision, p.draft from pages p join users u on u.id = p.user_id where u.email = ${email}`)[0]!;
-      const publishOwn = (p: Awaited<ReturnType<typeof ownPage>>) => {
-        const page = asPublished(p.draft, p.draft.handle);
-        return publishPage(h.db, { pageId: p.id, userId: p.user, revision: p.revision, made: { id: randomUUID(), htmlSha256: createHash("sha256").update(renderPage(DESK_SCENE, page, { fonts: "/fonts/" }).html).digest("hex") }, badge: page.badge });
+      const publishOwn = async (p: Awaited<ReturnType<typeof ownPage>>) => {
+        const page = asPublished(p.draft, p.draft.handle), id = randomUUID();
+        // its link preview image, drawn as a publish draws it, where the app reads it for "Your page is live" (item 24)
+        files.files.set(cardKey(p.id, id), { body: Buffer.from(await drawCard(DESK_SCENE, page, FONTS_DIR)), customMetadata: {}, httpMetadata: { contentType: CARD_HEADERS["Content-Type"] } });
+        return publishPage(h.db, { pageId: p.id, userId: p.user, revision: p.revision, made: { id, htmlSha256: createHash("sha256").update(renderPage(DESK_SCENE, page, { fonts: "/fonts/" }).html).digest("hex") }, badge: page.badge });
       };
       const own = await ownPage();
       await publishOwn(own);
@@ -284,6 +297,39 @@ if (server) {
       // stand-in for the SQL API, which gives today's numbers and, on Pro, the countries.
       await h.sql`update users set is_admin = false where email = 'shots-pia@example.com'`;
       await publishOwn(await ownPage());
+
+      // ── the share panel (sheet AH, item 24): "Your page is live" from "Published", light, dark and
+      // on a phone, with its link preview image; and the account page's "Your page", Copy beside the address
+      const shareShot = async (p: typeof pia, name: string, { width = 1280, height = 800, dark = false } = {}) => {
+        const phone = width < 600;
+        await p.page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
+        await p.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+        if (!(await p.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="live-dialog"]')`))) {
+          await p.page.goto(`${server.origin}/studio`);
+          await h.studioReady(p);
+          await settled(() => p.page.eval<string>(`(document.querySelector('[data-ui="publish"]') || {}).dataset?.face || ""`), (f) => f === "published", 10_000);
+          await p.keys.clickOn('[data-ui="publish"]');
+        }
+        await settled(() => p.page.eval<boolean>(`(() => { const i = document.querySelector('dialog[open] [data-ui="live-card"]'); return !!i && i.complete && i.naturalWidth > 0; })()`), (ok) => ok, 10_000);
+        await sleep(600); // the dialog's opening and the colours' transitions
+        writeFileSync(join(out, name), await p.page.screenshot());
+        console.log(`wrote docs/design/${name}`);
+      };
+      await shareShot(pia, "studio-share-light.png");
+      await shareShot(pia, "studio-share-dark.png", { dark: true });
+      await shareShot(pia, "studio-share-375.png", { width: 375, height: 812 });
+      await pia.keys.clickOn('dialog[open] [data-ui="live-done"]');
+      await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false });
+      await pia.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
+      await pia.page.goto(`${server.origin}/account`);
+      await settled(() => pia.page.eval<boolean>(`!!document.querySelector('[data-ui="page-copy"]')`), (ok) => ok, 10_000);
+      await pia.page.eval(`document.fonts.ready`);
+      await sleep(400); // past the colours' transitions
+      // "Your page" alone, at twice the scale, as the domain's section's pictures are
+      const pageBox = await pia.page.eval<{ x: number; y: number; width: number; height: number }>(`(() => { const r = document.querySelector('[data-ui="account-page"]').getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY - 8, width: r.width, height: r.height + 16 }; })()`);
+      const { data: pageData } = await pia.page.send("Page.captureScreenshot", { format: "png", clip: { ...pageBox, scale: 2 }, captureBeyondViewport: true });
+      writeFileSync(join(out, "app-account-copy.png"), Buffer.from(pageData, "base64"));
+      console.log("wrote docs/design/app-account-copy.png");
       const parts = (whole: number, shares: readonly number[]) => { const o = shares.slice(0, -1).map((s) => Math.round(whole * s)); return [...o, whole - o.reduce((a, b) => a + b, 0)]; };
       const SITES = [["l.instagram.com", 0.44], ["", 0.23], ["www.tiktok.com", 0.15], ["t.co", 0.07], ["pinterest.com", 0.05], [OTHERS, 0.06]] as const;
       const SCREENS = [["phone", 0.78], ["tablet", 0.04], ["wider", 0.18]] as const;
@@ -429,6 +475,9 @@ if (server) {
       await domainShot(proPerson, "app-account-domain-almost.png");
       await domainAs(PRO, "active", "active", { live: "2026-12-15 10:04:00+00" });
       await domainShot(proPerson, "app-account-domain-live.png");
+      // "Your page is live" with the domain live (sheet AH): the field and the line under the picture name it
+      await shareShot(proPerson, "studio-share-domain.png");
+      await proPerson.keys.clickOn('dialog[open] [data-ui="live-done"]');
       await domainShot(proPerson, "app-account-domain-remove.png", { path: "/account?remove-domain", ready: '[data-ui="domain-ask"]' });
       await domainAs(PRO, "pending", "pending_validation", { connected: "2026-12-10 10:00:00+00" });
       await domainShot(proPerson, "app-account-domain-not-found.png");

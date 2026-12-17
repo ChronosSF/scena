@@ -205,6 +205,10 @@ and section 47, "Web Risk", of Google Cloud's
   more (`IsTruncated`). Its keys are read from `<Key>` and taken only when they are under the prefix
   asked for; a 200 that is no `ListBucketResult` throws. The deletion removes what one answer
   lists and asks again until none is left, so it follows no continuation token. 5 s.
+- **R2, GetObject** (item 24: the live revision's link preview image, for its owner's "Your page is
+  live", [ADR 0015](0015-link-preview-image.md)), `GET` at the object's address, signed the same way,
+  its empty payload's hash in `X-Amz-Content-Sha256`; 200 with the bytes, or 404 with `NoSuchKey` for
+  a key with no object, which is "none"; anything else throws. 5 s, the bytes included.
 - **KV, write key-value pair**, `PUT https://api.cloudflare.com/client/v4/accounts/<account>/storage/kv/namespaces/<namespace>/values/<url-encoded key>`,
   `Authorization: Bearer <token>`, the pointer's JSON as an `application/octet-stream` body, no
   expiry; success is `{ "success": true }`. 5 s.
@@ -423,7 +427,9 @@ follows from the two ids (`pageKey`), and so does the link preview image's (`car
 - **With no address yet**, Publish opens the address picker, and the publish goes on once the
   page has one.
 - **The dialogs** (`app/studio/PublishDialog.tsx`): "Your page is live" after a publish (changed
-  or not) and from "Published"; "This page cannot be published yet" for everything else that stops
+  or not) and from "Published", which since item 24 (sheet AH) shows the link as a message shows it,
+  the live revision's link preview image read from R2 and the page's name, description and site
+  under it ([ADR 0015](0015-link-preview-image.md), "What item 24 adds"); "This page cannot be published yet" for everything else that stops
   it, rows for what is about a link and a sentence for the rest, and Google's advisory under the
   rows when one is a link on its list (sheet N, Decision 4). The tab sends its work first, and
   publishes nothing when the account has not taken it.

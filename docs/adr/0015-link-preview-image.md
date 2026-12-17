@@ -390,8 +390,119 @@ at a new address cannot be told from A published again by the person after B, an
 differently. Rows written before 0012 are publishes of their own: `work` is null for them, read as
 their own number, and its check holds only for rows written since (`NOT VALID`, as 0010's).
 
+## What item 24 adds: the picture in "Your page is live"
+
+[Issue 50](https://github.com/ChronosSF/scena/issues/50), sheet AH (approved by the founder on 16
+December 2026): "Your page is live" (ADR 0014, Decision 10) gains "How it looks in a message", between
+the address and "Put it in your bio": the image a publish drew and R2 keeps for the revision live,
+and under it the page's name, its description and the site, each on one line; then the sentence
+"Most apps show your address like this when you send it. The picture is drawn from your page each
+time you publish." One picture stands for every app; nothing imitates iMessage's, WhatsApp's or
+Instagram's frame.
+
+**Where the picture comes from: R2, read by the app, served at its own origin.** Three ways were
+weighed. From the public host, as a message app fetches it: the app's policy would have to name
+another origin for images, and nothing on a development machine can load anything from
+`scena.example`, so no check could ever show the section with its picture. Drawn again by the app
+from what is published: no new request, but after a deploy that changes how a card is drawn it
+would show a picture no message shows, and it costs a drawing each time the dialog opens. Read
+from R2 and served by a route of this app's (chosen): it is the stored file, byte for byte, and the
+policy does not change (`img-src 'self' data: blob:`, held by `test/csp.test.ts`).
+
+- **The read.** `Outside.get` (`publishing/outside.ts`): R2's GetObject at the object's address,
+  signed as DeleteObject is (its empty payload's hash in `X-Amz-Content-Sha256`), R2's 5 s
+  (`WAIT_MS.r2`) for the answer and its bytes. 200 is the bytes; 404 with `NoSuchKey` is "none";
+  anything else (another 404 among them) throws, saying the status and never the key. The stand-in
+  (`tools/outside.ts`) checks its signature as it checks the others and answers `NoSuchKey` for a
+  key with no object.
+- **The route.** `GET /studio/card/<revision>` (`app/studio/card/[revision]/route.ts`; its address
+  `liveCardPath`, `publishing/answer.ts`), deciding in `liveCardFor` (`publishing/decide.ts`). Who
+  is asking comes from the session, first; then the address's part is held to an id's shape
+  (`isId`) and compared, by equality, with the live revision's id of the session's own page; the
+  key is `cardKey(page.id, publishedRevisionId)`, the database's own ids, never what the address
+  carried. It answers the bytes with `CARD_HEADERS`' type and `nosniff`, and `Cache-Control:
+  private, max-age=3600` (`LIVE_CARD_HEADERS`): this browser keeps it, never a shared cache.
+  Everything else is the app's ordinary "nothing here" (`notFound()`, an empty 404), the same for
+  each: nobody signed in, or Supabase Auth not able to say; no page; a page not published or taken
+  down; a made-up id, another account's revision, an earlier revision of one's own, anything that is
+  no id (none of these asks R2 anything); publishing not set up; R2 failing; the file not there. The
+  last two are logged once ("publishing: the live page's link preview image could not be read: …",
+  "… is not in R2"). The proxy runs in front of it, as in front of any request that needs the
+  session, and may renew one.
+- **What a browser keeps.** The picture is its owner's, in their own browser, for an hour. A
+  signed-out person on the same browser who has its address (it is in no history, only in the
+  cache, and its revision is a random UUID) could still see it there for what is left of that
+  hour; nothing else of the account. While the page is published the same picture is public anyway,
+  at the public host. A publish is a new address, so the hour never shows an old picture for a new
+  revision.
+- **The request.** Made only once the dialog is open (the section is rendered with it), with
+  `referrerpolicy="no-referrer"`, the session's cookie being the one thing it needs. The picture has
+  its room from the start (`width` and `height`, and `aspect-ratio: 1200 / 630` on the workspace's
+  ground), so its arrival moves neither the focus on the heading, the scroll nor the dialog's height;
+  it is no stop for the Tab key.
+- **The three lines.** The name and the description are the page's own as its published tags have
+  them, by the renderer's one rule, exported for it: `pageWords(scene, page, published)` in
+  `packages/renderer/src/render.ts`, which `renderPage` takes its title and description from (its
+  own title, else its name, else the scene's; its own description, else its bio, else, published,
+  `PUBLISHED_DESCRIPTION`). They are read from what is published (`Published.page`, the revision's
+  document), never from the work open. The third is the site: the public host
+  (`new URL(publicUrl(address)).host`, `scena.example`), or the domain while one is live
+  (`Published.domain`, ADR 0023). Each is written as text.
+- **For a screen reader**, the picture says what the page gives link previews (`og:image:alt`):
+  `cardAlt(scene, page)`, the one rule `cardTags` writes, exported. In order a reader hears the
+  heading, the picture's words (the name and the address, the bio, the drawing's name), then the
+  three lines (the name again, the description, the site), then the sentence. The founder was
+  shown it with the repetition said, and with the other choice (the picture silent for a reader,
+  the three lines read), and kept it as built (below).
+- **The picture not there** (the route answers nothing, or it does not load), or a page on a scene
+  this build does not have: the section leaves, and the dialog is as it was before item 24. Sheet AH
+  draws no such state; the founder approved it as built (below).
+- **With a domain live** the field and the line under the picture name the domain; the picture is
+  the same file, with the Scena address drawn in it (the domain drawn into the picture is an item of
+  its own).
+- **Where the build differs from sheet AH's phone frame.** The sheet says the dialog scrolls on a
+  short screen "its two buttons staying at its foot, as the studio's other dialogs do"; no studio
+  dialog pins a foot, and on a 375 by 667 screen the whole dialog scrolls within the screen (the
+  browser's own rule for a modal dialog, which no style of the studio's overrides), Done and View
+  page reached by scrolling about 44 px. And the frame draws taller controls, Done and View page
+  sharing the width; the dialog keeps its present sizes on a phone (a 28 px field and buttons, Done
+  and View page at the right), nothing else in it changing.
+- **Copy on the account page** (`CopyBeside`, `app/_ui/CopyButton.tsx`): the small Copy beside the
+  address while it shows the page, and beside a live domain while the page is published; none while
+  the address shows nothing. On a phone it is the page's 44 px and goes under the address. Each is
+  described, to a screen reader, by the address it copies ("Copy", then the address), so that two on
+  the page are told apart.
+
+**What the founder was shown, and answered.** On 17 December 2026 the founder was shown eight things
+sheet AH does not draw, with their pictures (the dialog as built, the dialog without its picture, the
+375 by 667 screen before and after scrolling, the account page at 375 px, the live domain with
+Copy), and answered "Approve" to "Approve the share panel's eight undrawn things as built?": the
+section left out when the picture cannot be read; what a screen reader says for the picture (its
+`og:image:alt`, then the three lines, the name and the bio heard twice; kept as built, the picture's
+words being what the page gives a messaging app to read out); each small Copy described by the
+address it copies (added after the review, as asked); Copy beside a live domain; no Copy while the
+page is not published; the small Copy 44 px tall and under the address on a phone; the whole dialog
+scrolling on a 375 by 667 screen (kept as built: pinning the buttons would be a new rule for every
+studio dialog); the dialog keeping its present sizes on a phone.
+
+Not part of it: the phone's own "Share…" sheet, a QR code, a preview of the picture before a
+publish, pictures of Instagram's or TikTok's screens (the issue asked for screenshots; the founder
+chose words).
+
+Checks: `apps/web/test/pipeline.test.ts` (GetObject on the wire, failing and not answering; the
+route's every case; the two lines against the stored page's `og:title` and `og:description` for a
+page with its own title and description, one with a bio alone and one with neither, and the
+picture's words against its `og:image:alt`); `apps/web/test/csp.test.ts` (images from this origin
+alone); `pnpm verify:web` (`tools/pipeline-checks.ts`: the section, the picture held on its way and
+then come, its bytes against R2's file at a first publish, a second and from "Published", no
+referrer, the keyboard's stops, the picture missing, another file put in its place, the route with
+another account's session and with none, 375 px light and dark, a 375 by 667 screen;
+`tools/domain-checks.ts`: the line under the picture naming the domain).
+
 ## Open questions
 
+- ~~A preview of the card in the studio's "Your page is live" (not designed).~~ Sheet AH, built in
+  item 24 ("What item 24 adds").
 - ~~WhatsApp asks for an `og:description` that is not empty.~~ The founder's sentence ("What item 8b
   adds").
 - ~~What to do for a published page whose address changes.~~ Published again by itself ("What item
@@ -400,7 +511,6 @@ their own number, and its check holds only for rows written since (`NOT VALID`, 
   publish of a change.~~ The nightly job retries it, by the founder's decision of 7 December 2026
   (item 11a, [ADR 0016](0016-abuse-controls.md)).
 - Apple advises against text in preview images; sheet K is text and a drawing.
-- A preview of the card in the studio's "Your page is live" (not designed).
 - A drawing or background a person gave as WebP (the studio takes PNG and WebP) is missing from
   the card. Without a dependency, the nearest mends are the studio keeping such files as PNG, or the
   card leaving the scene out; neither is this item's to choose.

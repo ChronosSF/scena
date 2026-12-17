@@ -36,9 +36,11 @@ import { teller } from "../apps/web/publishing/edge.ts";
 import { LIVE } from "../apps/web/publishing/messages.ts";
 import { axeLooks, keys, LOOKS, look, type AxeFinding } from "./a11y.ts";
 import { accountPeople } from "./autosave-checks.ts";
-import { originOf, settled } from "./checks.ts";
+import { CLIPBOARD_HERE, originOf, settled } from "./checks.ts";
 import type { Page } from "./cdp.ts";
-import { publishingPeople, type PipelineRun } from "./pipeline-checks.ts";
+import { liveCardPath } from "../apps/web/publishing/answer.ts";
+import { BESIDE, pressCopyBeside, type Beside } from "./account-checks.ts";
+import { publishingPeople, SENT_NOW, type PipelineRun, type Sent } from "./pipeline-checks.ts";
 
 const DAY = 86_400_000;
 const FIELD = '[data-ui="address-dialog"] input[name="address"]';
@@ -55,7 +57,7 @@ const SECTION_NOW = `(() => { const s = document.querySelector('[data-ui="accoun
     lead: [...s.querySelectorAll("p")].filter((p) => !p.closest(".field, [data-ui=domain-steps], [data-ui=message]") && !p.classList.contains("message") && !p.dataset.ui).map((p) => p.textContent),
     record: r ? { type: r.querySelector('[data-ui="record-type"]').textContent, name: r.querySelector('[data-ui="record-name"]').textContent, target: r.querySelector('[data-ui="record-target"]').textContent } : null,
     note: t('[data-ui="domain-note"]'), steps: [...s.querySelectorAll('[data-ui="domain-steps"] p')].map((p) => ({ text: p.textContent, done: p.className !== "" })),
-    buttons: [...s.querySelectorAll(".btn")].filter((b) => !b.closest('[data-ui="domain-record"]')).map((b) => b.textContent), link: a ? { href: a.getAttribute("href"), text: a.textContent } : null,
+    buttons: [...s.querySelectorAll(".btn")].filter((b) => !b.closest('[data-ui="domain-record"]') && b.dataset.ui !== "domain-copy").map((b) => b.textContent), link: a ? { href: a.getAttribute("href"), text: a.textContent } : null,
     since: t('[data-ui="domain-since"]'),
     field: i ? { value: i.value, placeholder: i.placeholder, invalid: i.getAttribute("aria-invalid"), message: t(".field-msg"), hint: t(".field-hint"), focused: document.activeElement === i } : null,
     inside: document.documentElement.scrollWidth <= innerWidth && [...s.querySelectorAll("*")].every((e) => e.scrollWidth <= e.clientWidth + 1 || getComputedStyle(e).overflowX !== "visible" || e.getBoundingClientRect().right <= innerWidth) }; })()`;
@@ -203,7 +205,7 @@ export async function domainChecks({ chrome, origin, stack, check, out, here, se
   }
   await look(eve.page, LOOKS[0]);
   // Copy, for each row: the value in the clipboard, "Copied" in its place, and said
-  await eve.page.eval(`(() => { navigator.clipboard.writeText = async (text) => { window.__copied = text; }; })()`);
+  await eve.page.eval(CLIPBOARD_HERE);
   await eve.keys.clickOn('[data-ui="record-name-copy"]');
   const nameCopied = await settled(() => eve.page.eval<{ clip: string; copied: boolean; said: string }>(`({ clip: window.__copied || "", copied: document.querySelector('[data-ui="record-name-copy"]').dataset.copied === "true", said: document.querySelector('[data-ui="record-name-copy-said"]').textContent })`), (c) => c.copied, 5000);
   await eve.keys.clickOn('[data-ui="record-target-copy"]');
@@ -230,6 +232,20 @@ export async function domainChecks({ chrome, origin, stack, check, out, here, se
   await shot(eve, "account-domain-live.png");
   await axeLooks(eve.page, "web account domain live", found);
   await look(eve.page, LOOKS[0]);
+  // Copy beside the live domain (sheet AH's note, item 24): the domain as a browser opens it, as "Your page" has it for the address
+  const domainCopy = await eve.page.call<Beside | null>(BESIDE, "domain-copy"), pageCopy = await eve.page.call<Beside | null>(BESIDE, "page-copy");
+  const domainPressed = await pressCopyBeside(eve.page, eve.keys.clickOn, "domain-copy");
+  check("the live domain has the small Copy beside it, as the page's address has, each described to a screen reader by the address it copies: it puts https:// and the domain in the clipboard, says \"Copied\" in its place, its width kept, and to a screen reader; with the clipboard refused, the domain is selected",
+    domainCopy?.place === "beside" && pageCopy?.place === "beside" && domainCopy.height === pageCopy.height && domainCopy.size === "13px" && domainCopy.icon === 14
+    && domainCopy.described === name && pageCopy.described === at(handle)
+    && domainPressed.copied.clip === `https://${name}` && domainPressed.copied.said === LIVE.copied && domainPressed.before.box === domainPressed.copied.box && domainPressed.selected === name, { domainCopy, pageCopy, domainPressed });
+  for (const l of [LOOKS[2], LOOKS[3]]) {
+    await look(eve.page, l);
+    const s = await settled(() => seen(eve), (x) => !!x, 5000);
+    check(`the live domain with its Copy at ${l.width} px, ${l.dark ? "dark" : "light"}: nothing off the side`, !!s?.inside && !!(await eve.page.call<Beside | null>(BESIDE, "domain-copy")), s?.inside);
+    await shot(eve, `account-domain-live-${l.width}-${l.dark ? "dark" : "light"}.png`);
+  }
+  await look(eve.page, LOOKS[0]);
   const [atDomain, atAddress] = [await here.ask("/", { host: name }), await here.ask(`/${handle}`)];
   const opened = await visitDomain(name);
   check("the page at the domain, from the local Worker: the same file as at its address, with the same headers; and opened in Chrome at https:// the name, its runtime running",
@@ -250,22 +266,30 @@ export async function domainChecks({ chrome, origin, stack, check, out, here, se
   check("unpublished, and taken down by the nightly check: the domain's pointer says what the address's says (the page there, not published), and published again, the page again",
     JSON.stringify(offPointers[0]) === JSON.stringify(offPointers[1]) && offPointers[0]?.revisionId === null && back?.revisionId !== null && JSON.stringify(downPointers[0]) === JSON.stringify(downPointers[1]) && downPointers[0]?.revisionId === null,
     { offPointers, back, downPointers });
+  // the account page while the page is taken down: neither address is handed over, an address that shows nothing having no Copy (item 24)
+  const downSeen = await toAccount(eve, (s) => s?.tally === DOMAIN.tally.live);
+  const downCopies = await eve.page.eval<number>(`document.querySelectorAll('[data-ui="page-copy"], [data-ui="domain-copy"]').length`);
+  check("while the page is not published, neither its address nor its live domain has Copy beside it; the domain is still a link, as before",
+    downCopies === 0 && downSeen?.link?.href === `https://${name}`, { downCopies, link: downSeen?.link });
 
   // ── the dialog after Publish hands over the domain ─────────────────────────────────────────
   await h.toStudio(eve);
-  await eve.page.eval(`(() => { navigator.clipboard.writeText = async (text) => { window.__copied = text; }; })()`);
+  await eve.page.eval(CLIPBOARD_HERE);
   const republished = await publishNow(eve);
   const dialog = await eve.page.eval<{ value: string; prefix: boolean; view: string | null; copy: string }>(`(() => { const d = document.querySelector('dialog[open] [data-ui="live-dialog"]'), i = d.querySelector('[data-ui="live-address"]');
     return { value: i.value, prefix: !!i.previousElementSibling, view: d.querySelector('[data-ui="live-view"]').getAttribute("href"), copy: d.querySelector('[data-ui="live-copy"]').textContent }; })()`);
   await eve.keys.clickOn('dialog[open] [data-ui="live-copy"]');
   const dialogCopied = await settled(() => eve.page.eval<string>(`window.__copied || ""`), (c) => c.startsWith("https://"), 5000);
+  // "How it looks in a message" (sheet AH): the line under the picture names the domain; the picture is the live revision's own, with the Scena address drawn in it
+  const sentDomain = await settled(() => eve.page.eval<Sent | null>(SENT_NOW), (s) => !!s?.there && s.loaded, 10_000), eveLive = (await h.stored(eveAddress)).live!;
   await shot(eve, "studio-dialog-domain.png");
   await closeShown(eve);
   // the page's settings in the inspector, where the "Page address" row is
   await eve.page.call(`() => sceneStudio.store.select(null)`);
   const row = await settled(() => eve.page.eval<string>(`(document.querySelector("#inspector") || {}).innerText || ""`), (t) => t.includes(at(handle)), 10_000);
-  check("after Publish, the domain live: the dialog's address field holds the domain (no Scena prefix), Copy copies it, View page opens it; the studio's \"Page address\" row still says the Scena address, and nothing of the domain",
-    republished.shown?.kind === "live-dialog" && dialog.value === name && !dialog.prefix && dialog.view === `https://${name}` && dialogCopied === `https://${name}` && row.includes(at(handle)) && !row.includes(name), { dialog, dialogCopied });
+  check("after Publish, the domain live: the dialog's address field holds the domain (no Scena prefix), Copy copies it, View page opens it, and the line under the picture names it, the picture the live revision's own; the studio's \"Page address\" row still says the Scena address, and nothing of the domain",
+    republished.shown?.kind === "live-dialog" && dialog.value === name && !dialog.prefix && dialog.view === `https://${name}` && dialogCopied === `https://${name}` && row.includes(at(handle)) && !row.includes(name)
+    && !!sentDomain?.there && sentDomain.loaded && sentDomain.lines[2] === name && sentDomain.src === liveCardPath(eveLive), { dialog, dialogCopied, sent: sentDomain && { lines: sentDomain.lines, src: sentDomain.src } });
 
   // ── "Remove domain", by the keyboard (kept) and by the pointer ─────────────────────────────
   await toAccount(eve, (s) => s?.tally === DOMAIN.tally.live);

@@ -196,8 +196,15 @@ const noKept = () => false;
 const noQuestion = () => null;
 const noPublished = () => null;
 
-/** The page's own domain while the server last said it is live there too (item 22, sheet AF): what the dialog after Publish hands over. */
-const liveDomain = (published: Published | null): string | null => (published?.status === "published" ? published.domain ?? null : null);
+/**
+ * "Your page is live" for the page at `address`, from what is published as the tab last heard it:
+ * the page's own domain while the server last said it is live there too (item 22, sheet AF), which
+ * the dialog hands over; and the revision live with its page as published, which "How it looks in
+ * a message" shows (item 24, sheet AH), never the work open here.
+ */
+const liveShown = (address: string, published: Published | null): PublishShown => (published?.status === "published"
+  ? { kind: "live", address, domain: published.domain ?? null, sent: { revision: published.revision, page: published.page } }
+  : { kind: "live", address, domain: null, sent: null });
 
 /** What the address row says under an address of the account's: whether the page is published, and when, and whether the work has moved on since; or when it was taken down. */
 function publishedHint(published: Published | null, differs: boolean): string {
@@ -417,7 +424,7 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
     try {
       const answer = await keeper.publish();
       const address = keeper.getAddress();
-      show(answer.ok && address ? { kind: "live", address, domain: liveDomain(keeper.getPublished()) } : { kind: "stopped", answer: answer.ok ? { ok: false, reason: "unavailable" } : answer, address });
+      show(answer.ok && address ? liveShown(address, keeper.getPublished()) : { kind: "stopped", answer: answer.ok ? { ok: false, reason: "unavailable" } : answer, address });
     } finally {
       working.current = false;
       setPublishing(false);
@@ -426,7 +433,7 @@ export default function MountedStudio({ signIn, signedIn, saved }: MountedStudio
   const openLive = () => {
     const address = keeper?.getAddress();
     if (!keeper || !address || keeper.getQuestion() || open.current || asking.current || showing.current) return;
-    show({ kind: "live", address, domain: liveDomain(keeper.getPublished()) });
+    show(liveShown(address, keeper.getPublished()));
   };
   const unshow = () => {
     show(null);

@@ -16,12 +16,24 @@
 /* the button's faces are _ui/controls.module.css's, which "Copy" shares */
 .publish[aria-disabled="true"], .publish[aria-disabled="true"]:hover { opacity: var(--ui-off); cursor: default; }
 
-/* "Your page is live": the address with Copy beside it (_ui/controls.module.css, .beside), then the two steps for a bio under a hairline */
+/* "Your page is live": the address with Copy beside it (_ui/controls.module.css, .beside), then the link as a message shows it and the two steps for a bio, each under a hairline */
 .live :global(.field) { margin-top: var(--ui-4); }
 .steps { display: grid; gap: var(--ui-2); margin-top: var(--ui-4); padding-top: var(--ui-3); border-top: 1px solid var(--ui-line); }
 .steps h3 { margin: 0; font-size: var(--ui-sm); line-height: var(--ui-sm-lh); font-weight: 500; color: var(--ui-text-2); }
 .steps p { margin: 0; font-size: var(--ui-sm); line-height: var(--ui-sm-lh); color: var(--ui-text-2); }
 .steps b { font-weight: 500; color: var(--ui-text); }
+/* "How it looks in a message" (sheet AH), between the address and the steps, shaped as they are
+   (.steps .sent): the card, under the theme's hairline and its large radius on the field's ground,
+   the picture at 1200 by 630 on the workspace's ground, its room kept while it loads; under it the
+   page's name in the text's colour at 500, its description and the site, each on one line and cut
+   with an ellipsis; the sentence under the card in the third text colour */
+.card { overflow: hidden; border: 1px solid var(--ui-line); border-radius: var(--ui-r-lg); background: var(--ui-field); }
+.card img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; background: var(--ui-workspace); }
+.under { display: grid; gap: 2px; padding: var(--ui-2) 10px 10px; }
+.under span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-sm); line-height: var(--ui-sm-lh); color: var(--ui-text-2); }
+.under span:first-child { font-size: var(--ui-md); line-height: var(--ui-md-lh); font-weight: 500; color: var(--ui-text); }
+.under span:last-child { color: var(--ui-text-3); }
+.sent p { color: var(--ui-text-3); }
 
 /* "This page cannot be published yet": a row for each cause, which takes the person to the link */
 .stops { display: grid; gap: 6px; margin: var(--ui-3) 0 0; padding: 0; list-style: none; }

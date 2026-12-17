@@ -12,7 +12,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { changeHandle, createPage, createUser, followAddress, followPlan, getPageByUser, heldHandle, noteSubscription, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, PUBLISH_LIMIT, subscriptionOf, type AtTheEdge, type Database, type Made, type Page, type TellEdge } from "@scena/db";
 import { planOf } from "../account/plan.ts";
 import { CARD_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, handleKey, pageFiles, pageKey, readPointer } from "@scena/edge/contract";
-import { RUNTIME_SHA256, renderPage } from "@scena/renderer";
+import { RUNTIME_SHA256, cardAlt, esc, pageWords, renderPage } from "@scena/renderer";
 import { ADDRESS_PREFIX, HANDLE_HOLD_DAYS, LIMITS } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { migrate } from "../../../packages/db/src/migrate.ts";
@@ -24,13 +24,13 @@ import { FONTS_DIR } from "../../../tools/typefaces.ts";
 import { publishedOf } from "../publishing/answer.ts";
 import { drawCard } from "../publishing/card.ts";
 import { PUBLISH_VARIABLES, readPublishConfig } from "../publishing/config.ts";
-import { followAddressFor, followPlanFor, publishFor, unpublishFor, versionBeforeFor, type PublishingQueries } from "../publishing/decide.ts";
+import { LIVE_CARD_HEADERS, followAddressFor, followPlanFor, liveCardFor, publishFor, unpublishFor, versionBeforeFor, type PublishingQueries } from "../publishing/decide.ts";
 import { addressClaim, type AddressQueries } from "../address/choose.ts";
 import { publicUrl } from "../address/messages.ts";
 import { pointersOf, teller } from "../publishing/edge.ts";
-import { THREATS, outsideOf, type Outside } from "../publishing/outside.ts";
+import { THREATS, WAIT_MS, outsideOf, type Outside } from "../publishing/outside.ts";
 import { STOPPED, said } from "../publishing/messages.ts";
-import { addressesToCheck, stopsOf } from "../publishing/rules.ts";
+import { addressesToCheck, sceneOf, stopsOf } from "../publishing/rules.ts";
 import { USER, clone } from "./stand-ins.ts";
 
 const sha256 = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
@@ -127,6 +127,32 @@ describe("the wire (publishing/outside.ts), against stand-ins that answer as the
     }
     expect(log).toEqual(["R2 answered 403", "R2 answered 503", "R2 answered 503", "R2 answered 200 with something that is not a listing"]);
     for (const key of keys) mem.files.delete(key);
+  });
+
+  test("R2: a signed GetObject (item 24): the object's bytes; a key with none, null, as R2 answers NoSuchKey; a failure, a wrong secret, a 404 that is not NoSuchKey, or no answer within R2's few seconds (WAIT_MS) throws, saying neither the key, the secret nor the address", async () => {
+    const key = cardKey(randomUUID(), randomUUID()), bytes = Buffer.from(await drawCard(DESK_SCENE, PIA_PAGE, FONTS_DIR));
+    mem.files.set(key, { body: bytes, customMetadata: {}, httpMetadata: { contentType: "image/png", cacheControl: OBJECT_CACHE } });
+    const got = await outside.get(key);
+    const sent = stand.seen.at(-1)!;
+    expect([sent.method, sent.path, sent.query, sent.body, sent.headers["x-amz-content-sha256"]]).toEqual(["GET", `/r2/scena-files/${key}`, "", "", sha256("")]);
+    expect(sent.headers.authorization).toMatch(new RegExp(`^AWS4-HMAC-SHA256 Credential=${stand.env.SCENA_R2_ACCESS_KEY_ID}/\\d{8}/auto/s3/aws4_request, SignedHeaders=[a-z0-9;-]+, Signature=[0-9a-f]{64}$`));
+    expect(!!got && Buffer.from(got).equals(bytes)).toBe(true);
+    expect(await outside.get(cardKey(randomUUID(), randomUUID()))).toBeNull();
+    const log: string[] = [];
+    const fails = (o: Outside, k = key) => o.get(k).then(() => log.push("answered"), (e: Error) => log.push(e.message));
+    await fails(outsideOf(config({ ...stand.env, SCENA_R2_SECRET_ACCESS_KEY: "not-the-secret" })));
+    await fails(outsideOf(config({ ...stand.env, SCENA_R2_BUCKET: "another-bucket" })));
+    stand.fail.r2 = 503;
+    await fails(outside);
+    // no answer: given up on after R2's own few seconds, as every request to it is (here a twentieth of a second, for the test's sake)
+    stand.fail.r2 = "hang";
+    const timeout = AbortSignal.timeout.bind(AbortSignal), waits: number[] = [];
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => { waits.push(ms); return timeout(50); });
+    await fails(outside);
+    expect(waits).toEqual([WAIT_MS.r2]);
+    expect(log).toEqual(["R2 answered 403", "R2 answered 404", "R2 answered 503", "R2 did not answer (TimeoutError)"]);
+    for (const secret of [stand.env.SCENA_R2_SECRET_ACCESS_KEY, stand.env.SCENA_R2_ACCESS_KEY_ID, stand.origin, key]) expect(log.join(" ")).not.toContain(secret);
+    mem.files.delete(key);
   });
 
   test("KV: a PUT of the pointer's JSON under its key, with the token; a wrong token, or a failure, throws without saying it", async () => {
@@ -682,6 +708,76 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     answers.push(await publishFor(a.q, sent(a)));
     const said = JSON.stringify([answers, log.mock.calls]);
     for (const name of ["SCENA_R2_SECRET_ACCESS_KEY", "SCENA_R2_ACCESS_KEY_ID", "SCENA_KV_API_TOKEN", "SCENA_WEB_RISK_KEY"]) expect(said).not.toContain(stand.env[name]);
+  });
+});
+
+describe("the picture in \"Your page is live\" and its three lines (item 24, sheet AH; publishing/decide.ts, liveCardFor)", () => {
+  const sent = (a: ReturnType<typeof account>) => ({ revision: a.page.draftRevision });
+
+  test("the studio's route answers the session's own page's live revision, byte for byte the file the publish stored, as a PNG never sniffed and kept by that browser alone; everything else is nothing here, the same for each, R2 not even asked for another id", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const a = account(), b = account();
+    await publishFor(a.q, sent(a));
+    a.page.draft.links.newsletter!.title = "Second";
+    a.page.draftRevision = 4;
+    await publishFor(a.q, sent(a));
+    await publishFor(b.q, sent(b));
+    const [earlier, live] = a.revisions, other = b.revisions[0]!, key = cardKey(a.page.id, live!.id);
+    const png = await liveCardFor(a.q, live!.id);
+    expect(!!png && Buffer.from(png).equals(mem.files.get(key)!.body)).toBe(true);
+    expect(LIVE_CARD_HEADERS).toEqual({ "Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600" });
+    // a made-up id, another account's live revision, an earlier revision of one's own, and what is not an id: nothing, and nothing asked of R2
+    const seen = stand.seen.length;
+    for (const asked of [randomUUID(), other.id, earlier!.id, live!.id.toUpperCase(), `${live!.id}.png`, `../${live!.id}`, `${live!.id}\n`, ""]) expect(await liveCardFor(a.q, asked), JSON.stringify(asked)).toBeNull();
+    expect(stand.seen.length).toBe(seen);
+    // nobody signed in, or nobody Supabase Auth can say: the database and R2 not asked at all
+    let read = 0;
+    for (const reason of ["signed-out", "unavailable"] as const) {
+      expect(await liveCardFor({ who: async () => ({ ok: false, reason }), pageOf: async () => { read++; return null; }, outside }, live!.id)).toBeNull();
+    }
+    expect([read, stand.seen.length]).toEqual([0, seen]);
+    // no page, publishing not set up on this server
+    expect(await liveCardFor({ ...a.q, pageOf: async () => null }, live!.id)).toBeNull();
+    expect(await liveCardFor({ ...a.q, outside: null }, live!.id)).toBeNull();
+    expect(log).not.toHaveBeenCalled();
+    // R2 failing, or the file not there: nothing here, and said once in the server's log
+    stand.fail.r2 = 503;
+    expect(await liveCardFor(a.q, live!.id)).toBeNull();
+    stand.fail.r2 = undefined;
+    const file = mem.files.get(key)!;
+    mem.files.delete(key);
+    expect(await liveCardFor(a.q, live!.id)).toBeNull();
+    mem.files.set(key, file);
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["publishing: the live page's link preview image could not be read: R2 answered 503", "publishing: the live page's link preview image is not in R2"]);
+    // unpublished, and taken down: the page has no live revision, and its last one is nothing here
+    await unpublishFor(a.q);
+    expect(await liveCardFor(a.q, live!.id)).toBeNull();
+    Object.assign(a.page, { status: "unpublished", publishedRevisionId: null, takenDown: { by: "admin", at: new Date(), reason: "spam" } });
+    expect(await liveCardFor(a.q, live!.id)).toBeNull();
+    // the other account's own is still its own
+    expect(!!(await liveCardFor(b.q, other.id))).toBe(true);
+  });
+
+  test("its two lines are the published page's own og:title and og:description, by the renderer's one rule (pageWords), from what is published: a page with its own title and description, one with a bio alone, one with neither; the picture's words for a screen reader are its og:image:alt (cardAlt)", async () => {
+    const tag = (html: string, property: string) => new RegExp(`<meta property="${property}" content="([^"]*)">`).exec(html)?.[1];
+    const cases: [string, (d: Page["draft"]) => void][] = [
+      ["its own title and description", (d) => { d.seo = { title: "Pia's prints & picture books", description: "Prints, picture books and a cat, from Turin." }; }],
+      ["a bio alone", (d) => { d.seo = {}; }],
+      ["neither", (d) => { d.seo = {}; d.profile.bio = ""; }],
+    ];
+    const shown: string[][] = [];
+    for (const [what, set] of cases) {
+      const a = account();
+      set(a.page.draft);
+      const answer = await publishFor(a.q, sent(a));
+      if (!answer.ok || answer.published.status !== "published") throw new Error(`${what}: not published`);
+      const { page, revision } = answer.published, scene = sceneOf(page)!;
+      const html = mem.files.get(pageKey(a.page.id, revision))!.body.toString();
+      const words = pageWords(scene, page, true), alt = cardAlt(scene, page);
+      expect([esc(words.title), esc(words.description), esc(alt)], what).toEqual([tag(html, "og:title"), tag(html, "og:description"), tag(html, "og:image:alt")]);
+      shown.push([words.title, words.description]);
+    }
+    expect(shown).toEqual([["Pia's prints & picture books", "Prints, picture books and a cat, from Turin."], [PIA_PAGE.profile.displayName, PIA_PAGE.profile.bio], [PIA_PAGE.profile.displayName, "An illustrated page of links."]]);
   });
 });
 

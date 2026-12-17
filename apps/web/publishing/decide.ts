@@ -29,7 +29,7 @@
 
 import { randomUUID } from "node:crypto";
 import { notARevision, publicationOf, type Database, type Made, type Page, type Published as Done, type Refusal, type Rendered, type TellEdge } from "@scena/db";
-import { CARD_HEADERS, cardKey, cardPath, pageKey, SCRIPT_SHA256 } from "@scena/edge/contract";
+import { CARD_HEADERS, cardKey, cardPath, isId, pageKey, SCRIPT_SHA256 } from "@scena/edge/contract";
 import { RUNTIME_SHA256, renderPage } from "@scena/renderer";
 import { canonicalJson as canonical, publicUrl, type PageDocument, type SceneDocument } from "@scena/scene";
 import type { Plan } from "../account/plan.ts";
@@ -74,6 +74,42 @@ export interface PublishingQueries extends Pick<DraftQueries, "pageOf" | "publis
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 const NOT_SET_UP = { ok: false, reason: "not-set-up" } as const;
 const LIMITED = { ok: false, reason: "limited" } as const;
+
+/**
+ * What the studio's route for the picture in "Your page is live" answers with the picture
+ * (app/studio/card/[revision]/route.ts, liveCardFor): the stored card's own headers (a PNG, never
+ * sniffed for anything else), kept by that browser alone and for an hour, never by a shared cache.
+ * The address names the revision, so a publish is another address, and the hour is how long a
+ * signed-out person on the same browser could still see it there (docs/adr/0015-link-preview-image.md).
+ */
+export const LIVE_CARD_HEADERS = { ...CARD_HEADERS, "Cache-Control": "private, max-age=3600" } as const;
+
+/**
+ * The link preview image of the asking person's own page, the revision live now, as R2 keeps it,
+ * for "Your page is live" (item 24): its bytes, or null for "nothing here", the same for every
+ * reason, so that it says nothing of whether a revision exists. Who is asking comes from the session
+ * alone, and is asked first; the key is made of the database's own ids (their page, its published
+ * revision), never of what the address carried, which (`asked`) is held to an id's shape and then
+ * compared, by equality, with the live revision's id. Nothing here for no one signed in (or no one
+ * that can be told), no page, a page not published or taken down, any other id (a made-up one,
+ * another account's revision, an earlier one of their own), publishing not set up, R2 failing, or
+ * the file not there; the last two logged, as a failure to read is.
+ */
+export async function liveCardFor(q: Pick<PublishingQueries, "who" | "pageOf" | "outside">, asked: string): Promise<Uint8Array<ArrayBuffer> | null> {
+  const asking = await q.who();
+  if (!asking.ok || !isId(asked) || !q.outside) return null;
+  try {
+    const page = await q.pageOf(asking.account.id);
+    const live = page?.publishedRevisionId ?? null;
+    if (!page || live === null || asked !== live) return null;
+    const png = await q.outside.get(cardKey(page.id, live));
+    if (!png) console.error("publishing: the live page's link preview image is not in R2");
+    return png;
+  } catch (e) {
+    console.error(`publishing: the live page's link preview image could not be read: ${whatFailed(e)}`);
+    return null;
+  }
+}
 
 /**
  * Asks who is asking, finds their page, and runs `operation` on it, telling the edge through

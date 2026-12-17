@@ -11,7 +11,12 @@
 //
 // What is checked, in order: the typefaces' files put into R2 by the production tool, and not
 // replaced when it runs again; Publish with no address yet, which opens the address picker first
-// and goes on; "Your page is live", Copy, View page and Done; the page at its address, byte for
+// and goes on; "Your page is live", Copy, View page and Done; its "How it looks in a message" (item
+// 24, sheet AH): the picture held on its way and then come, the file R2 keeps byte for byte, its
+// words for a screen reader and the three lines against the stored page's tags, no referrer, the
+// keyboard's stops, from "Published", after a second publish, the picture missing (the section
+// leaves) and another file put in its place, the route asked with another account's session and
+// with none, at 375 px light and dark, and a screen shorter than the dialog; the page at its address, byte for
 // byte what the function rendered, with the Worker's headers, and in Chrome (its script, its
 // typeface from /fonts/, nothing elsewhere); its link preview image at the address its tags give,
 // with the Worker's headers, the PNG the function drew; another image at a republish, the one before
@@ -32,13 +37,13 @@
 // drawings of one's own, no Publish; no secret of the configuration in what a browser gets; and
 // no error logged.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { followAddress, followPlan, getPageByUser, publishPage, publishVersionBefore, saveDraft, subscriptionOf, takePublishTurn, unpublishPage, PUBLISH_LIMIT } from "@scena/db";
 import { planOf } from "../apps/web/account/plan.ts";
-import { esc, renderPage, resolvePalette, RUNTIME_SHA256 } from "@scena/renderer";
+import { cardAlt, esc, renderPage, resolvePalette, RUNTIME_SHA256 } from "@scena/renderer";
 import { ADDRESS_PREFIX } from "@scena/scene";
 import { DESK_SCENE } from "@scena/scenes";
 import { startEdge, type LocalWorker } from "../apps/edge/local.ts";
@@ -47,6 +52,7 @@ import { pageHeaders } from "../apps/edge/src/worker.ts";
 import { VISITOR_KEY } from "../apps/web/activation/visitor.ts";
 import { publicUrl } from "../apps/web/address/messages.ts";
 import { NOTICES } from "../apps/web/drafts/messages.ts";
+import { liveCardPath } from "../apps/web/publishing/answer.ts";
 import { drawCard } from "../apps/web/publishing/card.ts";
 import { publishedPage, publishFor, versionBeforeFor, type PublishingQueries } from "../apps/web/publishing/decide.ts";
 import { readPublishConfig } from "../apps/web/publishing/config.ts";
@@ -56,7 +62,7 @@ import { asPublished } from "../apps/web/publishing/rules.ts";
 import { repoRoot, sleep, type Browser, type Page } from "./cdp.ts";
 import { FIELD } from "./address-checks.ts";
 import { accountPeople, type Stored } from "./autosave-checks.ts";
-import { answerHere, facesOf, idsIn, input, isFace, originOf, settled } from "./checks.ts";
+import { answerHere, CLIPBOARD_HERE, facesOf, idsIn, input, isFace, originOf, settled } from "./checks.ts";
 import { startOutside, workerStore, type StandIns } from "./outside.ts";
 import type { Stack } from "./stack.ts";
 import { FONTS_DIR } from "./typefaces.ts";
@@ -143,10 +149,64 @@ const SHOWN_NOW = `(() => { const d = document.querySelector('dialog[open] [data
     rows: [...d.querySelectorAll('[data-ui="stop"]')].map((s) => ({ kind: s.dataset.kind, slot: s.dataset.slot || null, text: s.textContent, button: s.tagName === "BUTTON" })),
     address: input ? input.value : "", prefix: input && input.previousElementSibling ? input.previousElementSibling.textContent : "", copy: visible(c), copied: !!c && c.dataset.copied === "true",
     view: v ? { href: v.getAttribute("href"), target: v.getAttribute("target"), rel: v.getAttribute("rel") } : null,
-    steps: (d.querySelector("h3") || {}).textContent ? [...d.querySelectorAll("h3, h3 ~ p")].map((p) => p.textContent).join(" | ") : "",
+    steps: [...d.querySelectorAll('[data-ui="live-steps"] > *')].map((p) => p.textContent).join(" | "),
     advisory: (d.querySelector('[data-ui="advisory"]') || {}).textContent || null,
     inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight + 1 && document.documentElement.scrollWidth <= innerWidth
       && [...d.querySelectorAll("*")].every((e) => { const b = e.getBoundingClientRect(); return b.width === 0 || (b.left >= r.left - 0.5 && b.right <= r.right + 0.5); }), open: document.querySelectorAll("dialog[open]").length }; })()`;
+
+/**
+ * "How it looks in a message" in "Your page is live" (sheet AH, item 24), as a person sees it, or
+ * null with no such dialog open: the parts of the dialog's body in order; whether the section is
+ * there; its hairline, heading and sentence; the picture (its address, its words for a screen
+ * reader, its referrer policy, whether it has loaded and at what size, and the shape of the room it
+ * takes); the three lines under it, each on one line and cut with an ellipsis; whether each part is
+ * drawn in its token (the theme's line, field, workspace, large radius and three text colours, as
+ * the page resolves them now, light or dark); where the focus is; the dialog's height (as laid out,
+ * whatever its opening's scale is at the moment) and scroll.
+ */
+export interface Sent {
+  order: string[]; there: boolean; line: boolean; heading: string; text: string; src: string; alt: string; referrer: string; loaded: boolean; natural: string; ratio: number;
+  lines: string[]; oneLine: boolean; tokens: boolean; focus: string; height: number; scroll: number;
+}
+export const SENT_NOW = `(() => { const d = document.querySelector('dialog[open] [data-ui="live-dialog"]'); if (!d) return null;
+  const dialog = d.closest("dialog"), s = d.querySelector('[data-ui="live-sent"]'), a = document.activeElement;
+  const base = { order: [...d.querySelector(".dlg-body").children].map((c) => c.dataset.ui || c.className.split(" ")[0]), focus: a === d.querySelector(".dlg-title") ? "heading" : (a.dataset.ui || a.tagName.toLowerCase()),
+    height: dialog.offsetHeight, scroll: dialog.scrollTop };
+  if (!s) return { ...base, there: false };
+  const probe = (prop, v) => { const e = document.createElement("span"); e.style[prop] = v; s.append(e); const c = getComputedStyle(e)[prop]; e.remove(); return c; };
+  const st = (e) => getComputedStyle(e), img = s.querySelector("img"), card = img.parentElement, r = img.getBoundingClientRect();
+  const spans = ["live-title", "live-description", "live-site"].map((u) => s.querySelector('[data-ui="' + u + '"]'));
+  return { ...base, there: true, line: st(s).borderTopWidth === "1px" && st(s).borderTopColor === probe("borderTopColor", "var(--ui-line)"),
+    heading: s.querySelector("h3").textContent, text: s.querySelector("p").textContent, src: img.getAttribute("src"), alt: img.getAttribute("alt"), referrer: img.referrerPolicy,
+    loaded: img.complete && img.naturalWidth > 0, natural: img.naturalWidth + "x" + img.naturalHeight, ratio: Math.round(r.width / r.height * 1000) / 1000,
+    lines: spans.map((e) => e.textContent),
+    oneLine: spans.every((e) => st(e).whiteSpace === "nowrap" && st(e).textOverflow === "ellipsis" && st(e).overflowX === "hidden" && e.getBoundingClientRect().height <= parseFloat(st(e).lineHeight) + 0.5),
+    tokens: st(card).borderTopColor === probe("borderTopColor", "var(--ui-line)") && st(card).backgroundColor === probe("backgroundColor", "var(--ui-field)") && st(card).borderTopLeftRadius === probe("borderTopLeftRadius", "var(--ui-r-lg)")
+      && st(img).backgroundColor === probe("backgroundColor", "var(--ui-workspace)") && st(spans[0]).color === probe("color", "var(--ui-text)") && st(spans[1]).color === probe("color", "var(--ui-text-2)")
+      && st(spans[2]).color === probe("color", "var(--ui-text-3)") && st(s.querySelector("p")).color === probe("color", "var(--ui-text-3)") }; })()`;
+
+/**
+ * The picture in the open dialog as this browser has it, from its cache, where the picture's own
+ * request put it: the SHA-256 of its bytes, and the status and headers it came with.
+ */
+const SENT_BYTES = `async () => { const img = document.querySelector('dialog[open] [data-ui="live-card"]'); if (!img) return null; const r = await fetch(img.getAttribute("src"), { cache: "force-cache" });
+  const sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await r.arrayBuffer()))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return { status: r.status, sha, type: r.headers.get("content-type"), sniff: r.headers.get("x-content-type-options"), cache: r.headers.get("cache-control") }; }`;
+
+/** The open dialog on a screen shorter than it: whether its box is inside the window, whether its content is taller than it, how it overflows, and how far it is scrolled. */
+const SHORT_NOW = `(() => { const d = document.querySelector("dialog[open]"), r = d.getBoundingClientRect();
+  return { inside: r.top >= 0 && r.bottom <= innerHeight + 0.5 && r.left >= 0 && r.right <= innerWidth + 0.5, scrolls: d.scrollHeight > d.clientHeight + 1, overflow: getComputedStyle(d).overflowY, top: d.scrollTop }; })()`;
+
+/** Of the open dialog's controls named (by data-ui), whether each is whole inside the dialog's box as it is scrolled now, and on the screen. */
+const WHOLE = `(uis) => { const d = document.querySelector("dialog[open]"), r = d.getBoundingClientRect();
+  return uis.map((ui) => { const e = d.querySelector('[data-ui="' + ui + '"]'); if (!e) return false; const b = e.getBoundingClientRect();
+    return b.top >= r.top - 0.5 && b.bottom <= r.bottom + 0.5 && b.top >= -0.5 && b.bottom <= innerHeight + 0.5; }); }`;
+
+/** What the route for the picture answers a request from the page it is called in, with that page's session or none: the status, the type and the body's length. */
+const CARD_ASKED = `async (path, credentials) => { const r = await fetch(path, { credentials, cache: "no-store" }); return { status: r.status, type: r.headers.get("content-type"), bytes: (await r.arrayBuffer()).byteLength }; }`;
+
+/** The meta tag `property` of a page as stored, as it is written there (escaped). */
+const tagOf = (html: string, property: string) => new RegExp(`<meta property="${property}" content="([^"]*)">`).exec(html)?.[1] ?? null;
 
 /**
  * Google's advisory in "This page cannot be published yet", while it shows (sheet N): its words;
@@ -208,7 +268,7 @@ const TAGS = `() => Object.fromEntries([...document.querySelectorAll('meta[prope
 const pngSize = (b: Buffer) => (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) && b.toString("latin1", 12, 16) === "IHDR" ? `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}` : "");
 
 /** The path of the image a page names in its og:image, or null when it names none. */
-const imageOf = (html: Buffer) => { const m = /<meta property="og:image" content="([^"]+)">/.exec(html.toString()); return m ? new URL(m[1]!).pathname : null; };
+const imageOf = (html: Buffer) => { const image = tagOf(html.toString(), "og:image"); return image ? new URL(image).pathname : null; };
 
 /**
  * What the checks of a person's publishing share (this file's and tools/takedown-checks.ts), for
@@ -286,7 +346,8 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
 
   // ── the database, the edge, and another device ──────────────────────────────────────────
   const objectOf = async (key: string) => { const o = await here.edge.bindings.FILES.get(key); return o ? Buffer.from(await o.arrayBuffer()) : null; };
-  const r2Puts = () => here.stand.seen.filter((s) => s.service === "r2").length;
+  // what is written to R2 or taken from it (not the picture the dialog reads, item 24)
+  const r2Puts = () => here.stand.seen.filter((s) => s.service === "r2" && s.method !== "GET").length;
   const asked = () => here.stand.seen.length;
   /** Another device of the person's, by the pipeline's own functions on the stack's database, with its rate limit left out: the checks publish more often than a person does. */
   const elsewhere = (s: Stored): PublishingQueries => ({
@@ -335,6 +396,26 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
 
     // ── Publish with no address yet ───────────────────────────────────────────────────────
     const pia = await h.counted(), piaAddress = newAddress("pipe-pia"), handle = `pp-${run}`;
+    // every request of the picture in "Your page is live" (sheet AH), from the studio's first load on: by its address, its kind, its referrer policy and the referrer it carried
+    await pia.page.send("Network.enable");
+    const cardsAsked: { path: string; type: string; policy: string; referrer: string | null }[] = [];
+    pia.page.on("Network.requestWillBeSent", (p: { type?: string; request: { url: string; referrerPolicy?: string; headers: Record<string, string> } }) => {
+      const u = new URL(p.request.url);
+      if (u.pathname.startsWith("/studio/card/")) cardsAsked.push({ path: u.pathname, type: p.type ?? "", policy: p.request.referrerPolicy ?? "", referrer: Object.entries(p.request.headers).find(([k]) => k.toLowerCase() === "referer")?.[1] ?? null });
+    });
+    // (with the section gone, `there` is false and only the order, the focus, the height and the scroll are read)
+    const sent = (p: Person) => p.page.eval<Sent | null>(SENT_NOW);
+    const sentBytes = (p: Person) => p.page.call<{ status: number; sha: string; type: string | null; sniff: string | null; cache: string | null } | null>(SENT_BYTES);
+    const loaded = (p: Person) => settled(() => sent(p), (s) => !!s && s.there && s.loaded, 10_000);
+    /** The picture's requests the dialog made (not a check's own fetch of it). */
+    const images = () => cardsAsked.filter((c) => c.type === "Image");
+    /**
+     * What a browser said of the picture's route answering nothing, which a check provoked: taken out
+     * of what it logged since `from`, so that the last check holds what nothing provoked. The line as
+     * the page's log keeps it (tools/cdp.ts: Log.entryAdded's level and text) carries no address, so
+     * anything else that answered 404 in that window is taken out with it.
+     */
+    const provoked = (p: Person, from: number) => { for (let i = p.page.logs.length - 1; i >= from; i--) if (/status of 404/.test(p.page.logs[i]!)) p.page.logs.splice(i, 1); };
     await toStudio(pia);
     await chooseDesk(pia);
     await h.signIn(pia, piaAddress); // the picker put off before: it does not open by itself
@@ -342,11 +423,15 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await settled(async () => (await h.pageOf(piaAddress))?.revision ?? 0, (r) => r > 1, 10_000);
     await h.indicatorAt(pia, "saved");
     const before = { button: await button(pia), bar: await bar(pia) };
-    await pia.page.eval(`(() => { navigator.clipboard.writeText = async (text) => { window.__copied = text; }; })()`);
+    await pia.page.eval(CLIPBOARD_HERE);
     await pia.keys.clickOn('[data-ui="publish"]');
     const picker = await settled(() => pia.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="address-dialog"]')`), (o) => o, 10_000);
     await pia.keys.typeInto(FIELD, handle);
     await settled(() => pia.page.eval<string>(`(document.querySelector('[data-ui="address-line"]') || {}).dataset?.line || ""`), (l) => l === "free", 10_000);
+    // the picture's request held on its way, so that the dialog is read before it comes, and then after
+    const askedBeforeDialog = cardsAsked.length, held: string[] = [];
+    const offHold = pia.page.on("Fetch.requestPaused", (p: { requestId: string }) => { held.push(p.requestId); });
+    await pia.page.send("Fetch.enable", { patterns: [{ urlPattern: `${origin}/studio/card/*`, requestStage: "Request" }] });
     await pia.keys.clickOn('[data-ui="address-take"]');
     const live = await settled(() => shown(pia), (d) => !!d && d.heading, 15_000);
     const s1 = await stored(piaAddress);
@@ -355,7 +440,36 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
       && !!live && live.kind === "live-dialog" && live.title === LIVE.title && live.text === LIVE.text && live.address === handle && live.prefix === ADDRESS_PREFIX && live.copy === LIVE.copy
       && live.steps === [LIVE.bio, ...LIVE.steps.map((s) => `${s.where} ${s.how}`)].join(" | ") && live.view?.href === publicUrl(handle) && live.view.target === "_blank" && live.view.rel === "noopener noreferrer"
       && live.open === 1 && s1.status === "published" && s1.handle === handle, { before, live, stored: { status: s1.status, handle: s1.handle } });
+
+    // ── "How it looks in a message" (sheet AH, item 24) ───────────────────────────────────
+    await settled(() => Promise.resolve(held.length), (n) => n > 0, 10_000);
+    const waiting = await sent(pia);
+    for (const id of held) await pia.page.send("Fetch.continueRequest", { requestId: id });
+    offHold();
+    await pia.page.send("Fetch.disable");
+    const arrived = await loaded(pia);
+    const bytes1 = await sentBytes(pia), card1 = await objectOf(cardKey(s1.id, s1.live!)), page1 = (await objectOf(pageKey(s1.id, s1.live!)))!.toString();
+    // what is published, as the tab was told it: the revision's own document, which the picture was drawn from
+    const [doc1] = await sql<{ document: Stored["draft"] }[]>`select document from page_revisions where id = ${s1.live}`;
+    check("\"Your page is live\" gains \"How it looks in a message\", between the address and \"Put it in your bio\", under a hairline, with the sheet's words: the picture, its room kept while it is on its way, at 1200 by 630; under it the page's name and description as its tags give them, and the site; the sentence under the card",
+      !!waiting?.there && !!arrived?.there && JSON.stringify(arrived.order) === JSON.stringify(["dlg-title", "dlg-text", "field", "live-sent", "live-steps"]) && arrived.line
+      && arrived.heading === LIVE.sent && arrived.text === LIVE.sentText && !waiting.loaded && [waiting.ratio, arrived.ratio].every((r) => Math.abs(r - 1200 / 630) < 0.005) && arrived.natural === "1200x630"
+      && arrived.src === liveCardPath(s1.live!) && JSON.stringify(arrived.lines.slice(0, 2).map(esc)) === JSON.stringify([tagOf(page1, "og:title"), tagOf(page1, "og:description")])
+      && arrived.lines[2] === PUBLIC_HOST && arrived.oneLine && arrived.tokens, { waiting, arrived, tags: [tagOf(page1, "og:title"), tagOf(page1, "og:description")] });
+    check("the picture is the file the publish drew and R2 keeps for the live revision, byte for byte, as this app's route answers it to its owner: a PNG never sniffed, kept by this browser alone; asked once, when the dialog opened and not when the studio loaded, as an image, with no referrer",
+      !!bytes1 && !!card1 && bytes1.status === 200 && bytes1.sha === sha256(card1) && bytes1.type === "image/png" && bytes1.sniff === "nosniff" && bytes1.cache === "private, max-age=3600"
+      && askedBeforeDialog === 0 && images().length === 1 && images()[0]!.path === liveCardPath(s1.live!) && images()[0]!.policy === "no-referrer" && !images()[0]!.referrer && arrived?.referrer === "no-referrer",
+      { bytes1, card: card1 && sha256(card1), askedBeforeDialog, cardsAsked });
+    check("what a screen reader is given for the picture is what the page gives link previews for it, its og:image:alt; the three lines are read after it",
+      !!arrived && esc(arrived.alt) === tagOf(page1, "og:image:alt") && arrived.alt === cardAlt(DESK_SCENE, doc1!.document), { alt: arrived?.alt });
+    check("the picture's arrival moves nothing: the dialog's height, its scroll and the focus on its heading are as they were with the picture on its way",
+      !!waiting && !!arrived && waiting.height === arrived.height && waiting.scroll === arrived.scroll && waiting.focus === "heading" && arrived.focus === "heading",
+      { before: [waiting?.height, waiting?.scroll, waiting?.focus], after: [arrived?.height, arrived?.scroll, arrived?.focus] });
     writeFileSync(join(out, "web-pipeline-live.png"), await pia.page.screenshot());
+    // the keyboard: the picture is no stop, and the order is as before it
+    const stops: string[] = [];
+    for (let i = 0; i < 4; i++) { await pia.keys.keyWith("Tab", "Tab", 0, 9); stops.push(await pia.page.eval<string>(`document.activeElement.dataset.ui || document.activeElement.tagName.toLowerCase()`)); }
+    check("by the keyboard, from the heading, the picture adds no stop: the address, Copy, Done and View page, in that order, as before", JSON.stringify(stops) === JSON.stringify(["live-address", "live-copy", "live-done", "live-view"]), stops);
 
     // Copy says "Copied" in its place for a moment, with the address in the clipboard, and is Copy again
     const copyBox = await pia.page.eval<string>(`JSON.stringify(document.querySelector('[data-ui="live-copy"]').getBoundingClientRect())`);
@@ -370,6 +484,13 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     check("Copy puts the page's address, as a browser opens it, in the clipboard and says \"Copied\" in its place, its width kept, then Copy again; Done closes the dialog, the focus back on the button, now \"Published\"",
       copied?.copy === LIVE.copied && clip === publicUrl(handle) && copyBox === copyBoxAfter && back?.copy === LIVE.copy && afterDone.button?.face === "published" && !afterDone.button.primary && afterDone.button.words === BUTTON.published && afterDone.focus === "publish",
       { copied: copied?.copy, clip, back: back?.copy, afterDone });
+    // opened again from "Published": the same picture and lines, the browser's own copy of the picture
+    await pia.keys.clickOn('[data-ui="publish"]');
+    await settled(() => shown(pia), (d) => !!d && d.heading, 5000);
+    const fromPublished = await loaded(pia), bytesAgain = await sentBytes(pia);
+    await closeShown(pia);
+    check("opened from \"Published\", \"How it looks in a message\" is the same: the live revision's picture, byte for byte the file R2 keeps, and the same three lines",
+      !!fromPublished?.there && fromPublished.src === liveCardPath(s1.live!) && !!card1 && bytesAgain?.sha === sha256(card1) && JSON.stringify(fromPublished.lines) === JSON.stringify(arrived?.lines), { fromPublished, bytesAgain });
 
     // ── the page at its address ───────────────────────────────────────────────────────────
     const key = pageKey(s1.id, s1.live!);
@@ -512,9 +633,13 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const newObject = (await objectOf(pageKey(piaPage, s2.live!)))!;
     // watched while the checks below go on, which publish again: the first answer that is not the old page; a failure is kept for the check that reads it
     const watch = atAddress(handle, (a) => a.status === 200 && !a.body.equals(old.body)).then((a) => ({ at: Date.now(), ok: a.status === 200 && !a.body.equals(old.body) }), () => ({ at: Date.now(), ok: false }));
+    // the dialog's picture is the new revision's, at another address, and its bytes the new file
+    const sent2 = await loaded(pia), bytes2 = await sentBytes(pia);
     await closeShown(pia);
     // the new revision's page names its own image, at another address; the one before still answers while the page is published
     const image2 = imageOf(newObject), at2Image = image2 ? await ask(image2) : null, stored2 = await objectOf(cardKey(piaPage, s2.live!)), again1 = await ask(image1);
+    check("after a change and a second publish, the dialog's picture is at another address, the new revision's, and its bytes are the new file R2 keeps",
+      !!sent2?.there && sent2.src === liveCardPath(s2.live!) && sent2.src !== liveCardPath(s1.live!) && !!stored2 && bytes2?.sha === sha256(stored2), { src: sent2?.src, bytes2 });
     check("a republish names another link preview image, at another address, the new revision's own; the image before it still answers at its address while the page is published",
       image2 === cardPath(handle, s2.live!) && image2 !== image1 && at2Image?.status === 200 && !!stored2 && at2Image.body.equals(stored2)
       && again1.status === 200 && again1.body.equals(at1Image.body), { image1, image2, status: at2Image?.status, again: again1.status });
@@ -702,8 +827,41 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await h.viaHome(pia);
     await change(pia, piaAddress, "Before Back and Forward");
     await forgetAttempts(piaAddress);
+    // The picture is the file R2 keeps, read when the dialog asks for it: with the request held, the
+    // file is taken away, and the route answers nothing; the section leaves, and the dialog is as it
+    // was before item 24 (not drawn by sheet AH; approved by the founder as built on 17 December
+    // 2026, "Approve", docs/adr/0015-link-preview-image.md). Then another file is put in its place, as a
+    // card drawn by an earlier version of the app would be: the dialog shows those bytes, not a
+    // picture drawn again from anything.
+    const heldAgain: string[] = [];
+    const offHoldAgain = pia.page.on("Fetch.requestPaused", (p: { requestId: string }) => { heldAgain.push(p.requestId); });
+    await pia.page.send("Fetch.enable", { patterns: [{ urlPattern: `${origin}/studio/card/*`, requestStage: "Request" }] });
+    const missingLogged = pia.page.logs.length;
     await publishNow(pia);
+    const sBF = await stored(piaAddress), keyBF = cardKey(sBF.id, sBF.live!), fileBF = (await objectOf(keyBF))!;
+    await settled(() => Promise.resolve(heldAgain.length), (n) => n > 0, 10_000);
+    await here.edge.bindings.FILES.delete(keyBF);
+    for (const id of heldAgain) await pia.page.send("Fetch.continueRequest", { requestId: id });
+    offHoldAgain();
+    await pia.page.send("Fetch.disable");
+    const missing = await settled(() => sent(pia), (s) => !!s && !s.there, 10_000), missingShown = await shown(pia);
+    writeFileSync(join(out, "web-pipeline-live-no-picture.png"), await pia.page.screenshot());
+    provoked(pia, missingLogged);
     await closeShown(pia);
+    check("the picture not there (the route answers nothing, as for a file R2 does not have): the section leaves, and the dialog is as it was before it, the focus still on its heading",
+      !!missing && !missing.there && JSON.stringify(missing.order) === JSON.stringify(["dlg-title", "dlg-text", "field", "live-steps"]) && missing.focus === "heading"
+      && missingShown?.title === LIVE.title && missingShown.address === handle && missingShown.steps === [LIVE.bio, ...LIVE.steps.map((s) => `${s.where} ${s.how}`)].join(" | ") && !!missingShown.view, { missing, steps: missingShown?.steps });
+    const planted = Buffer.from(await drawCard(DESK_SCENE, { ...sBF.draft, profile: { ...sBF.draft.profile, displayName: "Drawn by an earlier version" } }, FONTS_DIR));
+    await here.edge.bindings.FILES.put(keyBF, planted, { httpMetadata: { contentType: CARD_HEADERS["Content-Type"], cacheControl: CARD_HEADERS["Cache-Control"] } });
+    await pia.keys.clickOn('[data-ui="publish"]');
+    await settled(() => shown(pia), (d) => !!d && d.heading, 5000);
+    const plantedShown = await loaded(pia), plantedBytes = await sentBytes(pia);
+    await closeShown(pia);
+    await here.edge.bindings.FILES.put(keyBF, fileBF, { httpMetadata: { contentType: CARD_HEADERS["Content-Type"], cacheControl: CARD_HEADERS["Cache-Control"] } });
+    // this browser's copy of the file put in for the check goes too
+    await pia.page.send("Network.clearBrowserCache");
+    check("the picture is the file R2 holds for the live revision, whatever it is: another file put in its place (as a card drawn by an earlier version would be) is what the dialog shows, byte for byte",
+      !!plantedShown?.there && plantedShown.src === liveCardPath(sBF.live!) && plantedBytes?.sha === sha256(planted) && sha256(planted) !== sha256(fileBF), { src: plantedShown?.src, planted: plantedBytes?.sha === sha256(planted) });
     await h.backAndForward(pia);
     const afterBF = await faceIs(pia, "published", 5000);
     check("Back and Forward bring the studio's route back as the server first sent it, before this publish: the button says Published all the same", (await h.sameDocument(pia)) && afterBF?.face === "published", afterBF);
@@ -729,7 +887,43 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await settled(() => pia.page.eval<boolean>(`!document.querySelector('[role="menu"]')`), (gone) => gone);
     await pia.keys.clickOn('[data-ui="publish"]');
     const phoneLive = await settled(() => shown(pia), (d) => !!d && d.heading, 5000);
+    // "How it looks in a message" at 375 px, light and dark: its parts in their tokens, each line on one line, nothing off the side
+    const phoneSent = await loaded(pia);
     writeFileSync(join(out, "web-pipeline-375.png"), await pia.page.screenshot());
+    await pia.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: "dark" }] });
+    const phoneDark = await settled(() => sent(pia), (now, was) => JSON.stringify(now) === JSON.stringify(was), 3000), phoneDarkLive = await shown(pia);
+    const darkCard = await pia.page.eval<string>(`getComputedStyle(document.querySelector('[data-ui="live-card"]').parentElement).backgroundColor`);
+    writeFileSync(join(out, "web-pipeline-375-dark.png"), await pia.page.screenshot());
+    await pia.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: "light" }] });
+    const lightCard = await settled(() => pia.page.eval<string>(`getComputedStyle(document.querySelector('[data-ui="live-card"]').parentElement).backgroundColor`), (c) => c !== darkCard, 3000);
+    check("\"How it looks in a message\" at 375 px, light and dark: the picture at 1200 by 630, each of the three lines on one line, the card, the lines and the sentence in the theme's tokens, nothing off the side",
+      [phoneSent, phoneDark].every((s) => !!s?.there && s.loaded && Math.abs(s.ratio - 1200 / 630) < 0.005 && s.oneLine && s.tokens) && !!phoneLive?.inside && !!phoneDarkLive?.inside && lightCard !== darkCard,
+      { phoneSent, phoneDark, cards: [lightCard, darkCard] });
+    // a screen shorter than the dialog (375 by 667): within the screen, it scrolls, as the studio's other
+    // dialogs do (the browser's own rule for a modal dialog, which no style of the studio's overrides);
+    // by touch to its foot, and by the keyboard to each of its stops, Done and View page included
+    await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 667, deviceScaleFactor: 2, mobile: true });
+    const short = await settled(() => pia.page.eval<{ inside: boolean; scrolls: boolean; overflow: string; top: number }>(SHORT_NOW), (now, was) => JSON.stringify(now) === JSON.stringify(was), 3000);
+    const footFirst = await pia.page.call<boolean[]>(WHOLE, ["live-done", "live-view"]);
+    writeFileSync(join(out, "web-pipeline-375x667.png"), await pia.page.screenshot());
+    // a finger on the dialog's lower half, moved up, as a phone sends it
+    const finger = await pia.page.eval<[number, number]>(`(() => { const r = document.querySelector("dialog[open]").getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height * 0.75)]; })()`);
+    await pia.page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    const touch = (type: string, y: number) => pia.page.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: finger[0], y }] });
+    await touch("touchStart", finger[1]);
+    for (let i = 1; i <= 12; i++) { await touch("touchMove", finger[1] - i * 25); await sleep(16); }
+    await touch("touchEnd", 0);
+    await pia.page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    const byTouch = await settled(() => pia.page.call<boolean[]>(WHOLE, ["live-done", "live-view"]), (w) => w.every(Boolean), 5000);
+    writeFileSync(join(out, "web-pipeline-375x667-foot.png"), await pia.page.screenshot());
+    await pia.page.eval(`(() => { const d = document.querySelector("dialog[open]"); d.scrollTop = 0; d.querySelector(".dlg-title").focus(); })()`);
+    const byKeys: [string, boolean][] = [];
+    for (let i = 0; i < 4; i++) {
+      await pia.keys.keyWith("Tab", "Tab", 0, 9);
+      const ui = await pia.page.eval<string>(`document.activeElement.dataset.ui || ""`);
+      byKeys.push([ui, (await pia.page.call<boolean[]>(WHOLE, [ui]))[0]!]);
+    }
+    await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
     await closeShown(pia);
     const phoneTop = await h.topBar(pia);
     // the other two faces: the work changed, then a publish held on its way
@@ -744,11 +938,13 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await pia.page.eval(`window.__letItGo()`);
     await settled(() => shown(pia), (d) => !!d, 15_000);
     await closeShown(pia);
-    check("on a phone Publish keeps its word, without its icon, in one slot across its faces (the middle one keeps the word Publish, dimmed), the top bar's groups apart; Export is not in the bar but in the More menu, after Import; \"Your page is live\" fits, all of it",
+    check("on a phone Publish keeps its word, without its icon, in one slot across its faces (the middle one keeps the word Publish, dimmed), the top bar's groups apart; Export is not in the bar but in the More menu, after Import; \"Your page is live\" is within the screen, nothing off its sides, at 375 by 812 all of it on the screen, and at 375 by 667, where it is taller than the screen, it scrolls, all of it reached by touch and by the keyboard, Done and View page included",
       phoneButton?.words === BUTTON.published && !phoneButton.icon && phonePublish?.words === BUTTON.publish && !phonePublish.icon && phonePublishing?.words === BUTTON.publish && phonePublishing.dimmed
       && phoneButton.box === phonePublish.box && phonePublish.box === phonePublishing.box && phoneTop.apart && phoneTop.over <= 0 && phoneTopPublishing.apart
-      && !phoneBar.exportShown && phoneBar.over <= 0 && phoneItems.indexOf("menu-export") === phoneItems.indexOf("menu-import") + 1 && !!phoneLive?.inside,
-      { phoneButton, phonePublish, phonePublishing, phoneTop, phoneBar, phoneItems, inside: phoneLive?.inside });
+      && !phoneBar.exportShown && phoneBar.over <= 0 && phoneItems.indexOf("menu-export") === phoneItems.indexOf("menu-import") + 1 && !!phoneLive?.inside
+      && !!short?.inside && short.scrolls && short.overflow === "auto" && short.top === 0 && !footFirst.every(Boolean) && byTouch.every(Boolean)
+      && JSON.stringify(byKeys) === JSON.stringify([["live-address", true], ["live-copy", true], ["live-done", true], ["live-view", true]]),
+      { phoneButton, phonePublish, phonePublishing, phoneTop, phoneBar, phoneItems, inside: phoneLive?.inside, short, footFirst, byTouch, byKeys });
     await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 
     // ── a request that tries to turn the badge off ────────────────────────────────────────
@@ -786,6 +982,26 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await publishNow(kim);
     await closeShown(kim);
     const k1 = await stored(kimAddress);
+    // the route for the picture, asked for another account's live revision, with no session, for an
+    // earlier revision of one's own and for a made-up id: nothing here, the same each time; each
+    // account's own live revision, with its own session, the picture
+    type Asked = { status: number; type: string | null; bytes: number };
+    const piaLive = (await stored(piaAddress)).live!, piaLogged = pia.page.logs.length, kimLogged = kim.page.logs.length;
+    const routeAnswers: Record<string, Asked> = {
+      "Pia's own, with her session": await pia.page.call<Asked>(CARD_ASKED, liveCardPath(piaLive), "same-origin"),
+      "Kim's own, with his session": await kim.page.call<Asked>(CARD_ASKED, liveCardPath(k1.live!), "same-origin"),
+      "Pia's, with Kim's session": await kim.page.call<Asked>(CARD_ASKED, liveCardPath(piaLive), "same-origin"),
+      "Kim's, with Pia's session": await pia.page.call<Asked>(CARD_ASKED, liveCardPath(k1.live!), "same-origin"),
+      "Pia's, with no session": await pia.page.call<Asked>(CARD_ASKED, liveCardPath(piaLive), "omit"),
+      "Pia's earlier revision, with her session": await pia.page.call<Asked>(CARD_ASKED, liveCardPath(s1.live!), "same-origin"),
+      "a made-up id, with Pia's session": await pia.page.call<Asked>(CARD_ASKED, liveCardPath(randomUUID()), "same-origin"),
+      "something that is no id, with Pia's session": await pia.page.call<Asked>(CARD_ASKED, liveCardPath(`${piaLive}.png`), "same-origin"),
+    };
+    provoked(pia, piaLogged);
+    provoked(kim, kimLogged);
+    const [piaOwn, kimOwn, ...nothing] = Object.values(routeAnswers);
+    check("the route for the picture answers each account's own live revision to its own session alone: another account's, with that account's session or with none, an earlier revision of one's own, a made-up id, or what is no id, is nothing here, the same each time",
+      [piaOwn, kimOwn].every((a) => a!.status === 200 && a!.type === "image/png" && a!.bytes > 0) && nothing.every((a) => JSON.stringify(a) === JSON.stringify(nothing[0]) && a.status === 404), routeAnswers);
     await change(kim, kimAddress, "Kim's second");
     await publishNow(kim);
     await closeShown(kim);

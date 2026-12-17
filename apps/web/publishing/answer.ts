@@ -37,6 +37,13 @@ export type Published =
   | { status: "draft" | "unpublished"; down?: Down }
   | ({ status: "published"; page: PageDocument; before: RevisionSeen | null; domain?: string } & RevisionSeen);
 
+/**
+ * Where this app serves the link preview image of the signed-in account's live revision, for "Your
+ * page is live" (app/studio/card/[revision]/route.ts): by the revision, so that each publish is a
+ * new address and the browser may keep the file. docs/adr/0015-link-preview-image.md
+ */
+export const liveCardPath = (revision: string): string => `/studio/card/${revision}`;
+
 /** What is published, as the server reads it (packages/db, getPublication), told to the browser; a page that is not there has published nothing. */
 export function publishedOf(p: Publication | null): Published {
   if (!p?.live) {

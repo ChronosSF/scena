@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createPage, saveDraft, type Database, type Page, type Result } from "@scena/db";
 import { validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
+import { firstDesk } from "@scena/scenes/testing";
 import type { SaveWords, StudioControl, StudioWork } from "@scena/studio";
 import type { ClaimAnswer } from "../address/answer.ts";
 import type { AccountPage, DraftToSave, RevisionAnswer, SaveAnswer } from "../drafts/answer.ts";
@@ -149,6 +150,9 @@ const SAVED_AT = Date.UTC(2026, 10, 24, 13, 2), CHANGED_AT = Date.UTC(2026, 10, 
 const EMAIL = "pia@piamorandi.it";
 const account = (revision = 3, page: PageDocument = clone(PIA_PAGE), address: string | null = null, published: Published = DRAFT): AccountPage => ({ pageId: PAGE, revision, page, address, savedAt: SAVED_AT, published });
 const edited = (title: string): PageDocument => { const p = clone(PIA_PAGE); p.links.newsletter!.title = title; return p; };
+/** The version of the desk this build ships, and `page` (Pia's) pinned to `version` of it, as a page saved on that version is. */
+const NOW = DESK_SCENE.version;
+const on = (version: string, page: PageDocument = clone(PIA_PAGE)): PageDocument => ({ ...page, scene: { id: DESK_SCENE.id, version } });
 /** The record of work typed here and not yet sent; `unsent: false` makes it a version the account took. */
 const record = (over: Partial<InStep> = {}): InStep => ({ pageId: PAGE, base: 3, local: canonical(edited("Typed here")), sent: null, unsent: true, ...over });
 
@@ -226,6 +230,21 @@ describe("which work opens (whichOpens)", () => {
     expect(whichOpens(account(3, badged(edited("From the phone"))), typed, record({ base: 2, local: canonical(badged(typed)), unsent: false }))).toBe("moved-on");
     // and work that differs is still told apart
     expect(whichOpens(account(3, badged()), typed, null)).toBe("account");
+  });
+
+  test("pages that differ by their scene's version alone are the same work: the studio pins work it opens on a newer version of its ready-made scene to it, and the account and the record still have the earlier one (docs/adr/0025-scene-versions.md)", () => {
+    const typed = edited("Typed here");
+    // the issue's case: the account's draft and this browser's record from before the change, and
+    // the work here moved onto the new version as the studio opened it: no question
+    expect(whichOpens(account(3, on("1.0.0")), on(NOW), record({ local: canonical(on("1.0.0")), unsent: false }))).toBe("same");
+    // a visitor's work, as they sign in, the account's page from before the change: no question
+    expect(whichOpens(account(3, on("1.0.0")), on(NOW), null)).toBe("same");
+    expect(whichOpens(account(3, on("1.0.0")), on(NOW, typed), record({ local: canonical(on("1.0.0", typed)) }))).toBe("ahead");
+    expect(whichOpens(account(3, on("1.0.0", edited("From the phone"))), on(NOW, typed), record({ base: 2, local: canonical(on("1.0.0", typed)), unsent: false }))).toBe("moved-on");
+    // a deploy rolled back: the account's page and the record on a version this build does not ship
+    expect(whichOpens(account(3, on("1.9.0")), on(NOW), record({ local: canonical(on("1.9.0")), unsent: false }))).toBe("same");
+    // and work that differs is still told apart
+    expect(whichOpens(account(3, on("1.0.0")), on(NOW, typed), null)).toBe("account");
   });
 
   test("a record that is not one reads as none; one that does not say whether its work was sent reads as not sent", () => {
@@ -529,6 +548,9 @@ describe("the autosave in the browser (AccountAutosave)", () => {
     expect(onReadyMadeScene(own.scene)).toBe(false);
     expect(onReadyMadeScene({ ...clone(DESK_SCENE), name: "Changed" })).toBe(false);
     expect(onReadyMadeScene(clone(DESK_SCENE))).toBe(true);
+    // an earlier version as it shipped is the scene as it ships only once the studio has moved the
+    // work onto it as it opened (packages/studio, readSaved): the copy itself is not
+    expect(onReadyMadeScene(firstDesk())).toBe(false);
   });
 
   test("with no page in the account yet, the work here opens and its first save makes the page", async () => {
@@ -1611,6 +1633,50 @@ describe("what is published, in the autosave (AccountAutosave)", () => {
     release(okAnswer(4, false, "pia", live()));
     expect(await reverting).toBe("reverted");
     expect(b.looked).toHaveLength(1);
+  });
+});
+
+describe("a newer version of the page's ready-made scene, in the autosave (docs/adr/0025-scene-versions.md)", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const LIVE = "11111111-0000-4000-8000-000000000003";
+  /** The page `page` live, as published on the desk's 1.0.0. */
+  const live = (page: PageDocument = on("1.0.0")): Published => ({ status: "published", revision: LIVE, at: SAVED_AT, page: { ...page, badge: true }, before: null });
+  /** This browser's record from before the change: the account took the work here, nothing unsent. */
+  const tookBefore = (page: PageDocument = on("1.0.0")) => new Map([[RECORD_KEY, JSON.stringify({ pageId: PAGE, base: 3, local: canonical(page), sent: null, unsent: false })]]);
+
+  test("the issue's case: work saved here before the change, moved onto the new version as the studio opened it, is the account's: Saved, nothing sent for the version alone, nothing asked, no strip; its next edit goes on the new version", async () => {
+    const b = fakeBrowser((_, n) => okAnswer(3 + n, false, "pia", live()), tookBefore());
+    const { keeper, studio, words } = started(account(3, on("1.0.0"), "pia", live()), desk(on(NOW)), b);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([words(), keeper.getKept(), keeper.getQuestion(), keeper.getDiffers(), b.sent, studio.replaced]).toEqual([WORDS.saved, true, null, false, [], []]);
+    expect(b.browser.accountHas).toHaveBeenCalled();
+    await edit(keeper, studio, "Biscotto's letters");
+    expect(keeper.getDiffers()).toBe(true); // a change of the person's is one
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(b.sent.map((s) => [s.draft.page.scene, s.draft.page.links.newsletter!.title, s.draft.base])).toEqual([[{ id: "desk", version: NOW }, "Biscotto's letters", 3]]);
+    expect(words()).toBe(WORDS.saved);
+  });
+
+  test("the account's page saved before the change opens on a browser with nothing of the person's on the version this build ships, pinned to it: Saved, nothing sent", async () => {
+    const b = fakeBrowser(() => okAnswer(4));
+    const { keeper, studio, words } = started(account(3, on("1.0.0", edited("From the account"))), desk(edited("Nothing of the person's")), b, "opened");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(studio.replaced.map((r) => [r.work.page.scene, r.work.page.links.newsletter!.title])).toEqual([[{ id: "desk", version: NOW }, "From the account"]]);
+    expect([words(), keeper.getQuestion(), b.sent]).toEqual([WORDS.saved, null, []]);
+  });
+
+  test("Revert to last published over work that is the live page but for the version: nothing to go back to; and the live page from before, opened, is pinned to the version this build ships", async () => {
+    const same = fakeBrowser(() => okAnswer(4));
+    same.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: live() });
+    const s = started(account(3, on(NOW), "pia", live()), desk(on(NOW)), same);
+    expect([await s.keeper.revert(LIVE), s.studio.replaced]).toEqual(["same", []]);
+    const typed = fakeBrowser(() => okAnswer(4, false, "pia", live()));
+    typed.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: live() });
+    const t = started(account(3, on(NOW, edited("Typed since")), "pia", live()), desk(on(NOW, edited("Typed since"))), typed);
+    expect(await t.keeper.revert(LIVE)).toBe("reverted");
+    expect(t.studio.replaced.map((r) => [r.work.page.scene, r.work.page.links.newsletter!.title])).toEqual([[{ id: "desk", version: NOW }, PIA_PAGE.links.newsletter!.title]]);
   });
 });
 

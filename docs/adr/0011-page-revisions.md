@@ -132,7 +132,10 @@ tab that has stopped saving to the account (signed out, or the account's page he
 already kept aside); a tab from before a deploy still holds it and is compared. **A newer version
 of a ready-made scene is no change**: the page pins its scene by id and version, and neither page
 document changes, so the strip says nothing; the live page keeps the version it was published
-with until a publish. A change the new scene forces into the page (a dropped palette) shows.
+with until a publish. A change the new scene forces into the page (a dropped palette) shows. *Since
+item 23c* ([ADR 0025](0025-scene-versions.md), Decision 5): the studio pins work it opens on a newer
+version to that version, so the work open does change, by the version alone, and the comparison
+(`workOf`) leaves the version out, as it leaves out the handle and the badge.
 
 ## Decision 7: Revert to last published
 

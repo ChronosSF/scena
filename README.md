@@ -430,7 +430,8 @@ change to `packages/scenes` alone:
 2. `packages/scenes/<name>.page.json`: a sample page on that scene, finished, with every link
    filled in. The card shows the scene with it.
 3. `packages/scenes/src/index.ts`: import the two and add one line to `BUILT_IN_SCENES`. The
-   list's order is the picker's order.
+   list's order is the picker's order. Add the scene's first version to `SHIPPED` too, with its
+   fingerprint, which `pnpm test` gives.
 
 Then `pnpm lint:scene` on the pair, and `pnpm test`: `packages/scenes/test/built-in.test.ts`
 holds every entry of the list to what the picker and the links-only mode rely on, and
@@ -438,6 +439,18 @@ holds every entry of the list to what the picker and the links-only mode rely on
 The checks already run on two scenes: the second is `smallDesk()` in
 `packages/scenes/testing`, the desk under another name with three of its links. It is a test
 fixture, and `pnpm verify:studio` checks that the build does not contain it.
+
+## Changing a ready-made scene
+
+People have work on it, saved in their browsers with a copy of the scene, and pages published
+with it ([ADR 0025](docs/adr/0025-scene-versions.md)). A change moves the scene's `version`: a
+patch for words a page does not write and drawings retouched, a minor for something a page can
+newly fill in or choose, a major for anything a page filled in that goes or is renamed, which ships
+with what moves those pages. Then add the new version's line to `SHIPPED` in
+`packages/scenes/src/index.ts`, and its undoing to `firstDesk()` in `packages/scenes/testing` for
+the desk: `packages/scenes/test/versions.test.ts` fails until both are there, and says the line.
+Work saved on an earlier patch or minor opens on the new version by itself; pages published
+before keep the scene they were rendered with until they are published again.
 
 ## Format notes beyond the plan
 

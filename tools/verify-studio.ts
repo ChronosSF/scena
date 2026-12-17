@@ -1,7 +1,8 @@
 // End-to-end check of the studio in headless Chrome, through real browser input:
 // mouse clicks and drags (Input.dispatchMouseEvent), the file chooser (DOM.setFileInputFiles),
-// the keyboard, and a tap inside the sandboxed preview frame. Last, its accessibility: axe in each
-// state, the keyboard alone, reduced motion (a11yChecks, docs/research/a11y-m2.md).
+// the keyboard, and a tap inside the sandboxed preview frame. Then its accessibility: axe in each
+// state, the keyboard alone, reduced motion (a11yChecks, docs/research/a11y-m2.md). Last, work saved
+// on an earlier version of the ready-made desk (versionChecks, docs/adr/0025-scene-versions.md).
 //   node tools/verify-studio.ts                the static build, opened from file:// (run pnpm build first)
 //   node tools/verify-studio.ts http://localhost:5173/   the dev server
 // Screenshots go to tools/out/.
@@ -10,8 +11,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
-import { BUILT_IN_SCENES } from "@scena/scenes";
-import { smallDesk } from "@scena/scenes/testing";
+import { canonicalJson, type PageDocument } from "@scena/scene";
+import { BUILT_IN_SCENES, DESK_SCENE, PIA_PAGE, SHIPPED, fingerprint } from "@scena/scenes";
+import { firstDesk, smallDesk } from "@scena/scenes/testing";
 import { FIRST_FACES_HREF, MORE_FACES_HREF } from "@scena/studio/fonts";
 import { LOOKS, UNPRESSABLE, axOf, axe, axeLooks, keys, look, unclear, type AxeFinding } from "./a11y.ts";
 import { fixture, launch, sleep } from "./cdp.ts";
@@ -1106,10 +1108,57 @@ const gone = await page.eval<any>(`({ kept: localStorage.getItem("scene-studio/v
 check("discarding removes the copy and the menu entry", gone.kept === null && gone.dialog === false && gone.offered === false, gone);
 
 await a11yChecks();
+await versionChecks();
 
 await chrome.close();
 console.log(failed() ? `\n${failed()} check(s) failed` : "\nall checks passed");
 process.exit(failed() ? 1 : 0);
+
+/**
+ * Work saved on the desk as it first shipped, before the cat's name changed, opened after it
+ * (docs/adr/0025-scene-versions.md): from this browser's storage, and from the two files Export made
+ * of it; and a desk the person changed, which stays theirs. The desk of 1.0.0 is put back from the
+ * current one (@scena/scenes/testing, firstDesk), and its fingerprint, the one listed for 1.0.0, says
+ * it is that desk.
+ */
+async function versionChecks() {
+  const first = firstDesk();
+  const onFirst: PageDocument = { ...structuredClone(PIA_PAGE), scene: { id: "desk", version: "1.0.0" } };
+  onFirst.links.newsletter!.title = "Biscotto's letters";
+  const HELD = `(() => { const s = sceneStudio.store.getSnapshot(); return { scene: s.scene, pin: s.page.scene, title: s.page.links.newsletter && s.page.links.newsletter.title, sel: s.sel,
+    dialog: !!document.querySelector("dialog[open]"), stored: JSON.parse(localStorage.getItem("scene-studio/v1")).scene.version }; })()`;
+  const current = JSON.stringify({ id: DESK_SCENE.id, version: DESK_SCENE.version });
+  const leftHere = async (scene: unknown) => {
+    await page.call(`(raw) => { localStorage.setItem("scene-studio/v1", raw); }`, JSON.stringify({ scene, page: onFirst, sel: "cat", stash: {} }));
+    await page.goto(target, 1200);
+  };
+  await leftHere(first);
+  const reopened = await page.eval<any>(HELD);
+  await page.eval(`sceneStudio.store.select("envelope")`); // a change of the selection is saved, as anything is
+  const resaved = await settled(() => page.eval<any>(HELD), (h) => h.stored === DESK_SCENE.version);
+  check("work saved on the desk as it first shipped (its fingerprint 1.0.0's) opens on the desk as it ships now, the cat named \"Cat: …\", with the person's own title and the drawing chosen, and nothing asked; it is saved here on it from then on",
+    fingerprint(first) === SHIPPED.desk?.["1.0.0"] && canonicalJson(reopened.scene) === canonicalJson(DESK_SCENE) && JSON.stringify(reopened.pin) === current
+    && reopened.title === "Biscotto's letters" && reopened.sel === "cat" && reopened.dialog === false && resaved.stored === DESK_SCENE.version,
+    { version: reopened.scene.version, cat: reopened.scene.slots.find((s: { id: string }) => s.id === "newsletter")?.a11yLabel, pin: reopened.pin, title: reopened.title, sel: reopened.sel, dialog: reopened.dialog, stored: resaved.stored });
+
+  const changed = firstDesk();
+  changed.layers.find((l) => l.id === "cat")!.transform!.x += 1;
+  await leftHere(changed);
+  const kept = await page.eval<any>(HELD);
+  check("a desk the person changed, saved on 1.0.0, stays as it is, its page with it", canonicalJson(kept.scene) === canonicalJson(changed) && kept.pin.version === "1.0.0" && kept.title === "Biscotto's letters",
+    { version: kept.scene.version, pin: kept.pin });
+
+  // the two files Export made on the desk as it first shipped, imported after the change
+  const files = join(out, "scene-1.0.0");
+  mkdirSync(files, { recursive: true });
+  writeFileSync(join(files, "desk.scene.json"), JSON.stringify(first, null, 2));
+  writeFileSync(join(files, "pia.page.json"), JSON.stringify(onFirst, null, 2));
+  await setFiles("#import-file", [join(files, "desk.scene.json"), join(files, "pia.page.json")]);
+  const imported = await settled(() => page.eval<any>(HELD), (h) => h.scene.version !== "1.0.0" || !!h.dialog, 5000);
+  check("the scene and page files exported on the desk as it first shipped, imported after the change, open on the desk as it ships now, the page's own words kept",
+    canonicalJson(imported.scene) === canonicalJson(DESK_SCENE) && JSON.stringify(imported.pin) === current && imported.title === "Biscotto's letters" && imported.dialog === false,
+    { version: imported.scene.version, pin: imported.pin, title: imported.title, dialog: imported.dialog });
+}
 
 /**
  * The studio's accessibility (docs/research/a11y-m2.md), on a fresh canvas and then on the

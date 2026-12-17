@@ -16,7 +16,7 @@ import {
   addBackgroundSample as addBackgroundSampleDoc, isBackground, removeLettering as removeLetteringDoc, setClip, setDarkVariant, setFit, setLettering,
   setLetteringOptions as setLetteringOptionsDoc, setPlacement, setTypeface as setTypefaceDoc, useAsBackground as useAsBackgroundDoc, useAsDrawing as useAsDrawingDoc, type Placement,
 } from "./board.ts";
-import { BACKGROUND_SAMPLES } from "@scena/scenes";
+import { BACKGROUND_SAMPLES, currentOf } from "@scena/scenes";
 import type { Asset, BackgroundFit, PartRole, RasterAsset, SvgInlineAsset } from "@scena/scene";
 import {
   alignVectorFrames, dropUnusedAssets, fpsWords, frameCount, frameRows, frameTiming, mainParts, moveFrame as moveFrameDoc, removeFrame as removeFrameDoc,
@@ -535,12 +535,20 @@ export async function importFiles(files: File[]): Promise<string[]> {
     }
   }
   if (scene) {
-    for (const a of Object.values(scene.assets || {})) {
-      try {
-        if (a.kind === "svg-inline") a.src = resanitizeFragment(a.src);
-        if (a.kind === "raster" && !isSafeRasterUrl(a.url)) throw new Error("raster is not a PNG or WebP data URL");
-      } catch (e) {
-        problems.push(`asset "${a.id}" was rejected: ${(e as Error).message}`);
+    // A ready-made scene's file as it ships, or as it shipped at an earlier version, untouched, is
+    // that scene as it ships now, as saved work is (store.ts, readSaved): its drawings are the app's
+    // own, taken from this build and not from the file, and cleaning them would make a copy that is
+    // no longer the scene as it ships. The page is pinned to it below. docs/adr/0025-scene-versions.md
+    const now = currentOf(scene);
+    if (now) scene = clone(now);
+    else {
+      for (const a of Object.values(scene.assets || {})) {
+        try {
+          if (a.kind === "svg-inline") a.src = resanitizeFragment(a.src);
+          if (a.kind === "raster" && !isSafeRasterUrl(a.url)) throw new Error("raster is not a PNG or WebP data URL");
+        } catch (e) {
+          problems.push(`asset "${a.id}" was rejected: ${(e as Error).message}`);
+        }
       }
     }
     problems.push(...validateScene(scene).map((e) => `scene: ${e}`));

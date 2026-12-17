@@ -163,7 +163,7 @@ const palettes: Palette[] = [
 const scene: SceneDocument = {
   schemaVersion: 1,
   id: "desk",
-  version: "1.0.0",
+  version: "1.0.1",
   name: "Illustrator's desk",
   author: { userId: "builtin", displayName: "Vittoria" },
   license: "builtin",
@@ -191,7 +191,7 @@ const scene: SceneDocument = {
     { id: "social", label: "Pencil cup", objectId: "cup", kind: "social",
       defaults: { title: "Pencil cup", description: "Sketches and process.", cta: "Follow along" }, a11yLabel: "Pencil cup: {list}", optional: true },
     { id: "newsletter", label: "Cat", objectId: "cat", kind: "newsletter",
-      defaults: { title: "The cat", description: "A monthly letter with new work.", cta: "Get the letter" }, a11yLabel: "{title} the cat: {list}", optional: true },
+      defaults: { title: "The cat", description: "A monthly letter with new work.", cta: "Get the letter" }, a11yLabel: "Cat: {list}", optional: true },
   ],
   layers: [
     { id: "mat", type: "background", asset: "mat" },
@@ -232,7 +232,7 @@ const scene: SceneDocument = {
 
 const page: PageDocument = {
   schemaVersion: 1,
-  scene: { id: "desk", version: "1.0.0" },
+  scene: { id: scene.id, version: scene.version },
   handle: "pia",
   profile: { displayName: "Pia Morandi", bio: "Illustrator in Turin. Picture books, plants, and one orange cat." },
   theme: { palette: "riso-pink-yellow", mode: "auto" },

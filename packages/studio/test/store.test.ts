@@ -1,8 +1,12 @@
 // Opening autosaved work (packages/studio/src/store.ts): work this build cannot open is set aside
 // in the browser's storage, never dropped, so the next autosave does not write over it.
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { canonicalJson, type PageDocument, type SceneDocument } from "@scena/scene";
+import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
+import { firstDesk } from "@scena/scenes/testing";
 import { deskDocs } from "../src/model.ts";
 import { openSaved, readSaved, store } from "../src/store.ts";
+import { clone } from "../src/util.ts";
 
 const KEY = "scene-studio/v1", ASIDE = "scene-studio/v1/set-aside";
 
@@ -100,6 +104,65 @@ describe("opening saved work", () => {
     s.removeItem = () => { throw new Error("SecurityError"); };
     expect(openSaved(s)).toEqual({ docs: null, setAside: false });
     expect(s.items.get(KEY)).toBe(raw);
+  });
+});
+
+describe("work saved on an earlier version of a ready-made scene (docs/adr/0025-scene-versions.md)", () => {
+  /** Work saved on the desk as it first shipped, as a browser kept it: a title of the person's own, a drawing chosen, a stash. */
+  const onFirst = (change: (d: { scene: SceneDocument; page: PageDocument }) => void = () => {}) => {
+    const d = { scene: firstDesk(), page: clone(PIA_PAGE) };
+    d.page.scene = { id: "desk", version: "1.0.0" };
+    d.page.links.newsletter!.title = "Biscotto's letters";
+    change(d);
+    return { ...d, sel: "cat", stash: { cat: { opacity: 0.5 } } };
+  };
+  const current = { id: DESK_SCENE.id, version: DESK_SCENE.version };
+
+  test("untouched, it opens on the version this build ships: the scene is the current one, the page pinned to it, and every change of the person's kept", () => {
+    const work = onFirst();
+    const s = storage({ [KEY]: JSON.stringify(work) });
+    const opened = openSaved(s);
+    expect(opened.setAside).toBe(false);
+    expect(canonicalJson(opened.docs!.scene)).toBe(canonicalJson(DESK_SCENE));
+    expect(opened.docs!.scene).not.toBe(DESK_SCENE); // the studio's own copy, to hold
+    expect(opened.docs!.scene.slots.find((x) => x.id === "newsletter")!.a11yLabel).toBe("Cat: {list}");
+    expect(opened.docs!.page).toEqual({ ...work.page, scene: current });
+    expect([opened.docs!.sel, opened.docs!.stash]).toEqual(["cat", work.stash]);
+    // nothing written: the next save writes the work as it is open
+    expect([...s.items.entries()]).toEqual([[KEY, JSON.stringify(work)]]);
+  });
+
+  test("a copy the person changed, or made a scene of their own, stays as it was, its page with it", () => {
+    const moved = onFirst((d) => { d.scene.layers.find((l) => l.id === "cat")!.transform!.x += 1; });
+    const own = onFirst((d) => { d.scene.license = "private"; });
+    for (const work of [moved, own]) {
+      const { docs } = readSaved(JSON.stringify(work));
+      expect(canonicalJson(docs!.scene), work.scene.license).toBe(canonicalJson(work.scene));
+      expect(docs!.page.scene, work.scene.license).toEqual({ id: "desk", version: "1.0.0" });
+    }
+  });
+
+  describe("in the studio", () => {
+    let s: ReturnType<typeof storage>;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      s = storage({});
+      vi.stubGlobal("window", globalThis);
+      vi.stubGlobal("localStorage", s);
+      store.change(() => ({ ...deskDocs(), sel: null, stash: {} }), { noHistory: true });
+    });
+    afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+    // A file exported on it and imported after the change (actions.ts, importFiles) needs a browser
+    // to read its drawings: tools/verify-studio.ts.
+    test("work set aside on it opens on the version this build ships when it is chosen back", () => {
+      const work = onFirst();
+      s.items.set(ASIDE, JSON.stringify(work));
+      expect(store.swapForHost("Kept for the work here.")).toBe("opened");
+      const now = store.getSnapshot();
+      expect(canonicalJson(now.scene)).toBe(canonicalJson(DESK_SCENE));
+      expect([now.page, now.sel, now.stash]).toEqual([{ ...work.page, scene: current }, "cat", work.stash]);
+    });
   });
 });
 

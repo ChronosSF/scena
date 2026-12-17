@@ -9,7 +9,8 @@
 // browser only, sign-in (tools/sign-in-checks.ts), a signed-in person's draft saved to their
 // account (tools/autosave-checks.ts), their page's address (tools/address-checks.ts), trying
 // the studio before signing up, with the activation funnel (tools/try-checks.ts), what follows
-// from their page being published (tools/publish-checks.ts), and publishing it from the editor,
+// from their page being published (tools/publish-checks.ts), work saved on an earlier version of a
+// ready-made scene and a page published on it (tools/scene-version-checks.ts), and publishing it from the editor,
 // to the edge Worker run locally with stand-ins for R2, KV and Web Risk
 // (tools/pipeline-checks.ts); a page taken down for abuse, by the nightly job and by the admin,
 // with a stand-in for Resend, and the job's counts of a day, with a stand-in for Analytics Engine's
@@ -49,6 +50,7 @@ import { legalChecks } from "./legal-checks.ts";
 import { pipelineChecks, startPublishing, type PublishingHere } from "./pipeline-checks.ts";
 import { proChecks } from "./pro-checks.ts";
 import { publishChecks } from "./publish-checks.ts";
+import { sceneVersionChecks } from "./scene-version-checks.ts";
 import { signInChecks } from "./sign-in-checks.ts";
 import { appEnv, stackStatus, type Stack } from "./stack.ts";
 import { takeDownChecks } from "./takedown-checks.ts";
@@ -554,6 +556,10 @@ if (!signInSkipped) {
   if (here) {
     console.log("NOTE  what follows from a page being published");
     await publishChecks({ chrome, origin, stack, check, out, outside: here.outside });
+    console.log("NOTE  work saved on an earlier version of a ready-made scene, and the page published on it");
+    const versionsStarted = Date.now();
+    await sceneVersionChecks({ chrome, origin, stack, check });
+    console.log(`NOTE  the scene versions' checks took ${Math.round((Date.now() - versionsStarted) / 1000)} s`);
     console.log("NOTE  publishing from the editor, to the edge Worker in workerd, with stand-ins for R2, KV and Web Risk");
     await pipelineChecks({ chrome, origin, stack, check, out, here });
     console.log("NOTE  a page taken down, by the nightly job and by the admin, with a stand-in for Resend; and the job's counts, with a stand-in for the SQL API, and the stats page");

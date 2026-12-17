@@ -985,6 +985,30 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect((await entries(pia)).filter((e) => e.action === "page.publish")).toHaveLength(2);
     });
 
+    test("a draft saved on an earlier version of its ready-made scene is taken by the scene's id; each revision records the version its draft was last saved on, and the version before goes back to one as it was recorded (docs/adr/0025-scene-versions.md)", async () => {
+      const pia = await pageFor("rev-version");
+      const saveOn = async (version: string, title: string) => {
+        const draft = { ...clone(pia.page.draft), scene: { id: "desk", version } };
+        draft.links.newsletter!.title = title;
+        const saved = await saveDraft(db, { pageId: pia.page.id, userId: pia.user.id, draft });
+        if (!saved.ok) throw new Error(saved.problems.join("; "));
+        pia.page = saved.page;
+      };
+      // saved by a studio on the desk's 1.0.0, before the change, and published after it
+      await saveOn("1.0.0", "Before the change");
+      expect(pia.page.draft.scene).toEqual({ id: "desk", version: "1.0.0" });
+      const first = published(await publish(pia)).publication.live!;
+      expect([first.sceneId, first.sceneVersion, first.document.scene]).toEqual(["desk", "1.0.0", { id: "desk", version: "1.0.0" }]);
+      // saved again by a studio that opened it on the version this build ships
+      await saveOn(PIA_PAGE.scene.version, "After the change");
+      const second = published(await publish(pia)).publication.live!;
+      expect([second.number, second.sceneVersion]).toEqual([2, PIA_PAGE.scene.version]);
+      // the version before is the revision as it was recorded, its file as it was rendered
+      const back = published(await before(pia, second.id)).publication.live!;
+      expect([back.id, back.sceneVersion]).toEqual([first.id, "1.0.0"]);
+      expect(PIA_PAGE.scene.version).not.toBe("1.0.0");
+    });
+
     test("the revision carries the badge it is given, whatever the draft says, and the draft keeps its own; a draft that differs from what is live by the badge alone changes nothing; a badge the publish would change is a change; a badge that is not true or false is refused", async () => {
       const pia = await pageFor("rev-badge");
       expect(pia.page.draft.badge).toBe(false);

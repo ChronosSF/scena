@@ -8,11 +8,12 @@
 
 import { useSyncExternalStore } from "react";
 import { migrate, validatePage, validateScene, type PageDocument, type SceneDocument } from "@scena/scene";
+import { currentOf } from "@scena/scenes";
 import { hostHooks, type StudioWork } from "./host.ts";
 import { FIXED_SCENE, blankPage, blankScene, getLayer, hasWork, isBuiltIn, reconcile, type Stash } from "./model.ts";
 import { ASIDE_KEY, ASIDE_WHY_KEY, SAVED_KEY } from "./saved.ts";
 import { toast } from "./ui.ts";
-import { canonicalJson } from "./util.ts";
+import { canonicalJson, clone } from "./util.ts";
 
 export type View = "edit" | "preview";
 export type Zoom = "fit" | number;
@@ -89,7 +90,17 @@ const browserStorage = (): SavedStorage | null => {
 export function readSaved(raw: string): { docs: Docs | null; problems: string[] } {
   try {
     const saved = JSON.parse(raw);
-    const scene = migrate(saved.scene, "scene"), page = migrate(saved.page, "page");
+    let scene = migrate(saved.scene, "scene");
+    const page = migrate(saved.page, "page");
+    // Work saved on an earlier version of a ready-made scene, its copy untouched, opens on the
+    // version this build ships, and its page is pinned to it, as a new page on it is; nothing else
+    // of the page changes. A copy the person changed, or made a scene of their own, is theirs, and
+    // stays as it is (currentOf). docs/adr/0025-scene-versions.md
+    const now = currentOf(scene);
+    if (now && now.version !== scene.version) {
+      scene = clone(now);
+      page.scene = { id: now.id, version: now.version };
+    }
     // work the studio itself produced under older rules is brought in line first (model.ts)
     try { reconcile(scene, page); } catch { /* not the shape it knows: the validators say what is wrong */ }
     const problems = [...validateScene(scene).map((e) => `scene: ${e}`), ...validatePage(page, scene).map((e) => `page: ${e}`)];

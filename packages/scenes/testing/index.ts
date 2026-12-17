@@ -7,6 +7,20 @@ import { DESK_SCENE, PIA_PAGE, type BuiltInScene } from "../src/index.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 
+/**
+ * The desk as it shipped at 1.0.0, put back from the current one by undoing each change since
+ * (SHIPPED): what a browser that saved work before the cat's name changed still holds.
+ * test/versions.test.ts holds it to the fingerprint listed for 1.0.0, so a check that plants it
+ * plants the old desk itself, and no second copy of the desk is kept. A change to the desk adds
+ * its undoing here. docs/adr/0025-scene-versions.md
+ */
+export function firstDesk(): SceneDocument {
+  const scene = clone(DESK_SCENE);
+  scene.version = "1.0.0";
+  scene.slots.find((s) => s.id === "newsletter")!.a11yLabel = "{title} the cat: {list}";
+  return scene;
+}
+
 /** The links the small desk keeps, in the order of its plain list (not the order of its slots). */
 export const SMALL_DESK_LINKS = ["newsletter", "portfolio", "commissions"] as const;
 

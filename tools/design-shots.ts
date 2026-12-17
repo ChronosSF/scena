@@ -28,7 +28,9 @@
 // stand-in for Cloudflare's custom hostnames, the days it names fixed ones; and Gate 1's numbers
 // (sheet AG): the list's strip in its three forms, then, on a server and a database of their own
 // (tools/gate-checks.ts), /admin's "Pages and Pro" with the sheet's numbers, light, dark and on a
-// phone, and the one question's page, its "Thank you." and a link that does not work, none naming a day.
+// phone, and the one question's page, its "Thank you." and a link that does not work, none naming a
+// day; and on that server the page a reminder's link opens (sheet AI): its question light, dark and on
+// a phone, the emails stopped, and a link that does not work.
 
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -46,6 +48,7 @@ import { fixture, launch, sleep } from "./cdp.ts";
 import { input, settled } from "./checks.ts";
 import { accountPeople } from "./autosave-checks.ts";
 import { memoryStore, startOutside, type Point } from "./outside.ts";
+import { keyHashOf, newKey } from "../apps/web/link-key.ts";
 import { ownServer, seed, seedSheet } from "./gate-checks.ts";
 import { SAMPLE_WEEKS, weekPoint } from "./speed-checks.ts";
 import { FONTS_DIR } from "./typefaces.ts";
@@ -588,6 +591,30 @@ if (server) {
         await settled(() => answerer.page.eval<boolean>(`!!document.querySelector('[data-ui="question-thanks"]')`), (ok) => ok, 10_000);
         await answerer.page.eval(`document.activeElement?.blur()`);
         await shot1280(answerer, "app-question-thanks.png");
+
+        // the page a reminder's link opens (item 25, sheet AI), on the same server: an account's first
+        // reminder's row, its key the shots' own; the question light, dark and on a phone; "Stop these
+        // emails" pressed; and a link that does not work
+        const stopKey = newKey(), [stopper] = await seed(gateServer.sql, "shots-stop", 1, 1);
+        await gateServer.sql`insert into onboarding_emails (user_id, kind, key_sha256, sent_at) values (${stopper!.user}, 'reminder-1', ${keyHashOf(stopKey)}, now())`;
+        const stopAt = (key: string, scheme: "light" | "dark", width: number) => answerer.page.send("Emulation.setDeviceMetricsOverride", width === 375 ? { width, height: 812, deviceScaleFactor: 2, mobile: true } : { width, height: 768, deviceScaleFactor: 1, mobile: false })
+          .then(() => answerer.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: scheme }] }))
+          .then(() => answerer.page.goto(`${gateServer.origin}/emails/${key}`));
+        const shown = (ui: string) => settled(() => answerer.page.call<boolean>(`(ui) => !!document.querySelector('[data-ui="' + ui + '"]')`, ui), (ok) => ok, 10_000).then(() => answerer.page.eval(`document.fonts.ready`));
+        for (const [name, width, scheme] of [["app-emails-stop.png", 1024, "light"], ["app-emails-stop-dark.png", 1024, "dark"], ["app-emails-stop-375.png", 375, "light"]] as const) {
+          await stopAt(stopKey, scheme, width);
+          await shown("stop-press");
+          await shot1280(answerer, name);
+        }
+        await stopAt(stopKey, "light", 1024);
+        await shown("stop-press");
+        await answerer.keys.clickOn('[data-ui="stop-press"]');
+        await shown("stop-done");
+        await answerer.page.eval(`document.activeElement?.blur()`);
+        await shot1280(answerer, "app-emails-stopped.png");
+        await stopAt("0".repeat(32), "light", 1024);
+        await shown("stop-gone");
+        await shot1280(answerer, "app-emails-gone.png");
       } finally {
         await g.done();
         await gateServer.close();

@@ -18,8 +18,9 @@
 // link's title, its address) is written in as text, which React escapes; the public address is
 // made from the account's checked handle (publicUrl), never from anything sent. While the page's own
 // domain is live, as the server last heard from Cloudflare (Published's `domain`; sheet AF), the
-// address handed over is the domain's: the field holds it, Copy copies it and View page opens it,
-// and the line under the picture names it (the picture itself has the Scena address drawn in it).
+// address handed over is the domain's (handedOver, the email's too): the field holds it, Copy copies
+// it and View page opens it, and the line under the picture names it (the picture itself has the
+// Scena address drawn in it).
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { ChevronRight, CircleAlert, ExternalLink } from "lucide-react";
 import { CARD, cardAlt, pageWords } from "@scena/renderer";
@@ -27,7 +28,7 @@ import { ADDRESS_PREFIX, type PageDocument } from "@scena/scene";
 import { Button, Dialog } from "@scena/studio";
 import { publicUrl } from "../../address/messages.ts";
 import { liveCardPath, type PublishingAnswer } from "../../publishing/answer.ts";
-import { LIVE, STOPPED, said } from "../../publishing/messages.ts";
+import { handedOver, LIVE, STOPPED, said } from "../../publishing/messages.ts";
 import { sceneOf } from "../../publishing/rules.ts";
 import { CopyButton } from "../_ui/CopyButton.tsx";
 import controls from "../_ui/controls.module.css";
@@ -64,8 +65,7 @@ type Part = { id: string; heading: RefObject<HTMLHeadingElement | null>; onClose
 
 function Live({ address, domain, sent, id, heading, onClose }: Part & Pick<Extract<PublishShown, { kind: "live" }>, "address" | "domain" | "sent">) {
   const field = useRef<HTMLInputElement>(null);
-  // the domain's own address, made from what the server said of the account's page, never from anything typed here
-  const url = domain ? `https://${domain}` : publicUrl(address);
+  const url = handedOver(address, domain);
   return (
     <div data-ui="live-dialog" className={styles.live}>
       <div className="dlg-body">

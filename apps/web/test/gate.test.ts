@@ -18,7 +18,8 @@ import { ASKED, GONE } from "../gate/answer.ts";
 import { listFor, type ListQueries } from "../gate/list.ts";
 import { LIST, QUESTION } from "../gate/messages.ts";
 import { PAGES, pagesView } from "../gate/numbers.ts";
-import { ASKED_A_NIGHT, QUESTION_PATH, answerFor, askQuestions, isKey, keyHashOf, newKey, questionAsked, questionEmail, type AnswerQueries, type AskQueries } from "../gate/question.ts";
+import { ASKED_A_NIGHT, QUESTION_PATH, answerFor, askQuestions, questionAsked, questionEmail, type AnswerQueries, type AskQueries } from "../gate/question.ts";
+import { isKey, keyHashOf, newKey } from "../link-key.ts";
 import type { Email } from "../publishing/outside.ts";
 import { BIO_HOSTS, SITES } from "../stats/view.ts";
 

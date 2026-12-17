@@ -22,10 +22,13 @@
 // they were. The links' part starts pages only during its share of the run (NIGHTLY.linksMs, 150 s),
 // since every live page is due each night and it would otherwise take the whole run once there are
 // more than one run reaches; the deletions and the counts start work until the run's own mark
-// (NIGHTLY.startMs, 270 s). Last, with what time the others leave, Gate 1's one question, asked by
+// (NIGHTLY.startMs, 270 s). Then, with what time the others leave, the emails of an account's first
+// days: a welcome the email service did not take, sent again in the account's first day, and the two
+// reminders to publish, SENT_A_NIGHT at most (onboard/emails.ts, remind;
+// docs/adr/0026-onboarding-emails.md). Last, Gate 1's one question, asked by
 // email of each account whose page has been online for 30 days, once, ASKED_A_NIGHT at most
-// (gate/question.ts, askQuestions; docs/adr/0024-gate-numbers.md): on a server with no email service,
-// or no address of its own for the link, nobody, which the log says, and why. What any part could
+// (gate/question.ts, askQuestions; docs/adr/0024-gate-numbers.md). Neither, on a server with no email
+// service or no address of its own for the link, which the log says, and why. What any part could
 // not reach waits, said as `waiting` in the answer and the log. Its answer is the run's numbers, which go to the server's log too; it names no page,
 // link, address or account. A part that could not run or stopped makes it answer an error (503 for
 // no publishing or no counting, 500 for a stop), after the others have run.
@@ -45,6 +48,8 @@ import { domainsNightlyQueries } from "../../domains/queries.ts";
 import { whatFailed } from "../../drafts/save.ts";
 import { askQueries } from "../../gate/queries.ts";
 import { askQuestions, type AskedRun } from "../../gate/question.ts";
+import { remind, type RemindedRun } from "../../onboard/emails.ts";
+import { remindQueries } from "../../onboard/queries.ts";
 import { followPlanFor } from "../../publishing/decide.ts";
 import { mayRun } from "../../publishing/job.ts";
 import { takeDownQueries } from "../../publishing/queries.ts";
@@ -120,6 +125,18 @@ export async function GET(request: Request): Promise<Response> {
       console.error(`nightly: the counts could not be made: ${whatFailed(e)}`);
     }
   }
+  // the emails of an account's first days: a welcome the service did not take, and the reminders, with
+  // the time the others leave (its own SENT_A_NIGHT at most); what it does not reach waits for the next night
+  let emails: RemindedRun | null = null;
+  const rq = remindQueries();
+  if ("why" in rq) console.warn(`nightly: ${rq.why}, so no reminder was sent`);
+  else {
+    try {
+      emails = await remind(rq.q, inTime);
+    } catch (e) {
+      console.error(`nightly: no reminder could be sent: ${whatFailed(e)}`);
+    }
+  }
   // the one question, last: what it does not reach in time waits for the next night
   let questions: AskedRun | null = null;
   const aq = askQueries();
@@ -137,12 +154,13 @@ export async function GET(request: Request): Promise<Response> {
     run && `checked ${run.checked}, taken down ${run.takenDown}, could not be checked ${run.unchecked}, followed ${run.followed}, still waiting ${run.waiting}`,
     deletions && `deletions finished ${deletions.finished}, still waiting ${deletions.waiting}, holds ended ${deletions.holdsEnded}`,
     counts && countsSaid(counts),
+    emails && `welcomes sent again ${emails.welcomed}, reminders sent ${emails.reminded}, not taken by the email service ${emails.failed}, still waiting ${emails.waiting}`,
     questions && `asked the question ${questions.asked}, not taken by the email service ${questions.failed}, still waiting ${questions.waiting}`,
   ].filter(Boolean);
   if (said.length) console.log(`nightly: ${said.join("; ")}; ${took()}`);
   if (!q.outside || !c.ask) return new Response(null, { status: 503 });
-  if (!plans || !domains || !run || !deletions || !counts || ("q" in aq && !questions)) return new Response(null, { status: 500 });
-  return Response.json({ ...run, plans, domains, deletions, counts, questions });
+  if (!plans || !domains || !run || !deletions || !counts || ("q" in rq && !emails) || ("q" in aq && !questions)) return new Response(null, { status: 500 });
+  return Response.json({ ...run, plans, domains, deletions, counts, emails, questions });
 }
 
 /** Every other method: nothing here. */

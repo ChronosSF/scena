@@ -14,7 +14,7 @@
 // founder as built on 7 December 2026 ("Approve"). docs/adr/0016-abuse-controls.md
 
 import type { ListedLink, ReportReason, TakeDownReason } from "@scena/db";
-import { at } from "../address/messages.ts";
+import { at, publicUrl } from "../address/messages.ts";
 import { SEND } from "../auth/messages.ts";
 import { dayAndTime, dayOf } from "../drafts/messages.ts";
 import type { Down, PublishingAnswer } from "./answer.ts";
@@ -42,6 +42,13 @@ export const LIVE = {
   done: "Done",
   view: "View page",
 } as const;
+
+/**
+ * The address "Your page is live" hands over, the dialog's and the email's (item 25): the page's own
+ * domain while the server last heard it is live there too (sheet AF), else its public address; made
+ * from the account's checked handle and what the server said of its page, never from anything typed.
+ */
+export const handedOver = (address: string, domain: string | null): string => (domain ? `https://${domain}` : publicUrl(address));
 
 /** Said for an answer the person cannot act on but by trying again, whichever the operation (said, revertSaid; and /admin's actions). */
 const NO = {

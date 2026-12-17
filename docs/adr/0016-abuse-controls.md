@@ -512,7 +512,10 @@ Put together from the drawn words and the app's own, in `publishing/messages.ts`
    access alone, as `SCENA_RESEND_API_KEY`; `SCENA_EMAIL_FROM` (e.g. "Scena <hello@…>", on that
    domain); `SCENA_EMAIL_REPLY_TO`, the founder's address that replies go to, and reports (email 3).
    On the free plan, 100 emails a day: if Supabase Auth's sign-in emails go through the same
-   account (ADR 0006, "For a Supabase account", 5), they share it too (Costs and risks).
+   account (ADR 0006, "For a Supabase account", 5), they share it too (Costs and risks). Since item
+   25, open and click tracking left off on the sending domain (Resend's default), and the reminders'
+   `List-Unsubscribe` headers to be seen signed by its DKIM ([ADR 0026](0026-onboarding-emails.md),
+   What the deploy has to set up).
 4. Migrations 0013, 0014 and 0015 applied (and, for item 17, 0017; with its token,
    `SCENA_ANALYTICS_API_TOKEN`: [ADR 0018](0018-nightly-rollup.md), What the deploy has to set up).
 5. The Worker deployed with item 11b's `/report/{handle}` (ADR 0013), before the first page that

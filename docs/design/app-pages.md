@@ -174,6 +174,55 @@ a moment." above the buttons when a press is not recorded) the founder approved 
 <img src="app-question-thanks.png" alt="After a press: Thank you. Your answer: very disappointed." width="420">
 <img src="app-question-gone.png" alt="A link that does not work any more" width="420">
 
+## The page that stops the reminders, and the four emails
+
+Sheet AI ([ADR 0026](../adr/0026-onboarding-emails.md)): `/emails/<key>`, the page each reminder's
+last link opens, in the shell's card, no sign-in, as the question's page is. "Stop these emails?" as
+the card's title, its sentence as the lead, and one button, "Stop these emails", the theme's button at
+the page's scale at the card's width, its words at the start (the question's `.answers`). Opening the
+page records nothing; the press does, and the card says "You will get no more of these emails." and
+"The emails your account needs still come.", the focus on its title; opened again, the same. A link
+that does not work, whatever the reason: "This link does not work any more." (the question's own
+sentence) and "If emails you do not want still come, reply to one and tell us.", with the footer as
+every app page has it (the sheet's frame leaves it out). What the sheet does not draw here (the
+footer under that card, the tab's name "Stop these emails · Scena", and "These emails could not be
+stopped just now. Try again in a moment." above the button when a press is not recorded) the founder
+was shown with these pictures, among the item's nine undrawn words and cases, and approved on 17
+December 2026 ("Approve", to "Approve the onboarding emails' nine undrawn words and cases as built?";
+ADR 0026, The words and states the sheet does not draw).
+
+<img src="app-emails-stop.png" alt="The stop page: Stop these emails?, its sentence and its one button" width="420">
+<img src="app-emails-stop-dark.png" alt="The same, dark" width="420">
+<img src="app-emails-stop-375.png" alt="The same on a phone, 375 px" width="240">
+<img src="app-emails-stopped.png" alt="After the press: You will get no more of these emails." width="420">
+<img src="app-emails-gone.png" alt="A link that does not work any more, with the sentence to reply" width="420">
+
+The four emails are plain text, paragraphs apart by an empty line, as every email of ours is; their
+words, to the letter (`onboard/messages.ts`), with the sheet's example addresses:
+
+- **1. Welcome to Scena**, when an account is made: "Hello," / "Your Scena account is ready. There is
+  no password to remember: you sign in with a link we email you, or with Google." / "Your page is
+  made in the studio:" and the studio's address / "Give each drawing a link, then press Publish and
+  choose your page's address. From then on, anyone with the address can see your page." / "If you
+  have a question, reply to this email." / "Scena".
+- **2. Your page is not published yet**, a day on: "Hello," / "Your page is saved in your studio, and
+  nobody else can see it yet:" and the studio's address / "To put it online, press Publish and choose
+  its address. If a drawing still needs its link, the studio shows you which." / "You can go on
+  changing your page afterwards. Each change goes out when you press Publish again." / "Scena" / "To
+  stop these emails:" and the stop page's address.
+- **3. Your page is still waiting**, three days on: "Hello," / "Your page is still in your studio, not
+  yet online:" and the studio's address / "It does not have to be finished. Once each drawing has its
+  link you can publish, and change anything later." / "If something is in the way, reply to this email
+  and tell us what." / "This is the last reminder. Your work stays saved." / "Scena" / "To stop these
+  emails:" and the stop page's address.
+- **4. Your page is live**, at the first publish: "Hello," / "Your page is online:" and the page's
+  address (its own domain while that is live, as the dialog hands it over) / "Put it in your bio:" /
+  "Instagram. Edit profile, then Links, then Add external link. Paste the address." / "TikTok. Edit
+  profile, then Website. Paste the address." / "When you send the address in a message, most apps show
+  a picture of your page with it. The picture is drawn from your page each time you publish." / "Your
+  stats page shows how often your page is viewed and which links are followed:" and the stats page's
+  address / "Scena".
+
 ## /admin: Reports and Taken down
 
 Sheet R, approved by the founder on 7 December 2026 ([ADR 0016](../adr/0016-abuse-controls.md)):

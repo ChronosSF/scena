@@ -46,6 +46,7 @@ function queries(over: Partial<PublishingQueries> = {}) {
     followPlan: async () => { throw new Error("the badge was given back, which nothing here does"); },
     plan: async (userId) => { asked.push(`plan ${userId}`); return "free"; },
     notePublished: async (userId) => { asked.push(`notePublished ${userId}`); return 1; },
+    firstPublished: () => {},
     turn: async (userId) => { asked.push(`turn ${userId}`); return true; },
     outside: { put: async () => "written", get: async () => null, remove: async () => {}, list: async () => [], point: async () => {}, forget: async () => {}, unsafe: async () => new Map() },
     card: async () => new Uint8Array(),
@@ -96,6 +97,27 @@ describe("what the server decides (publishing/decide.ts)", () => {
     const failing = steps({ notePublished: async () => { throw new Error("connection refused"); } });
     expect(await publishFor(failing.q, { revision: 3 })).toEqual({ ok: true, changed: true, published: LIVE_SEEN });
     expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["publishing: the published step was not recorded: connection refused"]);
+  });
+
+  test("\"Your page is live\" (item 25) is asked for by the publish that wrote the page's first revision alone, with its address and its domain while one is live, and the publish answers without waiting for it", async () => {
+    const firstOf = (p: Publication) => ({ ...p, live: { ...p.live!, number: 1 }, before: null });
+    const telling = (answer: Done) => { const told: unknown[] = []; return { told, q: queries({ publish: async () => answer, firstPublished: (userId, live) => { told.push({ userId, live }); } }).q }; };
+    const first = telling(done(true, firstOf(publication())));
+    expect(await publishFor(first.q, { revision: 3 })).toMatchObject({ ok: true, changed: true });
+    expect(first.told).toEqual([{ userId: USER, live: { address: "pia", domain: null } }]);
+    const withDomain = telling(done(true, firstOf(publication({ domain: "links.piamorandi.it" }))));
+    await publishFor(withDomain.q, { revision: 3 });
+    expect(withDomain.told).toEqual([{ userId: USER, live: { address: "pia", domain: "links.piamorandi.it" } }]);
+    // a later revision, the first's publish asked again with nothing to change, and a refusal: nothing
+    for (const answer of [done(true), done(false, firstOf(publication())), { ok: false, reason: "moved", problems: ["revision: the draft is at 4 now"] } as Done]) {
+      const later = telling(answer);
+      await publishFor(later.q, { revision: 3 });
+      expect(later.told).toEqual([]);
+    }
+    // asked for and never settled (an email service that does not answer, which a publish that waited would wait for): the publish has answered all the same
+    const never = (() => new Promise<void>(() => {})) as unknown as PublishingQueries["firstPublished"];
+    const hanging = queries({ publish: async () => done(true, firstOf(publication())), firstPublished: never }).q;
+    expect(await publishFor(hanging, { revision: 3 })).toMatchObject({ ok: true, changed: true });
   });
 
   test("a refusal that says the page is not as the person saw it comes with what is published now; no address and no page are said; anything else is could not just now, in the log", async () => {

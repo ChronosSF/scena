@@ -36,7 +36,9 @@
 // with sheet AF on 15 December 2026 ("Approve") the words of both texts in the sheet's table: in the
 // Terms, the domain's 14 days in "Free and Pro" and its hold in "Your page's address"; on the
 // Privacy page, the record and the domain given to Cloudflare, Cloudflare's part, and the domain's
-// hold after a deletion; each text's date the day of the approval. A sentence that changes here changes its test (test/legal.test.ts) and its date, and every sentence of the
+// hold after a deletion; each text's date the day of the approval. For item 25 (the onboarding
+// emails), the founder approved with sheet AI on 17 December 2026 ("Approve") three sentences on the
+// Privacy page, after the one question's, and its date the same day. A sentence that changes here changes its test (test/legal.test.ts) and its date, and every sentence of the
 // Privacy text is to be true of the code: docs/adr/0017-legal-and-privacy.md has the table.
 
 import { OPERATOR, type Operator } from "./operator.ts";
@@ -65,8 +67,9 @@ export const PRIVACY: LegalText = {
   // changed for item 17 from "10 December 2026", with the line on the counts below, approved by the founder on 11 December 2026 ("Approve");
   // for item 20 (Pro) from "11 December 2026", with the three places below, approved by the founder with sheet AD on 12 December 2026 ("Approve");
   // for item 22 (a domain of one's own) from "12 December 2026", with the three places below, approved by the founder with sheet AF on 15 December 2026 ("Approve");
-  // for item 23b (Gate 1's list and question) from "15 December 2026", with the two sentences below, approved by the founder with sheet AG on 16 December 2026 ("Approve")
-  updated: "16 December 2026",
+  // for item 23b (Gate 1's list and question) from "15 December 2026", with the two sentences below, approved by the founder with sheet AG on 16 December 2026 ("Approve");
+  // for item 25 (the onboarding emails) from "16 December 2026", with the three sentences below, approved by the founder with sheet AI on 17 December 2026 ("Approve")
+  updated: "17 December 2026",
   short: [
     "A published page sets no cookies and keeps nothing about who visits it.",
     "For an account we keep your email address, your page, and the few things signing in needs.",
@@ -92,8 +95,9 @@ export const PRIVACY: LegalText = {
       // same day ("Approve"; docs/adr/0017-legal-and-privacy.md, Decision 5's table); "Stripe tells us when a payment goes through or
       // fails; if one fails, we email you." added for item 21 the same day, approved by the founder with sheet AE ("Approve");
       // "If you ask to be told when your own drawings can be published, …" and "Once your page has been online for 30 days, …"
-      // added for item 23b on 16 December 2026, approved by the founder with sheet AG the same day ("Approve")
-      "If your page is taken down, we email you to say why. If you buy Pro, you pay on Stripe's page: we never see your card's number. To open that page we give Stripe your email address. We keep which plan you are on, until when it is paid, and Stripe's reference for you. Stripe tells us when a payment goes through or fails; if one fails, we email you. If you ask to be told when your own drawings can be published, we keep that with your account until you leave the list. Once your page has been online for 30 days, we email you one question about Scena; if you answer, we keep your answer with your account.",
+      // added for item 23b on 16 December 2026, approved by the founder with sheet AG the same day ("Approve"); "When you make an account …",
+      // "If your page is not published …" and "Each reminder has a link …" added for item 25 on 17 December 2026, approved by the founder with sheet AI the same day ("Approve")
+      "If your page is taken down, we email you to say why. If you buy Pro, you pay on Stripe's page: we never see your card's number. To open that page we give Stripe your email address. We keep which plan you are on, until when it is paid, and Stripe's reference for you. Stripe tells us when a payment goes through or fails; if one fails, we email you. If you ask to be told when your own drawings can be published, we keep that with your account until you leave the list. Once your page has been online for 30 days, we email you one question about Scena; if you answer, we keep your answer with your account. When you make an account we email you a welcome, and when your page is first published we email you where it is and how to share it. If your page is not published a day after you made your account, and again after three days, we email you a reminder. Each reminder has a link that stops the reminders and the one question; we keep that you stopped them with your account.",
     ] },
     { heading: "What the app counts", body: [
       `To see whether Scena is easy to start with, the app counts how many browsers arrive from a page's "Made with Scena" link, open the app, start a page, sign up and publish. For that it keeps a random number in your browser's storage on app.scena.example. It is not a cookie, it is never sent to a published page, and by itself it says nothing about you. Once you sign up, these steps are linked to your account until you delete it.`,

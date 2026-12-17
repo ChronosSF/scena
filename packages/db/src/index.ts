@@ -14,6 +14,7 @@ export { PUBLISH_LIMIT, REPORT_LIMIT, takePublishTurn } from "./limits.ts";
 export { writeAudit, type AuditEntry } from "./audit.ts";
 export { accountExport, accountsBeingDeleted, accountToDelete, deleteAccount, endHolds, forgetAccount, type AccountExport, type Deleted, type ToDelete } from "./account.ts";
 export { ANSWERS, answerQuestion, BIO_DAYS, claimQuestion, dueForQuestion, gateNumbers, joinList, leaveList, ONLINE_DAYS, questionByKey, questionSent, unclaimQuestion, type Answer, type GateNumbers } from "./gate.ts";
+export { claimEmail, dueEmails, EMAIL_KINDS, emailSent, emailsByKey, isReminder, REMINDER_DAYS, REMINDERS_APART_HOURS, stopEmails, unclaimEmail, WELCOME_AGAIN_DAYS, WELCOME_AGAIN_MINUTES, type Due, type EmailKind, type EmailRow } from "./onboard.ts";
 export { accountOfSubscription, ended, eventHandled, EVENTS_KEPT_DAYS, forgetEvents, forgetSubscription, graceAfter, noteSubscription, paidFor, payingAt, recordLapses, subscriptionOf, SUBSCRIPTION_STATUSES, thank, type Noted, type Subscription, type SubscriptionStatus } from "./billing.ts";
 export { countsBy, countsByDay, daysCounted, hasCounts, noteDayCounted, OTHERS, pagesCounted, setDayCounts, type CountedBy, type DayCount } from "./stats.ts";
 export { activationFunnel, notePublished, noteStep, type Activation, type BrowserStep } from "./activation.ts";

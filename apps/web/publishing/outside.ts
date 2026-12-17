@@ -5,7 +5,8 @@
 // link preview image in its owner's "Your page is live"), Cloudflare KV through Cloudflare's REST API (Write
 // key-value pair; Delete key-value pair, to mend an edge told something its operation then undid,
 // and for a deleted account's page), and Google Web Risk's Lookup API (uris.search); to tell a
-// page's owner it was taken down, or an account's owner it was deleted, Resend's API (Send email);
+// page's owner it was taken down, or an account's owner it was deleted, and every other email of
+// ours (the one question, the emails of an account's first days), Resend's API (Send email);
 // and, for the nightly job's counts, Cloudflare's Analytics Engine SQL API (analyticsOf).
 // Nothing else is sent anywhere. What the requests are, and the pages of the services'
 // documentation they follow, are in docs/adr/0014-publish-pipeline.md,
@@ -32,11 +33,12 @@ import { oneLine } from "./messages.ts";
  */
 export const WAIT_MS = { r2: 5000, kv: 5000, webRisk: 4000, email: 5000, analytics: 10_000, stripe: 5000, cloudflare: 5000 } as const;
 
-/** One email, plain text, to one address. */
+/** One email, plain text, to one address; and, for the reminders alone (onboard/emails.ts), headers of their own: a mail app's own "Unsubscribe". */
 export interface Email {
   to: string;
   subject: string;
   text: string;
+  headers?: Record<string, string>;
 }
 
 /**
@@ -101,17 +103,19 @@ export async function asked<T>(what: string, request: () => Promise<T>): Promise
 /**
  * Email through Resend's API: one POST to /emails, the key in its Authorization header, a JSON body
  * of the sender, the one address it goes to, where replies go, the subject and the text, and no
- * HTML. Any status but 2xx is a failure, said by its status alone. The subject is kept on one line,
- * whatever it was given. docs/adr/0016-abuse-controls.md
+ * HTML; and an email's own headers, when it has any, as Send email's `headers` (an object of names
+ * and values; read on 17 December 2026, docs/adr/0026-onboarding-emails.md). Any status but 2xx is a
+ * failure, said by its status alone. The subject is kept on one line, whatever it was given.
+ * docs/adr/0016-abuse-controls.md
  */
 export function mailerOf(config: EmailConfig | null): Mailer {
   if (!config) return { send: async ({ to, subject }) => { console.warn(`email: not set up on this server, so nothing was sent to ${to}: "${oneLine(subject)}"`); } };
   return {
-    async send({ to, subject, text }) {
+    async send({ to, subject, text, headers }) {
       const res = await asked("Resend", () => fetch(`${config.url}/emails`, {
         method: "POST",
         headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ from: config.from, to: [to], reply_to: config.replyTo, subject: oneLine(subject), text }),
+        body: JSON.stringify({ from: config.from, to: [to], reply_to: config.replyTo, subject: oneLine(subject), text, ...(headers ? { headers } : {}) }),
         signal: AbortSignal.timeout(WAIT_MS.email),
       }));
       await res.body?.cancel();

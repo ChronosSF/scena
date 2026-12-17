@@ -63,6 +63,12 @@ export interface PublishingQueries extends Pick<DraftQueries, "pageOf" | "publis
   plan(userId: string): Promise<Plan>;
   /** Records the "published" step for each browser the person signed in from (packages/db, notePublished). */
   notePublished(userId: string): Promise<number>;
+  /**
+   * The page has been published for the first time (its revision number 1 written by this publish):
+   * "Your page is live" by email, at `address` or the domain live with it, sent after the publish's
+   * answer has gone (onboard/emails.ts, pageIsLive), so that the publish neither fails nor waits for it.
+   */
+  firstPublished(userId: string, live: { address: string; domain: string | null }): void;
   /** Notes a publish of the account's when it may publish now, and answers whether it may (packages/db, takePublishTurn). */
   turn(userId: string): Promise<boolean>;
   /** Storage, the pointers and Web Risk (outside.ts), or null when publishing is not set up on this server (config.ts). */
@@ -262,7 +268,9 @@ async function rendering(q: Pick<PublishingQueries, "turn" | "card" | "pageOf">,
  * already is not checked, rendered or uploaded again: the transaction finds nothing
  * to write, and tells the edge again what the address shows. Once a publish has gone through, the
  * "published" activation step is recorded; a step that cannot be recorded goes to the server's
- * log, and the publish stands. A page the admin took down is held (`held`) before anything else
+ * log, and the publish stands. The publish that wrote the page's first revision asks for "Your page
+ * is live" by email (firstPublished), which goes after the answer. A page the admin took down is
+ * held (`held`) before anything else
  * about it is asked, the rules, the turn and Web Risk included; the transaction asks again, for a
  * take-down that commits meanwhile (docs/adr/0016-abuse-controls.md).
  */
@@ -310,6 +318,8 @@ export async function publishFor(q: PublishingQueries, sent: unknown): Promise<P
     const done = made ? await written(q, outside, { pageId: page.id, userId }, made, write) : await write();
     if (!done.ok) return await refused(q, userId, "published", done);
     if (done.changed) await q.notePublished(userId).catch((e: unknown) => console.error(`publishing: the published step was not recorded: ${whatFailed(e)}`));
+    // the page's first revision, which only a publish writes, and once (packages/db, revisions.ts)
+    if (done.changed && done.publication.live?.number === 1) q.firstPublished(userId, { address: page.handle, domain: done.publication.domain });
     return { ok: true, changed: done.changed, published: publishedOf(done.publication) };
   } catch (e) {
     console.error(`publishing: the page could not be published: ${whatFailed(e)}`);

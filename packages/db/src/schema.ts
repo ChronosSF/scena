@@ -7,9 +7,9 @@
 // (docs/adr/0018-nightly-rollup.md), an account's subscription at Stripe
 // (docs/adr/0021-pro.md), a page's own domain (docs/adr/0023-domains.md), and Gate 1's list of
 // people waiting to publish their own drawings and its one question (docs/adr/0024-gate-numbers.md),
-// in plain Postgres. drizzle-kit writes
-// migrations/ from this file (`pnpm db:generate`), and `pnpm db:check` fails when the two
-// disagree. Why each column is the way it is: docs/adr/0005-database-package.md.
+// and the emails of an account's first days (docs/adr/0026-onboarding-emails.md), in plain
+// Postgres. drizzle-kit writes migrations/ from this file (`pnpm db:generate`), and `pnpm db:check`
+// fails when the two disagree. Why each column is the way it is: docs/adr/0005-database-package.md.
 //
 // Every table has row-level security switched on and no policy. On Supabase, the public key
 // reaches any table in the public schema through the Data API unless row-level security stops
@@ -57,6 +57,10 @@ export const users = pgTable("users", {
   // (the studio's strip, the account page) and cleared by "Leave the list" and by the deletion.
   // docs/adr/0024-gate-numbers.md
   waitingSince: at("waiting_since"),
+  // When the account stopped the reminders to publish, and with them the one question (item 25,
+  // onboard.ts), by a reminder's link: a press on its page, or a mail app's own "Unsubscribe"; null
+  // while it has not. Never cleared but by the deletion. docs/adr/0026-onboarding-emails.md
+  emailsStoppedAt: at("emails_stopped_at"),
 }, (t) => [
   // One live account per address. An account marked deleted lets go of its address, so the
   // person can sign up again while the deletion is carried out.
@@ -411,6 +415,30 @@ export const questions = pgTable("questions", {
   check("questions_key_rule", sql`${t.keySha256} ~ '^[0-9a-f]{64}$'`),
   // an answer comes with when it was given
   check("questions_answer_rule", sql`(${t.answer} is null) = (${t.answeredAt} is null)`),
+]).enableRLS();
+
+export const onboardingEmail = pgEnum("onboarding_email", ["welcome", "reminder-1", "reminder-2", "live"]);
+
+/**
+ * The emails of item 25 (onboard.ts): the welcome, the two reminders to publish and "Your page is
+ * live", one row an account and email, for good, so that each goes once. Written before its email
+ * goes (`claimed_at`), when it went written after (null while on its way, or for a welcome the email
+ * service did not take, which the nightly job sends again within the account's first day). A
+ * reminder's row keeps the SHA-256 of its stop link's random key (the key itself is in the email
+ * alone), and no other row has one. No entry in audit_log. The rows go with their account, and before
+ * it, at the deletion's mark (account.ts, deleteAccount). docs/adr/0026-onboarding-emails.md
+ */
+export const onboardingEmails = pgTable("onboarding_emails", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind: onboardingEmail("kind").notNull(),
+  keySha256: text("key_sha256"),
+  claimedAt: at("claimed_at").notNull().defaultNow(),
+  sentAt: at("sent_at"),
+}, (t) => [
+  primaryKey({ columns: [t.userId, t.kind] }),
+  unique("onboarding_emails_key_unique").on(t.keySha256),
+  // a reminder's key, of a key's hash's shape, and nobody else's
+  check("onboarding_emails_key_rule", sql`(${t.keySha256} is not null and ${t.keySha256} ~ '^[0-9a-f]{64}$') = (${t.kind} in ('reminder-1', 'reminder-2'))`),
 ]).enableRLS();
 
 /** What was done, by whom, to what: publishes, domain changes, plan changes (plan §5). */

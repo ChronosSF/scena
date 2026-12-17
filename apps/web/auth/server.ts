@@ -8,10 +8,13 @@
 import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
+import { after } from "next/server";
 import { getPageByUser, getUser as getProfile, noteSeen, type User as Profile } from "@scena/db";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AccountPage } from "../drafts/answer.ts";
 import { whatFailed, type Asking } from "../drafts/save.ts";
+import { welcome } from "../onboard/emails.ts";
+import { sendQueries } from "../onboard/queries.ts";
 import { publishedPage } from "../publishing/decide.ts";
 import type { AuthConfig } from "./config.ts";
 import { isSessionCookie } from "./cookie.ts";
@@ -159,12 +162,15 @@ export async function endSession(): Promise<void> {
 /**
  * Once Supabase Auth has accepted a sign-in: makes the profile if there is none (profile.ts).
  * If the person may not stay signed in, the session just started is ended, here and at
- * Supabase Auth, and the answer is what to tell them; null means they are signed in.
+ * Supabase Auth, and the answer is what to tell them; null means they are signed in. The sign-in
+ * that made the account is welcomed by email after its answer has gone (Next.js's after; item 25,
+ * onboard/emails.ts), so that it neither fails nor waits for the email.
  */
 export async function settleSignIn(supabase: SupabaseClient, user: AuthUser): Promise<Extract<Notice, "deleted" | "taken" | "profile"> | null> {
   let notice: Extract<Notice, "deleted" | "taken" | "profile"> | null;
   try {
     const settled = await settleProfile(profileQueries(), user);
+    after(() => welcome(sendQueries(), settled));
     notice = settled.ok ? null : settled.notice;
     // the reasons, for whoever reads the server's log; the person is told the notice alone
     if (!settled.ok) console.error(`sign-in: refused at the profile (${settled.notice}): ${settled.problems.join("; ")}`);

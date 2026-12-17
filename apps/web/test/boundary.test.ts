@@ -57,8 +57,9 @@ const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/
   "apps/web/publishing/env.ts", "apps/web/publishing/config.ts", "apps/web/publishing/outside.ts", "apps/web/publishing/job.ts", "apps/web/account/queries.ts", "apps/web/stats/queries.ts",
   "apps/web/account/plan.ts", "apps/web/billing/config.ts", "apps/web/billing/queries.ts", "apps/web/billing/stripe.ts", "apps/web/billing/pro.ts",
   "apps/web/billing/webhook.ts", "apps/web/billing/nightly.ts", "apps/web/domains/queries.ts", "apps/web/domains/cloudflare.ts", "apps/web/domains/domains.ts",
-  // item 23b: the list's and the question's queries, and the question's keys and its nightly part
-  "apps/web/gate/queries.ts", "apps/web/gate/question.ts"];
+  // item 23b: the list's and the question's queries, and the question's nightly part; item 25: the keys of the links
+  // in our emails, and the onboarding emails' queries and sending
+  "apps/web/gate/queries.ts", "apps/web/gate/question.ts", "apps/web/link-key.ts", "apps/web/onboard/queries.ts", "apps/web/onboard/emails.ts"];
 
 const onDisk = (file: string) => readFileSync(file, "utf8");
 
@@ -90,7 +91,7 @@ function browserGraph(entries: string[], read = onDisk, exists: (file: string) =
 }
 
 const all = [...sources(join(WEB, "app")), ...sources(join(WEB, "auth")), ...sources(join(WEB, "drafts")), ...sources(join(WEB, "address")), ...sources(join(WEB, "activation")), ...sources(join(WEB, "publishing")), ...sources(join(WEB, "account")), ...sources(join(WEB, "stats")),
-  ...sources(join(WEB, "billing")), ...sources(join(WEB, "domains"))];
+  ...sources(join(WEB, "billing")), ...sources(join(WEB, "domains")), ...sources(join(WEB, "onboard"))];
 const clientEntries = all.filter((f) => directive(readFileSync(f, "utf8")) === "use client");
 
 describe("what the browser gets of the web app", () => {
@@ -139,8 +140,9 @@ describe("what the browser gets of the web app", () => {
     expect(directive(readFileSync(join(WEB, "account", "actions.ts"), "utf8"))).toBe("use server");
     expect(directive(readFileSync(join(WEB, "billing", "actions.ts"), "utf8"))).toBe("use server");
     expect(directive(readFileSync(join(WEB, "domains", "actions.ts"), "utf8"))).toBe("use server");
+    expect(directive(readFileSync(join(WEB, "onboard", "actions.ts"), "utf8"))).toBe("use server");
     // Next.js fails a build in which a client module imports one of these
-    for (const f of ["auth/server.ts", "auth/db.ts", "publishing/env.ts", "account/queries.ts", "stats/queries.ts", "billing/queries.ts", "domains/queries.ts"]) expect(readFileSync(join(WEB, f), "utf8"), f).toMatch(/^import "server-only";$/m);
+    for (const f of ["auth/server.ts", "auth/db.ts", "publishing/env.ts", "account/queries.ts", "stats/queries.ts", "billing/queries.ts", "domains/queries.ts", "onboard/queries.ts"]) expect(readFileSync(join(WEB, f), "utf8"), f).toMatch(/^import "server-only";$/m);
   });
 
   test("the publishable key is the Supabase key every request's client is made with; the secret key is read by the configuration alone, only on the server, for removing a deleted account's sign-in", () => {

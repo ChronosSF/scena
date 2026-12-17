@@ -1,10 +1,12 @@
 // Publishing as this server process has it set up, with email, counting and domains. Server code
 // only: the server actions of publishing, of the address picker, of a report, of /admin and of a
-// domain, the account page and the nightly job's route. Nothing a browser loads may import this file,
+// domain, the account page, the nightly job's route, and the emails a sign-in, a publish and the job
+// send (gate/queries.ts, onboard/queries.ts). Nothing a browser loads may import this file,
 // or anything that does (test/boundary.test.ts holds the app to that): the keys, the tokens and
 // email's key are here.
 
 import "server-only";
+import { appOrigin } from "../auth/db.ts";
 import { customHostnamesOf, type CustomHostnames } from "../domains/cloudflare.ts";
 import { readCountingConfig, readDomainsConfig, readEmailConfig, readPublishConfig } from "./config.ts";
 import { analyticsOf, mailerOf, outsideOf, type AskAnalytics, type Mailer, type Outside } from "./outside.ts";
@@ -44,8 +46,19 @@ function emailSetup(): { mailer: Mailer; founder: string | null; on: boolean } {
 
 export const emailing = (): Mailer => emailSetup().mailer;
 export const founder = (): string | null => emailSetup().founder;
-/** The email service only where it is set up, or null: for the one question (gate/question.ts), which writes that an account was asked, and must not write it for an email that went nowhere. */
-export const emailingForReal = (): Mailer | null => (emailSetup().on ? emailSetup().mailer : null);
+
+/**
+ * The email service where it is set up, and the app's own origin, which an email's links lead back
+ * to: for the emails that write that they went and carry such a link (the one question,
+ * gate/question.ts; the emails of an account's first days, onboard/emails.ts), which must not write it
+ * of an email that went nowhere. Without either, why not: none of them is sent, nor written as sent.
+ */
+export function emailingWithLinks(): { mail: Mailer; site: string } | { why: string } {
+  const site = appOrigin();
+  if (!emailSetup().on) return { why: "email is not set up on this server" };
+  if (!site) return { why: "this server has no address of its own for the link (sign-in is not set up)" };
+  return { mail: emailSetup().mailer, site };
+}
 
 let analytics: AskAnalytics | null | undefined;
 

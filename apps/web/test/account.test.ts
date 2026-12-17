@@ -9,7 +9,7 @@
 // the browser's in tools/account-checks.ts.
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, answerQuestion, changeHandle, claimQuestion, createPage, createUser, deleteAccount, endHolds, fileReport, followAddress, followPlan, forgetAccount, forgetSubscription, getPageByUser, getUser, joinList, notePublished, noteSeen, noteStep, noteSubscription, OTHERS, subscriptionOf, publicationOf, publishPage, publishVersionBefore, questionSent, saveDraft, setDayCounts, takePageDown, takePublishTurn, unpublishPage, writeAudit, type AccountExport, type Database, type Deleted, type TellEdge, type ToDelete } from "@scena/db";
+import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, answerQuestion, changeHandle, claimEmail, claimQuestion, createPage, createUser, deleteAccount, emailSent, endHolds, fileReport, followAddress, followPlan, forgetAccount, forgetSubscription, getPageByUser, getUser, joinList, notePublished, noteSeen, noteStep, noteSubscription, OTHERS, subscriptionOf, publicationOf, publishPage, publishVersionBefore, questionSent, saveDraft, setDayCounts, stopEmails, takePageDown, takePublishTurn, unpublishPage, writeAudit, type AccountExport, type Database, type Deleted, type TellEdge, type ToDelete } from "@scena/db";
 import { planOf } from "../account/plan.ts";
 import { cardKey, handleKey, hostKey, pageFiles, pageKey } from "@scena/edge/contract";
 import { HANDLE_HOLD_DAYS } from "@scena/scene";
@@ -27,6 +27,7 @@ import { ACCOUNT, DELETE, DELETED, deletedEmail } from "../account/messages.ts";
 import { CHANGED_KEY, VISITOR_KEY } from "../activation/visitor.ts";
 import { LATER_KEY } from "../address/messages.ts";
 import { RECORD_KEY } from "../drafts/autosave.ts";
+import { SUBJECT } from "../onboard/messages.ts";
 import { publishedOf } from "../publishing/answer.ts";
 import { drawCard } from "../publishing/card.ts";
 import { readBillingConfig } from "../billing/config.ts";
@@ -112,6 +113,9 @@ const piaData = (): AccountExport => ({
     // since item 23b: on the list, and asked the one question, which she answered
     waitingSince: new Date("2026-12-02T09:00:00.25Z"),
     question: { sentAt: new Date("2026-12-31T03:00:05Z"), answer: "very", answeredAt: new Date("2026-12-31T08:12:00Z") },
+    // since item 25: welcomed, reminded once, and the reminders stopped from it; then "Your page is live"
+    emails: [{ kind: "welcome", sentAt: new Date("2026-11-20T08:00:01.5Z") }, { kind: "reminder-1", sentAt: new Date("2026-11-22T03:00:00Z") }, { kind: "live", sentAt: new Date("2026-12-01T10:00:02Z") }],
+    emailsStoppedAt: new Date("2026-11-22T09:15:00.75Z"),
   },
   page: {
     handle: "pia", status: "published", draft: clone(PIA_PAGE),
@@ -161,6 +165,9 @@ describe("the export (account/export.ts)", () => {
         // "whether you are on the list and your answer, under 'your account'" (sheet AG); the keys are not drawn, approved by the founder on 16 December 2026 (docs/adr/0024-gate-numbers.md)
         list: { joined: "2026-12-02T09:00:00Z" },
         question: { sent: "2026-12-31T03:00:05Z", answer: "very disappointed", answered: "2026-12-31T08:12:00Z" },
+        // "when each of these emails was sent and whether you stopped them, under 'your account'" (sheet AI); the keys are not drawn, told the founder with the undrawn words she approved on 17 December 2026 ("Approve"; docs/adr/0026-onboarding-emails.md)
+        emails: { sent: [{ email: "Welcome to Scena", at: "2026-11-20T08:00:01Z" }, { email: "Your page is not published yet", at: "2026-11-22T03:00:00Z" }, { email: "Your page is live", at: "2026-12-01T10:00:02Z" }],
+          stopped: "2026-11-22T09:15:00Z" },
       },
       page: {
         address: "scena.example/pia", status: "published", draft: PIA_PAGE,
@@ -194,9 +201,9 @@ describe("the export (account/export.ts)", () => {
     });
     // the steps after the activity, as sheet X draws them
     expect(Object.keys(exportOf(piaData(), made))).toEqual(["exported", "account", "page", "activity", "steps"]);
-    // no name, never seen, never paid, not on the list, never asked, no page, nothing done or counted
-    const bare: AccountExport = { account: { email: "bo@example.com", displayName: null, createdAt: made, lastSeenAt: null, plan: null, waitingSince: null, question: null }, page: null, activity: [], steps: [] };
-    expect(exportOf(bare, made)).toEqual({ exported: "2026-12-08T10:15:00Z", account: { email: "bo@example.com", created: "2026-12-08T10:15:00Z", lastSeen: null, plan: null, list: null, question: null }, page: null, activity: [], steps: [] });
+    // no name, never seen, never paid, not on the list, never asked, no email sent and nothing stopped (an account made before item 25), no page, nothing done or counted
+    const bare: AccountExport = { account: { email: "bo@example.com", displayName: null, createdAt: made, lastSeenAt: null, plan: null, waitingSince: null, question: null, emails: [], emailsStoppedAt: null }, page: null, activity: [], steps: [] };
+    expect(exportOf(bare, made)).toEqual({ exported: "2026-12-08T10:15:00Z", account: { email: "bo@example.com", created: "2026-12-08T10:15:00Z", lastSeen: null, plan: null, list: null, question: null, emails: { sent: [], stopped: null } }, page: null, activity: [], steps: [] });
     // asked, the email on its way, no answer yet
     const asked = piaData();
     asked.account.question = { sentAt: null, answer: null, answeredAt: null };
@@ -577,7 +584,7 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     publish: (input, tell) => publishPage(db, input, tell), unpublish: (input, tell) => unpublishPage(db, input, tell),
     before: (input, tell) => publishVersionBefore(db, input, tell), follow: (input, tell) => followAddress(db, input, tell),
     followPlan: (input, tell) => followPlan(db, input, tell), plan: async (u) => planOf(await subscriptionOf(db, u), Date.now()),
-    notePublished: async () => 0, turn: (u) => takePublishTurn(db, u), outside, card: (scene, page) => drawCard(scene, page, FONTS_DIR),
+    notePublished: async () => 0, firstPublished: () => {}, turn: (u) => takePublishTurn(db, u), outside, card: (scene, page) => drawCard(scene, page, FONTS_DIR),
   });
   /** The sign-ins at the stand-in for Supabase Auth: the ones removed, and whether it fails. */
   const auth = { removed: [] as string[], fail: false };
@@ -639,6 +646,9 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
       // since item 23b: the list, and the one question
       "users.waiting_since": "account.list.joined (null when not on the list)",
       "questions.sent_at": "account.question.sent", "questions.answer": "account.question.answer", "questions.answered_at": "account.question.answered",
+      // since item 25: the emails of the account's first days that went, and the stop
+      "onboarding_emails.kind": "account.emails.sent[].email (its subject)", "onboarding_emails.sent_at": "account.emails.sent[].at (a row not sent is no email sent, and is not in it)",
+      "users.emails_stopped_at": "account.emails.stopped (null while not stopped)",
     };
     /** What the file leaves out, and why (docs/adr/0017-legal-and-privacy.md says the same). */
     const LEFT_OUT: Record<string, string> = {
@@ -684,6 +694,9 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
       "domains.page_id": "the page's id, as pages.id", "domains.cloudflare_id": "Cloudflare's id for the domain's hostname: the app's reference there, which names it and says nothing of it",
       "questions.user_id": "the account's id, as users.id",
       "questions.key_sha256": "the hash of the question's link's key: the app's way to find the row, which says nothing of the person, and with which the file would be a way to answer for them",
+      "onboarding_emails.user_id": "the account's id, as users.id",
+      "onboarding_emails.key_sha256": "the hash of a reminder's stop link's key: the app's way to find the account, which says nothing of the person, and with which the file would be a way to stop their emails",
+      "onboarding_emails.claimed_at": "when an email was about to go: the app's own bookkeeping, which keeps it from going twice; when it went is in the file",
     };
     const columns = (await db.$client<{ c: string }[]>`select table_name || '.' || column_name as c from information_schema.columns where table_schema = 'public' order by 1`).map((r) => r.c);
     expect(columns.filter((c) => !(c in IN_THE_FILE) && !(c in LEFT_OUT)), "neither in the file nor named as left out").toEqual([]);
@@ -727,16 +740,26 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     for (const [userId, keySha256] of [[pia.userId, piaKey], [bob.userId, bobKey]] as const) { await claimQuestion(db, { userId, keySha256 }); await questionSent(db, { userId, keySha256 }); }
     await answerQuestion(db, { keySha256: piaKey, answer: "somewhat" });
     await answerQuestion(db, { keySha256: bobKey, answer: "not" });
+    // item 25: both welcomed; she was reminded once (its row written by hand, as the nightly job writes one: her page is published now) and
+    // stopped the reminders from it; her "Your page is live" is on its way, not sent yet
+    const remindKey = createHash("sha256").update(randomUUID()).digest("hex");
+    for (const userId of [pia.userId, bob.userId]) { await claimEmail(db, { userId, kind: "welcome", keySha256: null }); await emailSent(db, { userId, kind: "welcome", keySha256: null }); }
+    await db.$client`insert into onboarding_emails (user_id, kind, key_sha256, sent_at) values (${pia.userId}, 'reminder-1', ${remindKey}, now() + interval '1 second')`;
+    await stopEmails(db, remindKey);
+    await claimEmail(db, { userId: pia.userId, kind: "live", keySha256: null });
     const data = (await accountExport(db, pia.userId))!;
     const file = JSON.parse(JSON.stringify(exportOf(data, new Date())));
     const second = (d: Date | string) => new Date(d).toISOString().replace(/\.\d{3}Z$/, "Z");
-    const [u] = await db.$client<{ email: string; display_name: string; created_at: Date; last_seen_at: Date; waiting_since: Date }[]>`select email, display_name, created_at, last_seen_at, waiting_since from users where id = ${pia.userId}`;
+    const [u] = await db.$client<{ email: string; display_name: string; created_at: Date; last_seen_at: Date; waiting_since: Date; emails_stopped_at: Date }[]>`select email, display_name, created_at, last_seen_at, waiting_since, emails_stopped_at from users where id = ${pia.userId}`;
+    const sent = await db.$client<{ kind: "welcome" | "reminder-1"; sent_at: Date }[]>`select kind::text, sent_at from onboarding_emails where user_id = ${pia.userId} and sent_at is not null order by sent_at`;
     const [s] = await db.$client<{ plan: string; every: string; status: string; current_period_end: Date; cancel_at_period_end: boolean; stripe_customer_id: string; stripe_subscription_id: string }[]>`
       select plan::text, every::text, status::text, current_period_end, cancel_at_period_end, stripe_customer_id, stripe_subscription_id from subscriptions where user_id = ${pia.userId}`;
     const [q] = await db.$client<{ sent_at: Date; answered_at: Date }[]>`select sent_at, answered_at from questions where user_id = ${pia.userId}`;
     expect(file.account).toEqual({ email: u!.email, name: u!.display_name, created: second(u!.created_at), lastSeen: second(u!.last_seen_at),
       plan: { name: s!.plan, every: s!.every, status: s!.status, paidUntil: second(s!.current_period_end), renews: !s!.cancel_at_period_end, stripeCustomer: s!.stripe_customer_id, stripeSubscription: s!.stripe_subscription_id },
-      list: { joined: second(u!.waiting_since) }, question: { sent: second(q!.sent_at), answer: "somewhat disappointed", answered: second(q!.answered_at) } });
+      list: { joined: second(u!.waiting_since) }, question: { sent: second(q!.sent_at), answer: "somewhat disappointed", answered: second(q!.answered_at) },
+      emails: { sent: sent.map((e) => ({ email: SUBJECT[e.kind], at: second(e.sent_at) })), stopped: second(u!.emails_stopped_at) } });
+    expect(file.account.emails.sent.map((e: { email: string }) => e.email)).toEqual(["Welcome to Scena", "Your page is not published yet"]);
     const [p] = await db.$client<{ handle: string; status: string; draft: unknown }[]>`select handle, status::text, draft from pages where id = ${pia.pageId}`;
     expect([file.page.address, file.page.status, file.page.draft]).toEqual([`scena.example/${p!.handle}`, p!.status, p!.draft]);
     const revisions = await db.$client<{ number: number; published_at: Date; document: unknown }[]>`select number, published_at, document from page_revisions where page_id = ${pia.pageId} order by number`;
@@ -757,7 +780,7 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     expect(file.steps.map((s: { step: string }) => s.step)).toEqual(["opened", "changed", "signed-in", "published"]);
     // nothing of anyone else's: a reporter, the admin, Bob's page, steps and browser, the visitor's, and no browser's random number
     const text = JSON.stringify(file);
-    for (const other of ["reporter@example.com", "a reporter's words", bob.email, bob.handle, bob.userId, "Bob's shop", "bob-referrer.example", admin.id, admin.email, "page.dismiss-reports", "\"by\"", piaBrowser, bobBrowser, visitor, "cus_B", "sub_B", "not disappointed", piaKey, bobKey]) expect(text, other).not.toContain(other);
+    for (const other of ["reporter@example.com", "a reporter's words", bob.email, bob.handle, bob.userId, "Bob's shop", "bob-referrer.example", admin.id, admin.email, "page.dismiss-reports", "\"by\"", piaBrowser, bobBrowser, visitor, "cus_B", "sub_B", "not disappointed", piaKey, bobKey, remindKey]) expect(text, other).not.toContain(other);
   }, 30_000);
 
   test("deleting a test account leaves no page, file or pointer: the address with no pointer, no file under the page (one no row names and more than one listing holds too), no row, its counts of each day among them; held 30 days, the entries with no address; email 4 at the stand-in; the sign-in removed; another account untouched", async () => {

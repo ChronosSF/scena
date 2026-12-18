@@ -17,3 +17,5 @@ export { exposeForChecks } from "./handle.ts";
 // whether the work holds something of the person's own (a drawing, a background or a lettered name
 // of theirs, words they typed): the web app offers its list on drawings of one's own by it (item 23b)
 export { hasWork } from "./model.ts";
+// the scene picker over the empty start, and nowhere else: the web app's landing page leads there (item 26)
+export { openPickerAtStart } from "./actions.ts";

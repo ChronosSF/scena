@@ -113,13 +113,20 @@ function artCss(S: string, face: Typeface, v: (name: string) => string): string[
 }
 
 /**
+ * The parts a page shows only when something happens, which a still picture of its scene hides: its
+ * rings (a dash of no length until a drawing is chosen, which a browser can paint as a dot) and tap
+ * areas, a drawing's selected and dark-mode parts, a background's dark base. A page's link preview
+ * image (cardCss) and the landing page's (apps/web/landing/card.ts).
+ */
+export const UNSHOWN = [".ring", ".hits", ".w-sel", ".w-dark", ".bg-base"] as const;
+
+/**
  * The link preview image's stylesheet: the scene's art in its light colours, the values written
- * out, and the parts a page shows only when something happens hidden (its rings and tap areas, a
- * drawing's selected and dark-mode parts, a background's dark base). Plain class rules, which the
- * rasteriser reads: no custom property, no media query.
+ * out, and the parts a page shows only when something happens hidden (UNSHOWN). Plain class rules,
+ * which the rasteriser reads: no custom property, no media query.
  */
 export function cardCss(scene: SceneDocument, known: Record<string, string>): string {
-  return [...artCss("", pageFace(scene), (name) => known[name]!), ".ring,.hits,.w-sel,.w-dark,.bg-base{display:none}"].join("\n");
+  return [...artCss("", pageFace(scene), (name) => known[name]!), `${UNSHOWN.join(",")}{display:none}`].join("\n");
 }
 
 /**

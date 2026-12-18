@@ -28,6 +28,15 @@ export function secretKey(): string | null {
 }
 
 /**
+ * The app's own origin (SCENA_SITE_URL), or null without sign-in: a configuration that is wrong is
+ * said where sign-in reads it (auth/server.ts). For the emails' links, Stripe's ways back, the
+ * domains' records, and the landing page's tags and frame (landing/landing.ts).
+ */
+export function appOrigin(): string | null {
+  try { return authConfig()?.siteOrigin ?? null; } catch { return null; }
+}
+
+/**
  * Whether this server has sign-in, and so a database to record a browser's steps in: one with none,
  * or one set up wrongly, records nothing, and its pages make no id for a browser (docs/adr/0010-try-before-sign-up.md).
  */

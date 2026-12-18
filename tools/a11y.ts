@@ -79,14 +79,14 @@ export const LOOKS = [{ width: 1440, dark: false }, { width: 1440, dark: true },
  * drawn in the next. A page that draws no frame (one behind another), or is on its way to another
  * address, is not waited for.
  */
-export async function look(page: Page, { width, dark }: (typeof LOOKS)[number], reduce = true): Promise<void> {
+export async function look(page: Page, { width, dark }: { width: number; dark: boolean }, reduce = true): Promise<void> {
   await page.send("Emulation.setDeviceMetricsOverride", width < 768 ? { width, height: 812, deviceScaleFactor: 2, mobile: true } : { width, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }, { name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
   await page.call(`() => Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0)))), new Promise((done) => setTimeout(done, 1000))])`).catch(() => {});
 }
 
 /** The element with the focus as a person meets it: its role and name as Chrome's accessibility tree has them, and whether it shows that it has the focus. */
-export interface Focused { tag: string; role: string; name: string; shown: boolean; ui: string }
+export interface Focused { tag: string; role: string; name: string; shown: boolean; ui: string; /** the child frame it is in, as frameEval counts them, read from the page */ frame?: number }
 
 const KEYS: Record<string, { code: string; vk: number; text?: string }> = {
   Tab: { code: "Tab", vk: 9 }, Enter: { code: "Enter", vk: 13, text: "\r" }, " ": { code: "Space", vk: 32, text: " " }, Escape: { code: "Escape", vk: 27 },
@@ -170,7 +170,7 @@ export function keys(page: Page, frame?: number) {
    * that it has the focus. In a frame (the studio's Preview, a card of the scene picker), the one in
    * the frame that has the focus, with `frame` its index.
    */
-  async function focused(): Promise<Focused & { frame?: number }> {
+  async function focused(): Promise<Focused> {
     const { result } = await send("Runtime.evaluate", { expression: "document.activeElement" });
     const { node } = await send("DOM.describeNode", { objectId: result.objectId });
     void send("Runtime.releaseObject", { objectId: result.objectId }).catch(() => {});

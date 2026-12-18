@@ -10,7 +10,8 @@
 
 import "server-only";
 import { accountOfSubscription, eventHandled, forgetEvents, getPageByUser, getUser, noteSubscription, pagesWithoutBadge, recordLapses, subscriptionOf, thank } from "@scena/db";
-import { appOrigin, database, emailOf, liveAt } from "../auth/db.ts";
+import { database, emailOf, liveAt } from "../auth/db.ts";
+import { appOrigin } from "../auth/env.ts";
 import { whoIsAsking } from "../auth/server.ts";
 import { domainFollows } from "../domains/domains.ts";
 import { followQueries } from "../domains/queries.ts";

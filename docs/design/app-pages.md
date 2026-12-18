@@ -1,7 +1,7 @@
 # App pages
 
-The web app's own pages (sign-in at both of its steps, the confirm page behind the email's link,
-`/admin`, the report page, the home placeholder, "Page not found", the Privacy and Terms pages,
+The web app's own pages (the landing page, sign-in at both of its steps, the confirm page behind the email's link,
+`/admin`, the report page, "Page not found", the Privacy and Terms pages,
 the account page with the page after a deletion, the stats page, and `/pro`) are drawn with the studio's design system
 ([studio-ui.md](studio-ui.md)): its tokens, its type and its controls, at a roomier scale for pages
 a person reads and fills in. The pages to come (the dashboard, billing) start from here. [ADR 0009](../adr/0009-one-theme.md) records why there is one theme and no
@@ -71,6 +71,62 @@ both scales.
   and `/privacy`, at 13 / 20 in `--ui-text-3`, underlined (2 px under the text), 12 px apart,
   centred, 24 px under the card or 12 px under the way back. The way back and the footer come
   after the card in the tab order too, as they are seen.
+
+The mark and its name (`Brand`) and the footer's two links (`LegalLinks`) are pieces of their own in
+`Shell.tsx`, which the landing page takes as they are.
+
+## The landing page
+
+Sheet AJ, approved by the founder on 17 December 2026 ([ADR 0027](../adr/0027-landing-page.md)): the
+app's own address, for someone who has never seen Scena, and the first of these pages that is not one
+card in the middle of the window. Its words are `apps/web/landing/messages.ts`.
+
+<img src="app-landing-light.png" alt="The landing page at 1440 px, light: the bar, the hero with the desk's page live in its frame, how it works, free and Pro with /pro's table, the footer" width="560">
+<img src="app-landing-dark.png" alt="The same, dark, the page in the frame dark with it" width="560">
+<img src="app-landing-375.png" alt="The same on a phone, 375 px: one column, the desk under the words at the column's width, the buttons as wide as the column" width="300">
+<img src="app-landing-card.png" alt="Its own link preview image, 1200 by 630: the mark and Scena, the headline, its sentence, and the desk's drawing at the right" width="560">
+
+- One column, 1040 px at most, 32 px gutters (16 on a phone): the bar, the hero, two bands each under
+  a hairline in `--ui-line`, and the footer under one too.
+- **The bar**: `Brand` at the page scale's 15 / 22 at 600; "Sign in" (or "Your account" for someone
+  whose session's cookie is there) at 13 / 20 at 500 in `--ui-text-2`, underlined on hover; 64 px
+  high, 56 on a phone.
+- **The hero**, the words beside the frame (380 px) 48 px apart, down to 801 px; under 801 px one
+  column, the frame under the words, centred: "For illustrators and makers" at 13 / 20 at 500 in
+  `--ui-text-3`; the headline at `--ui-display` (40 / 46, 30 / 36 on a phone) at 600, -0.02em;
+  the sentence at the page scale's 15 / 22 in `--ui-text-2`; the primary button at the page's
+  height, 40 px (44 on a phone or a touch screen), as wide as the column on a phone; the note under
+  it at 13 / 20 in `--ui-text-3`.
+- **The frame**: the desk's sample page, live, in a box of `--ui-panel` with `--ui-r-xl` and
+  `--ui-shadow-page`, 380 px wide or the column's width, and tall enough at that width for the
+  tallest panel a tap opens (the envelope's) with its button whole in it; at rest its foot falls in
+  the gap under the plain list's heading, "Or skip the desk", which shows whole under the empty
+  panel, 7 px or more above the first link's words (805 px at 380, 761 at 343; 808 for any frame
+  under 326 px, which at rest shows some of the list). The page in it never scrolls, at any width: the wheel or a
+  swipe over it moves the landing page, and on a wide screen its plain list and its foot are reached
+  by the keyboard alone. "This is a real page. Tap anything on the desk." under it at 13 / 20 in
+  `--ui-text-3`. It follows light and dark with the page around it.
+- **How it works**: `--ui-xl` at 600; three steps in a row (one under another on a phone), each a
+  circle of `--ui-h-tool` (28 px) drawn in `--ui-control` with its number at 13 / 20 at 600 in
+  `--ui-text-2`, a heading at 15 / 22 at 600 and its sentence in `--ui-text-2`.
+- **Free, and Pro when you want more**: the heading and the sentence (its prices /pro's) in a column
+  of 300 px, the button under them; beside them, in the shell's card look (`--ui-panel`, `--ui-r-xl`,
+  `--ui-shadow-page`, 20 / 24 px inside, 16 on a phone), /pro's own table (`NumbersTable`, `PRO`) and
+  its line under a hairline at 13 / 20 in `--ui-text-3`. Under 801 px the card under the sentence and
+  the button under the card.
+- **The footer**: `Brand` at 13 / 20 in `--ui-text-3`, and `LegalLinks` at the right (under it on a
+  phone), as every app page has them.
+
+The pictures are `pnpm shots`', from the web app's build with the local stack's sign-in, to a
+visitor: the whole page at 1440 px in light and dark, and on a phone; and the image `pnpm
+landing:card` drew. What the sheet does not draw (the tab's name, the description, the frame's name
+and the image's words; the frame's height, that it never scrolls and is empty until its script has
+run; the page at 1024 px and from 481 to 800 px; the four places that follow the theme; the order by
+the keyboard; "Start with a scene" never over someone's work; the note for someone signed in; the
+page's address for search engines) the founder was shown with these four pictures, as thirteen
+undrawn words and cases, and approved on 18 December 2026 ("Approve", to "Approve the landing page's
+undrawn words and cases as built?"; ADR 0027, The words and states the sheet does not draw). The
+"Skip the live page" link offered with them was not taken for now, and is not built.
 
 ## /admin: Activation
 
@@ -574,8 +630,12 @@ the workspace. The legal pages and their links add none: the footer is text-3 on
 2. **One icon for all news.** The design draws an envelope beside "Check your email"; the news
    block uses the information circle for every piece of news, since the same block also says
    "You have signed out".
-3. **The home placeholder says "Scena" twice**, above the card and as its title, because it
-   keeps its words and takes the same shell. It goes when the dashboard replaces it.
+3. **The landing page's sentence and button at the theme's sizes** (item 26). Sheet AJ drew the
+   hero's sentence at 17 / 26 and its button 44 px high on a wide screen, against its own decision
+   that the headline's is the one new size: they are the page scale's 15 / 22 and 40 px (44 on a
+   phone or a touch screen), as the founder was told, and approved as built on 18 December 2026
+   among the page's undrawn cases. (The home placeholder's "Scena" twice, which was this entry,
+   went with the placeholder.)
 4. **/admin's facts.** The approved sheet drew their values at 20 px, which is no size of the
    type scale; they are at `--ui-xl` (24 / 30). It coloured a target's words green or amber; the
    target is the theme's field message, with the check or the warning triangle as well as the

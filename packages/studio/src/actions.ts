@@ -4,7 +4,7 @@
 import { documentKind, isSafeRasterUrl, migrate, validatePage, validateScene, type Layer, type PageDocument, type Part, type SceneDocument, type SlotKind } from "@scena/scene";
 import { layerCenter, renderPage, scaleOf, translateForCenter, type Point } from "@scena/renderer";
 import {
-  CANVASES, FIXED_SCENE, addDrawing, addSample as addSampleDoc, builtInDocs, canTurnOff, defaultLink, deskDocs, freshId, getLayer, hasWork as hasWorkDoc, isBuiltIn, makeClickable, makeDecor,
+  CANVASES, FIXED_SCENE, addDrawing, addSample as addSampleDoc, builtInDocs, canTurnOff, defaultLink, deskDocs, drawings, freshId, getLayer, hasWork as hasWorkDoc, isBuiltIn, makeClickable, makeDecor,
   offeredPalettes, removeLayer,
   reorder as reorderDoc, round, setCanvas as setCanvasDoc, setKind as setKindDoc, setSurface as setSurfaceDoc, slotOf, type Surface,
   moveDrawing as moveDrawingDoc, toggleHidden as toggleHiddenDoc,
@@ -23,7 +23,7 @@ import {
   setTiming, writeFrames, type Timing,
 } from "./frames.ts";
 import { addressOf, blankDocs, store } from "./store.ts";
-import { announce, askFramesChoice, askReplace, closePicker, toast } from "./ui.ts";
+import { announce, askFramesChoice, askReplace, closePicker, openPicker, toast } from "./ui.ts";
 import { clone, download, kb, prettyName } from "./util.ts";
 
 const st = () => store.getSnapshot();
@@ -194,6 +194,19 @@ export async function openBuiltIn(builtIn: SceneDocument): Promise<boolean> {
   store.set({ view: "edit", tab: "layers", playFrames: true, frameAt: 0 });
   closePicker();
   toast(`Opened ${builtIn.name}. Choose a drawing to give it your link.`);
+  return true;
+}
+
+/**
+ * The scene picker, opened by a host as the studio opens (the web app, from its landing page's
+ * "Start with a scene"), and only over the empty start: no drawing on the canvas, nothing of the
+ * person's on the page (hasWork), and no work of theirs set aside in this browser. Anywhere else the
+ * studio opens as it would have, so that the picker never comes up over someone's work. Says
+ * whether it opened.
+ */
+export function openPickerAtStart(): boolean {
+  if (drawings(st().scene).length || hasWork() || st().setAside) return false;
+  openPicker();
   return true;
 }
 

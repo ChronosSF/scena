@@ -62,7 +62,7 @@ import { asPublished } from "../apps/web/publishing/rules.ts";
 import { repoRoot, sleep, type Browser, type Page } from "./cdp.ts";
 import { FIELD } from "./address-checks.ts";
 import { accountPeople, type Stored } from "./autosave-checks.ts";
-import { answerHere, CLIPBOARD_HERE, facesOf, idsIn, input, isFace, originOf, settled } from "./checks.ts";
+import { answerHere, CLIPBOARD_HERE, facesOf, idsIn, input, isFace, originOf, pngSize, settled } from "./checks.ts";
 import { startOutside, workerStore, type StandIns } from "./outside.ts";
 import type { Stack } from "./stack.ts";
 import { FONTS_DIR } from "./typefaces.ts";
@@ -261,11 +261,8 @@ const BADGE_NOW = `(() => { const a = document.querySelector(".foot a"); if (!a)
 
 const sha256 = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 
-/** The tags a page names itself by to link previews, as Chrome reads them from its head. */
-const TAGS = `() => Object.fromEntries([...document.querySelectorAll('meta[property^="og:"], meta[name^="twitter:"]')].map((m) => [m.getAttribute("property") || m.getAttribute("name"), m.getAttribute("content")]))`;
-
-/** A PNG's size from its header ("1200x630"), or "" for anything that is not a PNG. */
-const pngSize = (b: Buffer) => (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) && b.toString("latin1", 12, 16) === "IHDR" ? `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}` : "");
+/** The tags a page names itself by to link previews, as Chrome reads them from its head: a published page's, and the landing page's (tools/landing-checks.ts). */
+export const TAGS = `() => Object.fromEntries([...document.querySelectorAll('meta[property^="og:"], meta[name^="twitter:"]')].map((m) => [m.getAttribute("property") || m.getAttribute("name"), m.getAttribute("content")]))`;
 
 /** The path of the image a page names in its og:image, or null when it names none. */
 const imageOf = (html: Buffer) => { const image = tagOf(html.toString(), "og:image"); return image ? new URL(image).pathname : null; };

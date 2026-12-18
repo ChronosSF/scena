@@ -63,8 +63,15 @@ const REFUSED_FILES = ["apps/web/auth/env.ts", "apps/web/auth/db.ts", "apps/web/
 
 const onDisk = (file: string) => readFileSync(file, "utf8");
 
-/** Every module a client component brings into the browser, and why each refused one was reached. */
-function browserGraph(entries: string[], read = onDisk, exists: (file: string) => boolean = existsSync) {
+/** What a walk refuses: packages by their import, the app's files by their path, and whether reading the environment is one. */
+interface Refused { packages: readonly RegExp[]; files: readonly string[]; env: boolean }
+const IN_THE_BROWSER: Refused = { packages: REFUSED_PACKAGES, files: REFUSED_FILES, env: true };
+
+/**
+ * Every module a client component brings into the browser, and why each refused one was reached;
+ * with `refused` of its own, the modules a page of the server reaches (the landing page's, below).
+ */
+function browserGraph(entries: string[], read = onDisk, exists: (file: string) => boolean = existsSync, refused = IN_THE_BROWSER) {
   const seen = new Set<string>(), problems: string[] = [];
   const walk = (file: string, via: string[]) => {
     if (seen.has(file)) return;
@@ -72,13 +79,13 @@ function browserGraph(entries: string[], read = onDisk, exists: (file: string) =
     const text = read(file);
     const here = rel(file);
     // reaching one is the mistake; what it imports in turn says nothing more
-    if (REFUSED_FILES.includes(here)) { problems.push(`${[...via, here].join(" -> ")}`); return; }
+    if (refused.files.includes(here)) { problems.push(`${[...via, here].join(" -> ")}`); return; }
     // the environment: NODE_ENV is the one value a bundler writes in, and it is not a secret
-    for (const m of text.matchAll(/process\.env\.?([A-Z_]*)/g)) if (m[1] !== "NODE_ENV") problems.push(`${[...via, here].join(" -> ")} reads process.env${m[1] ? `.${m[1]}` : ""}`);
-    if (/NEXT_PUBLIC_/.test(text)) problems.push(`${here} names a NEXT_PUBLIC_ variable, which Next.js writes into the browser's files`);
+    if (refused.env) for (const m of text.matchAll(/process\.env\.?([A-Z_]*)/g)) if (m[1] !== "NODE_ENV") problems.push(`${[...via, here].join(" -> ")} reads process.env${m[1] ? `.${m[1]}` : ""}`);
+    if (refused.env && /NEXT_PUBLIC_/.test(text)) problems.push(`${here} names a NEXT_PUBLIC_ variable, which Next.js writes into the browser's files`);
     for (const { spec, typeOnly } of importsOf(text)) {
       if (typeOnly) continue; // erased: nothing of it reaches the bundle
-      if (REFUSED_PACKAGES.some((r) => r.test(spec))) { problems.push(`${[...via, here].join(" -> ")} imports ${spec}`); continue; }
+      if (refused.packages.some((r) => r.test(spec))) { problems.push(`${[...via, here].join(" -> ")} imports ${spec}`); continue; }
       const next = spec.startsWith(".") ? resolve(dirname(file), spec) : workspaceFile(spec);
       if (!next || !/\.(ts|tsx)$/.test(next) || !exists(next)) continue;
       // a server action module: the browser gets references to its functions, not its imports
@@ -91,7 +98,7 @@ function browserGraph(entries: string[], read = onDisk, exists: (file: string) =
 }
 
 const all = [...sources(join(WEB, "app")), ...sources(join(WEB, "auth")), ...sources(join(WEB, "drafts")), ...sources(join(WEB, "address")), ...sources(join(WEB, "activation")), ...sources(join(WEB, "publishing")), ...sources(join(WEB, "account")), ...sources(join(WEB, "stats")),
-  ...sources(join(WEB, "billing")), ...sources(join(WEB, "domains")), ...sources(join(WEB, "onboard"))];
+  ...sources(join(WEB, "billing")), ...sources(join(WEB, "domains")), ...sources(join(WEB, "onboard")), ...sources(join(WEB, "landing"))];
 const clientEntries = all.filter((f) => directive(readFileSync(f, "utf8")) === "use client");
 
 describe("what the browser gets of the web app", () => {
@@ -197,5 +204,32 @@ describe("what the browser gets of the web app", () => {
     expect(clientEntries.map(rel)).toEqual(expect.arrayContaining(["apps/web/app/account/DomainParts.tsx", "apps/web/app/_ui/CopyButton.tsx"]));
     const { problems } = browserGraph([join(WEB, "app", "probe", "Own.tsx")], (f) => (f.endsWith("Own.tsx") ? `"use client";\nimport { domainQueries } from "../../domains/queries.ts";\nimport { customHostnamesOf } from "../../domains/cloudflare.ts";\nimport { connectFor } from "../../domains/domains.ts";\n` : onDisk(f)), (f) => f.endsWith("Own.tsx") || existsSync(f));
     expect(problems.sort()).toEqual(["apps/web/app/probe/Own.tsx -> apps/web/domains/cloudflare.ts", "apps/web/app/probe/Own.tsx -> apps/web/domains/domains.ts", "apps/web/app/probe/Own.tsx -> apps/web/domains/queries.ts"]);
+  });
+});
+
+describe("the landing page (item 26)", () => {
+  // The studio's code (its package's index: the editor, whatever of it a bundler keeps), Supabase
+  // Auth's client and the session's modules, and the database: none is reached from the landing
+  // page's own module, on the server or in the browser. Who is there is the session's cookie alone
+  // (landing/landing.ts). The arrival's server action (activation/actions.ts) is a request of its own,
+  // which the browser makes after the page has loaded, and the walk stops there as for a browser.
+  const LANDING: Refused = {
+    packages: [/^@scena\/studio$/, /^@scena\/db$/, /^@supabase\//, /^postgres$/, /^drizzle-orm/],
+    files: ["packages/studio/src/index.ts", "apps/web/auth/server.ts", "apps/web/auth/supabase.ts", "apps/web/auth/session.ts", "apps/web/auth/db.ts"],
+    env: false,
+  };
+  const PAGE = join(WEB, "app", "page.tsx");
+
+  test("its modules reach neither the studio's code, nor Supabase Auth or the session's modules, nor the database", () => {
+    const { modules, problems } = browserGraph([PAGE], onDisk, existsSync, LANDING);
+    // the walk did see the page's own parts: the cookie's rule, the live page's renderer, the arrival
+    expect(modules).toEqual(expect.arrayContaining(["apps/web/app/page.tsx", "apps/web/landing/landing.ts", "apps/web/landing/desk.ts", "apps/web/landing/messages.ts", "apps/web/auth/cookie.ts",
+      "apps/web/auth/env.ts", "apps/web/app/Arrival.tsx", "apps/web/app/_ui/Shell.tsx", "packages/renderer/src/index.ts", "packages/scenes/src/index.ts"]));
+    expect(problems).toEqual([]);
+  });
+
+  test("the walk finds the studio's code, and Supabase Auth asked who is there, reached from it", () => {
+    const read = (f: string) => (f === PAGE ? `import { Studio } from "@scena/studio";\nimport { currentAccount } from "../auth/server.ts";\nimport { BUILT_IN_SCENES } from "@scena/scenes";\n` : onDisk(f));
+    expect(browserGraph([PAGE], read, existsSync, LANDING).problems.sort()).toEqual(["apps/web/app/page.tsx -> apps/web/auth/server.ts", "apps/web/app/page.tsx imports @scena/studio"]);
   });
 });

@@ -8,7 +8,8 @@
 import "server-only";
 import { clearDisconnectDay, connectDomain, connectedDomains, domainNamed, domainsOf, domainsToForget, endDomainHolds, forgotAtCloudflare, getPageById, getPageByUser, noteDomainSeen, releaseDomain, setDisconnectDay, takePublishTurn } from "@scena/db";
 import { publicUrl } from "@scena/scene";
-import { appOrigin, database, emailOf, liveAt, planNow } from "../auth/db.ts";
+import { database, emailOf, liveAt, planNow } from "../auth/db.ts";
+import { appOrigin } from "../auth/env.ts";
 import { whoIsAsking } from "../auth/server.ts";
 import { emailing, domainsSetUp, publishingOutside } from "../publishing/env.ts";
 import type { DomainQueries, FollowQueries, NightlyQueries } from "./domains.ts";

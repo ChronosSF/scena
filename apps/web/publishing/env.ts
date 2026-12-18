@@ -6,7 +6,7 @@
 // email's key are here.
 
 import "server-only";
-import { appOrigin } from "../auth/db.ts";
+import { appOrigin } from "../auth/env.ts";
 import { customHostnamesOf, type CustomHostnames } from "../domains/cloudflare.ts";
 import { readCountingConfig, readDomainsConfig, readEmailConfig, readPublishConfig } from "./config.ts";
 import { analyticsOf, mailerOf, outsideOf, type AskAnalytics, type Mailer, type Outside } from "./outside.ts";

@@ -1,0 +1,85 @@
+/* The landing page (sheet AJ; app/page.tsx; docs/adr/0027-landing-page.md): the first of the app's
+   pages that is not one card in the middle of the window, laid out with the theme's tokens alone
+   (@scena/studio/theme.css, docs/design/app-pages.md), at its page scale. One size is its own: the
+   headline's, --ui-display, for it alone (docs/design/studio-ui.md, Type), set here and nowhere else.
+   One column, 1040 px at most; the hero and free and Pro side by side down to 801 px, one above the
+   other below; a phone (480 px and under) as the sheet draws one. */
+.landing {
+  --ui-display: 40px;
+  --ui-display-lh: 46px;
+}
+
+/* the bar, the page's sections and its footer share one column */
+.bar, .column { max-width: 1040px; margin: 0 auto; padding: 0 var(--ui-8); }
+.bar { display: flex; align-items: center; justify-content: space-between; height: calc(var(--ui-12) + var(--ui-4)); }
+.barLink { color: var(--ui-text-2); font-size: var(--ui-md); line-height: var(--ui-md-lh); font-weight: 500; text-decoration: none; }
+.barLink:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* the hero: the words, and beside them the desk's page, live */
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: var(--ui-12); align-items: center; padding: var(--ui-8) 0 calc(var(--ui-12) + var(--ui-4)); }
+.words { display: grid; gap: var(--ui-5); justify-items: start; max-width: 500px; }
+.for { color: var(--ui-text-3); font-size: var(--ui-md); line-height: var(--ui-md-lh); font-weight: 500; }
+.title { font-size: var(--ui-display); line-height: var(--ui-display-lh); font-weight: 600; letter-spacing: -0.02em; }
+.lead { color: var(--ui-text-2); }
+.go { display: grid; gap: var(--ui-2); justify-items: start; margin-top: var(--ui-2); }
+.note { color: var(--ui-text-3); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+.demo { display: grid; gap: var(--ui-3); justify-items: center; }
+/* The frame: 380 px wide, or the column's width where that is less. The frame's page never scrolls
+   for a person (LiveFrame.tsx), so it is tall enough for the sample page's tallest open panel (the
+   envelope's) with its button whole inside it; and at rest its foot falls in the gap under the plain
+   list's heading, "Or skip the desk", which shows whole, above the first link's words. The page's
+   height there grows with its width (its scene keeps its shape), and the heading's place with it.
+   Measured with the page's own typeface at every frame width from 276 to 380 px (and every 4 from
+   240), from 326 px up: the foot 7.7 px or more under the heading's box, 7.4 or more above the first
+   link's words, 18.6 or more under the envelope's button (761 px at 343, 805 at 380). Under 326 px,
+   where the header and the envelope's words take lines more by steps, one height holds the button
+   from 240 px. A browser that knows no container units gets the wide screen's. */
+.view { width: min(100%, 380px); container-type: inline-size; overflow: hidden; border-radius: var(--ui-r-xl); background: var(--ui-panel); box-shadow: var(--ui-shadow-page); }
+.frame { display: block; width: 100%; height: 805px; height: calc(351px + 119.5cqi); border: 0; }
+@container (max-width: 325px) {
+  .frame { height: 808px; }
+}
+
+/* a band: a hairline over it, and room above and below */
+.band { border-top: 1px solid var(--ui-line); padding: calc(var(--ui-12) + var(--ui-2)) 0; }
+.heading { font-size: var(--ui-xl); line-height: var(--ui-xl-lh); font-weight: 600; letter-spacing: -0.01em; }
+
+/* how it works: three steps, each a numbered circle, a heading and a sentence */
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ui-8); margin: var(--ui-6) 0 0; padding: 0; list-style: none; }
+.step { display: grid; gap: var(--ui-2); align-content: start; }
+.n { position: relative; display: grid; place-items: center; width: var(--ui-h-tool); height: var(--ui-h-tool); color: var(--ui-text-2); font-size: var(--ui-md); line-height: var(--ui-md-lh); font-weight: 600; }
+.n svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--ui-control); }
+.stepTitle { margin-top: var(--ui-1); font-size: var(--ui-lg); line-height: var(--ui-lg-lh); font-weight: 600; }
+.stepText { color: var(--ui-text-2); }
+
+/* free and Pro: the words and the button beside /pro's table, in a card as the app's are */
+.pro { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); grid-template-areas: "words card" "go card"; grid-template-rows: auto 1fr; gap: var(--ui-5) var(--ui-12); align-items: start; }
+.proWords { grid-area: words; display: grid; gap: var(--ui-3); }
+.proText { color: var(--ui-text-2); }
+.card { grid-area: card; display: grid; gap: var(--ui-4); padding: var(--ui-5) var(--ui-6); border-radius: var(--ui-r-xl); background: var(--ui-panel); box-shadow: var(--ui-shadow-page); }
+.cardNote { padding-top: var(--ui-3); border-top: 1px solid var(--ui-line); color: var(--ui-text-3); font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+.proGo { grid-area: go; display: grid; justify-items: start; }
+
+/* the footer: the mark, and the links every app page has */
+.foot { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-3); padding: var(--ui-6) 0 var(--ui-8); border-top: 1px solid var(--ui-line); color: var(--ui-text-3); }
+.footBrand { font-size: var(--ui-md); line-height: var(--ui-md-lh); }
+
+/* one column: the desk under the words, the table under its words and the button under the table */
+@media (max-width: 800px) {
+  .hero { grid-template-columns: minmax(0, 1fr); gap: var(--ui-8); }
+  .pro { grid-template-columns: minmax(0, 1fr); grid-template-areas: "words" "card" "go"; grid-template-rows: none; }
+}
+
+/* a phone: the sheet's, its gutters the app's 16 px, the buttons the column's width */
+@media (max-width: 480px) {
+  .landing { --ui-display: 30px; --ui-display-lh: 36px; }
+  .bar, .column { padding: 0 var(--ui-4); }
+  .bar { height: calc(var(--ui-12) + var(--ui-2)); }
+  .hero { padding: var(--ui-5) 0 var(--ui-8); }
+  .go { justify-self: stretch; }
+  .go, .proGo { justify-items: stretch; }
+  .band { padding: var(--ui-8) 0; }
+  .steps { grid-template-columns: minmax(0, 1fr); gap: var(--ui-5); }
+  .card { padding: var(--ui-4); }
+  .foot { flex-direction: column; align-items: flex-start; }
+}

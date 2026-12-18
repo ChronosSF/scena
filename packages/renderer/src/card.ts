@@ -13,15 +13,19 @@
 // (cardCss); and it sets a line whole in one file, so a text is set in a face whose files have every
 // letter of it (setIn).
 //
-// It is @scena/renderer/card, not in the package's index: only the publish function draws an image,
-// and the studio and the edge Worker, which render pages, load none of it or of the faces' card data
-// (@scena/scene/card).
+// It is @scena/renderer/card, not in the package's index: only the publish function draws an image
+// (and the tool that draws the landing page's own, which takes the scene still from here,
+// stillScene), and the studio and the edge Worker, which render pages, load none of it or of the
+// faces' card data (@scena/scene/card).
 
 import { ADDRESS_PREFIX, TEXT_X_HEIGHT, TYPEFACES, type PageDocument, type SceneDocument, type Typeface } from "@scena/scene";
 import { cardFace, cardHas } from "@scena/scene/card";
 import { NAME_LINE, NAME_SPACING, NAME_TILT, TEXT_LINE, cardCss, lightValues, pageFace } from "./css.ts";
 import { esc, num, plain } from "./escape.ts";
 import { CARD, renderParts, resolvePalette } from "./render.ts";
+
+// what a still picture of a scene hides, for the landing page's image too (apps/web/landing/card.ts)
+export { UNSHOWN } from "./css.ts";
 
 /**
  * Sheet K's measures, at 1200 x 630 (tools/out/approved-design/make-serve.ts, card()): the text
@@ -182,6 +186,18 @@ const texts = (lines: string[], x: number, y: number, lead: number) => lines.map
 const font = (set: CardSet, size: number) => `font-family="${esc(set.face.family)}" font-weight="${set.weight}" font-size="${num(size)}"`;
 
 /**
+ * A scene as a picture of it is drawn: still, its boil off and each part's frames left out, so that
+ * a part draws its `asset`, which is frame 1 by the format's rule ("so readers without frame support
+ * show a still drawing"), and two drawings of it are the same: a page's link preview image, and the
+ * landing page's (apps/web/landing/card.ts).
+ */
+export const stillScene = (scene: SceneDocument): SceneDocument => ({
+  ...scene,
+  effects: { ...scene.effects, boil: { ...scene.effects.boil, enabled: false } },
+  layers: scene.layers.map((l) => (l.parts ? { ...l, parts: l.parts.map((p) => ({ ...p, frames: undefined })) } : l)),
+});
+
+/**
  * The page's link preview image as an SVG of 1200 x 630 (CARD), from what the page is rendered
  * from: its palette in its light colours, its typeface, its name, bio and address, and its scene,
  * still (no boil, each frame sequence at its first frame). Text a person typed is escaped.
@@ -223,12 +239,7 @@ export function renderOg(scene: SceneDocument, page: PageDocument, measure: Card
     `<text x="${num(SHEET.left + hostW * size)}" y="${num(y)}" ${font(handle, size)} fill="${esc(v.line!)}">${esc(at)}</text>`);
 
   // the scene, still, in its box as a page's svg fills one (meet, centred), its art in plain rules
-  const still: SceneDocument = {
-    ...scene,
-    effects: { ...scene.effects, boil: { ...scene.effects.boil, enabled: false } },
-    layers: scene.layers.map((l) => (l.parts ? { ...l, parts: l.parts.map((p) => ({ ...p, frames: undefined })) } : l)),
-  };
-  const { svg } = renderParts(still, page);
+  const { svg } = renderParts(stillScene(scene), page);
   const { art } = SHEET;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${CARD.width}" height="${CARD.height}" viewBox="0 0 ${CARD.width} ${CARD.height}">
 <style>

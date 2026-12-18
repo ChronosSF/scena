@@ -17,7 +17,7 @@
 //   browser keeps its cookie, and the next request asks again.
 
 import type { NextRequest } from "next/server";
-import { isSessionCookie } from "./cookie.ts";
+import { holdsSession } from "./cookie.ts";
 import { authConfig } from "./env.ts";
 import { CookieJar, removes, sessionClient } from "./supabase.ts";
 
@@ -30,7 +30,7 @@ export async function renewSession(request: NextRequest): Promise<CookieJar | nu
   const config = authConfig();
   if (!config) return null;
   const cookies = request.cookies.getAll();
-  if (!cookies.some((c) => isSessionCookie(c.name, config.cookie))) return null;
+  if (!holdsSession(cookies, config.cookie)) return null;
 
   const jar = new CookieJar(cookies);
   // Loads the session from the cookie and renews it when it has run out. Nothing here trusts

@@ -47,3 +47,10 @@ export function isSessionCookie(name: string, cookie: SessionCookie): boolean {
   const piece = name.slice(cookie.name.length + 1);
   return name.length > cookie.name.length + 1 && name.slice(0, cookie.name.length + 1) === `${cookie.name}.` && /^(0|[1-9]\d{0,2})$/.test(piece);
 }
+
+/**
+ * Whether a request's cookies hold the session, or a piece of it. Only that the browser sent one: a
+ * session signed out elsewhere still has its cookie, so a page that must know who is asking goes on
+ * to Supabase Auth (server.ts); the landing page goes by this alone (landing/landing.ts).
+ */
+export const holdsSession = (cookies: readonly { name: string }[], cookie: SessionCookie): boolean => cookies.some((c) => isSessionCookie(c.name, cookie));

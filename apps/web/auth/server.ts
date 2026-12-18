@@ -17,7 +17,7 @@ import { welcome } from "../onboard/emails.ts";
 import { sendQueries } from "../onboard/queries.ts";
 import { publishedPage } from "../publishing/decide.ts";
 import type { AuthConfig } from "./config.ts";
-import { isSessionCookie } from "./cookie.ts";
+import { holdsSession } from "./cookie.ts";
 import { database, planNow, profileQueries } from "./db.ts";
 import { authConfig } from "./env.ts";
 import type { AuthProblem, Notice } from "./messages.ts";
@@ -62,7 +62,7 @@ async function ask(): Promise<Asking<Account>> {
   const config = authConfig();
   if (!config) return SIGNED_OUT;
   const all = (await cookies()).getAll();
-  if (!all.some((c) => isSessionCookie(c.name, config.cookie))) return SIGNED_OUT;
+  if (!holdsSession(all, config.cookie)) return SIGNED_OUT;
   // read, never renewed: nothing here can send a renewed cookie to the browser (supabase.ts)
   const { data, error } = await sessionClient(config, new CookieJar(all), { renews: false }).auth.getUser();
   if (error) return unanswered(error) ? UNAVAILABLE : SIGNED_OUT;

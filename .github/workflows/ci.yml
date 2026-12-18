@@ -124,7 +124,7 @@ jobs:
       # Last, so that a page over its budget hides no other check's result. Lighthouse's Node
       # module, five runs a page with its throttling simulated, about three minutes; its reports
       # go to tools/out/budget/, kept below when a step fails
-      - name: Hold four pages to the plan's performance budget, and the README's table to the run
+      - name: Hold four pages and the landing page to the plan's performance budget, and the README's table to the run
         run: pnpm budget
       - name: Keep the screenshots, axe's results and Lighthouse's reports when a check fails
         if: failure()

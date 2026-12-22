@@ -15,6 +15,7 @@ import { allowPublishing, changeHandle, createPage, createUser, dismissReports, 
 import { planOf } from "../account/plan.ts";
 import { handleKey } from "@scena/edge/contract";
 import { PIA_PAGE } from "@scena/scenes";
+import { piaWithMore } from "@scena/scenes/testing";
 import { migrate } from "../../../packages/db/src/migrate.ts";
 import { LINKS_CHECKED_EVERY_HOURS } from "../../../packages/db/src/revisions.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "../../../packages/db/test/database.ts";
@@ -409,6 +410,14 @@ describe("the nightly job's own rules, with stand-ins (publishing/takedown.ts)",
     expect(await nightly(r.q, r.unsafe, r.inTime)).toEqual({ checked: 2, takenDown: 1, unchecked: 0, followed: 0, waiting: 0 });
     expect(takenDown).toEqual(ids.map((pageId) => ({ pageId, by: "check", revision: LIVE, links: listed })));
     expect(r.sent).toEqual([{ to: "pia@example.com", ...EMAIL.checked("pia", listed) }]);
+    // a link not placed is asked about each night too, and takes the page down, named, as a drawing's does (docs/adr/0028-switching-scene.md)
+    stand.unsafe.clear();
+    stand.unsafe.set("https://zines.example/pia", "SOCIAL_ENGINEERING");
+    const more = job([ids[0]!], 0, { published: async () => ({ status: "published", revision: LIVE, at: 0, page: piaWithMore(), before: null }), takeDown: r.q.takeDown });
+    expect(await nightly(more.q, more.unsafe, more.inTime)).toMatchObject({ checked: 1, takenDown: 1 });
+    expect(takenDown.at(-1)).toMatchObject({ links: [{ slot: "shop-2", name: "Zines", url: "https://zines.example/pia" }] });
+    stand.unsafe.clear();
+    stand.unsafe.set(PIA_PAGE.links.shop!.url, "SOCIAL_ENGINEERING");
     // the email fails: logged, the take-down counted, the next page taken down too
     const log = quiet();
     const failing = job(ids, 0, { mail: { send: async () => { throw new Error("Resend answered 500"); } } });

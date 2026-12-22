@@ -9,9 +9,10 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { BACKGROUND_SAMPLES, DESK_SCENE, PIA_PAGE } from "@scena/scenes";
+import { piaWithMore } from "@scena/scenes/testing";
 import { ADDRESS_PREFIX, DEFAULT_TYPEFACE, LIMITS, PAGE_IDS, faceFont, fontFile, typeface, validateScene, type PageDocument, type Part, type SceneDocument } from "@scena/scene";
 import { CLICK_PATH, TIMES_PATH, VIEW_PATH } from "@scena/scene/beacon";
-import { renderNotice, renderPage, renderParts, RUNTIME_JS, RUNTIME_SHA256, type Notice, type RenderOptions } from "../src/index.ts";
+import { renderNotice, renderPage, renderParts, shownLinks, RUNTIME_JS, RUNTIME_SHA256, type Notice, type RenderOptions } from "../src/index.ts";
 import { RUNTIME_BUDGET, buildRuntime } from "../scripts/build-runtime.ts";
 import { stored } from "./stored.ts";
 import { parity } from "../../../tools/parity.ts";
@@ -310,6 +311,42 @@ describe("rendering features", () => {
     const out = renderPage(desk, p).html;
     expect(out).not.toContain('data-k="newsletter"');
     expect((out.match(/class="obj/g) || []).length).toBe(4);
+  });
+
+  test("links not placed (docs/adr/0028-switching-scene.md): last in the plain list, in their order, as any row; one that is off is not on the page; nothing else of the page changes", () => {
+    const list = (out: string) => [...out.matchAll(/<li><a href="([^"]*)" data-k="([^"]*)">(.*?)<\/a><\/li>/g)].map((m) => m.slice(1, 4));
+    const page = piaWithMore(), out = renderPage(desk, page).html, plain = renderPage(desk, pia).html;
+    const more = [["https://zines.example/pia", "shop-2", "Zines"], ["https://murals.example/pia", "murals", 'Walls <span class="ls">· waitlist</span>']];
+    expect(list(out)).toEqual([...list(plain), ...more]);
+    // the runtime has their entries, for a click on a row and a demo's words, with no words that are nowhere on the page
+    const data = JSON.parse(dataBlock(out)), before = JSON.parse(dataBlock(plain));
+    expect(data).toEqual({ ...before, links: { ...before.links, "shop-2": { t: "Zines", d: "", c: "", u: "https://zines.example/pia" }, murals: { t: "Walls", d: "", c: "", u: "https://murals.example/pia" } } });
+    expect(JSON.parse(dataBlock(renderPage(desk, page, { demo: true }).html)).links.murals.m).toBe("Demo only. On a live page this would open murals.example/pia.");
+    for (const kept of ["Talks", "talks.example", "in a few words", "Open Zines", "One wall a year", "pinboard"]) expect(out, kept).not.toContain(kept);
+    // the page is the page without them, but for the rows and the entries
+    const without = (html: string) => html.replace(/<li>.*<\/li>\n?/g, "").replace(dataBlock(html), "");
+    expect(without(out)).toBe(without(plain));
+  });
+
+  test("links not placed are nowhere on a page whose plain list is off, and are the whole list where every drawing's link is", () => {
+    const page = piaWithMore();
+    page.fallbackList.show = false;
+    expect(renderPage(desk, page).html).toBe(renderPage(desk, { ...clone(pia), fallbackList: page.fallbackList }).html);
+    page.fallbackList.show = true;
+    for (const l of Object.values(page.links)) l.enabled = false;
+    expect(shownLinks(desk, page).map((l) => [l.id, l.slot, l.list, l.status])).toEqual([["shop-2", null, "Zines", null], ["murals", null, "Walls", "waitlist"]]);
+    expect(renderPage(desk, page).html).toContain('<nav class="links"');
+  });
+
+  test("a link not placed is held to the safe addresses and escaped, as a drawing's is", () => {
+    const page = piaWithMore();
+    Object.assign(page.notPlaced![0]!, { url: "javascript:alert(1)", title: '<img src=x onerror="alert(1)">' });
+    page.notPlaced![1]!.url = "http://murals.example/pia";
+    const out = renderPage(desk, page).html;
+    expect(out).toContain('<li><a href="#" data-k="shop-2">&lt;img src=x onerror=&quot;alert(1)&quot;&gt;</a></li>');
+    expect(out).toContain('<a href="https://murals.example/pia" data-k="murals">');
+    expect(out).not.toContain("javascript:");
+    expect(dataBlock(out)).not.toContain("<img");
   });
 
   test("studio canvas mode: scoped CSS, editor attributes, no runtime", () => {

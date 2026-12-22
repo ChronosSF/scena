@@ -550,6 +550,12 @@ the preview only, never to the export.
     the plain list, each with its drawing's thumbnail, the eye toggle where the scene lets the
     link be turned off, and a short note for what is still to do ("No address", "Off"). No
     upload, samples, reordering or delete.
+  - **Not placed** (sheet AK; [ADR 0028](../adr/0028-switching-scene.md)): under those rows, while
+    the page has links that came from another scene and have no drawing in this one. The same rows,
+    in the plain list's order, each named by the link's title with what it is for beside it
+    ("Shop"), or "Off" or "No address" as above; where a drawing's thumbnail would be, an empty box
+    with a link's sign (`.layer-thumb.none`). A note under them says that visitors find them in the
+    plain list, while one of them is on, or that they do not, while the plain list is off.
   - The canvas is drawn as the published page, not as an editor canvas: the tap areas are the
     real ones and decorations cannot be picked. A press or Enter on an object selects it, and
     the page's own ring and panel show the selection. There are no handles and no toolbar, and
@@ -561,11 +567,21 @@ the preview only, never to the export.
     slot has them. With nothing selected it is the Page without Lettering, Typeface, Canvas and
     Keyboard, with the palettes the scene offers, and a closing "Scene" note that says whose
     drawing it is and what can be changed.
+  - A link not placed has the same form without a drawing: its title as the heading, "Shop link ·
+    Not placed"; **"Put it on"**, the scene's drawings to choose from; title, description and URL in
+    the same fields (no button text, which a line in the plain list has no place for; the plain-list
+    wording when it has one; the commission status and note when it has them); and **"Remove this
+    link"**, in the danger colour. "Put it on" is drawn as a select and is a menu (`button.select`):
+    choosing puts the link there at once, and an arrow key on a closed `<select>` would choose on
+    the way. The link that was on the drawing takes its place under Not placed. Both are one step to
+    undo. After a put the inspector shows the drawing's form and has the focus; after a removal the
+    next row of the panel has it.
   - The scene name in the bar is text, not a field.
   - On a phone the tabs read Links, and Link or Page, and a link's row opens its form.
 
   The mode is entered by choosing a scene in the scene picker. The scene opens with a new page
-  made from its slots' own wording, not the sample page the picker showed it with.
+  made from its slots' own wording, not the sample page the picker showed it with; or, over another
+  ready-made scene with something typed, with that page (see "Opening another scene").
 - **Fields the page depends on.** A link needs a title, a page needs a name, and an address
   has to be one. Each of these fields keeps what was typed and says what is wrong under it,
   while the document holds something valid: the last title or name, or no address at all (a
@@ -582,7 +598,13 @@ the preview only, never to the export.
   lettering, or words typed on the page) a small dialog asks first, with Cancel and "Open it".
   On an empty, untouched canvas they open at once. The drawings of a ready-made scene are not
   the user's work: with nothing typed on its page, going on to another scene asks nothing, so
-  scenes can be tried one after another. Links typed on one scene are not carried to the next.
+  scenes can be tried one after another.
+  **From one ready-made scene to another** (sheet AK; [ADR 0028](../adr/0028-switching-scene.md))
+  nothing typed is replaced: the name, the words, the colours and the links come along. The same
+  dialog says so, naming the links that go on the new scene's drawings and the ones that have none
+  there, or that each has one; the toast counts them ("Opened Small desk. 3 links are on its
+  drawings; 2 are under Not placed."). Going back gives the page as it was. Undo brings back the
+  earlier scene and its page.
 - **Frames** ([ADR 0002](../adr/0002-frame-animation.md)). A collapsible section under Placement.
   - Before a drawing has frames, the section shows one line of explanation and a dashed "Add
     frames" target. Choose files, or drop them on the section.
@@ -711,7 +733,7 @@ Thin wrappers in `packages/studio/src/components/ui.tsx`, so every surface looks
   region, once.
 
 Focus is a 2 px accent outline with a 2 px offset on everything (`:focus-visible`), inset on list
-rows. Skip links to the canvas and the inspector come first in the tab order.
+rows and on the inspector, which takes it when what it shows has changed under it. Skip links to the canvas and the inspector come first in the tab order.
 
 ## Dependencies
 

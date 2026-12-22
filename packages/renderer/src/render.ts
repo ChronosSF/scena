@@ -6,7 +6,7 @@
 // built-in scenes and uploads alike.
 
 import {
-  ADDRESS_PREFIX, FRAMES, MAT_SHAPE, STATUS_TEXT, STATUS_WORD, fontFile, fragmentProblem, hasSubset, isHandle, isSafeRasterUrl, isUploadedBackground, publicUrl, safeHref, safeId,
+  ADDRESS_PREFIX, FRAMES, MAT_SHAPE, STATUS_TEXT, STATUS_WORD, fontFile, fragmentProblem, hasSubset, isHandle, isSafeRasterUrl, isUploadedBackground, notPlacedIds, publicUrl, safeHref, safeId,
   type Asset, type BBox, type CommissionStatus, type FramePlay, type Layer, type LinkContent, type Palette, type PageDocument, type Part,
   type ProceduralAsset, type SceneDocument, type Slot, type When,
 } from "@scena/scene";
@@ -78,7 +78,7 @@ export interface RenderOptions {
 /** The link preview image (renderOg, card.ts): Open Graph's large card, 1.91 to 1, in PNG. */
 export const CARD = { width: 1200, height: 630, type: "image/png" } as const;
 
-/** Per-slot panel data the runtime reads from <script type="application/json" id="sd">. */
+/** Per-link data the runtime reads from <script type="application/json" id="sd">. */
 export interface RuntimeLink {
   /** title */ t: string;
   /** description */ d: string;
@@ -166,12 +166,14 @@ function linkFor(page: PageDocument | undefined, slot: Slot): ResolvedLink {
 }
 
 /**
- * A link the page shows: its slot, the link as the page has it (the slot's own wording where it
- * has none), the address it opens after safeHref ("" for none), the words of its row in the plain
- * list, and its commission status.
+ * A link the page shows: its id on the page (its slot's, or notPlacedIds' for a link not placed), which
+ * its row, its clicks and whatever is said of it go by; its slot, or null for a link not placed;
+ * the link as the page has it (the slot's own wording where it has none), the address it opens
+ * after safeHref ("" for none), the words of its row in the plain list, and its commission status.
  */
 export interface ShownLink {
-  slot: Slot;
+  id: string;
+  slot: Slot | null;
   link: ResolvedLink;
   href: string;
   list: string;
@@ -181,8 +183,10 @@ export interface ShownLink {
 /**
  * The links the page shows, in the order of its plain list: each slot with a drawing on the board,
  * unless its link is turned off; the scene's list order first, then the rest in the order of their
- * drawings. renderParts draws the page's links from this, and the publish pipeline asks Safe
- * Browsing about these addresses (apps/web/publishing/rules.ts), so the two cannot disagree.
+ * drawings; then the links not placed that are on, in the page's order, while the page shows its
+ * plain list, which is the only place they are (docs/adr/0028-switching-scene.md). renderParts draws
+ * the page's links from this, and the publish pipeline asks Safe Browsing about these addresses
+ * (apps/web/publishing/rules.ts), so the two cannot disagree.
  */
 export function shownLinks(scene: SceneDocument, page: PageDocument | undefined): ShownLink[] {
   const slots = new Map((scene.slots || []).map((s) => [s.id, s]));
@@ -191,15 +195,22 @@ export function shownLinks(scene: SceneDocument, page: PageDocument | undefined)
     if (layer.type !== "object") continue;
     const slot = slots.get(layer.slotId);
     // a slot drawn twice is one link
-    if (!slot || placed.some((p) => p.slot.id === slot.id)) continue;
+    if (!slot || placed.some((p) => p.id === slot.id)) continue;
     const link = linkFor(page, slot);
     if (!link.enabled) continue;
-    placed.push({ slot, link, href: safeHref(link.url), list: link.listLabel || link.title || slot.label, status: slotStatus(slot, link) });
+    placed.push({ id: slot.id, slot, link, href: safeHref(link.url), list: link.listLabel || link.title || slot.label, status: slotStatus(slot, link) });
   }
   // the plain list's order: scene order first, then any remaining placed slots
   const order = [...(scene.fallback?.order || [])];
-  for (const it of placed) if (!order.includes(it.slot.id)) order.push(it.slot.id);
-  return order.map((id) => placed.find((x) => x.slot.id === id)).filter((x) => x !== undefined);
+  for (const it of placed) if (!order.includes(it.id)) order.push(it.id);
+  const ids = notPlacedIds(scene, page), notPlaced = page?.fallbackList?.show === false ? [] : page?.notPlaced ?? [];
+  return [
+    ...order.map((id) => placed.find((x) => x.id === id)).filter((x) => x !== undefined),
+    ...notPlaced.flatMap((l, i): ShownLink[] => {
+      const { origin: _, status, statusNote = "", listLabel = "", ...link } = l;
+      return l.enabled ? [{ id: ids[i]!, slot: null, link: { ...link, status, statusNote, listLabel }, href: safeHref(l.url), list: listLabel || l.title, status: slotStatus(null, l) }] : [];
+    }),
+  ];
 }
 
 function demoMessage(href: string): string {
@@ -482,7 +493,7 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
   const boilOn = !!(boil && boil.enabled);
   const perObject = boilOn && boil.scope !== "scene";
   const shown = shownLinks(scene, page);
-  const shownBy = new Map(shown.map((s) => [s.slot.id, s]));
+  const shownBy = new Map(shown.flatMap((s) => (s.slot ? [[s.id, { ...s, slot: s.slot }] as const] : [])));
   const name = page?.profile?.displayName || "";
 
   const filters: string[] = [];
@@ -563,6 +574,10 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
     if (!editor && geom) hits.push(ringMarkup(geom, "hit", tf ? tf + " " : "").replace("<ellipse ", `<ellipse data-k="${esc(slot.id)}" `).replace("<path ", `<path data-k="${esc(slot.id)}" `));
   }
 
+  // A link not placed has a row in the plain list and no panel: the runtime reads its entry for a
+  // click on the row (its beacon, a demo's words), and no words that are nowhere on the page go out.
+  for (const it of shown) if (!it.slot) links[it.id] = { t: it.list, d: "", c: "", u: it.href, ...(opts.demo ? { m: demoMessage(it.href) } : {}) };
+
   if (boilOn && !perObject) filters.push(filterDef(`${P}boil`));
   if (hits.length) {
     const at = firstNonBg < 0 ? layersOut.length : firstNonBg;
@@ -597,7 +612,7 @@ export function renderParts(scene: SceneDocument, page: PageDocument | undefined
   const showList = page?.fallbackList?.show !== false && shown.length > 0;
   const heading = page?.fallbackList?.heading || scene.fallback?.heading || "All links";
   const list = showList ? `<nav class="links" aria-labelledby="${P}links-h">\n<h2 class="links-h" id="${P}links-h">${esc(heading)}</h2>\n<ul>\n` +
-    shown.map((it) => `<li><a href="${esc(it.href || "#")}" data-k="${esc(it.slot.id)}">${esc(it.list)}${it.status ? ` <span class="ls">· ${STATUS_WORD[it.status]}</span>` : ""}</a></li>`).join("\n") +
+    shown.map((it) => `<li><a href="${esc(it.href || "#")}" data-k="${esc(it.id)}">${esc(it.list)}${it.status ? ` <span class="ls">· ${STATUS_WORD[it.status]}</span>` : ""}</a></li>`).join("\n") +
     `\n</ul>\n</nav>` : "";
 
   let foot = "";

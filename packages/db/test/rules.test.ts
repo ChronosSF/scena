@@ -6,9 +6,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { HANDLE_HOLD_DAYS, HANDLE_MAX, HANDLE_RULE, validatePage } from "@scena/scene";
+import { HANDLE_HOLD_DAYS, HANDLE_MAX, HANDLE_RULE, LIMITS, validatePage } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { activationFunnel, changeHandle, createPage, createUser, handleAvailability, handleProblem, heldHandle, notePublished, noteSeen, noteStep, publicationOf, RESERVED_HANDLES, saveDraft, type Database } from "../src/index.ts";
+import { notPlaced, piaWithMore } from "@scena/scenes/testing";
 import { checkDraft, DRAFT_MAX_BYTES, DRAFT_MAX_DEPTH, withHandle } from "../src/draft.ts";
 import { claimOn, HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 
@@ -243,6 +244,19 @@ describe("a draft is validated before the database is asked anything", () => {
     expect(room).toBeGreaterThan(0);
     expect(stored(room)).toBe(DRAFT_MAX_BYTES);
     expect(padded(room + 1).ok).toBe(false);
+  });
+
+  test("links not placed are part of the draft, kept as they are and held to the validators; a page at every limit has room (docs/adr/0028-switching-scene.md)", () => {
+    const more = piaWithMore(), r = checkDraft(more);
+    expect(r.ok && r.draft.notPlaced).toEqual(more.notPlaced);
+    expect(checkDraft({ ...more, notPlaced: [{ ...more.notPlaced![0], url: "ftp://x" }] })).toEqual({ ok: false, problems: ["notPlaced[0].url: use https:// or mailto:"] });
+    expect(checkDraft({ ...more, notPlaced: [{ ...more.notPlaced![0], title: "Zines\u0000" }] })).toMatchObject({ ok: false, problems: [expect.stringMatching(/^notPlaced\[0\]\.title: contains a character/)] });
+    // every drawing a scene may have and every link not placed, each word at its limit, each address a long one
+    const full = { title: "x".repeat(60), description: "x".repeat(LIMITS.description), cta: "x".repeat(40), url: `https://example.com/${"x".repeat(1000)}`, statusNote: "x".repeat(80), listLabel: "x".repeat(60), status: "open" as const };
+    const was = Array.from({ length: LIMITS.scenesRemembered }, (_, i) => ({ scene: `scene-${i}`, at: "x".repeat(20) })), slots = Array.from({ length: LIMITS.clickable - DESK_SCENE.slots.length }, (_, i) => `more-${i}`);
+    const page = { ...more, links: Object.fromEntries([...DESK_SCENE.slots.map((s) => s.id), ...slots].map((id) => [id, { enabled: true, ...full, origin: { slot: id, kind: "shop", was } }])),
+      notPlaced: Array.from({ length: LIMITS.notPlaced }, () => { const l = notPlaced("Zines", "shop", "shop", full); return { ...l, origin: { ...l.origin, was } }; }) };
+    expect(checkDraft(page)).toMatchObject({ ok: true });
   });
 
   test("a draft nested deeper than any page is refused, however deep, and never runs out of stack", () => {

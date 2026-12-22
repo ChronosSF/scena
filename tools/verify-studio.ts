@@ -1,8 +1,9 @@
 // End-to-end check of the studio in headless Chrome, through real browser input:
 // mouse clicks and drags (Input.dispatchMouseEvent), the file chooser (DOM.setFileInputFiles),
 // the keyboard, and a tap inside the sandboxed preview frame. Then its accessibility: axe in each
-// state, the keyboard alone, reduced motion (a11yChecks, docs/research/a11y-m2.md). Last, work saved
-// on an earlier version of the ready-made desk (versionChecks, docs/adr/0025-scene-versions.md).
+// state, the keyboard alone, reduced motion (a11yChecks, docs/research/a11y-m2.md). Then work saved
+// on an earlier version of the ready-made desk (versionChecks, docs/adr/0025-scene-versions.md). Last,
+// a page going from one ready-made scene to another with its links (switchChecks, docs/adr/0028-switching-scene.md).
 //   node tools/verify-studio.ts                the static build, opened from file:// (run pnpm build first)
 //   node tools/verify-studio.ts http://localhost:5173/   the dev server
 // Screenshots go to tools/out/.
@@ -11,7 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
-import { canonicalJson, type PageDocument } from "@scena/scene";
+import { canonicalJson, rebind, type PageDocument } from "@scena/scene";
 import { BUILT_IN_SCENES, DESK_SCENE, PIA_PAGE, SHIPPED, fingerprint } from "@scena/scenes";
 import { firstDesk, smallDesk } from "@scena/scenes/testing";
 import { FIRST_FACES_HREF, MORE_FACES_HREF } from "@scena/studio/fonts";
@@ -1070,13 +1071,14 @@ const cardSwipe = { list: await page.eval<number>(`document.querySelector(".scen
   inside: Math.max(...(await Promise.all(Array.from({ length: page.frameCount() }, (_, i) => page.frameEval<number>(`scrollY`, i))))) };
 await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
 check("on a phone a swipe that starts on a card's page scrolls the list of cards, not the page in the card", cardSwipe.list > 40 && cardSwipe.inside === 0, cardSwipe);
+const leaving = await page.eval<PageDocument>(`sceneStudio.store.getSnapshot().page`);
 await clickOn(`dialog.picker [data-scene="${second.scene.id}"] [data-ui="scene-use"]`);
 const askedPhone = await page.eval<string>(`(document.querySelector("dialog[open] #replace-h") || {}).textContent || ""`);
 await clickOn('dialog[open] [data-ui="replace-ok"]');
 await sleep(400);
-const onPhone = await page.eval<any>(`({ ...${OPENED}, scroll: document.documentElement.scrollWidth, tabs: [...document.querySelectorAll(".tabs .tab")].map((t) => t.textContent).join(","), tab: sceneStudio.store.getSnapshot().tab })`);
-check("on a phone a chosen scene replaces typed links only after asking, and opens on its list of links",
-  askedPhone === `Open ${second.scene.name}?` && onPhone.picker === false && onPhone.id === second.scene.id && onPhone.rows === second.scene.fallback.order.join() && onPhone.urls === ""
+const onPhone = await page.eval<any>(`({ ...${OPENED}, page: sceneStudio.store.getSnapshot().page, scroll: document.documentElement.scrollWidth, tabs: [...document.querySelectorAll(".tabs .tab")].map((t) => t.textContent).join(","), tab: sceneStudio.store.getSnapshot().tab })`);
+check("on a phone a chosen scene opens over typed links only after asking, on its list of links, with the page brought along by the format's rule",
+  askedPhone === `Open ${second.scene.name}?` && onPhone.picker === false && onPhone.id === second.scene.id && onPhone.rows === second.scene.fallback.order.join() && canonicalJson(onPhone.page) === canonicalJson(rebind(leaving, DESK_SCENE, second.scene)) && onPhone.urls.includes("example.com/letter")
   && onPhone.tabs === "Links,Page" && onPhone.tab === "layers" && onPhone.scroll <= 375 && onPhone.errs.length === 0, { asked: askedPhone, id: onPhone.id, rows: onPhone.rows, tabs: onPhone.tabs, scroll: onPhone.scroll });
 
 // Saved work this build cannot open (a check got stricter since it was saved) is set aside,
@@ -1126,10 +1128,185 @@ check("discarding removes the copy and the menu entry", gone.kept === null && go
 
 await a11yChecks();
 await versionChecks();
+await switchChecks();
 
 await chrome.close();
 console.log(failed() ? `\n${failed()} check(s) failed` : "\nall checks passed");
 process.exit(failed() ? 1 : 0);
+
+/** Pia's desk as sheet AK has it: her five links, titled as there. */
+function sheetPage(): PageDocument {
+  const pia = structuredClone(PIA_PAGE), titles = { portfolio: "Sketchbook", shop: "Prints", commissions: "Commissions", social: "Instagram", newsletter: "Letters from my desk" };
+  for (const [id, title] of Object.entries(titles)) { pia.links[id]!.title = title; delete pia.links[id]!.listLabel; }
+  return pia;
+}
+/** The studio opened on that page, as a browser that saved it opens it. */
+async function onTheDesk() {
+  await page.eval(`sceneStudio.store.flush()`); // a save that waits would go as this page is left, over the one put here
+  await page.call(`(raw) => { localStorage.setItem("scene-studio/v1", raw); }`, JSON.stringify({ scene: DESK_SCENE, page: sheetPage(), sel: null, stash: {} }));
+  await page.goto(target, 1200);
+}
+/** The picker opened with both scenes, and one chosen: the question stands. */
+async function askFor(id: string) {
+  await page.call(`(scenes) => { sceneStudio.openPicker(scenes); }`, twoScenes);
+  await settled(() => page.eval<boolean>(`!!document.querySelector("dialog.picker[open] [data-scene]")`), (there) => there);
+  await clickOn(`dialog.picker [data-scene="${id}"] [data-ui="scene-use"]`);
+}
+async function askForSecond() { await askFor(second.scene.id); }
+
+/**
+ * A page going from one ready-made scene to another with its links (issue 46, sheet AK;
+ * docs/adr/0028-switching-scene.md): Pia's desk opened as the checks' second scene, by the mouse and by
+ * the keyboard, at 1440 and at 375 px. What is expected of the page is the format's own rule (rebind,
+ * packages/scene/test/rebind.test.ts); what is checked here is that a person can do and see each step.
+ */
+async function switchChecks() {
+  const k = keys(page), small = second.scene, there = rebind(sheetPage(), DESK_SCENE, small);
+  const QUESTION = `(() => { const d = [...document.querySelectorAll("dialog[open]")].find((x) => x.querySelector("#replace-h")); return d ? { title: d.querySelector("#replace-h").textContent, text: [...d.querySelectorAll(".dlg-text")].map((p) => p.textContent) } : null; })()`;
+  /** The page, the panel's rows, the section and what the inspector shows, as a person has them. */
+  const HERE = `(() => { const s = sceneStudio.store.getSnapshot(), a = document.activeElement, q = document.querySelector('[data-ui="not-placed"]'), i = document.getElementById("inspector"), said = (sel) => (i.querySelector(sel) || { textContent: "" }).textContent;
+    return { scene: s.scene.id, page: s.page, sel: s.sel, tab: s.tab, toast: document.getElementById("toast").textContent, live: document.getElementById("announce").textContent,
+      focus: a.id || a.getAttribute("data-layer-button") || a.getAttribute("data-ui") || a.tagName, drawn: [...document.querySelectorAll("[data-link-row] .layer-name")].map((n) => n.textContent),
+      loose: q && { rows: [...q.querySelectorAll("li")].map((l) => [...l.querySelectorAll(".layer-name, .layer-note")].map((n) => n.textContent).join(" · ")), count: q.querySelector(".count-badge").textContent, note: q.querySelector(".links-intro").textContent },
+      list: [...document.querySelectorAll("#stage .st-list a")].map((x) => x.textContent), form: { name: said(".insp-title"), meta: said(".insp-meta"), fields: [...i.querySelectorAll("input[name], textarea[name]")].map((f) => f.name + ":" + f.maxLength).join(), hint: said(".field-hint") },
+      errs: sceneStudio.validatePage(s.page, s.scene), hidden: { links: document.getElementById("panel-layers").hidden, form: i.hidden }, sideways: document.documentElement.scrollWidth - innerWidth }; })()`;
+  const here = () => page.eval<any>(HERE);
+  const until = (done: (h: any) => boolean) => settled(here, done);
+  const loose = (h: any): string[] => h.loose?.rows ?? [];
+  const samePage = (a: PageDocument, b: PageDocument) => canonicalJson(a) === canonicalJson(b);
+  const press = (selector: string) => clickOn(selector);
+
+  await look(page, LOOKS[0]);
+  await onTheDesk();
+  await askForSecond();
+  const question = await page.eval<any>(QUESTION);
+  await press('dialog[open] [data-ui="replace-cancel"]');
+  const no = { ...(await here()), picker: !!(await picker()) };
+  await press(`dialog.picker [data-scene="${small.id}"] [data-ui="scene-use"]`);
+  await press('dialog[open] [data-ui="replace-ok"]');
+  const opened = await until((h) => h.scene === small.id && h.toast !== "");
+  check("over a ready-made scene with links, another asks in the sheet's words, naming the links that go on its drawings and the ones that have none there; Cancel changes nothing and leaves the picker; Open it brings the page along, and the toast says how many",
+    question?.title === "Open Small desk?" && JSON.stringify(question.text) === JSON.stringify(["Your name, words, colours and links come with you.", "Three links go on its drawings: Sketchbook, Commissions and Letters from my desk.",
+      "Two have no drawing there: Prints and Instagram. They stay on your page in the plain list until you give them a drawing."])
+    && no.scene === "desk" && samePage(no.page, sheetPage()) && no.picker && samePage(opened.page, there) && opened.errs.length === 0
+    && opened.toast === "Opened Small desk. 3 links are on its drawings; 2 are under Not placed.", { question, toast: opened.toast, errs: opened.errs });
+
+  const list = await axOf(page, '[data-ui="not-placed"] ol');
+  check("the Links panel has the links not placed under the drawings': a list named \"Not placed\", each row by its title with what it is for, and the note; the page on the canvas lists them last",
+    list?.role === "list" && list.name === "Not placed" && loose(opened).join() === "Prints · Shop,Instagram · Social" && opened.loose.count === "2"
+    && opened.loose.note === "These links have no drawing in this scene. Visitors find them in the plain list. Open one to give it a drawing."
+    && opened.list.length === 5 && opened.list.slice(-2).join() === "Prints,Instagram", { list, loose: opened.loose, page: opened.list });
+  await page.eval(`sceneStudio.store.change((s) => { s.page.fallbackList.show = false; })`);
+  const noList = await until((h) => h.list.length === 0);
+  await page.eval(`sceneStudio.store.undo()`);
+  const theme = (h: any) => canonicalJson(h.page.theme), kept = theme(await here());
+  await press('#inspector input[name="palette"][value="teal-sunflower"]');
+  const chosenPalette = theme(await until((h) => h.page.theme.palette === "teal-sunflower"));
+  await page.eval(`sceneStudio.store.undo()`);
+  check("the desk's palette, which the second scene does not offer, is kept for the way back, until another is chosen",
+    kept === canonicalJson({ mode: "auto", palette: "violet-lime", wanted: "riso-pink-yellow" }) && chosenPalette === canonicalJson({ mode: "auto", palette: "teal-sunflower" }), { kept, chosenPalette });
+  check("with the plain list off they are not on the page, and the note says so", noList.list.length === 0 && noList.loose.note === "These links have no drawing in this scene. Visitors do not see them: the plain list is off. Open one to give it a drawing.", noList.loose);
+
+  // one opened by keyboard, its form, and what is typed in it
+  await k.tabTo((f) => f.name === "Prints Shop");
+  await k.press("Enter");
+  const form = await until((h) => h.sel === "link:shop");
+  await typeInto('#inspector [name="link-title"]', "Prints and zines");
+  await typeInto('#inspector [name="url"]', "my shop");
+  const badAddress = await page.eval<string>(`document.querySelector('#inspector [name="url"]').closest(".field").querySelector(".field-msg").textContent`);
+  const emptyRow = loose(await here())[0];
+  await typeInto('#inspector [name="url"]', "shop.example/pia");
+  const typed = await until((h) => h.page.notPlaced[0].url === "shop.example/pia");
+  check("a row opened with Enter shows its form: its name, what it is for, the drawings it can go on, and its title, description and address in a placed link's fields, with their limits and messages; what is typed shows in the row and on the page",
+    form.form.name === "Prints" && form.form.meta === "Shop link · Not placed" && form.form.fields === "link-title:60,link-description:140,url:-1"
+    && form.form.hint === "Cat, Notebook or Envelope. The link that is on the drawing now comes here, to Not placed, so nothing is lost."
+    && badAddress.startsWith("Use a web address (https://…) or an email (mailto:…).") && emptyRow === "Prints and zines · No address" && loose(typed)[0] === "Prints and zines · Shop" && typed.list.at(-2) === "Prints and zines",
+    { form: form.form, badAddress, emptyRow, row: loose(typed)[0], list: typed.list });
+
+  // put on a drawing by keyboard: the two change places, one step to undo
+  await page.eval(`document.querySelector('[data-ui="put-on"]').focus()`);
+  await k.press("Enter");
+  await settled(() => k.focused(), (f) => f.role === "menuitem");
+  await k.press("ArrowDown");
+  const chosen = await settled(() => k.focused(), (f) => f.name === "Notebook");
+  await k.press("Enter");
+  const put = await until((h) => h.focus === "inspector" && h.live !== "");
+  await keyWith("z", "KeyZ", CTRL, 90);
+  const unput = await until((h) => h.sel === "link:shop");
+  await keyWith("z", "KeyZ", CTRL | SHIFT, 90);
+  const reput = await until((h) => h.sel === "sketchbook");
+  check("Put it on, by keyboard: the link goes on the drawing chosen, and the drawing's own takes its place under Not placed; the drawing's form takes the focus, and it is said; Undo takes it back in one step, and Redo puts it there again",
+    chosen.role === "menuitem" && put.sel === "sketchbook" && put.form.name === "Notebook" && put.page.links.portfolio.title === "Prints and zines" && loose(put).join() === "Notebook · Portfolio,Instagram · Social"
+    && put.live === "Prints and zines is on Notebook. Notebook is under Not placed." && put.errs.length === 0 && samePage(unput.page, typed.page) && samePage(reput.page, put.page),
+    { chosen: chosen.name, put: { sel: put.sel, focus: put.focus, live: put.live, loose: loose(put) }, undone: loose(unput), redone: loose(reput) });
+  await keyWith("z", "KeyZ", CTRL, 90);
+
+  // removed by keyboard: the next row has the focus, then the last drawing's, the section gone; undone, each back
+  await until((h) => h.sel === "link:shop");
+  const removes: any[] = [];
+  for (const next of ["link:social", "envelope"]) {
+    await k.tabTo("remove-link");
+    await k.press("Enter");
+    removes.push(await until((h) => h.focus === next && h.live.startsWith("Removed")));
+    if (next === "link:social") await k.press("Enter"); // the row that has the focus now, opened
+  }
+  await keyWith("z", "KeyZ", CTRL, 90);
+  await keyWith("z", "KeyZ", CTRL, 90);
+  const back = await until((h) => loose(h).length === 2);
+  check("Remove this link, by keyboard: it goes from the page and the plain list, the next row takes the focus, and it is said; with the last the section goes, and the last drawing's row has the focus; Undo brings each back",
+    removes[0]!.focus === "link:social" && loose(removes[0]).join() === "Instagram · Social" && removes[0]!.live === "Removed Prints and zines." && !removes[0]!.list.includes("Prints and zines")
+    && removes[1]!.focus === "envelope" && removes[1]!.loose === null && !("notPlaced" in removes[1]!.page) && samePage(back.page, typed.page), { first: { focus: removes[0]!.focus, loose: loose(removes[0]), live: removes[0]!.live }, last: { focus: removes[1]!.focus, loose: removes[1]!.loose }, back: loose(back) });
+
+  // the canvas's own list opens one; a reload keeps the page and the link that is open
+  await press('#stage .st-list a[data-k="social"]');
+  await sleep(500); // the save that follows
+  await page.goto(target, 1200);
+  const reloaded = await here();
+  check("a press on its line in the canvas's plain list opens it, and a reload opens the page with the links not placed, and that one, as they were", reloaded.sel === "link:social" && reloaded.form.name === "Instagram" && samePage(reloaded.page, typed.page), { sel: reloaded.sel, form: reloaded.form.name });
+
+  // the published page's own script, in the Preview: a press on the line says where it would go
+  await press('[data-ui="view-preview"]');
+  await settled(() => Promise.resolve(page.frameCount()), (n) => n > 0);
+  const toast = await settled(() => page.frameEval<string>(`(() => { const a = document.querySelector('nav.links a[data-k="shop"]'); if (a) a.click(); return (document.getElementById("toast") || {}).textContent || ""; })()`), (t) => t !== "");
+  await press('[data-ui="view-edit"]');
+  check("the page's script knows the link by its line: pressed in the Preview, it says where it would go", toast === "Demo only. On a live page this would open shop.example/pia.", toast);
+
+  // home again: every link fits, and the desk's page is the one that left, with what was typed on the way
+  await askFor("desk");
+  const homeQuestion = await page.eval<any>(QUESTION);
+  await press('dialog[open] [data-ui="replace-ok"]');
+  const home = await until((h) => h.scene === "desk" && h.toast.startsWith("Opened Illustrator"));
+  const expected = sheetPage();
+  Object.assign(expected.links.shop!, { title: "Prints and zines", url: "shop.example/pia" });
+  check("back on the desk, the question in its other form; every link is on the drawing it left, with what was typed on the way, and the page is to the letter the one that left; no section",
+    JSON.stringify(homeQuestion) === JSON.stringify({ title: "Open Illustrator's desk?", text: ["Your name, words, colours and links come with you. Each of your five links goes on one of its drawings."] })
+    && samePage(home.page, expected) && home.loose === null && home.toast === "Opened Illustrator's desk with your 5 links.", { homeQuestion, toast: home.toast });
+  await page.eval(`document.activeElement.blur()`);
+  await keyWith("z", "KeyZ", CTRL, 90);
+  const undone = await until((h) => h.scene === small.id);
+  check("Undo brings the earlier scene and its page back whole", samePage(undone.page, typed.page) && loose(undone).length === 2, loose(undone));
+
+  // a phone: the section on the Links tab, a row opening the Link tab, and the way back from a removal
+  await look(page, LOOKS[2]);
+  await press("#tab-layers");
+  const tabLinks = await here();
+  await press('[data-not-placed="shop"] .layer-main');
+  const tabForm = await until((h) => h.hidden.links && !h.hidden.form);
+  await press('[data-ui="put-on"]');
+  await press('[data-put-on="commissions"]');
+  const phonePut = await until((h) => h.sel === "envelope");
+  const status = await page.eval<string>(`(document.querySelector('[data-not-placed="commissions-2"]') || { textContent: "" }).textContent`);
+  await press("#tab-layers");
+  await press('[data-not-placed="commissions-2"] .layer-main');
+  const commission = await page.eval<any>(`({ status: (document.querySelector('#inspector input[type="radio"]:checked') || {}).value, note: (document.querySelector('#inspector [name="status-note"]') || {}).value })`);
+  await press('[data-ui="remove-link"]');
+  const phoneRemoved = await until((h) => h.tab === "layers" && h.focus === "link:social");
+  check("at 375 px: the section is on the Links tab; a row opens its form on the Link tab; put on the envelope, the commission link comes to Not placed with its status and note; removed, the Links tab is back with the focus on the next row; nothing goes sideways",
+    !tabLinks.hidden.links && loose(tabLinks).length === 2 && tabForm.form.name === "Prints and zines" && phonePut.form.name === "Envelope" && !phonePut.hidden.form && status === "CommissionsCommissions"
+    && commission.status === "open" && commission.note === "Booking for spring 2027." && !phoneRemoved.hidden.links && loose(phoneRemoved).join() === "Instagram · Social"
+    && [tabLinks, tabForm, phonePut, phoneRemoved].every((h) => h.sideways <= 0), { status, commission, focus: phoneRemoved.focus, loose: loose(phoneRemoved) });
+  await look(page, LOOKS[0]);
+}
 
 /**
  * Work saved on the desk as it first shipped, before the cat's name changed, opened after it
@@ -1374,9 +1551,26 @@ async function a11yChecks() {
     && (tab.ui === "tab-inspect" ? tabbed.inspector && !tabbed.layers : tabbed.layers && !tabbed.inspector), { firstTab, tab, tabbed });
   await look(page, LOOKS[0]);
 
-  check("every menu's every item can be pressed, on top and whole where its list is drawn (the empty canvas's \"Add a sample\", the panel's Samples, the bar's More, a drawing's More, a background's More), at 1440 and 375 px, light and dark",
+  // the desk's page opened as the second scene (sheet AK): the question over the picker, then the links
+  // not placed in the panel, and one opened, its "Put it on" a menu
+  await onTheDesk();
+  await askForSecond();
+  await axeAll("question of another scene");
+  await clickOn('dialog[open] [data-ui="replace-ok"]');
+  await page.eval(`sceneStudio.store.set({ tab: "layers" })`);
+  await axeAll("links not placed");
+  await clickOn('[data-not-placed="shop"] .layer-main');
+  await axeAll("a link not placed");
+  await menuEverywhere("a link not placed's drawings", '[data-ui="put-on"]');
+  await page.goto(target, 1200); // the walk starts from the top, the link still open
+  const looseWalk = await k.walk();
+  check("the keyboard with a link not placed open: Tab reaches its row, the drawings to put it on, its fields and Remove this link, each named and showing the focus",
+    unclear(looseWalk).length === 0 && ["put-on", "remove-link"].every((ui) => looseWalk.some((f) => f.ui === ui)) && looseWalk.some((f) => f.role === "button" && f.name === "Prints Shop")
+    && looseWalk.some((f) => f.ui === "put-on" && f.name === "Put it on Choose a drawing…"), { stops: looseWalk.length, unclear: unclear(looseWalk), named: looseWalk.filter((f) => f.ui === "put-on").map((f) => f.name) });
+
+  check("every menu's every item can be pressed, on top and whole where its list is drawn (the empty canvas's \"Add a sample\", the panel's Samples, the bar's More, a drawing's More, a background's More, a link not placed's \"Put it on\"), at 1440 and 375 px, light and dark",
     Object.keys(menus).length === 0, menus);
-  check("axe finds nothing in the studio (empty, a drawing chosen, a background chosen, each menu open, the Export dialog, the scene picker and a card's page, the desk's links and a link's form, Preview and the page in it), at 1440 and 375 px, light and dark",
+  check("axe finds nothing in the studio (empty, a drawing chosen, a background chosen, each menu open, the Export dialog, the scene picker and a card's page, the desk's links and a link's form, Preview and the page in it, the question of another scene, links not placed and one opened), at 1440 and 375 px, light and dark",
     Object.keys(found).length === 0, found);
 
   // reduced motion: what opens, opens at once; with motion, the same dialog animates, which shows the check can see it

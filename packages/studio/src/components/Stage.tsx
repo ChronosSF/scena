@@ -11,7 +11,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { layerBBox, layerCenter, layerToCanvas, renderParts, scaleOf, slotStatus, transformAttr, translateForCenter, type Point } from "@scena/renderer";
 import { store, useStudio } from "../store.ts";
-import { getLayer, isBuiltIn, round, slotOf } from "../model.ts";
+import { getLayer, isBuiltIn, notPlacedLinks, round, slotOf } from "../model.ts";
 import * as actions from "../actions.ts";
 import { announce } from "../ui.ts";
 import { useDocumentHidden, useReducedMotion } from "../hooks.ts";
@@ -268,7 +268,7 @@ export function Stage({ scale = 1 }: { scale?: number }) {
     if (el && id && svgHost.current?.contains(el) && id !== store.getSnapshot().sel) store.select(id);
   }
 
-  // Links inside the canvas never navigate; list entries select their drawing.
+  // Links inside the canvas never navigate; list entries select their drawing, or their link not placed.
   function onClick(e: MouseEvent<HTMLElement>) {
     const a = (e.target as Element).closest("a");
     if (!a) {
@@ -278,8 +278,8 @@ export function Stage({ scale = 1 }: { scale?: number }) {
     }
     e.preventDefault();
     const k = a.dataset.k;
-    const target = k && scene.layers.find((l) => l.type === "object" && l.slotId === k);
-    if (target) store.select(target.id);
+    const target = k && scene.layers.find((l) => l.type === "object" && l.slotId === k), loose = notPlacedLinks(scene, page).find((l) => l.id === k);
+    if (target) store.select(target.id); else if (loose) store.select(loose.sel);
   }
 
   // ------------------------------------------------------------ overlay

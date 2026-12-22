@@ -148,6 +148,8 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 /* ------------------------------------------------------------------ panels and sections */
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-2); height: 40px; padding: 0 var(--ui-2) 0 var(--ui-4); }
 .panel-title { font-size: var(--ui-md); font-weight: 600; }
+/* the inspector takes the focus when what it shows changes under it (Page settings brings the page back, a link is put on a drawing); it meets the screen's edges, so the ring is inside */
+.panel-right:focus-visible { outline-offset: -2px; }
 .section { padding: var(--ui-3) var(--ui-4) var(--ui-4); border-top: 1px solid var(--ui-line); }
 .section:first-child { border-top: 0; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-2); min-height: var(--ui-h-control); margin-bottom: var(--ui-2); }
@@ -228,6 +230,8 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 .layer-thumb { display: grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: var(--ui-r-sm); background: var(--ui-field); box-shadow: inset 0 0 0 1px var(--ui-line); overflow: hidden; }
 .layer-thumb svg { display: block; width: 22px; height: 22px; overflow: visible; }
 .layer-thumb > .lucide, .insp-head .layer-thumb > .lucide { width: 14px; height: 14px; color: var(--ui-text-3); }
+/* a link not placed: no drawing to show, so the box alone, with the link's sign (sheet AK) */
+.layer-thumb.none { background: transparent; }
 .layer-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .layer-badge { display: inline-flex; align-items: center; gap: 3px; flex: none; height: 18px; padding: 0 5px; border-radius: var(--ui-r-sm); background: var(--ui-accent-soft); color: var(--ui-accent-text); font-size: var(--ui-xs); font-weight: 500; }
 .layer-badge .lucide { width: 11px; height: 11px; }
@@ -261,6 +265,11 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 .empty-layers { padding: var(--ui-4); color: var(--ui-text-3); font-size: var(--ui-sm); line-height: var(--ui-sm-lh); }
 .panel-foot { padding: var(--ui-3) var(--ui-4) var(--ui-4); border-top: 1px solid var(--ui-line); font-size: var(--ui-sm); color: var(--ui-text-3); }
 .links-intro { padding: 0 var(--ui-4) var(--ui-3); font-size: var(--ui-sm); line-height: var(--ui-sm-lh); color: var(--ui-text-2); }
+/* a choice made as a menu ("Put it on"): the theme's select, on a button */
+button.select { text-align: left; }
+/* under "Not placed" the note belongs to the rows above it */
+.not-placed .layers { padding-bottom: var(--ui-1); }
+.not-placed .links-intro { padding-top: var(--ui-1); }
 .link-btn { padding: 0; border: 0; background: none; color: var(--ui-accent-text); font-weight: 500; cursor: pointer; }
 .link-btn:hover { text-decoration: underline; text-underline-offset: 2px; }
 
@@ -525,8 +534,6 @@ dialog.picker[open] { display: flex; flex-direction: column; }
   .app[data-view="preview"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--ui-h-bar) auto 40dvh minmax(0, 1fr); grid-template-areas: "bar" "note" "work" "sheet"; }
   .panel-left, .panel-right { grid-area: sheet; border: 0; }
   .app[data-view="preview"] .panel-right { border-top: 1px solid var(--ui-line); }
-  /* the panel takes the focus when Page settings brings the page back; here it meets the screen's edges, so the ring is inside */
-  .app[data-view="preview"] .panel-right:focus-visible { outline-offset: -2px; }
   .panel[hidden] { display: none; }
   /* the row (a region, App.tsx), and the tabs in it, side by side */
   .tabs { grid-area: tabs; display: flex; align-items: center; padding: 0 var(--ui-2); background: var(--ui-panel); border-top: 1px solid var(--ui-line); border-bottom: 1px solid var(--ui-line); }

@@ -86,7 +86,7 @@ Rationale: the scene is the hook, so people should touch it before giving an ema
 
 - Picker cards are live renderers of the scene with sample content, not screenshots, so the boil and the tap behaviour are visible before choosing.
 - Each card lists its slots in plain words ("Portfolio, Shop, Commissions, Social, Newsletter") and the audience it was drawn for.
-- Switching scene later keeps content: slots are matched by `kind` (portfolio → portfolio), then by order; unmatched links are kept in a "not placed" list and shown only in the fallback text list until assigned. Nothing is lost.
+- Switching scene later keeps content: slots are matched by `kind` (portfolio → portfolio), then by order; unmatched links are kept in a "not placed" list and shown only in the fallback text list until assigned. Nothing is lost. Built in item 30 (sheet AK, [ADR 0028](adr/0028-switching-scene.md)), and seen by people once a second scene ships.
 
 ### 2.3 Editing links
 
@@ -225,13 +225,15 @@ type PageDocument = {
   scene: { id: string; version: string };            // pinned
   handle: string;
   profile: { displayName: string; bio: string };
-  theme: { palette: string; mode: "auto" | "light" | "dark" };
+  theme: { palette: string; mode: "auto" | "light" | "dark"; wanted?: string };
   motion: "auto" | "reduced" | "off";
   links: Record<string /* slotId */, {
     enabled: boolean;
     title: string; description: string; cta: string; url: string;
     status?: "open" | "closed" | "waitlist"; statusNote?: string;
+    origin?: { /* where it was in the scenes before */ };
   }>;
+  notPlaced?: Link[];                                  // no drawing in this scene; the plain list alone (ADR 0028)
   fallbackList: { show: boolean; heading?: string };
   seo: { title?: string; description?: string };
   badge: boolean;                                      // set by the server from the plan at publish

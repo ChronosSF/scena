@@ -164,6 +164,14 @@ export const LIMITS = {
   displayName: 40,
   bio: 120,
   description: 140,
+  /**
+   * links a page keeps that have no drawing in its scene: twice the most a scene has room for
+   * (clickable), so that a page with every one of them full, addresses of a thousand characters
+   * among it, is within the largest draft an account keeps (packages/db, DRAFT_MAX_BYTES)
+   */
+  notPlaced: 16,
+  /** the scenes a link remembers where it was in (LinkOrigin, was) */
+  scenesRemembered: 8,
   /** frames per animated part: warn above framesSoft, error above frames */
   framesSoft: 4,
   frames: 6,

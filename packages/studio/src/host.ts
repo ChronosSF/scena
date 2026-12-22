@@ -93,11 +93,12 @@ export interface StudioControl {
   /** Says `text` once, as the studio says its own news: a toast, and the live region. */
   say(text: string, tone?: "" | "error"): void;
   /**
-   * Brings up the link of `slot`, as a press on its row in the Links list does: its drawing
-   * selected, its form in the inspector with the focus in its title (the web app: a row of "This
-   * page cannot be published yet"). A slot the scene does not have selects nothing.
+   * Brings up a link by its id on the page (its slot's, or its own for a link not placed), as a
+   * press on its row in the Links list does: its drawing, if it has one, selected, its form in the
+   * inspector with the focus in its title (the web app: a row of "This page cannot be published
+   * yet"). An id the page has no link for selects nothing.
    */
-  select(slot: string): void;
+  select(id: string): void;
 }
 
 /**

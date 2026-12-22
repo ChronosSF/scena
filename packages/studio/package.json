@@ -9,6 +9,7 @@
     "./fonts": "./src/fonts.ts",
     "./policy": "./src/policy.ts",
     "./saved": "./src/saved.ts",
+    "./words": "./src/words.ts",
     "./studio.css": "./src/studio.css",
     "./theme.css": "./src/theme.css"
   },

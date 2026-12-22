@@ -9,8 +9,9 @@
 // Not here: a palette kept for paid plans (item 27). docs/adr/0014-publish-pipeline.md
 
 import { shownLinks } from "@scena/renderer";
-import { validatePage, type PageDocument, type SceneDocument } from "@scena/scene";
+import { notPlacedIds, validatePage, type PageDocument, type SceneDocument } from "@scena/scene";
 import { BUILT_IN_SCENES } from "@scena/scenes";
+import { linkName } from "@scena/studio/words";
 import type { Plan } from "../account/plan.ts";
 
 /**
@@ -40,20 +41,29 @@ export const asPublished = (draft: PageDocument, address: string, plan: Plan = "
 /** The ready-made scene a page is on, as this build has it, or null for one it does not have. */
 export const sceneOf = (page: PageDocument): SceneDocument | null => BUILT_IN_SCENES.find((b) => b.scene.id === page.scene?.id)?.scene ?? null;
 
+/** What the person knows a link not placed by, as the studio names it, from its id on the page; null for any other id. */
+function looseName(scene: SceneDocument, page: PageDocument, id: string): string | null {
+  const link = page.notPlaced?.[notPlacedIds(scene, page).indexOf(id)];
+  return link ? linkName(link) : null;
+}
+
 /**
  * The links the page shows, in the order of its plain list: the renderer's own list (shownLinks,
  * which renderParts draws from), with each link's title (a slot with no link yet has its own
- * wording), the name the person knows it by, and the address it opens, "" for none.
+ * wording), the name the person knows it by, and the address it opens, "" for none. The links not
+ * placed on a drawing are among them, last, by the ids they have on the page, wherever a visitor can
+ * follow them: so they need a title and an address, are asked about at Web Risk by a publish and by
+ * the nightly check, and have their rows on the stats page, as any link. docs/adr/0028-switching-scene.md
  */
 export function linksShown(scene: SceneDocument, page: PageDocument): { slot: string; name: string; title: string; href: string }[] {
-  return shownLinks(scene, page).map(({ slot, link, href }) => {
+  return shownLinks(scene, page).map(({ id, slot, link, href }) => {
     const title = link.title.trim();
-    return { slot: slot.id, name: title || slot.label, title, href };
+    return { slot: id, name: title || (slot?.label ?? looseName(scene, page, id) ?? id), title, href };
   });
 }
 
-// "links[\"shop\"].description: 141 characters…": the slot a validator's message is about
-const LINK_PATH = /^links\["([A-Za-z0-9_-]+)"\]/;
+// "links[\"shop\"].description: 141 characters…", "notPlaced[0].description: …": the link a validator's message is about
+const LINK_PATH = /^(?:links\["([A-Za-z0-9_-]+)"\]|notPlaced\[(\d+)\])/;
 
 /** What stops the page from being published, before anything is asked outside: an empty list when nothing does. */
 export function stopsOf(page: PageDocument): Stop[] {
@@ -66,10 +76,10 @@ export function stopsOf(page: PageDocument): Stop[] {
   ]);
   // the handle is the account's address, checked where it is given (packages/db): any one will do here
   for (const problem of validatePage({ ...page, handle: "page" }, scene)) {
-    const slot = LINK_PATH.exec(problem)?.[1] ?? null;
+    const [, drawn, at] = LINK_PATH.exec(problem) ?? [], slot = drawn ?? (at ? notPlacedIds(scene, page)[Number(at)] : null) ?? null;
     // an empty title is said once, as the row above
     if (slot && stops.some((s) => s.slot === slot && s.kind === "no-title") && problem.includes("].title:")) continue;
-    stops.push({ kind: "rule", slot, name: slot ? links.find((l) => l.slot === slot)?.name ?? scene.slots.find((s) => s.id === slot)?.label ?? slot : null, problem });
+    stops.push({ kind: "rule", slot, name: slot ? links.find((l) => l.slot === slot)?.name ?? looseName(scene, page, slot) ?? scene.slots.find((s) => s.id === slot)?.label ?? slot : null, problem });
   }
   return stops;
 }

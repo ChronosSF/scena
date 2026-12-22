@@ -93,9 +93,10 @@ function typefaces(): Plugin {
  * runtime may execute, both named by hash. Inline handlers, javascript: URLs and eval do not
  * run, and nothing loads from anywhere but the places listed.
  *
- * One visible effect: a dropped SVG that carries inline handlers logs a refusal per handler in
- * the console as the file is parsed. That parse is into an inert document, before the sanitiser
- * strips them, so nothing was going to run; the log is the policy saying so.
+ * One visible effect, in some versions of Chrome (158 does it, 159 does not): a dropped SVG that
+ * carries inline handlers logs a refusal per handler in the console as the file is parsed. That
+ * parse is into an inert document, before the sanitiser strips them, so nothing was going to run;
+ * the log is the policy saying so.
  *
  * Build only: the dev server needs inline scripts for hot reload. It has to run after
  * vite-plugin-singlefile, because the hash is of the inlined script: that plugin's hook is

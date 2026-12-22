@@ -309,7 +309,7 @@ export function publishingPeople(h: ReturnType<typeof accountPeople>, here: Publ
   async function visit(url: string, { asBrowser = false } = {}) {
     const context = await chrome.newContext();
     const page: Page = await chrome.newPage(context);
-    await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
     if (asBrowser) await page.send("Emulation.setUserAgentOverride", { userAgent: (await page.call<string>(`() => navigator.userAgent`)).replace("HeadlessChrome/", "Chrome/") });
     await page.send("Network.enable");
     type Paused = { requestId: string; request: { url: string; method: string; headers: Record<string, string>; postData?: string } };

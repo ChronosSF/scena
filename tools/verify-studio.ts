@@ -213,14 +213,14 @@ check("arrow keys nudge the focused drawing", Math.round((after.x - before.x) * 
 const dropAt = await page.eval<[number, number]>(`(() => { const r = document.querySelector("#stage .desk").getBoundingClientRect(); return [r.x + r.width * 0.3, r.y + r.height * 0.3]; })()`);
 const dragData = { items: [], files: [fixture("malicious.svg")], dragOperationsMask: 1 };
 // The file is parsed into an inert document before the sanitiser reads it. Its inline handlers
-// can never run there, but the build's Content Security Policy refuses them as they are parsed
-// and logs each refusal: expected in this step, and only in this step.
+// can never run there, but Chrome 158 still holds them to the build's Content Security Policy as
+// they are parsed and logs each refusal (159 does not): allowed in this step, and only in this
+// step. That the policy refuses them is asked further down, where they could run.
 const hostileFrom = page.logs.length;
 for (const type of ["dragEnter", "dragOver", "drop"]) await page.send("Input.dispatchDragEvent", { type, x: dropAt[0], y: dropAt[1], data: dragData });
 await sleep(1200);
 const hostileTo = page.logs.length;
 const HANDLER_REFUSED = /inline event handler.*Content Security Policy/i;
-const hostileRefusals = page.logs.slice(hostileFrom, hostileTo).filter((l) => HANDLER_REFUSED.test(l)).length;
 const landed = await page.eval<[number, number] | null>(`(() => { const el = document.querySelector('#stage [data-layer="malicious"]'); if (!el) return null; const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
 check("a file dropped on the canvas lands where it was dropped", !!landed && Math.hypot(landed[0] - dropAt[0], landed[1] - dropAt[1]) < 40, { dropAt, landed });
 const evil = await page.eval<string>(`Object.values(sceneStudio.store.getSnapshot().scene.assets).filter((a) => a.id.startsWith("malicious")).map((a) => a.src).join(" ")`);
@@ -536,7 +536,23 @@ if (process.argv[2] && !policy) console.log("SKIP  Content Security Policy check
 else {
   check("the build names its scripts by hash in a Content Security Policy",
     /default-src 'none'/.test(policy) && /script-src 'sha256-[^;]+/.test(policy) && !/script-src[^;]*'unsafe-(inline|eval)'/.test(policy), policy.slice(0, 90));
-  check("the policy refused the hostile drawing's handlers as the file was parsed", hostileRefusals > 0, { refusals: hostileRefusals });
+  // The hostile drawing as its file holds it, put into the studio's own document as if the sanitiser
+  // had missed all of it, and each event its handlers wait for sent to them.
+  const hostile = await page.call<{ handlers: number; refused: number; ran: string[] }>(`(markup) => new Promise((done) => {
+    let refused = 0;
+    const ran = [], alertBefore = window.alert;
+    const hear = (e) => { if (e.violatedDirective === "script-src-attr") refused++; };
+    document.addEventListener("securitypolicyviolation", hear);
+    window.alert = (said) => { ran.push(said); };
+    const d = document.createElement("div");
+    d.innerHTML = markup;
+    document.body.append(d);
+    const handlers = [...d.querySelectorAll("*")].flatMap((el) => el.getAttributeNames().filter((n) => n.startsWith("on")).map((n) => [el, n.slice(2)]));
+    for (const [el, type] of handlers) el.dispatchEvent(new Event(type));
+    setTimeout(() => { d.remove(); window.alert = alertBefore; document.removeEventListener("securitypolicyviolation", hear); done({ handlers: handlers.length, refused, ran }); }, 500);
+  })`, readFileSync(fixture("malicious.svg"), "utf8"));
+  check("the policy refuses every handler of the hostile drawing were its markup to reach the studio, and none runs",
+    hostile.handlers > 0 && hostile.refused >= hostile.handlers && hostile.ran.length === 0, hostile);
   const probe = await page.eval<{ ran: boolean; blocked: string }>(`new Promise((done) => {
     let blocked = "";
     document.addEventListener("securitypolicyviolation", (e) => { blocked = e.violatedDirective; }, { once: true });
@@ -903,7 +919,8 @@ const reopened = await page.eval<any>(`(() => { const s = sceneStudio.store.getS
 check("work left with a half-typed address opens again after a reload", reopened.dialog === false && reopened.license === "builtin" && reopened.social === "" && reopened.commission === "waitlist"
   && reopened.save === "saved" && reopened.aside === null, reopened);
 
-await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+// the scale left at 1: from here the page holds the preview's frame and the picker's (Page.send, cdp.ts)
+await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
 await sleep(500);
 await clickOn("#tab-layers");
 await clickOn('[data-link-row="shop"] .layer-main');

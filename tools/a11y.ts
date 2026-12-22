@@ -77,10 +77,10 @@ export const LOOKS = [{ width: 1440, dark: false }, { width: 1440, dark: true },
  * a turn to take it: what listens to a media query is told in a frame (the studio, whose panels
  * become tabs under 900 px and whose Preview makes its frame again), and what it then changes is
  * drawn in the next. A page that draws no frame (one behind another), or is on its way to another
- * address, is not waited for.
+ * address, is not waited for. A phone's scale is left at 1, for the frames in the page (Page.send, cdp.ts).
  */
 export async function look(page: Page, { width, dark }: { width: number; dark: boolean }, reduce = true): Promise<void> {
-  await page.send("Emulation.setDeviceMetricsOverride", width < 768 ? { width, height: 812, deviceScaleFactor: 2, mobile: true } : { width, height: 900, deviceScaleFactor: 1, mobile: false });
+  await page.send("Emulation.setDeviceMetricsOverride", width < 768 ? { width, height: 812, deviceScaleFactor: 1, mobile: true } : { width, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }, { name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
   await page.call(`() => Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0)))), new Promise((done) => setTimeout(done, 1000))])`).catch(() => {});
 }

@@ -543,7 +543,7 @@ await landingChecks({ chrome, origin, stack: hasSignIn ? stack : null, check, ou
 console.log(`NOTE  the landing page's checks took ${Math.round((Date.now() - landingStarted) / 1000)} s`);
 
 // a phone
-await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
 await page.goto(`${origin}/studio`);
 const onPhone = await studioLoaded();
 const phone = await page.eval<any>(`({ wide: document.documentElement.scrollWidth, more: !!document.querySelector('[data-ui="more"]'), rows: document.querySelectorAll("[data-link-row]").length })`);

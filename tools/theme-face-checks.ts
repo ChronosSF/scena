@@ -66,7 +66,7 @@ async function load(chrome: Browser, origin: string, place: Place, width: number
   let off = () => {};
   try {
     const page: Page = await chrome.newPage(context);
-    await page.send("Emulation.setDeviceMetricsOverride", { width, height: width < 768 ? 812 : 900, deviceScaleFactor: width < 768 ? 2 : 1, mobile: width < 768 });
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: width < 768 ? 812 : 900, deviceScaleFactor: 1, mobile: width < 768 });
     await page.send("Network.enable");
     const held: string[] = [];
     let released = false, taken: boolean | undefined;

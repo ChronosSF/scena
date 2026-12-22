@@ -13,8 +13,8 @@ export interface UiState {
   live: { msg: string; n: number };
   /** Several drawings dropped at once: frames of one drawing, or separate drawings? */
   ask: { count: number; resolve: (choice: FramesChoice | null) => void } | null;
-  /** Opening `what` would replace the work on the canvas: go ahead? */
-  replace: { what: string; resolve: (ok: boolean) => void } | null;
+  /** Opening `what` would replace the work on the canvas, or, with `comes`, take the page's links along, as its sentences say: go ahead? */
+  replace: { what: string; comes: readonly string[] | null; resolve: (ok: boolean) => void } | null;
   /** The scene picker is open, with these scenes to choose from. */
   picker: { scenes: readonly BuiltInScene[] } | null;
 }
@@ -51,9 +51,9 @@ export function askFramesChoice(count: number): Promise<FramesChoice | null> {
   return new Promise((resolve) => emit({ ask: { count, resolve: (c) => { emit({ ask: null }); resolve(c); } } }));
 }
 
-/** Asks before the work on the canvas is replaced by `what`; resolves false when the dialog is dismissed. */
-export function askReplace(what: string): Promise<boolean> {
-  return new Promise((resolve) => emit({ replace: { what, resolve: (ok) => { emit({ replace: null }); resolve(ok); } } }));
+/** Asks before the work on the canvas is replaced by `what`, or goes along to it (`comes`, switching.ts); resolves false when the dialog is dismissed. */
+export function askReplace(what: string, comes: readonly string[] | null = null): Promise<boolean> {
+  return new Promise((resolve) => emit({ replace: { what, comes, resolve: (ok) => { emit({ replace: null }); resolve(ok); } } }));
 }
 
 /**

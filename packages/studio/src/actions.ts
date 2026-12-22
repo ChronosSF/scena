@@ -1,12 +1,15 @@
 // Studio actions: everything the UI can ask for, in one place. Each one goes through
 // store.change() so it is undoable and autosaved, and speaks its result.
 
-import { documentKind, isSafeRasterUrl, migrate, validatePage, validateScene, type Layer, type PageDocument, type Part, type SceneDocument, type SlotKind } from "@scena/scene";
+import {
+  LIMITS, documentKind, isSafeRasterUrl, migrate, placeLink, removeNotPlaced, switchScene, validatePage, validateScene,
+  type Layer, type NotPlacedLink, type PageDocument, type Part, type SceneDocument, type SlotKind,
+} from "@scena/scene";
 import { layerCenter, renderPage, scaleOf, translateForCenter, type Point } from "@scena/renderer";
 import {
   CANVASES, FIXED_SCENE, addDrawing, addSample as addSampleDoc, builtInDocs, canTurnOff, defaultLink, deskDocs, drawings, freshId, getLayer, hasWork as hasWorkDoc, isBuiltIn, makeClickable, makeDecor,
-  offeredPalettes, removeLayer,
-  reorder as reorderDoc, round, setCanvas as setCanvasDoc, setKind as setKindDoc, setSurface as setSurfaceDoc, slotOf, type Surface,
+  linkName, notPlacedAt, notPlacedLinks, offeredPalettes, removeLayer,
+  reorder as reorderDoc, round, setCanvas as setCanvasDoc, setKind as setKindDoc, setSurface as setSurfaceDoc, slotOf, slotRows, type NotPlaced, type Surface,
   moveDrawing as moveDrawingDoc, toggleHidden as toggleHiddenDoc,
 } from "./model.ts";
 import { ingestSvg, resanitizeFragment } from "./ingest/svg.ts";
@@ -23,6 +26,7 @@ import {
   setTiming, writeFrames, type Timing,
 } from "./frames.ts";
 import { addressOf, blankDocs, store } from "./store.ts";
+import { switchQuestion, switchedToast } from "./switching.ts";
 import { announce, askFramesChoice, askReplace, closePicker, openPicker, toast } from "./ui.ts";
 import { clone, download, kb, prettyName } from "./util.ts";
 
@@ -35,14 +39,40 @@ export function select(id: string | null, focus?: "layer" | "list"): void {
 
 /**
  * A drawing was tapped in the preview (preview-message.ts found it in the scene): select it, and
- * bring its link's title to the keyboard. The inspector acts on the focus request.
+ * bring its link's title to the keyboard. The inspector acts on the focus request. `id` is a
+ * selection: a link not placed is brought up the same way (its row in the publish dialog).
  */
 export function editLink(id: string): void {
-  const layer = getLayer(st().scene, id);
-  if (!layer) return;
+  const { scene, page } = st(), layer = getLayer(scene, id), loose = notPlacedAt(scene, page, id);
+  if (!layer && !loose) return;
   store.select(id);
   store.requestFocus("title", id);
-  announce(`${layer.name || id} selected. Its link is in the panel.`);
+  announce(`${loose ? linkName(loose.link) : layer!.name || id} selected. Its link is in the panel.`);
+}
+
+/** Puts a link not placed on a slot's drawing, whose own link takes its place under Not placed: one undo step. The drawing is selected, and the inspector, which shows its link now, takes the focus. */
+export function putOnDrawing({ link, at }: NotPlaced, slotId: string): void {
+  const row = slotRows(st().scene).find((r) => r.slot.id === slotId);
+  if (!row) return;
+  const name = linkName(link);
+  let off: NotPlacedLink | null = null;
+  store.change(({ scene, page }) => {
+    off = placeLink(page, scene, at, slotId)?.off ?? null;
+    return { sel: row.layer.id };
+  }, { alone: true });
+  store.requestFocus("panel", row.layer.id);
+  announce(`${name} is on ${row.slot.label}.${off ? ` ${linkName(off)} is under Not placed.` : ""}`);
+}
+
+/** Takes a link not placed off the page: one undo step. The focus goes to the row after it, or before it, or to the last of the drawings' links; where there are no rows (the Preview), to the inspector. */
+export function removeLink({ link, at, sel }: NotPlaced): void {
+  const { scene, page, view } = st(), rows = [...slotRows(scene).map((r) => r.layer.id), ...notPlacedLinks(scene, page).map((l) => l.sel)];
+  const i = rows.indexOf(sel), next = rows[i + 1] ?? rows[i - 1];
+  store.change((s) => { removeNotPlaced(s.page, at); return { sel: null }; }, { alone: true });
+  announce(`Removed ${linkName(link)}.`);
+  if (view === "preview" || !next) { store.requestFocus("panel", ""); return; }
+  store.set({ tab: "layers" }); // on a phone, where the rows are
+  store.requestFocus("list", next);
 }
 
 export function toggleClickable(id: string): void {
@@ -183,17 +213,27 @@ export async function openDesk(o: { ask?: boolean } = {}): Promise<void> {
 
 /**
  * A ready-made scene, chosen in the picker: its drawings are fixed, and its page is new, made
- * from the scene's own wording, to be filled in. It opens in the editor whatever view the
- * picker was opened from, and the picker closes. Resolves false, with the picker still open,
- * when there was work on the canvas and the user chose to keep it.
+ * from the scene's own wording, to be filled in. Over another ready-made scene whose page has
+ * something typed, that page goes along instead: its links on the new drawings, the rest not placed
+ * (@scena/scene, rebind.ts; docs/adr/0028-switching-scene.md). It opens in the editor whatever view
+ * the picker was opened from, and the picker closes. Resolves false, with the picker still open,
+ * when there was work on the canvas and the user chose to stay with it.
  */
 export async function openBuiltIn(builtIn: SceneDocument): Promise<boolean> {
-  if (hasWork() && !(await askReplace(builtIn.name))) return false;
-  store.checkpoint();
-  store.change(() => ({ ...builtInDocs(builtIn), sel: null, stash: {} }), { noHistory: true });
+  const work = hasWork();
+  const going = () => { const { scene, page } = st(); return work && isBuiltIn(scene) ? switchScene(page, scene, builtIn) : null; };
+  let comes = going();
+  // more than a page keeps (LIMITS), as one put together by hand and imported may: none is dropped, so it is not opened
+  if (comes && comes.notPlaced.length > LIMITS.notPlaced) {
+    toast(`${builtIn.name} would leave ${comes.notPlaced.length} links not placed, and a page keeps ${LIMITS.notPlaced} at most. Remove some first.`, "error");
+    return false;
+  }
+  if (work && !(await askReplace(builtIn.name, comes && switchQuestion(comes)))) return false;
+  comes = going(); // the page as it is now: a host may have given it an address, or opened its own, while the question stood
+  store.change(() => ({ ...builtInDocs(builtIn), ...(comes ? { page: comes.page } : {}), sel: null, stash: {} }), { alone: true });
   store.set({ view: "edit", tab: "layers", playFrames: true, frameAt: 0 });
   closePicker();
-  toast(`Opened ${builtIn.name}. Choose a drawing to give it your link.`);
+  toast(switchedToast(builtIn.name, comes));
   return true;
 }
 

@@ -14,6 +14,7 @@ import { planOf } from "../account/plan.ts";
 import { cardKey, handleKey, hostKey, pageFiles, pageKey } from "@scena/edge/contract";
 import { HANDLE_HOLD_DAYS } from "@scena/scene";
 import { PIA_PAGE } from "@scena/scenes";
+import { piaWithMore } from "@scena/scenes/testing";
 import { ASIDE_KEY, ASIDE_WHY_KEY, SAVED_KEY } from "@scena/studio/saved";
 import { migrate } from "../../../packages/db/src/migrate.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "../../../packages/db/test/database.ts";
@@ -214,6 +215,13 @@ describe("the export (account/export.ts)", () => {
     expect(exportOf(cancelled, made).account.plan).toEqual({ name: "pro", every: "year", status: "past_due", paidUntil: "2027-12-01T10:00:00Z", renews: false, graceUntil: "2027-12-08T10:00:00Z", stripeCustomer: "cus_Pia1", stripeSubscription: "sub_Pia1" });
     // a page with no address
     expect(exportOf({ ...piaData(), page: { ...piaData().page!, handle: null, status: "draft", revisions: [], counts: [] } }, made).page).toMatchObject({ address: null, status: "draft", published: [], counts: [] });
+  });
+
+  test("a page's links not placed are in it, in the draft and in each version, as the page has them (docs/adr/0028-switching-scene.md)", () => {
+    const data = piaData(), page = piaWithMore();
+    data.page!.draft = data.page!.revisions[0]!.document = page;
+    const file = exportOf(data, made);
+    expect([file.page!.draft.notPlaced, file.page!.published[0]!.document.notPlaced]).toEqual([page.notPlaced, page.notPlaced]);
   });
 
   test("its file is named by the account's own address and the day it was made, in UTC as its time is; with no address, by the day alone; nothing that is not a handle reaches the name", () => {

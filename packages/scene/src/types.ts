@@ -267,7 +267,35 @@ export interface LinkContent {
   statusNote?: string;
   /** EXT: plain-list wording when it should differ from the panel title. */
   listLabel?: string;
+  /**
+   * EXT: what the link keeps of where it was, once the page has changed scene (rebind.ts). No link
+   * of a page that never did has it. Nothing of it is on the published page.
+   * docs/adr/0028-switching-scene.md
+   */
+  origin?: LinkOrigin;
 }
+
+/** What a link keeps of the drawings it was on, so that it goes back to them (rebind.ts). */
+export interface LinkOrigin {
+  /** The slot it was first on, which its clicks were counted under. */
+  slot: string;
+  /** The kind of that slot: what the link is for, whatever drawing it is on now. */
+  kind: SlotKind;
+  /**
+   * Where it was in each scene the page was on before this one, the latest last: the slot it was on,
+   * or its place among the links not placed, with the words of a scene's it had there (`wrote`).
+   */
+  was: { scene: string; at: string | number; wrote?: Partial<Slot["defaults"]> }[];
+  /**
+   * Its words that are a scene's and not the person's, as that scene wrote them: a drawing it goes
+   * to puts its own in their place. A link on a drawing has it only when a word the person typed
+   * reads as the drawing's own; otherwise what differs from the drawing's wording is the person's.
+   */
+  wrote?: Partial<Slot["defaults"]>;
+}
+
+/** EXT: a link the page keeps that has no drawing in its scene. */
+export type NotPlacedLink = LinkContent & { origin: LinkOrigin };
 
 export type ThemeMode = "auto" | "light" | "dark";
 export type Motion = "auto" | "reduced" | "off";
@@ -278,10 +306,17 @@ export interface PageDocument {
   scene: { id: string; version: string };
   handle: string;
   profile: { displayName: string; bio: string };
-  theme: { palette: string; mode: ThemeMode };
+  /** `wanted`, EXT: the palette the person had, while the scene they changed to does not offer it (rebind.ts). */
+  theme: { palette: string; mode: ThemeMode; wanted?: string };
   motion: Motion;
   /** keyed by slot id */
   links: Record<string, LinkContent>;
+  /**
+   * EXT: the links that came along when the page changed scene and have no drawing in the new one:
+   * last in the plain list, in this order, and nowhere else on the page. No key when there are
+   * none, never an empty list, so that "none" has one form. docs/adr/0028-switching-scene.md
+   */
+  notPlaced?: NotPlacedLink[];
   fallbackList: { show: boolean; heading?: string };
   seo: { title?: string; description?: string };
   /** Set by the server from the plan at publish. */

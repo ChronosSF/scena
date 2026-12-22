@@ -1,15 +1,18 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, ExternalLink, Maximize2, RotateCw, Shapes, Trash2 } from "lucide-react";
-import { ADDRESS_PREFIX, HANDLE_RULE, LIMITS, isHandle, safeHref, type CommissionStatus, type Layer, type LinkContent, type Motion, type ObjectLayer, type SlotKind } from "@scena/scene";
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ExternalLink, Maximize2, RotateCw, Shapes, Trash2 } from "lucide-react";
+import { slotStatus } from "@scena/renderer";
+import { ADDRESS_PREFIX, HANDLE_RULE, LIMITS, isHandle, safeHref, type CommissionStatus, type Layer, type LinkContent, type Motion, type ObjectLayer, type PageDocument, type SlotKind } from "@scena/scene";
 import { addressOf, store, useStudio } from "../store.ts";
 import type { StudioAddress, StudioBadge } from "../host.ts";
 import { useNarrow, useReducedMotion } from "../hooks.ts";
-import { CANVASES, KIND_LABELS, SURFACES, canTurnOff, currentSurface, defaultLink, getLayer, isBuiltIn, offeredPalettes, slotOf, type Surface } from "../model.ts";
+import { CANVASES, KIND_LABELS, SURFACES, canTurnOff, currentSurface, defaultLink, getLayer, isBuiltIn, linkName, notPlacedAt, offeredPalettes, slotOf, slotRows, type NotPlaced, type Surface } from "../model.ts";
+import { listed } from "../words.ts";
 import { drawingThumb, thumbTheme } from "../thumbs.ts";
 import { assetSummary } from "../describe.ts";
 import * as actions from "../actions.ts";
 import { APPEARANCE, SceneNameInput, setAppearance } from "./TopBar.tsx";
-import { Button, IconButton, NumberField, Section, Segmented, SelectField, Switch, TextField } from "./ui.tsx";
+import { Button, IconButton, Menu, MenuContent, MenuItem, MenuTrigger, NumberField, Section, Segmented, SelectField, Switch, TextField } from "./ui.tsx";
+import { NoDrawing } from "./LinksPanel.tsx";
 import { FramesSection } from "./FramesSection.tsx";
 import { BackgroundInspector, LetteringSection, TypefaceSection, UseAsSection } from "./BoardSections.tsx";
 import { isBackground } from "../board.ts";
@@ -17,7 +20,7 @@ import { isBackground } from "../board.ts";
 const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
 export function Inspector(props: { hidden?: boolean; address?: StudioAddress | undefined; badge?: StudioBadge | undefined }) {
-  const { scene, sel, focus, view } = useStudio();
+  const { scene, page, sel, focus, view } = useStudio();
   const narrow = useNarrow();
   const reduced = useReducedMotion();
   const panel = useRef<HTMLElement>(null);
@@ -25,18 +28,22 @@ export function Inspector(props: { hidden?: boolean; address?: StudioAddress | u
   const picked = getLayer(scene, sel);
   // a built-in scene offers its links and the page; nothing else on it is there to select
   const layer = locked && picked?.type !== "object" ? undefined : picked;
-  const label = !layer ? "Page settings" : locked ? "Link settings" : isBackground(scene, layer) ? "Background settings" : "Drawing settings";
+  const loose = notPlacedAt(scene, page, sel);
+  const label = loose ? "Link settings" : !layer ? "Page settings" : locked ? "Link settings" : isBackground(scene, layer) ? "Background settings" : "Drawing settings";
 
   // A drawing tapped in the preview asks for its link's title (actions.editLink). The field takes
   // the focus and is scrolled into this panel. On a narrow screen it goes to the top of the form,
   // right under the Page settings row, so it stays above the on-screen keyboard that the focus
   // raises. A link the page has nothing for yet has no field: the panel takes the focus. A request
   // made before this panel was on screen (the web app mounts the studio again on the way back to
-  // it) is not acted on.
+  // it) is not acted on. A link put on a drawing or removed changes what this panel shows, and what
+  // had the focus goes with it ("panel"): the panel takes it, at its top, and no field, which would
+  // raise a phone's keyboard.
   const handled = useRef(focus?.n);
   useEffect(() => {
     if (focus?.n === handled.current) return;
     handled.current = focus?.n;
+    if (focus?.target === "panel" && panel.current) { panel.current.scrollTop = 0; panel.current.focus(); return; }
     if (focus?.target !== "title" || focus.id !== sel) return;
     const field = panel.current?.querySelector<HTMLInputElement>('input[name="link-title"]');
     if (!field) { panel.current?.focus(); return; }
@@ -63,14 +70,15 @@ export function Inspector(props: { hidden?: boolean; address?: StudioAddress | u
 
   return (
     <aside className="panel panel-right" id="inspector" ref={panel} tabIndex={-1} aria-label={label} hidden={props.hidden}>
-      {view === "preview" && layer ? (
+      {view === "preview" && (layer || loose) ? (
         <div className="insp-back">
           <Button variant="ghost" icon={ArrowLeft} onClick={toPage} data-ui="to-page">Page settings</Button>
           {/* the heading below says it to a screen reader */}
-          <span className="insp-back-name" aria-hidden="true">{layer.name || layer.id}</span>
+          <span className="insp-back-name" aria-hidden="true">{loose ? linkName(loose.link) : layer!.name || layer!.id}</span>
         </div>
       ) : null}
-      {!layer ? <PageInspector address={props.address} badge={props.badge} />
+      {loose ? <NotPlacedInspector key={sel} loose={loose} />
+        : !layer ? <PageInspector address={props.address} badge={props.badge} />
         : locked && layer.type === "object" ? <SlotInspector key={layer.id} layer={layer} />
         : isBackground(scene, layer) ? <BackgroundInspector key={layer.id} layer={layer} />
         : <LayerInspector key={layer.id} layer={layer} />}
@@ -80,21 +88,28 @@ export function Inspector(props: { hidden?: boolean; address?: StudioAddress | u
 
 // ------------------------------------------------------------------ a link
 
-/** The words and the address of one link. The same fields serve a drawing of your own and a slot of a built-in scene. */
-function LinkFields({ slotId }: { slotId: string }) {
-  const { page } = useStudio();
-  const link = page.links[slotId];
+/** Where a link is in a page: on a slot's drawing, or among the links not placed. The fields read it there, and write it there. */
+type Find = (page: PageDocument) => LinkContent | undefined;
+const editor = (find: Find) => (fn: (l: LinkContent) => void) => { store.change(({ page }) => { const l = find(page); if (l) fn(l); }); };
+
+/**
+ * The words and the address of one link. The same fields serve a drawing of your own, a slot of a
+ * built-in scene and a link not placed. That one has no button on the page, so no button text here
+ * (it is kept, sheet AK); its plain-list wording is a field when it has one, since visitors read it.
+ */
+function LinkFields({ find, placed = true }: { find: Find; placed?: boolean }) {
+  const link = find(useStudio().page), edit = editor(find);
+  const [worded] = useState(placed || !!link?.listLabel); // as it was opened: a field does not go as it is emptied
   if (!link) return null;
-  const editLink = (fn: (l: LinkContent) => void) => store.change(({ page: p }) => { const l = p.links[slotId]; if (l) fn(l); });
   return (
     <>
-      <TitleField slotId={slotId} />
-      <TextField label="Description" value={link.description} max={LIMITS.description} multiline name="link-description" onChange={(v) => editLink((l) => { l.description = v; })} />
-      <TextField label="Button text" value={link.cta} max={40} name="link-cta" onChange={(v) => editLink((l) => { l.cta = v; })} />
-      <UrlField slotId={slotId} />
-      <TextField label="Wording in the plain list" value={link.listLabel || ""} max={60} placeholder={link.title || "Same as the title"}
+      <TitleField find={find} />
+      <TextField label="Description" value={link.description} max={LIMITS.description} multiline name="link-description" onChange={(v) => edit((l) => { l.description = v; })} />
+      {placed ? <TextField label="Button text" value={link.cta} max={40} name="link-cta" onChange={(v) => edit((l) => { l.cta = v; })} /> : null}
+      <UrlField find={find} />
+      {worded ? <TextField label="Wording in the plain list" value={link.listLabel || ""} max={60} placeholder={link.title || "Same as the title"}
         hint="The text-only list under the drawing, for screen readers and quick visitors."
-        onChange={(v) => editLink((l) => { if (v) l.listLabel = v; else delete l.listLabel; })} />
+        onChange={(v) => edit((l) => { if (v) l.listLabel = v; else delete l.listLabel; })} /> : null}
     </>
   );
 }
@@ -123,10 +138,9 @@ function useDraft(inDocument: string, write: (v: string) => void): [string, (typ
 }
 
 /** A link needs a title to be on, so an emptied field keeps the last title in the document and says why. */
-function TitleField({ slotId }: { slotId: string }) {
-  const { page } = useStudio();
-  const link = page.links[slotId];
-  const [draft, type] = useDraft(link?.title ?? "", (v) => store.change(({ page: p }) => { const l = p.links[slotId]; if (l) l.title = v; }));
+function TitleField({ find }: { find: Find }) {
+  const link = find(useStudio().page);
+  const [draft, type] = useDraft(link?.title ?? "", (v) => editor(find)((l) => { l.title = v; }));
   if (!link) return null;
   return (
     <TextField label="Title" value={draft} max={60} name="link-title"
@@ -139,10 +153,9 @@ function TitleField({ slotId }: { slotId: string }) {
  * The address is stored only when it is one. While it is not, the link has no address: it
  * does not keep pointing at the one being replaced, and the page stays valid.
  */
-function UrlField({ slotId }: { slotId: string }) {
-  const { page } = useStudio();
-  const link = page.links[slotId];
-  const [draft, type] = useDraft(link?.url ?? "", (v) => store.change(({ page: p }) => { const l = p.links[slotId]; if (l) l.url = v; }));
+function UrlField({ find }: { find: Find }) {
+  const link = find(useStudio().page);
+  const [draft, type] = useDraft(link?.url ?? "", (v) => editor(find)((l) => { l.url = v; }));
   if (!link) return null;
   return (
     <TextField label="URL" value={draft} type="url" inputMode="url" placeholder="https://… or mailto:…" name="url"
@@ -157,17 +170,15 @@ function UrlField({ slotId }: { slotId: string }) {
   );
 }
 
-function CommissionFields({ slotId }: { slotId: string }) {
-  const { page } = useStudio();
-  const link = page.links[slotId];
+function CommissionFields({ find }: { find: Find }) {
+  const link = find(useStudio().page), edit = editor(find);
   if (!link) return null;
-  const editLink = (fn: (l: LinkContent) => void) => store.change(({ page: p }) => { const l = p.links[slotId]; if (l) fn(l); });
   return (
     <>
-      <Segmented label="Commission status" full value={link.status || "open"} onChange={(v: CommissionStatus) => editLink((l) => { l.status = v; })}
+      <Segmented label="Commission status" full value={link.status || "open"} onChange={(v: CommissionStatus) => edit((l) => { l.status = v; })}
         options={[{ value: "open", label: "Open" }, { value: "closed", label: "Closed" }, { value: "waitlist", label: "Waitlist" }]} />
       <div style={{ marginTop: 12 }}>
-        <TextField label="Note" value={link.statusNote || ""} max={80} placeholder="Booking for spring 2027." name="status-note" onChange={(v) => editLink((l) => { l.statusNote = v; })} />
+        <TextField label="Note" value={link.statusNote || ""} max={80} placeholder="Booking for spring 2027." name="status-note" onChange={(v) => edit((l) => { l.statusNote = v; })} />
       </div>
     </>
   );
@@ -184,7 +195,7 @@ function SlotInspector({ layer }: { layer: ObjectLayer }) {
   const theme = thumbTheme(page);
   const thumb = useMemo(() => drawingThumb(scene, page, layer, `insp-${layer.id}`), [rev, layer.id]); // documents mutate in place
   if (!slot) return null;
-  const link = page.links[slot.id];
+  const find: Find = (p) => p.links[slot.id], link = find(page);
   const on = link?.enabled !== false;
   return (
     <div>
@@ -200,7 +211,7 @@ function SlotInspector({ layer }: { layer: ObjectLayer }) {
         {link ? (
           <>
             {on ? null : <p className="section-note first">Off: the drawing and its line in the plain list are left out of the page. What you typed is kept.</p>}
-            <LinkFields slotId={slot.id} />
+            <LinkFields find={find} />
           </>
         ) : (
           <>
@@ -209,8 +220,64 @@ function SlotInspector({ layer }: { layer: ObjectLayer }) {
           </>
         )}
       </Section>
-      {slot.statusAware && link ? <Section title="Commissions"><CommissionFields slotId={slot.id} /></Section> : null}
+      {/* a commission link keeps its status on whichever drawing it came to, and the page shows it there */}
+      {link && slotStatus(slot, link) ? <Section title="Commissions"><CommissionFields find={find} /></Section> : null}
     </div>
+  );
+}
+
+/**
+ * A link not placed (sheet AK, frame 5): the drawing to put it on, its words and address in the same
+ * fields as a drawing's link, the commission status where it has one, and the way to take it off the page.
+ */
+function NotPlacedInspector({ loose }: { loose: NotPlaced }) {
+  const { link, at } = loose, find: Find = (p) => p.notPlaced?.[at];
+  return (
+    <div>
+      <div className="insp-head">
+        <NoDrawing />
+        <div className="insp-name">
+          <h2 className="insp-title" data-ui="link-name">{linkName(link)}</h2>
+          <p className="insp-meta">{KIND_LABELS[link.origin.kind]} link · Not placed{link.enabled ? "" : " · Off"}</p>
+        </div>
+      </div>
+      <PutOn loose={loose} />
+      <Section title="Link"><LinkFields find={find} placed={false} /></Section>
+      {slotStatus(null, link) ? <Section title="Commissions"><CommissionFields find={find} /></Section> : null}
+      <div className="section">
+        <Button variant="danger" className="btn-block" onClick={() => actions.removeLink(loose)} data-ui="remove-link">Remove this link</Button>
+        <p className="section-note">Takes it off the page and out of the plain list. Undo brings it back.</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * "Put it on": the scene's drawings, to choose one. Drawn as a choice (sheet AK) and made as a menu:
+ * a choice puts the link there at once and brings up that drawing's form, and an arrow key on a
+ * closed <select> would choose on the way.
+ */
+function PutOn({ loose }: { loose: NotPlaced }) {
+  const id = useId(), rows = slotRows(useStudio().scene);
+  if (!rows.length) return null;
+  return (
+    <Section title="Drawing">
+      <div className="field">
+        <span className="field-label" id={`${id}-l`}>Put it on</span>
+        <Menu>
+          <span className="select-wrap">
+            <MenuTrigger asChild>
+              <button type="button" className="select" aria-labelledby={`${id}-l ${id}-v`} aria-describedby={`${id}-h`} data-ui="put-on"><span id={`${id}-v`}>Choose a drawing…</span></button>
+            </MenuTrigger>
+            <ChevronDown aria-hidden="true" strokeWidth={1.75} />
+          </span>
+          <MenuContent>
+            {rows.map(({ slot }) => <MenuItem key={slot.id} onSelect={() => actions.putOnDrawing(loose, slot.id)} data-put-on={slot.id}>{slot.label}</MenuItem>)}
+          </MenuContent>
+        </Menu>
+        <p className="field-hint" id={`${id}-h`}>{listed(rows.map((r) => r.slot.label), "disjunction")}. The link that is on the drawing now comes here, to Not placed, so nothing is lost.</p>
+      </div>
+    </Section>
   );
 }
 
@@ -219,7 +286,7 @@ function SlotInspector({ layer }: { layer: ObjectLayer }) {
 function LayerInspector({ layer }: { layer: Layer }) {
   const { scene, page, rev } = useStudio();
   const slot = slotOf(scene, layer);
-  const link = slot ? page.links[slot.id] : undefined;
+  const find: Find = (p) => (slot ? p.links[slot.id] : undefined), link = find(page);
   const clickable = layer.type === "object";
   const name = layer.name || layer.id;
   const t = layer.transform || { x: 0, y: 0 };
@@ -279,15 +346,15 @@ function LayerInspector({ layer }: { layer: Layer }) {
           <>
             <SelectField label="Kind" value={slot.kind} onChange={(v: SlotKind) => actions.setKind(slot.id, v)}
               options={(Object.entries(KIND_LABELS) as [SlotKind, string][]).map(([value, label]) => ({ value, label }))} />
-            <LinkFields slotId={slot.id} />
+            <LinkFields find={find} />
           </>
         ) : (
           <p className="field-hint">Decoration for now: it boils with the rest, but nothing happens on tap. Make it clickable to give it a link, a hover lift, a drawn ring and a line in the plain list.</p>
         )}
       </Section>
 
-      {clickable && slot?.statusAware && link ? (
-        <Section title="Commissions"><CommissionFields slotId={slot.id} /></Section>
+      {clickable && link && slotStatus(slot, link) ? (
+        <Section title="Commissions"><CommissionFields find={find} /></Section>
       ) : null}
 
       {clickable && layer.type === "object" ? (
@@ -345,7 +412,7 @@ function PageInspector({ address, badge }: { address: StudioAddress | undefined;
           {offeredPalettes(scene).map((p) => (
             <label className="pal" key={p.id} title={p.name || p.id}>
               <input type="radio" name="palette" value={p.id} checked={p.id === page.theme.palette} aria-label={p.name || p.id}
-                onChange={() => store.change(({ page: pg }) => { pg.theme.palette = p.id; })} />
+                onChange={() => store.change(({ page: pg }) => { pg.theme.palette = p.id; delete pg.theme.wanted; })} />
               <span className="pal-chip" aria-hidden="true">
                 <span style={{ background: p.light.paper }}>{(["line", "accent1", "accent2"] as const).map((r) => <i key={r} style={{ background: p.light[r] }} />)}</span>
                 <span style={{ background: p.dark.paper }}>{(["line", "accent1", "accent2"] as const).map((r) => <i key={r} style={{ background: p.dark[r] }} />)}</span>

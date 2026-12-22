@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createPage, saveDraft, type Database, type Page, type Result } from "@scena/db";
 import { validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { firstDesk } from "@scena/scenes/testing";
+import { firstDesk, piaWithMore } from "@scena/scenes/testing";
 import type { SaveWords, StudioControl, StudioWork } from "@scena/studio";
 import type { ClaimAnswer } from "../address/answer.ts";
 import type { AccountPage, DraftToSave, RevisionAnswer, SaveAnswer } from "../drafts/answer.ts";
@@ -245,6 +245,19 @@ describe("which work opens (whichOpens)", () => {
     expect(whichOpens(account(3, on("1.9.0")), on(NOW), record({ local: canonical(on("1.9.0")), unsent: false }))).toBe("same");
     // and work that differs is still told apart
     expect(whichOpens(account(3, on("1.0.0")), on(NOW, typed), null)).toBe("account");
+  });
+
+  test("pages that differ by what they keep of the scenes they were on before are the same work; by a link not placed, not (docs/adr/0028-switching-scene.md)", () => {
+    const been = clone(PIA_PAGE);
+    been.links.shop!.origin = { slot: "poster", kind: "shop", was: [{ scene: "pinboard", at: "poster" }] };
+    been.theme.wanted = "neon";
+    expect(whichOpens(account(3, clone(PIA_PAGE)), been, null)).toBe("same");
+    const more = piaWithMore(), again = piaWithMore();
+    again.notPlaced![0]!.origin.was = [];
+    expect(whichOpens(account(3, more), again, null)).toBe("same");
+    expect(whichOpens(account(3, clone(PIA_PAGE)), more, null)).toBe("account");
+    again.notPlaced![0]!.title = "Zines, old and new";
+    expect(whichOpens(account(3, more), again, null)).toBe("account");
   });
 
   test("a record that is not one reads as none; one that does not say whether its work was sent reads as not sent", () => {
@@ -916,6 +929,9 @@ describe("which version to keep (AccountAutosave, Question)", () => {
     here.links.shop!.enabled = false;
     const t = started(account(3, account3), desk(here), fakeBrowser(() => okAnswer(4)));
     expect([t.keeper.getQuestion()?.account.links, t.keeper.getQuestion()?.here.links]).toEqual([5, 4]);
+    // and the ones not placed, which are the page's too, but for one that is off
+    const more = started(account(3, account3), desk(piaWithMore()), fakeBrowser(() => okAnswer(4)));
+    expect(more.keeper.getQuestion()?.here.links).toBe(7);
   });
 
   test("the page in your account, or Decide later, leaves things as they are, with the work here kept aside; asked once, and not again at the next opening", async () => {

@@ -41,6 +41,7 @@
 // Privacy page, after the one question's, and its date the same day. A sentence that changes here changes its test (test/legal.test.ts) and its date, and every sentence of the
 // Privacy text is to be true of the code: docs/adr/0017-legal-and-privacy.md has the table.
 
+import { listed } from "@scena/studio/words";
 import { OPERATOR, type Operator } from "./operator.ts";
 
 /** One of the operator's details, where a sentence names it: who runs Scena, or where to write about one's data. */
@@ -245,8 +246,7 @@ export function hostsIn(text: LegalText): string[] {
 export function launchLine(missing: readonly string[], hosts: readonly string[]): string {
   const said = [
     ...(missing.length ? [`Missing before launch, in apps/web/legal/operator.ts: ${missing.join(", ")}.`] : []),
-    // the list said as the app says its lists (publishing/messages.ts, the links Google lists)
-    ...(hosts.length ? [`Missing before launch, in apps/web/legal/texts.ts: the real hosts in place of ${new Intl.ListFormat("en-GB", { type: "conjunction" }).format(hosts)}.`] : []),
+    ...(hosts.length ? [`Missing before launch, in apps/web/legal/texts.ts: the real hosts in place of ${listed(hosts)}.`] : []),
   ];
   return said.length ? said.join(" ") : "Nothing is missing in apps/web/legal/operator.ts and apps/web/legal/texts.ts: the pages name who runs Scena and where privacy requests go, and no example host.";
 }

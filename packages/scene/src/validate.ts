@@ -338,6 +338,51 @@ function validateCopy(v: Checker, copy: unknown): void {
 
 // ---------------------------------------------------------------- page
 
+/** One link, on a drawing or not placed: the same limits, whichever it is. */
+function validateLink(v: Checker, l: unknown, path: string): void {
+  if (!v.obj(l, path)) return;
+  v.need(isBool(l.enabled), `${path}.enabled`, "expected true or false");
+  v.str(l.title, `${path}.title`, { empty: !l.enabled, max: LINK_MAX.title });
+  v.str(l.description, `${path}.description`, { empty: true, max: LINK_MAX.description });
+  v.str(l.cta, `${path}.cta`, { empty: true, max: LINK_MAX.cta });
+  if (v.str(l.url, `${path}.url`, { empty: true, max: 2000 }) && l.url.trim()) {
+    v.need(/^(https?:\/\/|mailto:)/i.test(l.url.trim()) || /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(l.url.trim()), `${path}.url`, "use https:// or mailto:");
+  }
+  if (l.status !== undefined) v.oneOf(l.status, STATUSES, `${path}.status`);
+  if (l.statusNote !== undefined) v.str(l.statusNote, `${path}.statusNote`, { empty: true, max: 80 });
+  if (l.listLabel !== undefined) v.str(l.listLabel, `${path}.listLabel`, { empty: true, max: 60 });
+  if (l.origin !== undefined && v.obj(l.origin, `${path}.origin`)) {
+    const o = l.origin, at = `${path}.origin`;
+    v.id(o.slot, `${at}.slot`);
+    v.oneOf(o.kind, KINDS, `${at}.kind`);
+    if (v.need(Array.isArray(o.was) && o.was.length <= LIMITS.scenesRemembered, `${at}.was`, `expected a list of ${LIMITS.scenesRemembered} scenes at most`)) {
+      o.was.forEach((w: Loose, i: number) => {
+        if (!v.obj(w, `${at}.was[${i}]`)) return;
+        v.id(w.scene, `${at}.was[${i}].scene`);
+        if (!Number.isInteger(w.at)) v.id(w.at, `${at}.was[${i}].at`); else v.num(w.at, `${at}.was[${i}].at`, { min: 0, max: LIMITS.notPlaced });
+        validateWrote(v, w.wrote, `${at}.was[${i}].wrote`);
+      });
+    }
+    validateWrote(v, o.wrote, `${at}.wrote`);
+  }
+}
+/** The words of a scene's that a link keeps: each held to the field it is in. */
+function validateWrote(v: Checker, wrote: unknown, path: string): void {
+  if (wrote === undefined || !v.obj(wrote, path)) return;
+  for (const w of ["title", "description", "cta"] as const) if (wrote[w] !== undefined) v.str(wrote[w], `${path}.${w}`, { empty: true, max: LINK_MAX[w] });
+}
+const LINK_MAX = { title: 60, description: LIMITS.description, cta: 40 } as const;
+
+/** The links with no drawing in the page's scene: some, or no key. */
+function validateNotPlaced(v: Checker, links: unknown): void {
+  if (!v.need(Array.isArray(links) && links.length > 0, "notPlaced", "expected a list of links, or no key")) return;
+  v.need((links as Loose[]).length <= LIMITS.notPlaced, "notPlaced", `${(links as Loose[]).length} links, the limit is ${LIMITS.notPlaced}`);
+  (links as Loose[]).forEach((l, i) => {
+    validateLink(v, l, `notPlaced[${i}]`);
+    if (isObj(l)) v.need(isObj(l.origin), `notPlaced[${i}].origin`, "a link not placed says what it is for");
+  });
+}
+
 /** When `scene` is given, also checks that the palette exists in that scene and the binding matches. */
 export function validatePage(doc: unknown, scene?: unknown): string[] {
   const errors: string[] = [];
@@ -352,6 +397,7 @@ export function validatePage(doc: unknown, scene?: unknown): string[] {
   }
   if (v.obj(doc.theme, "theme")) {
     v.str(doc.theme.palette, "theme.palette");
+    if (doc.theme.wanted !== undefined) v.id(doc.theme.wanted, "theme.wanted");
     v.oneOf(doc.theme.mode, ["auto", "light", "dark"], "theme.mode");
   }
   v.oneOf(doc.motion, ["auto", "reduced", "off"], "motion");
@@ -359,19 +405,10 @@ export function validatePage(doc: unknown, scene?: unknown): string[] {
     for (const [slot, l] of Object.entries(doc.links) as [string, Loose][]) {
       const path = `links["${slot}"]`;
       v.id(slot, `${path} (its key)`);
-      if (!v.obj(l, path)) continue;
-      v.need(isBool(l.enabled), `${path}.enabled`, "expected true or false");
-      v.str(l.title, `${path}.title`, { empty: !l.enabled, max: 60 });
-      v.str(l.description, `${path}.description`, { empty: true, max: LIMITS.description });
-      v.str(l.cta, `${path}.cta`, { empty: true, max: 40 });
-      if (v.str(l.url, `${path}.url`, { empty: true, max: 2000 }) && l.url.trim()) {
-        v.need(/^(https?:\/\/|mailto:)/i.test(l.url.trim()) || /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(l.url.trim()), `${path}.url`, "use https:// or mailto:");
-      }
-      if (l.status !== undefined) v.oneOf(l.status, STATUSES, `${path}.status`);
-      if (l.statusNote !== undefined) v.str(l.statusNote, `${path}.statusNote`, { empty: true, max: 80 });
-      if (l.listLabel !== undefined) v.str(l.listLabel, `${path}.listLabel`, { empty: true, max: 60 });
+      validateLink(v, l, path);
     }
   }
+  if (doc.notPlaced !== undefined) validateNotPlaced(v, doc.notPlaced);
   if (v.obj(doc.fallbackList, "fallbackList")) {
     v.need(isBool(doc.fallbackList.show), "fallbackList.show", "expected true or false");
     if (doc.fallbackList.heading !== undefined) v.str(doc.fallbackList.heading, "fallbackList.heading", { empty: true, max: 60 });

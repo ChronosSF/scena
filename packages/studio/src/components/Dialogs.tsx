@@ -78,8 +78,9 @@ export function FramesChoiceDialog() {
 
 /**
  * Opening another scene replaces the one on the canvas, and autosave follows at once, so the
- * studio asks first when there is work there (actions.ts, openDesk and openBuiltIn). It can
- * open over the scene picker, which stays where it was if the answer is no.
+ * studio asks first when there is work there (actions.ts, openDesk and openBuiltIn). Between
+ * ready-made scenes the page goes along, and the question says what becomes of its links
+ * (switching.ts). It can open over the scene picker, which stays where it was if the answer is no.
  */
 export function ReplaceDialog() {
   const { replace } = useUi();
@@ -87,7 +88,9 @@ export function ReplaceDialog() {
     <Dialog open={!!replace} onClose={() => replace?.resolve(false)} labelledBy="replace-h">
       <div className="dlg-body">
         <h2 className="dlg-title" id="replace-h">Open {replace?.what}?</h2>
-        <p className="dlg-text">This replaces the drawings and the page you have here, in this browser. Export first if you want to keep them; Undo can bring them back until you close the studio.</p>
+        {replace?.comes
+          ? replace.comes.map((text) => <p className="dlg-text" key={text}>{text}</p>)
+          : <p className="dlg-text">This replaces the drawings and the page you have here, in this browser. Export first if you want to keep them; Undo can bring them back until you close the studio.</p>}
       </div>
       <div className="dlg-foot">
         <span className="spacer" />

@@ -12,6 +12,7 @@ import { usePrefersDark } from "../hooks.ts";
 import { announce } from "../ui.ts";
 import { frameCount } from "../frames.ts";
 import { backgrounds, placementOf } from "../board.ts";
+import { NotPlacedLinks, useRowFocus } from "./LinksPanel.tsx";
 import { Button, IMAGE_ACCEPT, IconButton, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Popover, PopoverContent, PopoverTrigger, Tip, useFileDrop } from "./ui.tsx";
 
 export const openFilePicker = () => document.getElementById("file")?.click();
@@ -205,18 +206,14 @@ function BackgroundGroup() {
 }
 
 export function LayersPanel(props: { hidden?: boolean }) {
-  const { scene, focus } = useStudio();
+  const { scene } = useStudio();
   const items = drawings(scene).slice().reverse(); // front to back
   const list = useRef<HTMLOListElement>(null);
   const drag = useRef<{ id: string; startY: number; pointerId: number; active: boolean; target: number } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
 
-  // After a delete, focus moves to the neighbouring drawing's row.
-  useEffect(() => {
-    if (focus?.target !== "list") return;
-    list.current?.querySelector<HTMLButtonElement>(`[data-layer-button="${CSS.escape(focus.id)}"]`)?.focus();
-  }, [focus?.n]);
+  useRowFocus(); // after a delete, focus moves to the neighbouring drawing's row
 
   function slotFor(y: number): number {
     const rows = [...(list.current?.querySelectorAll<HTMLElement>("[data-layer-row]") || [])];
@@ -300,6 +297,8 @@ export function LayersPanel(props: { hidden?: boolean }) {
       ) : (
         <p className="empty-layers">No drawings yet. Upload your own, or start from a sample.</p>
       )}
+      {/* an imported page may bring links not placed to a scene of one's own: they are seen, placed and removed here too */}
+      <NotPlacedLinks />
       <BackgroundGroup />
       <div className="panel-foot">
         <button type="button" className="link-btn" onClick={() => void actions.openDesk()} data-ui="open-desk">Open Pia's finished desk</button> to see a whole page made the same way.

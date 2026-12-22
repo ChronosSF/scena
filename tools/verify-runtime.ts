@@ -18,6 +18,7 @@ import { renderPage, type RenderOptions } from "@scena/renderer";
 import type { PageDocument } from "@scena/scene";
 import { CLICK_PATH, TIMES_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { DESK_SCENE, PIA_PAGE, framesDemo } from "@scena/scenes";
+import { notPlaced } from "@scena/scenes/testing";
 import { LOOKS, axe, axOf, keys, look, tree, type AxeFinding } from "./a11y.ts";
 import { launch, repoRoot, sleep, type Page } from "./cdp.ts";
 import { answerAway, checks, drawingInFrame, hide, input, lcpSeen, settled } from "./checks.ts";
@@ -273,7 +274,7 @@ process.exit(failed() ? 1 : 0);
  */
 async function beaconChecks() {
   const ids = { page: randomUUID(), revision: randomUUID() }, AWAY = "https://away.invalid";
-  const page: PageDocument = { ...PIA_PAGE, badge: true, links: Object.fromEntries(Object.entries(PIA_PAGE.links).map(([k, l]) => [k, { ...l, url: `${AWAY}/${k}` }])) };
+  const page: PageDocument = { ...PIA_PAGE, badge: true, links: Object.fromEntries(Object.entries(PIA_PAGE.links).map(([k, l]) => [k, { ...l, url: `${AWAY}/${k}` }])), notPlaced: [notPlaced("Zines", "zines", "shop", { url: `${AWAY}/zines` })] };
   const publish: RenderOptions = { fonts: "/fonts/", card: "https://scena.example/pia/card.png" };
   const published = renderPage(DESK_SCENE, page, { ...publish, ids }).html;
   const server = await serve(new Map([["published", published], ["unpublished", renderPage(DESK_SCENE, page, publish).html], ["demo-ids", renderPage(DESK_SCENE, page, { demo: true, ids }).html],
@@ -372,6 +373,9 @@ async function beaconChecks() {
     await p.call(`() => { addEventListener("auxclick", (e) => e.preventDefault()); addEventListener("click", (e) => { if (e.ctrlKey || e.target.closest(".foot")) e.preventDefault(); }); }`);
     await press(p, 'nav.links a[data-k="social"]', "middle");
     await until(fromB, (t) => t.some((b) => b.body.s === "social"));
+    // a link not placed, whose line in the list is all there is of it on the page (docs/adr/0028-switching-scene.md)
+    await press(p, 'nav.links a[data-k="zines"]', "middle");
+    await until(fromB, (t) => t.some((b) => b.body.s === "zines"));
     await press(p, 'nav.links a[data-k="commissions"]', "left", 2);
     await until(fromB, (t) => t.some((b) => b.body.s === "commissions"));
     await press(p, 'nav.links a[data-k="portfolio"]', "right");
@@ -381,8 +385,8 @@ async function beaconChecks() {
     // the page left: its load's times go as it is hidden, after its last click
     const b = await until(fromB, (t) => t.some((x) => x.body.s === "shop") && t.some(isTimes));
     await p.close();
-    check("at a laptop's width with no referrer the view says \"wider\" and no host; the middle button and Ctrl each send the link's click (each opens it in a new tab); the right button and the foot's \"Privacy\" send nothing; a link of the plain list followed sends its click, and the browser arrives there",
-      JSON.stringify(counts(b).map((x) => JSON.stringify(x.body))) === JSON.stringify([view("", "wider"), click("social"), click("commissions"), click("shop")]) && listTo === `${AWAY}/shop`,
+    check("at a laptop's width with no referrer the view says \"wider\" and no host; the middle button and Ctrl each send the link's click (each opens it in a new tab), a link not placed on a drawing among them; the right button and the foot's \"Privacy\" send nothing; a link of the plain list followed sends its click, and the browser arrives there",
+      JSON.stringify(counts(b).map((x) => JSON.stringify(x.body))) === JSON.stringify([view("", "wider"), click("social"), click("zines"), click("commissions"), click("shop")]) && listTo === `${AWAY}/shop`,
       { sent: b.map((x) => `${x.path} ${JSON.stringify(x.body)}`), at: listTo });
     const tapped = timesOf(b.find(isTimes));
     check("a page left by a link followed, after taps and presses (each kept busy 80 ms by the page's own work), sends its load's times once as it goes: its LCP, and its slowest response to a tap or a key, its INP, of 80 ms or more, each in whole milliseconds",

@@ -2,7 +2,7 @@
 // scene here exists so the checks can show a picker more than one scene before a second one
 // is drawn (the pinboard and the shop window are the illustrator's to make).
 
-import { sceneAssetIds, type PageDocument, type SceneDocument } from "@scena/scene";
+import { sceneAssetIds, type LinkContent, type NotPlacedLink, type PageDocument, type SceneDocument, type SlotKind } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE, type BuiltInScene } from "../src/index.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
@@ -19,6 +19,24 @@ export function firstDesk(): SceneDocument {
   scene.version = "1.0.0";
   scene.slots.find((s) => s.id === "newsletter")!.a11yLabel = "{title} the cat: {list}";
   return scene;
+}
+
+/** A link not placed, as one that came from a scene called "pinboard" (@scena/scene, rebind.ts). */
+export const notPlaced = (title: string, slot: string, kind: SlotKind, more: Partial<LinkContent> = {}): NotPlacedLink => ({
+  enabled: true, title, description: `${title}, in a few words.`, cta: `Open ${title}`, url: `https://${title.toLowerCase()}.example/pia`, ...more,
+  origin: { slot, kind, was: [{ scene: "pinboard", at: slot }], wrote: {} },
+});
+/**
+ * Pia's page on the desk with links not placed, for the checks of everything that reads a page's
+ * links: one more shop, whose slot's id is one of the desk's too, so that it goes by "shop-2"; a
+ * commission link with its status and a wording of its own for the plain list; and one that is off.
+ */
+export function piaWithMore(): PageDocument {
+  return { ...clone(PIA_PAGE), notPlaced: [
+    notPlaced("Zines", "shop", "shop"),
+    notPlaced("Murals", "murals", "commissions", { status: "waitlist", statusNote: "One wall a year.", listLabel: "Walls" }),
+    notPlaced("Talks", "talks", "contact", { enabled: false }),
+  ] };
 }
 
 /** The links the small desk keeps, in the order of its plain list (not the order of its slots). */

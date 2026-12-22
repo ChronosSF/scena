@@ -46,6 +46,7 @@ import { planOf } from "../apps/web/account/plan.ts";
 import { cardAlt, esc, renderPage, resolvePalette, RUNTIME_SHA256 } from "@scena/renderer";
 import { ADDRESS_PREFIX } from "@scena/scene";
 import { DESK_SCENE } from "@scena/scenes";
+import { notPlaced } from "@scena/scenes/testing";
 import { startEdge, type LocalWorker } from "../apps/edge/local.ts";
 import { CARD_HEADERS, FONT_FILES, SCRIPT_SHA256, cardKey, cardPath, handleKey, pageKey } from "../apps/edge/src/contract.ts";
 import { pageHeaders } from "../apps/edge/src/worker.ts";
@@ -62,7 +63,7 @@ import { asPublished } from "../apps/web/publishing/rules.ts";
 import { repoRoot, sleep, type Browser, type Page } from "./cdp.ts";
 import { FIELD } from "./address-checks.ts";
 import { accountPeople, type Stored } from "./autosave-checks.ts";
-import { answerHere, CLIPBOARD_HERE, facesOf, idsIn, input, isFace, originOf, pngSize, settled } from "./checks.ts";
+import { answerHere, CLIPBOARD_HERE, dataBlock, facesOf, idsIn, input, isFace, originOf, pngSize, settled } from "./checks.ts";
 import { startOutside, workerStore, type StandIns } from "./outside.ts";
 import type { Stack } from "./stack.ts";
 import { FONTS_DIR } from "./typefaces.ts";
@@ -961,6 +962,37 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
       offBody.includes('"badge":false') && /"ok":true/.test(offAnswer) && /"changed":true/.test(offAnswer) && sOn.live !== sOff.live && offRevision?.badge === true && sOn.draft.badge === false
       && offObject.includes(`<p class="foot"><a href="https://${ADDRESS_PREFIX}?from=${handle}">Made with Scena</a> · <a href="https://${ADDRESS_PREFIX}report/${handle}" rel="nofollow">Report this page</a> · <a href="https://${ADDRESS_PREFIX}privacy">Privacy</a></p>`),
       { sent: offBody.slice(0, 80), answered: /"ok":true/.test(offAnswer), revision: offRevision, draft: sOn.draft.badge });
+
+    // ── a link not placed (docs/adr/0028-switching-scene.md) ──────────────────────────────
+    // The picker lists one scene, so the page is given such a link as a switch leaves one, through the
+    // studio's store; the studio, the autosave, the publish and the page at the edge are then themselves.
+    const listed = "https://zines.example/win", zines = "https://zines.example/pia";
+    here.stand.unsafe.set(listed, "MALWARE");
+    await forgetAttempts(piaAddress);
+    await pia.page.call(`(link) => { document.activeElement?.blur(); sceneStudio.store.change(({ page }) => { page.notPlaced = [link]; }); }`, notPlaced("Zines", "shop", "shop", { url: listed }));
+    const looseUrl = async () => (await stored(piaAddress)).draft.notPlaced?.[0]?.url;
+    await settled(looseUrl, (u) => u === listed, 10_000);
+    const looseBefore = { live: (await stored(piaAddress)).live, puts: r2Puts() };
+    const looseRefused = (await publishNow(pia)).shown;
+    const looseStopped = { live: (await stored(piaAddress)).live, puts: r2Puts() };
+    await pia.keys.clickOn('dialog[open] [data-ui="stop"][data-slot="shop-2"]');
+    const onLoose = await settled(() => selected(pia), (s) => s.sel === "link:shop-2" && s.focus === "link-title", 5000);
+    await pia.keys.typeInto('#inspector [name="url"]', zines);
+    await h.pressBeside(pia);
+    await settled(looseUrl, (u) => u === zines, 10_000);
+    const looseRisk = here.stand.seen.length;
+    await publishNow(pia);
+    await closeShown(pia);
+    const sLoose = await stored(piaAddress), looseHtml = sLoose.live ? (await objectOf(pageKey(sLoose.id, sLoose.live)))?.toString() ?? "" : "";
+    const looseAsked = here.stand.seen.slice(looseRisk).filter((s) => s.service === "web-risk").flatMap((s) => new URLSearchParams(s.query).getAll("uri"));
+    const lines = [...looseHtml.matchAll(/<li><a href="([^"]*)" data-k="([^"]*)">([^<]*)/g)].map((m) => m.slice(1, 4).join(" "));
+    check("a link not placed on a drawing goes to the account with the page, and its address is asked about as any: on Google's list it stops the publish, its row brings its form up, the focus in its title; with another it is published, the last line of the page's plain list, and in the page's data for its clicks",
+      looseRefused?.reason === "stopped" && JSON.stringify(looseRefused.rows) === JSON.stringify([{ kind: "unsafe", slot: "shop-2", text: "Zines opens zines.example/win, which Google lists as unsafe. Change or remove it.", button: true }])
+      && JSON.stringify(looseStopped) === JSON.stringify(looseBefore) && onLoose.sel === "link:shop-2" && onLoose.focus === "link-title"
+      && sLoose.live !== looseBefore.live && looseAsked.includes(zines) && !looseAsked.includes(listed) && lines.length === 6 && lines.at(-1) === `${zines} shop-2 Zines` && JSON.parse(dataBlock(looseHtml)).links["shop-2"]?.u === zines,
+      { rows: looseRefused?.rows, onLoose, asked: looseAsked, lines });
+    await pia.page.eval(`sceneStudio.store.change(({ page }) => { delete page.notPlaced; })`);
+    await settled(async () => (await stored(piaAddress)).draft.notPlaced, (l) => l === undefined, 10_000);
 
     // ── the version before and unpublish, at the address; a change of address ─────────────
     const kim = await h.counted(), kimAddress = newAddress("pipe-kim"), kimHandle = `pk-${run}`;

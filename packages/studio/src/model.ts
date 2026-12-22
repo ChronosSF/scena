@@ -3,18 +3,17 @@
 // DOM, so the same operations could run on a server.
 
 import type {
-  ArtLayer, Asset, Hotspot, Layer, LinkContent, ObjectLayer, PageDocument, Palette, Part, ProceduralAsset, SceneDocument, Slot, SlotKind, Transform,
+  ArtLayer, Asset, Hotspot, Layer, LinkContent, NotPlacedLink, ObjectLayer, PageDocument, Part, ProceduralAsset, SceneDocument, Slot, SlotKind, Transform,
 } from "@scena/scene";
-import { MAT_SHAPE, isUploadedBackground, partAssets, safeHref } from "@scena/scene";
+import { MAT_SHAPE, canTurnOff, defaultLink, isUploadedBackground, notPlacedIds, offeredPalettes, partAssets, safeHref, slotOrder } from "@scena/scene";
 import { layerBBox, translateForCenter, type Point } from "@scena/renderer";
 import { DESK_SCENE, MUG_SAMPLE, PIA_PAGE, type SampleDrawing } from "@scena/scenes";
 import { canonicalJson, clone } from "./util.ts";
+import { KIND_LABELS, linkName, listed } from "./words.ts";
 import { dropUnusedAssets } from "./frames.ts";
 
-export const KIND_LABELS: Record<SlotKind, string> = {
-  portfolio: "Portfolio", shop: "Shop", commissions: "Commissions", social: "Social",
-  newsletter: "Newsletter", contact: "Contact", custom: "Custom",
-};
+// what a link is for, and what one not placed is called: said by the web app too (words.ts)
+export { KIND_LABELS, linkName };
 const KIND_DEFAULTS: Record<SlotKind, { cta: string; description: string }> = {
   portfolio: { cta: "See my portfolio", description: "Finished work." },
   shop: { cta: "Visit the shop", description: "Prints and small editions." },
@@ -109,17 +108,8 @@ export function pageFor(scene: SceneDocument): PageDocument {
   return page;
 }
 
-/**
- * What a link starts as: on, worded as the slot's author worded it, and without an address.
- * A link that is on needs a title, and a scene may leave the default empty, so the slot's
- * label stands in (as it does in the renderer).
- */
-export function defaultLink(slot: Slot): LinkContent {
-  return {
-    enabled: true, title: slot.defaults.title || slot.label, description: slot.defaults.description, cta: slot.defaults.cta, url: "",
-    ...(slot.statusAware ? { status: "open" as const, statusNote: "" } : {}),
-  };
-}
+// what a scene has room for and leaves to its pages: the format's own rules (@scena/scene, slots.ts)
+export { canTurnOff, defaultLink, offeredPalettes };
 
 /** The message for anything that would change a built-in scene's drawings. */
 export const FIXED_SCENE = "This is a ready-made scene: its drawings are fixed. Start over with an empty canvas to use your own.";
@@ -173,15 +163,25 @@ export function hasWork(scene: SceneDocument, page: PageDocument): boolean {
 
 /** A scene's slots with the drawings that stand for them, in the order of the plain list. */
 export function slotRows(scene: SceneDocument): { slot: Slot; layer: ObjectLayer }[] {
-  const order = [...scene.fallback.order, ...scene.slots.map((s) => s.id).filter((id) => !scene.fallback.order.includes(id))];
-  const rows: { slot: Slot; layer: ObjectLayer }[] = [];
-  for (const id of order) {
-    const slot = scene.slots.find((s) => s.id === id);
-    const layer = slot && scene.layers.find((l): l is ObjectLayer => l.type === "object" && l.slotId === slot.id);
-    if (slot && layer) rows.push({ slot, layer });
-  }
-  return rows;
+  return slotOrder(scene).flatMap((slot) => {
+    const layer = scene.layers.find((l): l is ObjectLayer => l.type === "object" && l.slotId === slot.id);
+    return layer ? [{ slot, layer }] : [];
+  });
 }
+
+/**
+ * A link not placed as the studio handles it: where it is in the page's list, its id on the page, and
+ * what the selection holds while it is open, its id after a colon, which no layer's id has, so that
+ * whatever looks a drawing up by the selection finds none.
+ */
+export interface NotPlaced { link: NotPlacedLink; at: number; id: string; sel: string }
+export const notPlacedLinks = (scene: SceneDocument, page: PageDocument): NotPlaced[] => {
+  const ids = notPlacedIds(scene, page);
+  return (page.notPlaced ?? []).map((link, at) => ({ link, at, id: ids[at]!, sel: `link:${ids[at]}` }));
+};
+export const notPlacedAt = (scene: SceneDocument, page: PageDocument, sel: string | null): NotPlaced | undefined => notPlacedLinks(scene, page).find((l) => l.sel === sel);
+/** A selection that came with other documents, while what it names is in them. */
+export const heldSelection = (scene: SceneDocument, page: PageDocument, sel: string | null): string | null => (getLayer(scene, sel) || notPlacedAt(scene, page, sel) ? sel : null);
 
 /**
  * A slot in a plain word: the kind of link it is for. The kind "custom" says nothing, so
@@ -203,17 +203,8 @@ export function slotWords(scene: SceneDocument): string[] {
 export function audienceWords(audience: readonly string[]): string {
   const who = audience.map((a) => a.trim()).filter(Boolean);
   if (!who.length) return "";
-  return `Drawn for ${who.length === 1 ? who[0] : `${who.slice(0, -1).join(", ")} and ${who[who.length - 1]}`}`;
+  return `Drawn for ${listed(who)}`;
 }
-
-/** The palettes a page on this scene may pick from. */
-export const offeredPalettes = (scene: SceneDocument): Palette[] => {
-  const ids = scene.editable.palettes;
-  return ids === "all" ? scene.theme.palettes : scene.theme.palettes.filter((p) => ids.includes(p.id));
-};
-
-/** Whether a page may turn this slot off: the scene has to allow it, and the slot has to be optional. */
-export const canTurnOff = (scene: SceneDocument, slot: Slot | undefined): boolean => !!slot && scene.editable.allowDisableSlots && slot.optional;
 
 const taken = (scene: SceneDocument) => new Set([...scene.layers.map((l) => l.id), ...Object.keys(scene.assets), ...scene.slots.map((s) => s.id)]);
 export function freshId(scene: SceneDocument, base: string): string {

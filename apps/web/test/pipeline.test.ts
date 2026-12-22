@@ -15,6 +15,7 @@ import { CARD_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, handleKey, pageFile
 import { RUNTIME_SHA256, cardAlt, esc, pageWords, renderPage } from "@scena/renderer";
 import { ADDRESS_PREFIX, HANDLE_HOLD_DAYS, LIMITS } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
+import { piaWithMore } from "@scena/scenes/testing";
 import { migrate } from "../../../packages/db/src/migrate.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "../../../packages/db/test/database.ts";
 import { stored } from "../../../packages/renderer/test/stored.ts";
@@ -218,6 +219,27 @@ describe("what stops a publish (publishing/rules.ts)", () => {
     delete p.links.social;
     expect(stopsOf(p)).toContainEqual({ kind: "no-address", slot: "social", name: "Pencil cup" });
   });
+  test("a link not placed (docs/adr/0028-switching-scene.md) is held to all of it, as a link a visitor can follow: its rows name it, by the id its own form opens by; one that is off, or with the plain list off, stops nothing", () => {
+    const p = piaWithMore();
+    expect(stopsOf(p)).toEqual([]);
+    expect(addressesToCheck(p).slice(-2)).toEqual(["https://zines.example/pia", "https://murals.example/pia"]);
+    p.notPlaced![0]!.url = p.notPlaced![2]!.url = "";
+    p.notPlaced![1]!.description = "x".repeat(LIMITS.description + 1);
+    const stops = stopsOf(p);
+    expect(stops).toEqual([{ kind: "no-address", slot: "shop-2", name: "Zines" },
+      { kind: "rule", slot: "murals", name: "Murals", problem: `notPlaced[1].description: ${LIMITS.description + 1} characters, the limit is ${LIMITS.description}` }]);
+    expect(stops.map(STOPPED.row)).toEqual([{ name: "Zines", text: " has no address to open." }, { name: "Murals", text: ` description: ${LIMITS.description + 1} characters, the limit is ${LIMITS.description}.` }]);
+    p.notPlaced![1]!.description = "";
+    p.fallbackList.show = false;
+    expect(stopsOf(p)).toEqual([]);
+    // a rule broken by one the page does not show (the list off, or the link off) names it as the studio does too: its title, or what it is for, never its id
+    p.notPlaced![0]!.description = p.notPlaced![2]!.description = "x".repeat(LIMITS.description + 1);
+    p.notPlaced![2]!.title = "";
+    expect(stopsOf(p).map((s) => [s.slot, s.name])).toEqual([["shop-2", "Zines"], ["talks", "Contact"]]);
+    p.fallbackList.show = true;
+    p.notPlaced![0]!.title = " ";
+    expect(stopsOf(p).map((s) => [s.kind, s.name])).toEqual([["no-title", "Shop"], ["no-address", "Shop"], ["rule", "Shop"], ["rule", "Contact"]]);
+  });
   test("texts are held to the limits the scene package has: a rule broken names the link it is about, in the validator's words", () => {
     const p = page();
     p.links.shop!.description = "x".repeat(LIMITS.description + 1);
@@ -242,6 +264,9 @@ describe("what stops a publish (publishing/rules.ts)", () => {
       (p) => { p.links.shop!.url = "  HTTPS://CAPS.example/a?b=1&c=2  "; },
       (p) => { delete p.links.social; },
       (p) => { p.links.ghost = { ...p.links.shop!, url: "https://ghost.example/" }; },
+      // links not placed: asked about while the plain list shows them, and only then; one that is off, not
+      (p) => { p.notPlaced = piaWithMore().notPlaced; },
+      (p) => { p.notPlaced = piaWithMore().notPlaced; p.fallbackList.show = false; },
     ];
     for (const change of changes) {
       // the badge's link is Scena's own
@@ -543,6 +568,25 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     expect([keysFor(a), a.revisions.length, a.pointer()]).toEqual([[], 0, null]);
   });
 
+  test("a link not placed goes through the same check: asked about, listed on the page and in its data for its clicks; and one Google lists stops the publish, named", async () => {
+    const a = account(), draft = { ...piaWithMore(), handle: a.page.handle! } as Page["draft"];
+    a.page.draft = draft;
+    const from = stand.seen.length;
+    expect(await publishFor(a.q, sent(a))).toMatchObject({ ok: true, changed: true });
+    // the order on the wire: every address its links open, the two not placed last, then the uploads and the pointer
+    expect(stand.seen.slice(from).map((s) => s.service)).toEqual([...addressesToCheck(draft).map(() => "web-risk"), "r2", "r2", "kv"]);
+    const html = mem.files.get(pageKey(a.page.id, a.revisions[0]!.id))!.body.toString();
+    expect(html).toContain('<li><a href="https://zines.example/pia" data-k="shop-2">Zines</a></li>');
+    expect(JSON.parse(dataBlock(html)).links["shop-2"].u).toBe("https://zines.example/pia");
+    expect(html).not.toContain("talks.example");
+    expect(a.revisions[0]!.document.notPlaced).toEqual(draft.notPlaced); // the revision has the document whole
+
+    stand.unsafe.set("https://zines.example/pia", "SOCIAL_ENGINEERING");
+    const b = account();
+    b.page.draft = { ...piaWithMore(), handle: b.page.handle! } as Page["draft"];
+    expect(await publishFor(b.q, sent(b))).toEqual({ ok: false, reason: "stopped", stops: [{ kind: "unsafe", slot: "shop-2", name: "Zines", url: "https://zines.example/pia" }] });
+    expect([b.revisions, keysFor(b), b.pointer()]).toEqual([[], [], null]);
+  });
   test("Web Risk does not answer, or answers with an error: nothing is published unchecked", async () => {
     const log = quiet();
     for (const failing of [503, 400] as const) {

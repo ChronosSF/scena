@@ -9,7 +9,7 @@ import { useNarrow } from "../hooks.ts";
 import { TopBar } from "./TopBar.tsx";
 import { LayersPanel } from "./LayersPanel.tsx";
 import { LinksPanel } from "./LinksPanel.tsx";
-import { isBuiltIn } from "../model.ts";
+import { isBuiltIn, notPlacedAt, notPlacedLinks } from "../model.ts";
 import { Workspace } from "./Workspace.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { ExportDialog, FramesChoiceDialog, ImportErrorsDialog, ReplaceDialog, ResetDialog, SetAsideDialog } from "./Dialogs.tsx";
@@ -104,12 +104,13 @@ const control: StudioControl = {
   replace: (work, why) => store.replaceForHost(work, why),
   swap: (why) => store.swapForHost(why),
   say: (text, tone = "") => toast(text, tone),
-  select: (slot) => {
-    const drawing = store.getSnapshot().scene.slots.find((s) => s.id === slot)?.objectId;
-    if (!drawing) return;
+  select: (id) => {
+    const { scene, page } = store.getSnapshot(), loose = notPlacedLinks(scene, page).find((l) => l.id === id);
+    const at = loose ? loose.sel : scene.slots.find((s) => s.id === id)?.objectId;
+    if (!at) return;
     // as a press on its row in the Links list does: the link's form, on a phone on its tab
     store.set({ tab: "inspect" });
-    actions.editLink(drawing);
+    actions.editLink(at);
   },
 };
 
@@ -216,7 +217,7 @@ export function App({ account, saving, address, badge, notice, menu, publish, fo
 
   const tabs: { id: Tab; label: string; panel: string }[] = [
     { id: "layers", label: locked ? "Links" : "Layers", panel: "panel-layers" },
-    { id: "inspect", label: !sel ? "Page" : locked ? "Link" : "Drawing", panel: "inspector" },
+    { id: "inspect", label: !sel ? "Page" : locked || notPlacedAt(scene, page, sel) ? "Link" : "Drawing", panel: "inspector" },
   ];
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;

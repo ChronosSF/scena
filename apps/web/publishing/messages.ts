@@ -14,6 +14,7 @@
 // founder as built on 7 December 2026 ("Approve"). docs/adr/0016-abuse-controls.md
 
 import type { ListedLink, ReportReason, TakeDownReason } from "@scena/db";
+import { capital, listed, numberWord } from "@scena/studio/words";
 import { at, publicUrl } from "../address/messages.ts";
 import { SEND } from "../auth/messages.ts";
 import { dayAndTime, dayOf } from "../drafts/messages.ts";
@@ -59,15 +60,15 @@ const NO = {
   "not-set-up": "Publishing is not set up on this server, so nothing was changed.",
 } as const;
 
-const COUNT = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
-const number = (n: number) => COUNT[n - 1] ?? String(n);
+// in words up to eight, as these sentences have been said since they were approved
+const number = (n: number) => capital(numberWord(n, 8));
 const counted = (n: number, one: string, many: string) => `${number(n)} ${n === 1 ? one : many}`;
 
 /** An address as a row says it: without https:// and www., nor a slash at its end. */
 export const readable = (url: string): string => url.replace(/^https:\/\/(www\.)?/i, "").replace(/\/$/, "");
 
 // a validator's path to a link ("links[\"shop\"].description: …"): the row names the link instead
-const LINK_PATH = /^links\["[A-Za-z0-9_-]+"\]\.?/;
+const LINK_PATH = /^(?:links\["[A-Za-z0-9_-]+"\]|notPlaced\[\d+\])\.?/;
 
 /** "This page cannot be published yet": one dialog for everything that stops a publish. */
 export const STOPPED = {
@@ -112,8 +113,6 @@ export const STRIP = {
 export const REASONS = { phishing: "Phishing or a scam", impersonation: "Impersonation", illegal: "Illegal or harmful content", spam: "Spam" } as const satisfies Record<TakeDownReason, string>;
 
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
-/** The names of the links, in one phrase: "Shop", "Shop and Blog", "Shop, Blog and Instagram". */
-const named = (links: readonly ListedLink[]) => new Intl.ListFormat("en-GB", { type: "conjunction" }).format(links.map((l) => l.name));
 
 /**
  * The strip under the top bar while the page is taken down (sheet S): its first sentence, in bold,
@@ -124,7 +123,7 @@ export const DOWN = {
   text(down: Down): string {
     if (down.by === "admin") return `${lower(REASONS[down.reason])}. If this is a mistake, reply to the email we sent you.`;
     const one = down.links.length === 1;
-    return `${one ? "Its link" : "Its links"} ${named(down.links)} ${one ? "opens" : "open"} somewhere Google lists as unsafe. Change or remove the ${one ? "link" : "links"}, then publish again.`;
+    return `${one ? "Its link" : "Its links"} ${listed(down.links.map((l) => l.name))} ${one ? "opens" : "open"} somewhere Google lists as unsafe. Change or remove the ${one ? "link" : "links"}, then publish again.`;
   },
 } as const;
 

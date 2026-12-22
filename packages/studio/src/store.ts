@@ -10,7 +10,7 @@ import { useSyncExternalStore } from "react";
 import { migrate, validatePage, validateScene, type PageDocument, type SceneDocument } from "@scena/scene";
 import { currentOf } from "@scena/scenes";
 import { hostHooks, type StudioWork } from "./host.ts";
-import { FIXED_SCENE, blankPage, blankScene, getLayer, hasWork, isBuiltIn, reconcile, type Stash } from "./model.ts";
+import { FIXED_SCENE, blankPage, blankScene, hasWork, heldSelection, isBuiltIn, reconcile, type Stash } from "./model.ts";
 import { ASIDE_KEY, ASIDE_WHY_KEY, SAVED_KEY } from "./saved.ts";
 import { toast } from "./ui.ts";
 import { canonicalJson, clone } from "./util.ts";
@@ -20,8 +20,11 @@ export type Zoom = "fit" | number;
 export type Tab = "layers" | "inspect";
 
 export interface FocusRequest {
-  /** "title": the Title field of the link of the drawing `id`, in the inspector. */
-  target: "layer" | "list" | "title";
+  /**
+   * "title": the Title field of the link `id` names (a selection), in the inspector; "list": its row
+   * in the panel of links or layers; "panel": the inspector itself, at its top, whatever it shows.
+   */
+  target: "layer" | "list" | "title" | "panel";
   id: string;
   n: number;
 }
@@ -29,7 +32,7 @@ export interface FocusRequest {
 export interface StudioState {
   scene: SceneDocument;
   page: PageDocument;
-  /** Selected layer id. */
+  /** Selected layer id, or the link not placed that is open (model.ts, selectionOf). */
   sel: string | null;
   view: View;
   phone: boolean;
@@ -75,6 +78,8 @@ type Docs = Pick<StudioState, "scene" | "page" | "sel" | "stash">;
 export interface ChangeOptions {
   /** Skip the undo snapshot (the caller took a checkpoint already). */
   noHistory?: boolean;
+  /** An undo step of its own: no edit from a moment before it, or after it, shares it. */
+  alone?: boolean;
 }
 
 // where the work is kept in this browser: saved.ts, which a host reads without loading this
@@ -105,7 +110,7 @@ export function readSaved(raw: string): { docs: Docs | null; problems: string[] 
     try { reconcile(scene, page); } catch { /* not the shape it knows: the validators say what is wrong */ }
     const problems = [...validateScene(scene).map((e) => `scene: ${e}`), ...validatePage(page, scene).map((e) => `page: ${e}`)];
     if (problems.length) return { docs: null, problems };
-    return { docs: { scene, page, sel: saved.sel && getLayer(scene, saved.sel) ? saved.sel : null, stash: saved.stash || {} }, problems: [] };
+    return { docs: { scene, page, sel: heldSelection(scene, page, saved.sel ?? null), stash: saved.stash || {} }, problems: [] };
   } catch (e) {
     return { docs: null, problems: [(e as Error).message] };
   }
@@ -338,9 +343,9 @@ class StudioStore {
    */
   change(fn: (s: StudioState) => Partial<Docs> | void, opts: ChangeOptions = {}): boolean {
     const was = { future: this.future, lastEdit: this.lastEdit };
-    const opensStep = !opts.noHistory && Date.now() - this.lastEdit > BURST_MS;
+    const opensStep = opts.alone || (!opts.noHistory && Date.now() - this.lastEdit > BURST_MS);
     if (opensStep) this.checkpoint();
-    if (!opts.noHistory) this.lastEdit = Date.now();
+    if (!opts.noHistory) this.lastEdit = opts.alone ? 0 : Date.now();
     // A built-in scene is filled in through its page; the scene itself does not change. The
     // interface offers no way to change it, and this is the rule behind the interface: a change
     // that touched the scene is undone as a whole, page and all, so nothing is half applied.
@@ -405,7 +410,7 @@ class StudioStore {
     to.push(this.snap());
     const d = JSON.parse(s) as Docs;
     this.lastEdit = 0;
-    this.emit({ scene: d.scene, page: d.page, stash: d.stash || {}, sel: d.sel && getLayer(d.scene, d.sel) ? d.sel : null, docRev: this.state.docRev + 1 });
+    this.emit({ scene: d.scene, page: d.page, stash: d.stash || {}, sel: heldSelection(d.scene, d.page, d.sel), docRev: this.state.docRev + 1 });
     hostHooks.changed?.(this.work());
     this.save();
     return true;

@@ -42,7 +42,7 @@
 //
 // docs/adr/0007-server-autosave.md
 
-import { canonicalJson as canonical, validatePage, type PageDocument, type SceneDocument } from "@scena/scene";
+import { canonicalJson as canonical, validatePage, type LinkContent, type PageDocument, type SceneDocument } from "@scena/scene";
 import { BUILT_IN_SCENES, currentOf } from "@scena/scenes";
 import type { SaveWords, StudioControl, StudioWork } from "@scena/studio";
 import type { ClaimAnswer } from "../address/answer.ts";
@@ -131,7 +131,7 @@ export interface Browser {
 /** A version of the page, as the question of which to keep shows it (messages.ts, versionLine). */
 export interface Version {
   name: string;
-  /** The links that are on, as the studio's list of them counts them. */
+  /** The links that are on, on a drawing or not placed, as the studio's lists of them count them. */
   links: number;
   /** When it was saved to the account, or last changed in this browser; null when that is not known. */
   at: number | null;
@@ -148,7 +148,7 @@ export type Keep = "account" | "here" | "later";
 
 const versionOf = (page: PageDocument, at: number | null): Version => ({
   name: page.profile.displayName,
-  links: Object.values(page.links).filter((l) => l.enabled).length,
+  links: [...Object.values(page.links), ...(page.notPlaced ?? [])].filter((l) => l.enabled).length,
   at,
 });
 
@@ -165,7 +165,9 @@ const withAddress = (json: string, address: string): string => canonical({ ...(J
  * page was published with, the account's plan's and its choice's together (publishing/rules.ts,
  * asPublished), which the studio has no control for. The version is the one of its ready-made
  * scene the page was last saved on, which moves when the studio opens it on a newer one: no change
- * of the person's (docs/adr/0025-scene-versions.md). Two pages that differ by these alone are the
+ * of the person's (docs/adr/0025-scene-versions.md). Nor is what a page keeps of the scenes it was
+ * on before, for going back to them: where each link was, and the palette it had (origin and wanted;
+ * docs/adr/0028-switching-scene.md). Two pages that differ by these alone are the
  * same work, whichever address and version each was saved or recorded with, and whether it is the
  * published page or not. The choice itself, "Made with Scena" switched off on Pro (`hideBadge`,
  * the studio's row), is the person's work: a change, saved as any other, and unpublished until the
@@ -173,7 +175,11 @@ const withAddress = (json: string, address: string): string => canonical({ ...(J
  */
 const workOf = (page: PageDocument | string): string => {
   const p = (typeof page === "string" ? JSON.parse(page) : page) as PageDocument;
-  return canonical({ ...p, handle: null, badge: null, scene: { ...p.scene, version: null } });
+  const bare = ({ origin: _, ...link }: LinkContent) => link;
+  return canonical({
+    ...p, handle: null, badge: null, scene: { ...p.scene, version: null }, theme: { ...p.theme, wanted: null },
+    links: Object.fromEntries(Object.entries(p.links).map(([id, l]) => [id, bare(l)])), notPlaced: p.notPlaced?.map(bare),
+  });
 };
 
 /**

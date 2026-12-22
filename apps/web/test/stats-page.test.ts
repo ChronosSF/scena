@@ -15,6 +15,7 @@ import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { countsBy, countsByDay, daysCounted, getPageByUser, hasCounts, noteDayCounted, OTHERS, pagesCounted, setDayCounts, SUBSCRIPTION_STATUSES, type CountedBy, type Database, type Subscription, type SubscriptionStatus } from "@scena/db";
 import { PIA_PAGE } from "@scena/scenes";
+import { piaWithMore } from "@scena/scenes/testing";
 import { migrate } from "../../../packages/db/src/migrate.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "../../../packages/db/test/database.ts";
 import { memoryStore, startOutside, type StandIns } from "../../../tools/outside.ts";
@@ -352,6 +353,9 @@ describe("the lists (stats/view.ts)", () => {
     // two links gone: counted together; nothing beyond them: no "Other links"
     expect(linkRows(onPage, new Map([["gone-a", 2], ["gone-b", 3], ["shop", 4]]), 9).slice(0, 2).map((r) => [r.label, r.count])).toEqual([["Links no longer on the page", 5], ["Framed print", 4]]);
     expect(linkRows(onPage, new Map(), 0).every((r) => r.count === 0 && r.share === "" && r.width === 0)).toBe(true);
+    // a link not placed has its row, by the id its clicks come under, and so does each the page lists (docs/adr/0028-switching-scene.md)
+    const more = linksShown(sceneOf(PIA_PAGE)!, piaWithMore());
+    expect(linkRows(more, new Map([["shop", 4], ["shop-2", 9], ["murals", 1]]), 14).slice(0, 3).map((r) => [r.label, r.count])).toEqual([["Zines", 9], ["Framed print", 4], ["Murals", 1]]);
     // a slot a stranger posted is never a row's words
     expect(JSON.stringify(linkRows(onPage, new Map([["made-up-slot", 5]]), 5))).not.toContain("made-up-slot");
   });

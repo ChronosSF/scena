@@ -219,6 +219,8 @@ export function lintPage(scene: SceneDocument, page: PageDocument): LintCheck[] 
     if (!link.url || !link.url.trim()) noUrl.push(link.title || o.name || o.id);
     if (!link.title || !link.title.trim()) noTitle.push(o.name || o.id);
   }
+  // a link not placed is a link of the page's too, while the plain list shows it
+  if (page.fallbackList?.show !== false) for (const l of page.notPlaced ?? []) if (l.enabled && !l.url.trim()) noUrl.push(l.title);
   if (scene.header?.lettering && !page.profile?.displayName?.trim()) {
     checks.push({ id: "name", level: "error", label: "Name", detail: "The name is drawn, but screen readers and the page title still need it typed" });
   }

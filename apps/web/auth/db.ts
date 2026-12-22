@@ -4,7 +4,6 @@
 import "server-only";
 import { connect, createUser, getPageByUser, getUser, subscriptionOf, type Database } from "@scena/db";
 import { planOf, type Plan } from "../account/plan.ts";
-import { authConfig } from "./env.ts";
 import type { ProfileQueries } from "./profile.ts";
 
 // Kept on globalThis and not in a variable of this module: the dev server loads the module
@@ -38,11 +37,6 @@ export const liveAt = async (userId: string): Promise<string | null> => {
   const page = await getPageByUser(database(), userId);
   return page?.status === "published" ? page.handle : null;
 };
-
-/** The app's own origin, or null without sign-in (a configuration that is wrong is said where sign-in reads it, auth/server.ts). */
-export function appOrigin(): string | null {
-  try { return authConfig()?.siteOrigin ?? null; } catch { return null; }
-}
 
 /** The two queries a sign-in needs, on this server's database. */
 export const profileQueries = (): ProfileQueries => {

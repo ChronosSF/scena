@@ -6,8 +6,10 @@
 // (fixtures/), and the envelope selected, so the inspector, the selection handles, the
 // layer list and its Background group all show. The last shot of the studio is the scene
 // picker, opened over that, with the scenes that ship.
-// The sign-in page comes from the web app's build (pnpm build:web), served for this run with
-// the local stack's sign-in (pnpm stack:start); without either, those shots are skipped. It is
+// The landing page comes from the web app's build (pnpm build:web), served for this run with the
+// local stack's sign-in (pnpm stack:start): whole, light, dark and on a phone, with its own link
+// preview image as pnpm landing:card drew it. Then the sign-in page, from the same server; without
+// either, those shots are skipped. It is
 // shown at the email step in light, at the code step with its news in dark, and on a phone with
 // a code that is not the right shape. Then the address picker over the studio, signed in, with an
 // address someone else has, and the inspector's address row once the page has one; then that page
@@ -33,13 +35,14 @@
 // a phone, the emails stopped, and a link that does not work.
 
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { changeHandle, noteDayCounted, OTHERS, publishPage, setDayCounts, unpublishPage, type DayCount } from "@scena/db";
 import { renderPage } from "@scena/renderer";
 import { DESK_SCENE } from "@scena/scenes";
 import { BLOBS, CARD_HEADERS, cardKey } from "../apps/edge/src/contract.ts";
+import { CARD_PNG } from "../apps/web/landing/card.ts";
 import { drawCard } from "../apps/web/publishing/card.ts";
 import { PUBLISH_VARIABLES } from "../apps/web/publishing/config.ts";
 import { asPublished } from "../apps/web/publishing/rules.ts";
@@ -120,6 +123,23 @@ const server = "stack" in found
   ? await serveWeb(PORT, { ...appEnv(found.stack, `http://localhost:${PORT}`), SCENA_GOOGLE_SIGN_IN: "off", ...Object.fromEntries(OUTSIDE) }).catch((e: Error) => { console.log(`skipped the sign-in shots: ${e.message}`); return null; })
   : (console.log(`skipped the sign-in shots: ${found.why}`), null);
 if (server) {
+  // ── the landing page (sheet AJ), whole, to a visitor: light and dark, and on a phone; and its link preview image ──
+  for (const [name, width, scheme] of [["app-landing-light.png", 1440, "light"], ["app-landing-dark.png", 1440, "dark"], ["app-landing-375.png", 375, "light"]] as const) {
+    await page.send("Emulation.setDeviceMetricsOverride", width < 768 ? { width, height: 812, deviceScaleFactor: 2, mobile: true } : { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await media(scheme);
+    await page.goto(`${server.origin}/`, 1200);
+    // the frame's page, and its typeface, in it
+    await settled(() => (page.frameCount() ? page.frameEval<boolean>(`!!document.documentElement.dataset.boil && document.fonts.status === "loaded"`).catch(() => false) : Promise.resolve(false)), (ok) => ok, 10_000);
+    await page.eval(`document.fonts.ready`);
+    const height = await page.eval<number>(`document.documentElement.scrollHeight`);
+    const { data } = await page.send("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width, height, scale: 1 }, captureBeyondViewport: true });
+    writeFileSync(join(out, name), Buffer.from(data, "base64"));
+    console.log(`wrote docs/design/${name}`);
+  }
+  copyFileSync(CARD_PNG, join(out, "app-landing-card.png"));
+  console.log("wrote docs/design/app-landing-card.png, the landing page's own link preview image as pnpm landing:card drew it");
+  await media("light");
+
   const { pressEnter, typeInto } = input(page);
   const said = () => page.eval<string>(`(document.querySelector('[data-ui="message"]') || {}).textContent || ""`);
   await page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });

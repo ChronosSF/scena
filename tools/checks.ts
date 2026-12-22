@@ -153,6 +153,9 @@ export async function lcpSeen(page: Page): Promise<number> {
 export const hide = (page: Page, hidden: boolean) =>
   page.call(`(hidden) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden }); document.dispatchEvent(new Event("visibilitychange")); }`, hidden);
 
+/** A PNG's size from its header ("1200x630"), or "" for anything that is not a PNG: a link preview image's, a published page's and the landing page's. */
+export const pngSize = (b: Buffer): string => (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) && b.toString("latin1", 12, 16) === "IHDR" ? `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}` : "");
+
 /** Whether a face the browser names is the family's own, or one of its instances. */
 export const isFace = (name: string, family: string) => name === family || name.startsWith(`${family} `);
 
@@ -215,9 +218,17 @@ export function input(page: Page) {
     await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
   }
 
-  /** Replaces what a field holds with `text`, as typing would; with no text, empties it. */
+  /**
+   * Replaces what a field holds with `text`, as typing would; with no text, empties it. The field is
+   * pressed once it is still: the address dialog's moves up 19 px as the server's first answer comes,
+   * some 40 ms after the dialog opens. A press aimed at its old place missed it, and what was typed
+   * after went nowhere.
+   */
   async function typeInto(selector: string, text: string) {
-    await clickOn(selector);
+    const at = await stillCenter(selector, 5000);
+    if (!at) throw new Error(`Nothing matches ${selector}, or it has not stopped moving`);
+    await page.click(at[0], at[1]);
+    await sleep(250);
     await keyWith("a", "KeyA", 2, 65);
     if (text) await page.send("Input.insertText", { text }); else await keyWith("Backspace", "Backspace", 0, 8); // the key code is what deletes
     await sleep(250);

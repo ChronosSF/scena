@@ -99,6 +99,7 @@ figures.
 | `--ui-md` | 13 / 20 | the base: controls, fields, rows; section titles at 600 |
 | `--ui-lg` | 15 / 22 | dialog and empty-state titles, at 600 |
 | `--ui-xl` | 24 / 30 | page titles on the app's own pages, at 600 (the page scale) |
+| `--ui-display` | 40 / 46; 30 / 36 on a phone (480 px and under) | the landing page's headline alone, at 600 (sheet AJ). Set by the landing page's own stylesheet (`apps/web/app/landing.module.css`), not by `theme.css`, so the studio, which carries the theme, does not carry it ([ADR 0027](../adr/0027-landing-page.md), Decision 5) |
 
 Weights: 400 for text, 500 for controls and labels that need weight, 600 for titles. No other sizes.
 

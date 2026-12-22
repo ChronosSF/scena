@@ -284,8 +284,10 @@ describe("the operator's three details (legal/operator.ts)", () => {
 describe("the shell's footer (app/_ui/Shell.tsx), under every app page", () => {
   test("Terms and Privacy, to /terms and /privacy, after the way back where a page has one, and alone where it has none", async () => {
     const { Shell } = await import("../app/_ui/Shell.tsx");
-    const links = (n: ReactNode): [string, string][] => (Array.isArray(n) ? n.flatMap(links) : isValidElement<Props>(n)
-      ? [...(n.props.href !== undefined ? [[n.props.href, textOf(n.props.children)] as [string, string]] : []), ...links(n.props.children)] : []);
+    // a link by its address and words; the shell's own pieces (Brand, LegalLinks) followed into what they draw
+    const links = (n: ReactNode): [string, string][] => (Array.isArray(n) ? n.flatMap(links) : !isValidElement<Props>(n) ? []
+      : n.props.href !== undefined ? [[n.props.href, textOf(n.props.children)], ...links(n.props.children)]
+      : typeof n.type === "function" ? links((n.type as (p: Props) => ReactNode)(n.props)) : links(n.props.children));
     expect(links(Shell({ children: null, back: { href: "/studio", words: "Back to the studio" } }))).toEqual([["/studio", "← Back to the studio"], ["/terms", "Terms"], ["/privacy", "Privacy"]]);
     expect(links(Shell({ children: null, wide: true }))).toEqual([["/terms", "Terms"], ["/privacy", "Privacy"]]);
   });

@@ -4,10 +4,11 @@
 // (the shell's wide card, the date close under the title, "In short" in its box, the headings at
 // /admin's weight, the text in the second text colour), nothing off the side, nothing asked of any
 // other origin, no error and no cookie; the footer's two links under each of the app's own pages a
-// visitor reaches without an account (the home page, sign-in, the confirm page, /admin and an
+// visitor reaches without an account (sign-in, the confirm page, /admin and an
 // address with nothing at it, both "Page not found", and the two pages themselves), under the card
 // and under the way back, centred, in the third text colour and underlined, each followed to where
-// it says; and, where the server has sign-in, the agreement under sign-in's button. The report page's
+// it says (the landing page's own footer is in tools/landing-checks.ts); and, where the server has
+// sign-in, the agreement under sign-in's button. The report page's
 // footer and /admin's for the admin are checked where those pages are (tools/takedown-checks.ts); a
 // published page's "Privacy", followed through the Worker, there too.
 
@@ -118,8 +119,9 @@ export async function legalChecks({ chrome, origin, signIn, check, out }: { chro
     // ── the footer under every app page (sheet W), each link followed ───────────────────────
     await size(1440);
     await scheme("light");
+    // (the landing page has the same links in a footer of its own: tools/landing-checks.ts)
     const pages: { path: string; back: boolean; title?: string }[] = [
-      { path: "/", back: false }, { path: "/sign-in?next=%2Fstudio", back: true }, { path: "/auth/confirm?next=%2Fstudio", back: false },
+      { path: "/sign-in?next=%2Fstudio", back: true }, { path: "/auth/confirm?next=%2Fstudio", back: false },
       // /admin to anyone but the admin is "Page not found", as an address with nothing at it is
       { path: "/admin", back: true, title: "Page not found" }, { path: "/no-such-page", back: true, title: "Page not found" },
       { path: "/privacy", back: false, title: "Privacy" }, { path: "/terms", back: false, title: "Terms" },
@@ -145,7 +147,7 @@ export async function legalChecks({ chrome, origin, signIn, check, out }: { chro
         feet[`${p.path} ${width}`] = good ? "as drawn" : { f, title, followed };
       }
     }
-    check("under every app page a visitor reaches without an account (the home page, sign-in, the confirm page, /admin and an address with nothing at it, both \"Page not found\", Privacy and Terms), at 1440 and 375 px: Terms and Privacy under the card, and under the way back where there is one, centred, at 13 / 20 in the third text colour, underlined, whole on the screen; each, followed, opens its page",
+    check("under every app page in the shell a visitor reaches without an account (sign-in, the confirm page, /admin and an address with nothing at it, both \"Page not found\", Privacy and Terms), at 1440 and 375 px: Terms and Privacy under the card, and under the way back where there is one, centred, at 13 / 20 in the third text colour, underlined, whole on the screen; each, followed, opens its page",
       ok, feet);
     await size(375);
     await page.goto(`${origin}/no-such-page`);

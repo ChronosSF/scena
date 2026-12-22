@@ -17,7 +17,7 @@ const CANDIDATES = [
   "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+  "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser",
 ].filter((p): p is string => !!p);
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -26,6 +26,13 @@ type Json = any;
 interface Message { id?: number; method?: string; params?: Json; result?: Json; error?: { message: string }; sessionId?: string }
 
 export interface Page {
+  /**
+   * A command to the page. To emulate a phone (Emulation.setDeviceMetricsOverride) on a page that
+   * holds a child frame, leave deviceScaleFactor at 1, the scale headless Chrome itself has. From
+   * Chrome 159 another scale is wrong inside a frame that runs out of process: at 2, a frame 375 px
+   * wide lays its page out at 188, and a touch lands in it beside where it was aimed. On a screen
+   * that really has the scale, as a phone's does, both are right.
+   */
   send: (method: string, params?: Json) => Promise<Json>;
   goto: (url: string, waitMs?: number) => Promise<void>;
   eval: <T = Json>(expression: string, contextId?: number) => Promise<T>;
@@ -44,7 +51,7 @@ export interface Page {
    * the order they appeared.
    */
   frameEval: <T = Json>(expression: string, index?: number) => Promise<T>;
-  /** Send a command to a child frame, chosen as for frameEval (emulation does not reach out-of-process frames). */
+  /** Send a command to a child frame, chosen as for frameEval (emulated reduced motion and touch do not reach out-of-process frames). */
   frameSend: (method: string, params?: Json, index?: number) => Promise<Json>;
   /** How many child frames are attached now. A frame that has gone (a closed dialog, a view left) is not counted. */
   frameCount: () => number;
@@ -120,7 +127,9 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
   if (!exe) throw new Error("No Chrome or Edge found; set CHROME_PATH.");
   const profile = mkdtempSync(join(tmpdir(), "scena-cdp-"));
   const flags = [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
-    "--hide-scrollbars", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows"];
+    "--hide-scrollbars", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
+    // a desktop's packages can add an extension to every new profile (KDE's do), and its script then shows in a page's requests
+    "--disable-extensions"];
   if (local) flags.push("--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "--disable-features=MediaRouter");
   if (motion) flags.push("--force-prefers-no-reduced-motion");
   if (fileAccess) flags.push("--allow-file-access-from-files");

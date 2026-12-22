@@ -16,7 +16,8 @@
 // with a stand-in for Resend, and the job's counts of a day, with a stand-in for Analytics Engine's
 // SQL API (tools/takedown-checks.ts), and from there the stats page (tools/stats-checks.ts) and /admin's speed for
 // visitors (tools/speed-checks.ts); the Privacy and Terms pages with the
-// links to them (tools/legal-checks.ts); the account page, its export and its deletion
+// links to them (tools/legal-checks.ts); the landing page, with the desk live in its hero
+// (tools/landing-checks.ts); the account page, its export and its deletion
 // (tools/account-checks.ts); Pro, paid for at a stand-in for Stripe's pages (tools/pro-checks.ts), and
 // what follows the payment, from Stripe's events (tools/webhook-checks.ts); a domain of one's own,
 // against a stand-in for Cloudflare's custom hostnames (tools/domain-checks.ts); Gate 1's numbers, the
@@ -41,12 +42,14 @@ import { TYPEFACES, fontFile } from "@scena/scene";
 import { FACES, THEME_FACE, THEME_LATIN } from "@scena/studio/fonts";
 import { isDataBlock, scriptElements } from "@scena/studio/policy";
 import { RUNTIME_SHA256, fontFaces } from "@scena/renderer";
+import { START_PATH } from "../apps/web/landing/start.ts";
 import { launch, repoRoot, sleep } from "./cdp.ts";
 import { checks, drawingInFrame, facesOf, input, isFace, originOf, settled } from "./checks.ts";
 import { a11yWebChecks } from "./a11y-web-checks.ts";
 import { accountChecks } from "./account-checks.ts";
 import { addressChecks } from "./address-checks.ts";
 import { autosaveChecks } from "./autosave-checks.ts";
+import { landingChecks } from "./landing-checks.ts";
 import { legalChecks } from "./legal-checks.ts";
 import { pipelineChecks, startPublishing, type PublishingHere } from "./pipeline-checks.ts";
 import { proChecks } from "./pro-checks.ts";
@@ -206,8 +209,8 @@ const unknown = await Promise.all([fontFile(shantell, { ...shantell.files[0]!, s
 check("/fonts/ answers 404 for a name the table does not give, the folder's other files included", unknown.every((u) => u.status === 404), unknown);
 
 const home = await get("/");
-check("the home page answers under the same policy and links to the studio",
-  home.status === 200 && directive(home.policy, "default-src") === "default-src 'none'" && nonceOf(home.policy).length >= 22 && home.html.includes('href="/studio"'), { status: home.status });
+check("the landing page answers under the same policy and links to the studio, asking for its scene picker",
+  home.status === 200 && directive(home.policy, "default-src") === "default-src 'none'" && nonceOf(home.policy).length >= 22 && home.html.includes(`href="${START_PATH}"`), { status: home.status });
 // the app's own page for it (app/not-found.tsx), in the shell at the page scale, out of search
 // indexes; also for a path deeper than a typeface's file, which the route does not answer
 const missing = await Promise.all(["/no-such-page", "/fonts/a/b", "/fonts/a/b.woff2"].map(async (path) => {
@@ -468,22 +471,23 @@ const added = await page.eval<{ inline: boolean; refused: string[] }>(`new Promi
 check("a script added through the DOM runs only from this origin: not inline, and not from another host",
   added.inline === false && added.refused.includes("inline") && added.refused.some((u) => originOf(u) === "https://scripts.example"), added);
 
-// The home page, fresh: it fills the window and does not scroll, on the theme. The studio's
-// stylesheet is global and stays loaded after a visit, so it is measured again then.
-const HOME = `(() => { const m = document.querySelector("main"); if (!m) return null; const r = m.getBoundingClientRect(), s = getComputedStyle(m);
-  return { box: [r.x, r.y, r.width, r.height].map(Math.round).join(" "), scrolls: document.documentElement.scrollHeight > innerHeight || document.documentElement.scrollWidth > innerWidth,
-    font: s.fontFamily, features: s.fontFeatureSettings, smoothing: s.webkitFontSmoothing, color: s.color, background: s.backgroundColor,
-    inside: [...m.children].map((c) => { const b = c.getBoundingClientRect(); return Math.round(b.y) + ":" + Math.round(b.height); }).join(" ") }; })()`;
+// The landing page, fresh, on the theme: its parts where they are, its type and its colours. The
+// studio's stylesheet is global and stays loaded after a visit, so it is measured again then. (It
+// scrolls, as a page of its own length; nothing runs off the side: tools/landing-checks.ts.)
+const HOME = `(() => { const bar = document.querySelector('[data-ui="landing-bar"]'); if (!bar) return null; const m = bar.parentElement, s = getComputedStyle(m);
+  return { wide: document.documentElement.scrollWidth > innerWidth, font: s.fontFamily, features: s.fontFeatureSettings, smoothing: s.webkitFontSmoothing, color: s.color, background: getComputedStyle(document.body).backgroundColor,
+    // where each part is on the page, whatever it is scrolled to (Back brings the scroll back)
+    inside: [...m.querySelectorAll('[data-ui^="landing-"]')].map((c) => { const b = c.getBoundingClientRect(); return c.dataset.ui + " " + [b.x, b.y + scrollY, b.width, b.height].map(Math.round).join(":"); }).join(" ") }; })()`;
 const homeFrom = page.logs.length;
 await page.goto(`${origin}/`);
+await page.call(`() => document.fonts.ready`);
 const homeFresh = await page.eval<any>(HOME);
-check("the home page fills the window and does not scroll", !!homeFresh && homeFresh.box === "0 0 1440 900" && homeFresh.scrolls === false, homeFresh);
 
 // The app's own pages are on the theme the root layout loads (docs/design/app-pages.md): the
 // studio's typeface, asked for no features (Google's files of Inter have none of the ones the
 // theme once asked for), the workspace behind a panel-coloured card, an ink primary button 40 px
 // high (the page scale), and the dark values when the OS is dark. The values are theme.css's.
-const THEME = `(() => { const m = document.querySelector("main"), card = m && m.children[1], go = document.querySelector('a[href="/studio"]'); if (!card || !go) return null;
+const THEME = `(() => { const bar = document.querySelector('[data-ui="landing-bar"]'), m = bar && bar.parentElement, card = document.querySelector('div:has(> [data-ui="landing-plans"])'), go = document.querySelector('[data-ui="landing-go"]'); if (!m || !card || !go) return null;
   const s = getComputedStyle(m), g = getComputedStyle(go);
   return { font: s.fontFamily.split(",")[0], features: s.fontFeatureSettings, type: s.fontSize, page: getComputedStyle(document.body).backgroundColor,
     card: getComputedStyle(card).backgroundColor, primary: g.backgroundColor + " " + g.color, high: Math.round(go.getBoundingClientRect().height) }; })()`;
@@ -494,36 +498,37 @@ themed.dark = await settled(() => page.eval<any>(THEME), (now, before) => JSON.s
 await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
 const onTheme = (t: any, page: string, card: string, primary: string) => !!t && t.font.replace(/"/g, "") === "Inter" && t.features === "normal" && t.type === "15px"
   && t.page === page && t.card === card && t.primary === primary && t.high === 40;
-check("the home page is on the studio's theme at the page scale, and dark when the OS is",
+check("the landing page is on the studio's theme at the page scale, and dark when the OS is",
   onTheme(themed.light, "rgb(241, 241, 242)", "rgb(255, 255, 255)", "rgb(24, 24, 27) rgb(255, 255, 255)")
   && onTheme(themed.dark, "rgb(14, 14, 16)", "rgb(24, 24, 27)", "rgb(244, 244, 245) rgb(24, 24, 27)"), themed);
 
-// from the home page, by its link: the studio arrives without a new document
+// from the landing page, by "Start with a scene": the studio arrives without a new document, with the
+// work this browser keeps (the desk, chosen above), and so without its scene picker, the word out of the address
 await page.eval(`window.__sameDocument = true`);
-await clickOn('a[href="/studio"]');
+await clickOn('[data-ui="landing-go"]');
 const arrived = await studioLoaded();
 // Inter's rules, its preload and its faces, as the document has them: once, however it got there
 const ONCE = `(family) => ({ styles: document.querySelectorAll('style[data-href="theme-face"]').length, preloads: document.querySelectorAll('link[rel="preload"][as="font"]').length,
   faces: [...document.fonts].filter((f) => f.family === family || f.family === family + " Fallback").length })`;
 const onceInStudio = await page.call<{ styles: number; preloads: number; faces: number }>(ONCE, THEME_FACE.family);
-const after = await page.eval<any>(`({ path: location.pathname, same: window.__sameDocument === true, root: getComputedStyle(document.getElementById("root")).display,
-  scene: sceneStudio.store.getSnapshot().scene.id, title: document.title })`);
-check("the home page's link opens the studio in place, with the saved work",
-  arrived && after.path === "/studio" && after.same === true && after.root === "contents" && after.scene === "desk" && after.title === "Scena Studio" && errorsSince(homeFrom).length === 0,
+const after = await settled(() => page.eval<any>(`({ path: location.pathname + location.search, same: window.__sameDocument === true, root: getComputedStyle(document.getElementById("root")).display,
+  scene: sceneStudio.store.getSnapshot().scene.id, title: document.title, picker: !!document.querySelector("dialog.picker[open]") })`), (a) => a.path === "/studio");
+check("the landing page's \"Start with a scene\" opens the studio in place, with the saved work, and no scene picker over it",
+  arrived && after.path === "/studio" && after.same === true && after.root === "contents" && after.scene === "desk" && after.title === "Scena Studio" && after.picker === false && errorsSince(homeFrom).length === 0,
   { ...after, errors: errorsSince(homeFrom).join(" | ").slice(0, 300) });
 
 // and back, still in the same document, with the studio's stylesheet now loaded
 await page.eval(`history.back()`);
 let homeAgain: any = null;
 for (let i = 0; i < 50 && !homeAgain; i++) { await sleep(100); homeAgain = await page.eval<any>(HOME); }
-await sleep(300);
-homeAgain = await page.eval<any>(HOME);
+await page.call(`() => document.fonts.ready`);
+homeAgain = await settled(() => page.eval<any>(HOME), (now, before) => JSON.stringify(now) === JSON.stringify(before));
 // the studio's own stylesheet is the one with its root's rule; the theme is in every page's
 const studioSheet = `[...document.styleSheets].some((s) => { try { return [...s.cssRules].some((r) => r.selectorText === "#root"); } catch { return false; } })`;
 const stillSame = await page.eval<boolean>(`window.__sameDocument === true && ${studioSheet}`);
-check("the home page looks the same after a visit to the studio", stillSame && JSON.stringify(homeAgain) === JSON.stringify(homeFresh), { fresh: homeFresh, again: homeAgain });
+check("the landing page looks the same after a visit to the studio, nothing running off the side", stillSame && !!homeFresh && !homeFresh.wide && JSON.stringify(homeAgain) === JSON.stringify(homeFresh), { fresh: homeFresh, again: homeAgain });
 const onceAtHome = await page.call<{ styles: number; preloads: number; faces: number }>(ONCE, THEME_FACE.family);
-check("from the home page to the studio and back, in one document, Inter's rules and its preload are there once, and its faces are not made again",
+check("from the landing page to the studio and back, in one document, Inter's rules and its preload are there once, and its faces are not made again",
   [onceInStudio, onceAtHome].every((o) => o.styles === 1 && o.preloads === 1 && o.faces === THEME_FACE.files.length + 1), { studio: onceInStudio, home: onceAtHome });
 
 // The theme's typeface on the app's own pages, each opened cold with Inter's file held back and
@@ -532,9 +537,13 @@ const hasSignIn = (await (await fetch(`${origin}/sign-in`)).text()).includes('da
 await themeFaceChecks({ chrome, origin, signIn: hasSignIn, check });
 // The Privacy and Terms pages, the footer under every app page, and sign-in's agreement (tools/legal-checks.ts)
 await legalChecks({ chrome, origin, signIn: hasSignIn, check, out });
+// The landing page itself (tools/landing-checks.ts), and someone signed in there where this server has sign-in
+const landingStarted = Date.now();
+await landingChecks({ chrome, origin, stack: hasSignIn ? stack : null, check, out });
+console.log(`NOTE  the landing page's checks took ${Math.round((Date.now() - landingStarted) / 1000)} s`);
 
 // a phone
-await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
 await page.goto(`${origin}/studio`);
 const onPhone = await studioLoaded();
 const phone = await page.eval<any>(`({ wide: document.documentElement.scrollWidth, more: !!document.querySelector('[data-ui="more"]'), rows: document.querySelectorAll("[data-link-row]").length })`);

@@ -31,13 +31,14 @@
 // publish them (sheet AG, item 23b): offered in the strip to a signed-in person not on it, once each
 // opening, "Tell me when it can" joining it and "Leave the list" leaving it; and, to a visitor who has
 // changed something there, in the sign-in strip's place, with the way to sign in
-// (docs/adr/0024-gate-numbers.md, Decision 2).
+// (docs/adr/0024-gate-numbers.md, Decision 2). From the landing page's "Start with a scene", the scene
+// picker, over the studio's empty start alone (docs/adr/0027-landing-page.md, Decision 9).
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { unstable_isUnrecognizedActionError as isUnknownAction, useRouter } from "next/navigation";
 import { Bell, ChartColumn, Check, CloudOff, ExternalLink, EyeOff, History, PenLine, TriangleAlert } from "lucide-react";
 import { suggestHandle } from "@scena/scene";
-import { Button, Studio, exposeForChecks, hasWork, type StudioAddress, type StudioBadge, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving, type StudioWork } from "@scena/studio";
+import { Button, Studio, exposeForChecks, hasWork, openPickerAtStart, type StudioAddress, type StudioBadge, type StudioControl, type StudioMenuItem, type StudioNotice, type StudioSaving, type StudioWork } from "@scena/studio";
 import { browserStorage, visitorHere } from "../../activation/here.ts";
 import type { Visitor } from "../../activation/visitor.ts";
 import { checkAddress, claimAddress } from "../../address/actions.ts";
@@ -50,6 +51,7 @@ import { AccountAutosave, CHANNEL, onReadyMadeScene, type Heard, type Keep } fro
 import { BAR } from "../../drafts/messages.ts";
 import { joinTheList, leaveTheList } from "../../gate/actions.ts";
 import { LIST } from "../../gate/messages.ts";
+import { START_WORD } from "../../landing/start.ts";
 import { publishPage, publishVersionBefore, unpublishPage } from "../../publishing/actions.ts";
 import type { Published } from "../../publishing/answer.ts";
 import { DOWN, HINT, MENU, STRIP, revertSaid, said, type Face } from "../../publishing/messages.ts";
@@ -335,6 +337,22 @@ function listBar(email: string | null, kept: boolean, workHere: boolean, shown: 
 export default function MountedStudio({ signIn, signedIn, saved }: MountedStudioProps) {
   useEffect(() => {
     exposeForChecks();
+  }, []);
+  // The landing page's "Start with a scene" asks for the scene picker in the address. It opens over
+  // the studio's empty start alone, and never for an account that has a page (as the route was sent,
+  // once, as the studio opens); the word then leaves the address, so that a reload, or Back and
+  // Forward, open the studio as it is. docs/adr/0027-landing-page.md
+  useEffect(() => {
+    if (!new URLSearchParams(location.search).has(START_WORD)) return;
+    if (!saved) openPickerAtStart();
+    // Once the route's head has come, which Next.js sends after the page: an address changed before
+    // it, from another page of the app, is one Chrome finds no icon for, and asks /favicon.ico of.
+    const out = () => { history.replaceState(history.state, "", location.pathname); };
+    const icon = () => !!document.head.querySelector('link[rel~="icon"]');
+    if (icon()) return out();
+    const watch = new MutationObserver(() => { if (icon()) { watch.disconnect(); out(); } });
+    watch.observe(document.head, { childList: true });
+    return () => watch.disconnect();
   }, []);
   const studio = useRef<StudioControl | null>(null);
   const visitor = useVisitor(signIn, !!signedIn);

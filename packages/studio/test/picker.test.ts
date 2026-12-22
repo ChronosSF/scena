@@ -203,6 +203,29 @@ describe("the picker and the choice", () => {
     expect(JSON.stringify({ scene: now().scene, page: now().page })).toBe(JSON.stringify({ scene: JSON.parse(mine).scene, page: JSON.parse(mine).page }));
   });
 
+  test("the picker a host asks for as the studio opens (openPickerAtStart: the web app's landing page) opens over the empty start alone, never over work", () => {
+    const items = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => { items.set(k, v); }, removeItem: (k: string) => { items.delete(k); } });
+    expect(actions.openPickerAtStart()).toBe(true);
+    expect(uiSnapshot().picker).toEqual({ scenes: BUILT_IN_SCENES });
+    closePicker();
+    const typed = () => store.change(({ page }) => { page.profile.displayName = "Ada"; });
+    const over: [string, () => void][] = [
+      ["a ready-made scene on the canvas, untouched", () => store.change(() => ({ ...builtInDocs(desk.scene), sel: null, stash: {} }), { noHistory: true })],
+      ["a name typed on the empty canvas", typed],
+      ["drawings of one's own", () => store.change(() => ({ ...deskDocs(), sel: null, stash: {} }), { noHistory: true })],
+      // the canvas empty again, and the work that was on it kept aside in this browser
+      ["work of the person's set aside in this browser", () => { typed(); const { scene, page } = blankDocs(); expect(store.replaceForHost({ scene, page }, "Kept aside")).toBe("set-aside"); }],
+    ];
+    for (const [what, put] of over) {
+      store.change(() => blankDocs(), { noHistory: true });
+      put();
+      expect(actions.openPickerAtStart(), what).toBe(false);
+      expect(uiSnapshot().picker, what).toBeNull();
+    }
+    store.discardSetAside();
+  });
+
   test("going from one ready-made scene to another asks only once something has been typed", async () => {
     await actions.openBuiltIn(desk.scene);
     await expect(actions.openBuiltIn(small.scene)).resolves.toBe(true); // nothing typed: nothing to ask

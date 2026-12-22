@@ -41,7 +41,8 @@
     "stack:stop": "node tools/stack.ts stop",
     "stack:remove": "node tools/stack.ts remove",
     "stack:env": "node tools/stack.ts env",
-    "shots": "node tools/design-shots.ts"
+    "shots": "node tools/design-shots.ts",
+    "landing:card": "node tools/landing-card.ts"
   },
   "devDependencies": {
     "@scena/db": "workspace:*",

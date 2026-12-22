@@ -1,10 +1,11 @@
-/* The app's own pages (the home placeholder, sign-in, the confirm page, /admin, the report page,
+/* The app's own pages (sign-in, the confirm page, /admin, the report page,
    "Page not found", Privacy and Terms, the account page and the page after a deletion, the stats
-   page): the
+   page, /pro): the
    product mark and one card on the workspace, at the page
    scale, and under it the way back and the footer. The tokens, the base and the controls are the
    theme's (@scena/studio/theme.css, loaded by the root layout; docs/design/app-pages.md): this file
-   lays the page out, with tokens alone. */
+   lays the page out, with tokens alone. The landing page takes its mark, its footer's links and
+   its table from here, and lays itself out in landing.module.css. */
 .page {
   min-height: 100dvh;
   display: grid;

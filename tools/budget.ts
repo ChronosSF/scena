@@ -14,13 +14,16 @@
 // performance category alone. The medians are held to the budget, and so are the sizes: the HTML,
 // what each page transfers, the two demo files as built (which link their typeface from Google, so
 // only what needs no network is measured of them), the runtime, by its build's own budget
-// (RUNTIME_BUDGET), and each typeface's files.
+// (RUNTIME_BUDGET), and each typeface's files. Then the landing page (item 26), served by the web
+// app's build with no sign-in, measured the same way and held to the plan's timings and to limits of
+// its own (LANDING); its line goes into the run's tables, not into README.md, whose sizes are the
+// published pages' to the byte (a page of the app has a nonce of its own at each request).
 //
 // The edge compresses what a Worker sends, for a browser that takes it: Cloudflare with Brotli or
 // gzip, workerd here with gzip at a level of its own. So the Worker is asked for its answers plain,
-// and compressing() compresses them by one known measure: text gzipped at level 9, the README's
-// since its first table (Brotli would be smaller); a woff2 file, compressed already, as it is.
-// "Gzipped" and "transfers" are what it sent.
+// and compressing() compresses them by one known measure: text and script gzipped at level 9, the
+// README's since its first table (Brotli would be smaller); a woff2 file, compressed already, as it is.
+// "Gzipped" and "transfers" are what it sent. The web app's build is asked the same way.
 //
 // Nothing leaves the machine: Chrome is started `local` (tools/cdp.ts), with no requests of its own
 // and no host but this machine's; every request of a page must be to its own origin, or the run
@@ -50,6 +53,7 @@ import { renderPublished } from "../apps/web/publishing/decide.ts";
 import { asPublished } from "../apps/web/publishing/rules.ts";
 import { launch, repoRoot } from "./cdp.ts";
 import { BUDGET, checks, deskWithBoard, originOf } from "./checks.ts";
+import { NO_SIGN_IN, serveWeb } from "./web-server.ts";
 import { LETTERED } from "./typeface-checks.ts";
 import { FONTS_DIR } from "./typefaces.ts";
 
@@ -75,6 +79,28 @@ const FONT_EXCEPTIONS: Readonly<Record<string, { bytes: number; why: string }>> 
 const PAGE_EXCEPTIONS: Readonly<Record<string, { fonts: number; why: string }>> = {
   zofia: { fonts: 175_160, why: "needs all three of Shantell Sans's files; its weight is accepted with the two faces, by the founder's decision of 10 December 2026 (issue 26), taken with these pages measured: \"Hold as exceptions\"" },
 };
+
+/**
+ * The landing page (item 26; docs/adr/0027-landing-page.md, Decision 8), as the web app's build serves
+ * it to a visitor on a server with no sign-in: held to the plan's three timings as the pages are, and
+ * to what it transfers and what of that is script, each at what it measured when it was built with a
+ * margin. The plan's 150 KB is a published page's (§8.1): every page of the app carries Next.js's
+ * framework and Inter, and this one the desk's page in its frame and its typeface too. Agreed on 17
+ * December 2026 (issue 48); measured on 18 December 2026 at 281.5 KB, of it 137.5 KB of script (the
+ * HTML with the frame's page 13.1, styles 6.1, Inter 47.1, Shantell Sans 77.4, the icon 0.2).
+ */
+const LANDING = { transfer: 300 * 1024, script: 150 * 1024 } as const;
+/** What the landing page transfers, by part: each request's path says which it is. */
+const LANDING_PARTS: Readonly<Record<string, (path: string) => boolean>> = {
+  "the HTML, with the frame's page": (p) => p === "/",
+  script: (p) => p.endsWith(".js"),
+  styles: (p) => p.endsWith(".css"),
+  Inter: (p) => p.startsWith("/fonts/inter-"),
+  "Shantell Sans": (p) => p.startsWith("/fonts/shantell-sans-"),
+  "the icon": (p) => p === "/icon.svg",
+};
+/** Where the web app's build is served for it, beside the checks' own (3190 to 3193). */
+const WEB_PORT = 3194;
 
 /**
  * How many times Lighthouse loads each page, the median of them held to the budget: five, as
@@ -131,7 +157,7 @@ async function compressing(worker: string): Promise<{ origin: string; sent: Map<
       for await (const c of answer) chunks.push(c as Buffer);
       let body = Buffer.concat(chunks);
       const { "transfer-encoding": _, connection: __, "keep-alive": ___, ...headers } = answer.headers;
-      if (body.length && String(headers["content-type"]).startsWith("text/") && /\bgzip\b/.test(String(takes))) {
+      if (body.length && /^(text\/|application\/javascript)/.test(String(headers["content-type"])) && /\bgzip\b/.test(String(takes))) {
         body = gzipSync(body, { level: 9 });
         headers["content-encoding"] = "gzip";
       }
@@ -174,7 +200,7 @@ const asked: string[] = [];
 const edge = await startEdge({ PUBLIC_HOST: "127.0.0.1", APP_ORIGIN: "https://app.scena.invalid" }, (u) => asked.push(u));
 const front = await compressing(edge.origin);
 const measured: { m: Measured; runs: Run[]; transfer: number; fonts: number }[] = [];
-let where = "";
+let where = "", landing = "";
 try {
   // the studio's page, made in the built studio as a person makes it
   const studio = await chrome.newPage();
@@ -212,27 +238,30 @@ try {
 
   let version = "", chromeVersion = "", benchmark = 0;
   const warnings = new Set<string>();
+  /** One Lighthouse run of the page at `url`, its report kept as `name`-`i`.json. */
+  const lighthouseRun = async (url: string, name: string, i: number): Promise<Run> => {
+    const result = await lighthouse(url, { port: PORT, hostname: "127.0.0.1", output: "json", logLevel: "error", onlyCategories: ["performance"] });
+    const lhr = result?.lhr;
+    if (!lhr || lhr.runtimeError) throw new Error(`Lighthouse could not measure ${name}: ${lhr?.runtimeError?.message ?? "no result"}`);
+    writeFileSync(join(out, `${name}-${i}.json`), String(result.report));
+    version = lhr.lighthouseVersion;
+    chromeVersion = /Chrome\/(\d+)/.exec(lhr.environment.hostUserAgent)?.[1] ?? "?";
+    benchmark = lhr.environment.benchmarkIndex;
+    lhr.runWarnings.forEach((w) => warnings.add(w));
+    const value = (id: string) => lhr.audits[id]!.numericValue!;
+    const urls = (lhr.audits["network-requests"]!.details as { items: { url: string }[] }).items.map((r) => r.url).filter((u) => new URL(u).protocol !== "data:");
+    // the LCP element as the LCP insight names it: the selector's last step (with the one before, for a bare tag), and its text
+    const node = ((lhr.audits["lcp-breakdown-insight"]?.details as { items?: { type: string; selector?: string; nodeLabel?: string }[] })?.items ?? []).find((x) => x.type === "node");
+    const steps = node?.selector?.split(" > ") ?? [];
+    const element = !node ? "none" : `\`${steps.slice(/^[a-z]+$/.test(steps.at(-1) ?? "") ? -2 : -1).join(" > ")}\`${node.nodeLabel && !node.nodeLabel.includes(" > ") ? `, "${node.nodeLabel}"` : ""}`;
+    const run = { lcp: value("largest-contentful-paint"), cls: value("cumulative-layout-shift"), tbt: value("total-blocking-time"), urls, element };
+    console.log(`      ${name}, run ${i}: LCP ${Math.round(run.lcp)} ms, CLS ${run.cls.toFixed(4)}, TBT ${Math.round(run.tbt)} ms, ${urls.length} requests`);
+    return run;
+  };
   const own = (u: string) => originOf(u) === front.origin;
   for (const m of pages) {
     const runs: Run[] = [];
-    for (let i = 1; i <= RUNS; i++) {
-      const result = await lighthouse(`${front.origin}/${m.handle}`, { port: PORT, hostname: "127.0.0.1", output: "json", logLevel: "error", onlyCategories: ["performance"] });
-      const lhr = result?.lhr;
-      if (!lhr || lhr.runtimeError) throw new Error(`Lighthouse could not measure ${m.handle}: ${lhr?.runtimeError?.message ?? "no result"}`);
-      writeFileSync(join(out, `${m.handle}-${i}.json`), String(result.report));
-      version = lhr.lighthouseVersion;
-      chromeVersion = /Chrome\/(\d+)/.exec(lhr.environment.hostUserAgent)?.[1] ?? "?";
-      benchmark = lhr.environment.benchmarkIndex;
-      lhr.runWarnings.forEach((w) => warnings.add(w));
-      const value = (id: string) => lhr.audits[id]!.numericValue!;
-      const urls = (lhr.audits["network-requests"]!.details as { items: { url: string }[] }).items.map((r) => r.url).filter((u) => new URL(u).protocol !== "data:");
-      // the LCP element as the LCP insight names it: the selector's last step (with the one before, for a bare tag), and its text
-      const node = ((lhr.audits["lcp-breakdown-insight"]?.details as { items?: { type: string; selector?: string; nodeLabel?: string }[] })?.items ?? []).find((x) => x.type === "node");
-      const steps = node?.selector?.split(" > ") ?? [];
-      const element = !node ? "none" : `\`${steps.slice(/^[a-z]+$/.test(steps.at(-1) ?? "") ? -2 : -1).join(" > ")}\`${node.nodeLabel && !node.nodeLabel.includes(" > ") ? `, "${node.nodeLabel}"` : ""}`;
-      runs.push({ lcp: value("largest-contentful-paint"), cls: value("cumulative-layout-shift"), tbt: value("total-blocking-time"), urls, element });
-      console.log(`      ${m.handle}, run ${i}: LCP ${Math.round(runs[i - 1]!.lcp)} ms, CLS ${runs[i - 1]!.cls.toFixed(4)}, TBT ${Math.round(runs[i - 1]!.tbt)} ms, ${urls.length} requests`);
-    }
+    for (let i = 1; i <= RUNS; i++) runs.push(await lighthouseRun(`${front.origin}/${m.handle}`, m.handle, i));
     // each request's body as the edge sent it, in the run that asked for most; and of them, the font files'
     const sum = (urls: string[]) => urls.reduce((total, u) => total + (front.sent.get(new URL(u).pathname) ?? 0), 0);
     const fontsOf = (r: Run) => r.urls.filter((u) => own(u) && new URL(u).pathname.startsWith("/fonts/"));
@@ -259,6 +288,37 @@ try {
     check(`${d.name} as built: its one script is the runtime, by its hash`, onlyTheRuntime(d.html), onlyTheRuntime(d.html) ? "" : scriptsOf(d.html));
   }
   check(`the page runtime is at or under its build's budget, ${RUNTIME_BUDGET} B minified: ${RUNTIME_JS.length} B`, RUNTIME_JS.length <= RUNTIME_BUDGET);
+
+  // the landing page, from the web app's build, as a visitor first gets it, through the same compression
+  const web = await serveWeb(WEB_PORT, NO_SIGN_IN);
+  const app = await compressing(web.origin);
+  try {
+    const runs: Run[] = [];
+    for (let i = 1; i <= RUNS; i++) runs.push(await lighthouseRun(`${app.origin}/`, "landing", i));
+    const ownHere = (u: string) => originOf(u) === app.origin;
+    // Everything the page asked of its origin, the frame's page's typeface with it, as the compression
+    // in front sent it: Lighthouse lists what the page asked itself, and not what a frame in a
+    // process of its own did. Each run asks for the same, from a cold cache.
+    const bodies = (part: (path: string) => boolean) => [...app.sent].filter(([path]) => part(path)).reduce((total, [, bytes]) => total + bytes, 0);
+    const parts = Object.fromEntries(Object.entries(LANDING_PARTS).map(([name, part]) => [name, bodies(part)]));
+    const transfer = bodies(() => true), script = parts.script!;
+    const lcp = median(runs.map((r) => r.lcp)), cls = median(runs.map((r) => r.cls)), tbt = median(runs.map((r) => r.tbt));
+    const of = (k: "lcp" | "cls" | "tbt", shown: (v: number) => string) => `the median of ${runs.map((r) => shown(r[k])).join(", ")}`;
+    const elsewhere = [...new Set(runs.flatMap((r) => r.urls.filter((u) => !ownHere(u))))];
+    check(`The landing page: Largest Contentful Paint under ${BUDGET.lcp / 1000} s: ${(lcp / 1000).toFixed(2)} s, ${of("lcp", (v) => (v / 1000).toFixed(2))}`, lcp < BUDGET.lcp);
+    check(`The landing page: Cumulative Layout Shift under ${BUDGET.cls}: ${cls.toFixed(3)}, ${of("cls", (v) => v.toFixed(3))}`, cls < BUDGET.cls);
+    check(`The landing page: Total Blocking Time under ${BUDGET.tbt} ms: ${Math.round(tbt)} ms, ${of("tbt", (v) => String(Math.round(v)))}`, tbt < BUDGET.tbt);
+    const named = Object.values(parts).reduce((a, b) => a + b, 0);
+    check(`The landing page: it transfers at or under ${whole(LANDING.transfer)}: ${KB(transfer)} (${Object.entries(parts).map(([name, bytes]) => `${name} ${KB(bytes)}`).join(", ")}${named === transfer ? "" : `, and ${KB(transfer - named)} of nothing named`})`, transfer <= LANDING.transfer);
+    check(`The landing page: its script, Next.js's framework and the page's own, is at or under ${whole(LANDING.script)}: ${KB(script)}`, script <= LANDING.script);
+    check("The landing page: the desk's page in its frame and its typeface are measured with it, everything it asked is one of its parts, and it asks nothing of any origin but its own",
+      parts["Shantell Sans"]! > 0 && parts["the HTML, with the frame's page"]! > 0 && named === transfer && elsewhere.length === 0, elsewhere.length ? elsewhere : [...app.sent.keys()]);
+    landing = [`The landing page, from the web app's build on a server with no sign-in: transfers ${KB(transfer)} (budget ${whole(LANDING.transfer)}): ${Object.entries(parts).map(([name, bytes]) => `${name} ${KB(bytes)}`).join(", ")}.`,
+      `Largest Contentful Paint ${(lcp / 1000).toFixed(2)} s (${runs[0]!.element}), Cumulative Layout Shift ${cls.toFixed(3)}, Total Blocking Time ${Math.round(tbt)} ms, the median of ${RUNS} runs.`].join(" ");
+  } finally {
+    await app.close();
+    web.stop();
+  }
   for (const f of FACES) {
     const held = FONT_EXCEPTIONS[f.family];
     if (held) check(`${f.family}, over the font's budget, is held at exactly the size it was accepted at, ${held.bytes} B: a Latin page loads ${f.latin} B of it`, f.latin === held.bytes);
@@ -309,8 +369,8 @@ const timings = [
   "|---|---|---|---|---|",
   ...measured.map(({ m, runs }) => `| ${m.short} | ${(median(runs.map((r) => r.lcp)) / 1000).toFixed(2)} s | ${runs[0]!.element} | ${median(runs.map((r) => r.cls)).toFixed(3)} | ${Math.round(median(runs.map((r) => r.tbt)))} ms |`),
 ].join("\n");
-writeFileSync(join(out, "tables.md"), `${sizes}\n\n${timings}\n`);
-if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## pnpm budget, on this runner\n\n${sizes}\n\n${timings}\n`);
+writeFileSync(join(out, "tables.md"), `${sizes}\n\n${timings}\n\n${landing}\n`);
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## pnpm budget, on this runner\n\n${sizes}\n\n${timings}\n\n${landing}\n`);
 
 /** README.md's text between a pair of marker lines; null when it has not got them. */
 const between = (text: string, [start, end]: readonly [string, string]) => {

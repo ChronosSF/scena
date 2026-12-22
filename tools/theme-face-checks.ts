@@ -31,7 +31,7 @@ interface Place {
   text: string;
 }
 const STUDIO: Place = { name: "the studio", path: "/studio", ready: `[data-ui="more"]`, text: ".empty-title" };
-const HOME: Place = { name: "the home page", path: "/", ready: "main h1", text: "main h1" };
+const HOME: Place = { name: "the landing page", path: "/", ready: "main h1", text: "main h1" };
 const SIGN_IN: Place = { name: "the sign-in page", path: "/sign-in", ready: "#email", text: `label[for="email"]` };
 
 /** The weights the interface's text is set in: of every element with text of its own, or a field, in the theme's face. */
@@ -66,7 +66,7 @@ async function load(chrome: Browser, origin: string, place: Place, width: number
   let off = () => {};
   try {
     const page: Page = await chrome.newPage(context);
-    await page.send("Emulation.setDeviceMetricsOverride", { width, height: width < 768 ? 812 : 900, deviceScaleFactor: width < 768 ? 2 : 1, mobile: width < 768 });
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: width < 768 ? 812 : 900, deviceScaleFactor: 1, mobile: width < 768 });
     await page.send("Network.enable");
     const held: string[] = [];
     let released = false, taken: boolean | undefined;

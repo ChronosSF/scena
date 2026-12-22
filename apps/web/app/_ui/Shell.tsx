@@ -1,13 +1,15 @@
-// The frame of the app's own pages (the home placeholder, sign-in, the confirm page, /admin, the
-// report page, the page for an address with nothing at it, the Privacy and Terms pages, the account
-// page and the page after a deletion, and the stats page): the
+// The frame of the app's own pages (sign-in, the confirm page, /admin, the report page, the page
+// for an address with nothing at it, the Privacy and Terms pages, the account page and the page
+// after a deletion, the stats page and /pro): the
 // product mark, one card on the workspace, and under it the way back where a page has one and the
 // footer's links to the Terms and Privacy pages, at the theme's page scale
-// (docs/design/app-pages.md). Rendered on the server.
+// (docs/design/app-pages.md). Rendered on the server. The landing page, which is no card, takes
+// the mark and the footer's links from here (Brand, LegalLinks).
 import Link from "next/link";
 import { CircleAlert, ExternalLink, Info, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { at, publicUrl } from "../../address/messages.ts";
+import { MARK, NAME } from "./mark.ts";
 import styles from "./shell.module.css";
 
 /** Where the link under the card leads, and what it says after its arrow. */
@@ -20,25 +22,38 @@ interface WayBack {
 export function Shell({ children, back, wide = false }: { children: ReactNode; back?: WayBack | undefined; wide?: boolean }) {
   return (
     <main className={`${styles.page} page-scale`}>
-      <span className={styles.brand}>
-        {/* the product mark, as the studio's top bar draws it */}
-        <svg className={styles.mark} viewBox="0 0 20 20" aria-hidden="true">
-          <circle cx="11.5" cy="11.5" r="6.5" fill="var(--ui-accent)" />
-          <circle cx="8.5" cy="8.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-        </svg>
-        Scena
-      </span>
+      <Brand />
       <div className={wide ? `${styles.card} ${styles.wide}` : styles.card}>{children}</div>
       {/* after the card in the tab order too, as they are seen: the way back, then the footer
           (sheet W), the same under every page. The pages are app/terms and app/privacy. */}
       <div className={styles.below}>
         {back ? <Link className={styles.back} href={back.href} prefetch={false}>← {back.words}</Link> : null}
-        <p className={styles.legal} data-ui="legal-links">
-          <Link href="/terms" prefetch={false}>Terms</Link>
-          <Link href="/privacy" prefetch={false}>Privacy</Link>
-        </p>
+        <LegalLinks />
       </div>
     </main>
+  );
+}
+
+/** The product mark and its name (mark.ts), as the studio's top bar draws them: above the card, and in the landing page's bar and footer (`className` sets its size there). */
+export function Brand({ className }: { className?: string }) {
+  return (
+    <span className={className ? `${styles.brand} ${className}` : styles.brand}>
+      <svg className={styles.mark} viewBox={MARK.viewBox} aria-hidden="true">
+        <circle cx={MARK.fill.cx} cy={MARK.fill.cy} r={MARK.fill.r} fill="var(--ui-accent)" />
+        <circle cx={MARK.line.cx} cy={MARK.line.cy} r={MARK.line.r} fill="none" stroke="currentColor" strokeWidth={MARK.line.width} />
+      </svg>
+      {NAME}
+    </span>
+  );
+}
+
+/** The footer's links to the Terms and Privacy pages (sheet W), the same under every page. */
+export function LegalLinks() {
+  return (
+    <p className={styles.legal} data-ui="legal-links">
+      <Link href="/terms" prefetch={false}>Terms</Link>
+      <Link href="/privacy" prefetch={false}>Privacy</Link>
+    </p>
   );
 }
 

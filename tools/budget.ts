@@ -99,7 +99,7 @@ const LANDING_PARTS: Readonly<Record<string, (path: string) => boolean>> = {
   "Shantell Sans": (p) => p.startsWith("/fonts/shantell-sans-"),
   "the icon": (p) => p === "/icon.svg",
 };
-/** Where the web app's build is served for it, beside the checks' own (3190 to 3193). */
+/** Where the web app's build is served for it, below the ports of pnpm verify:web's groups (from 3200). */
 const WEB_PORT = 3194;
 
 /**

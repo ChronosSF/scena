@@ -4,6 +4,10 @@
 //   node tools/verify-web.ts                         the production build (run pnpm build:web first);
 //                                                    this starts its server and stops it again
 //   node tools/verify-web.ts http://localhost:3100   a server that is already running (the dev server)
+//   node tools/verify-web.ts pro events              some of its groups alone, by their names (NAMES, below)
+// The checks are in groups that run side by side (tools/side-by-side.ts), each with a server, a
+// database, an edge Worker, stand-ins and a Chrome of its own; on a server that was given, which is one
+// for all of them, they run one after another.
 // The studio itself is checked end to end in the single-file build (tools/verify-studio.ts).
 // This check is about what the web app adds: the server, the policy, loading the studio in the
 // browser only, sign-in (tools/sign-in-checks.ts), a signed-in person's draft saved to their
@@ -29,11 +33,10 @@
 //
 // Sign-in needs the local stack (pnpm stack:start), with the app's migrations applied to its
 // database (stack:start applies them; after a new one, pnpm db:migrate with the stack's
-// DATABASE_URL). Without it, the sign-in, autosave, address, try-first and publishing checks are
-// reported as skipped, with the reason, and the rest run against a server that has no sign-in; on
-// CI a missing stack fails the run instead, since CI starts one. The pipeline's checks need the
-// server this starts, which it gives the stand-ins' addresses: with a server that was given they
-// are skipped.
+// DATABASE_URL). Without it, each group that signs someone in is reported as skipped, with the
+// reason, and the rest run against a server that has no sign-in; on CI a missing stack fails the run
+// instead, since CI starts one. The pipeline's checks need the server this starts, which it gives the
+// stand-ins' addresses: with a server that was given they are skipped.
 
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -44,90 +47,169 @@ import { isDataBlock, scriptElements } from "@scena/studio/policy";
 import { RUNTIME_SHA256, fontFaces } from "@scena/renderer";
 import { START_PATH } from "../apps/web/landing/start.ts";
 import { launch, repoRoot, sleep } from "./cdp.ts";
-import { checks, drawingInFrame, facesOf, input, isFace, originOf, settled } from "./checks.ts";
+import { createTestDatabase } from "../packages/db/test/database.ts";
+import { migrate } from "../packages/db/src/migrate.ts";
+import { drawingInFrame, facesOf, input, isFace, originOf, settled } from "./checks.ts";
 import { a11yWebChecks } from "./a11y-web-checks.ts";
 import { accountChecks } from "./account-checks.ts";
 import { addressChecks } from "./address-checks.ts";
 import { autosaveChecks } from "./autosave-checks.ts";
 import { landingChecks } from "./landing-checks.ts";
 import { legalChecks } from "./legal-checks.ts";
-import { pipelineChecks, startPublishing, type PublishingHere } from "./pipeline-checks.ts";
+import { pipelineChecks, startPublishing, type PipelineRun, type PublishingHere } from "./pipeline-checks.ts";
 import { proChecks } from "./pro-checks.ts";
 import { publishChecks } from "./publish-checks.ts";
 import { sceneVersionChecks } from "./scene-version-checks.ts";
+import { givenAddress, sideBySide } from "./side-by-side.ts";
 import { signInChecks } from "./sign-in-checks.ts";
 import { appEnv, stackStatus, type Stack } from "./stack.ts";
 import { takeDownChecks } from "./takedown-checks.ts";
 import { themeFaceChecks } from "./theme-face-checks.ts";
-import { tryChecks } from "./try-checks.ts";
+import { tryChecks, twinChecks } from "./try-checks.ts";
 import { webhookChecks } from "./webhook-checks.ts";
 import { domainChecks } from "./domain-checks.ts";
 import { gateChecks } from "./gate-checks.ts";
 import { onboardChecks } from "./onboard-checks.ts";
 import { TWO_FRAMES } from "./typeface-checks.ts";
-import { NO_SIGN_IN, answers, serveWeb, type WebServer } from "./web-server.ts";
+import { NO_SIGN_IN, answers, serveWeb } from "./web-server.ts";
 
 const out = join(repoRoot, "tools", "out");
 mkdirSync(out, { recursive: true });
 
-const given = process.argv[2];
-const PORT = 3190;
-const origin = (given || `http://localhost:${PORT}`).replace(/\/+$/, "");
+const given = givenAddress();
 
-const { check, failed } = checks();
+// ── the groups ──────────────────────────────────────────────────────────────────────────
+interface Run extends PipelineRun { google: boolean; secret: string }
+/**
+ * The groups that sign someone in, by name. `publishing`: it needs the server this starts, with the
+ * stand-ins' addresses. `stackDatabase`: it reads Supabase Auth's own tables, and so runs on the
+ * stack's own database, where they are; every other has a database of its own, so that no group's
+ * nightly job, count or funnel meets another's rows.
+ */
+const SIGNED_IN: Record<string, { run: (r: Run) => Promise<void>; publishing?: true; stackDatabase?: true }> = {
+  address: { run: addressChecks },
+  try: { run: tryChecks },
+  twins: { run: twinChecks },
+  autosave: { run: autosaveChecks },
+  "sign-in": { run: signInChecks, stackDatabase: true },
+  pipeline: { run: pipelineChecks, publishing: true },
+  takedown: { run: takeDownChecks, publishing: true },
+  domains: { run: domainChecks, publishing: true },
+  published: { run: (r) => publishChecks({ ...r, outside: r.here.outside }), publishing: true },
+  events: { run: webhookChecks, publishing: true },
+  pro: { run: proChecks, publishing: true },
+  gate: { run: gateChecks, publishing: true },
+  emails: { run: onboardChecks, publishing: true },
+  versions: { run: sceneVersionChecks, publishing: true },
+  a11y: { run: a11yWebChecks, publishing: true },
+  account: { run: accountChecks, publishing: true, stackDatabase: true },
+};
+/**
+ * Every group, the longest first: beside those above, "app" (what the server sends, and the studio in
+ * the browser, below), "landing" (the landing page) and "pages" (the theme's face, the Privacy and
+ * Terms pages). "twins" runs alone: tools/try-checks.ts says why.
+ */
+const NAMES = ["pipeline", "try", "takedown", "address", "autosave", "domains", "published", "events", "a11y", "sign-in", "pro", "landing", "gate", "pages", "emails", "account", "app", "versions", "twins"];
 
-// ── the local stack, for sign-in ────────────────────────────────────────────────────────
-const found = stackStatus();
-const stack: Stack | null = "stack" in found ? found.stack : null;
-// Whether Google is switched on in the stack (supabase/config.toml): the app is started to match.
-let google = false;
-if (stack) {
+/** The local stack, or why there is none, and whether Google is switched on in it (supabase/config.toml): the app is started to match. */
+async function theStack(): Promise<{ stack: Stack | null; why: string; google: boolean }> {
+  const found = stackStatus();
+  if ("why" in found) return { stack: null, why: found.why, google: false };
+  const { stack } = found;
+  let google = false;
   try {
     const settings = await (await fetch(`${stack.apiUrl}/auth/v1/settings`, { headers: { apikey: stack.publishableKey }, signal: AbortSignal.timeout(5000) })).json();
     google = settings?.external?.google === true;
   } catch { /* asked again by the checks, which then fail with the reason */ }
+  console.log(`NOTE  sign-in against the local stack at ${stack.apiUrl}, Google ${google ? "on" : "off"}`);
+  return { stack, why: "", google };
 }
-if ("why" in found) {
-  if (process.env.CI) console.log(`FAIL  sign-in needs the local stack, which CI starts: ${found.why}`);
-  else console.log(`SKIP  the sign-in, autosave, address, try-first and publishing checks: ${found.why}`);
-}
-const stackMissingOnCi = !stack && !!process.env.CI;
 
-// ── the server ──────────────────────────────────────────────────────────────────────────
-let server: WebServer | null = null;
-// the edge Worker, its KV and R2 filled by the stand-ins the server publishes to, for a server of this check's own with sign-in
-let here: PublishingHere | null = null;
-// the nightly job's secret, made here for the server this starts, as the deploy sets one
-const jobSecret = randomBytes(24).toString("hex");
-if (!given) {
-  // Sign-in on, against the stack, or off: whatever the shell has set is replaced, so the server
-  // is never half set up by a variable left over from something else.
-  const signIn: Record<string, string> = stack
-    ? { ...appEnv(stack, origin), SCENA_GOOGLE_SIGN_IN: google ? "on" : "off" }
-    : NO_SIGN_IN;
-  try {
-    if (stack) here = await startPublishing(origin);
-    // here.env names every stand-in, Stripe's among them: nothing this server asks reaches a real service
-    server = await serveWeb(PORT, { ...signIn, ...here?.env, CRON_SECRET: jobSecret });
-  } catch (e) {
-    await here?.close();
-    console.error((e as Error).message);
-    process.exit(1);
-  }
-} else {
-  // a server that was given has no word to wait for: it is there once it answers
-  const started = Date.now();
-  let up = await answers(origin);
-  while (!up && Date.now() - started < 30_000) {
-    await sleep(200);
-    up = await answers(origin);
-  }
-  if (!up) {
-    console.error(`The web app is not being served at ${origin}: nothing is listening there.`);
-    process.exit(1);
-  }
+/** What a group gives at its end, of the server it started with the stand-ins: its log, and the keys that must be nowhere in it. */
+interface Said { log: string; keys: { stripe: string; signing: string; domains: string } }
+/** The servers' own logs, all the groups' together: what they say of a payment that failed, of Stripe's events and of domains, and that they hold no key. */
+function ofTheLogs(gave: Record<string, unknown>, check: Run["check"]): void {
+  const servers = Object.values(gave).filter((s): s is Said => s !== null);
+  if (!servers.length) return; // a server that was given keeps its own log, and one with no sign-in has no billing
+  const said = servers.map((s) => s.log).join("\n"), holds = (key: keyof Said["keys"]) => servers.some((s) => s.log.includes(s.keys[key]));
+  // why a payment failed (billing/pro.ts): read, and holding no key
+  check("the server's log says why Stripe failed in Pro's checks, and holds Stripe's key nowhere",
+    said.includes("billing: no payment was started: Stripe answered 503 (api_error)") && said.includes("billing: no payment was started: Stripe did not answer (TimeoutError)") && !holds("stripe"),
+    said.split("\n").filter((l) => l.startsWith("billing:")).slice(0, 6));
+  // what the events' route said: the three the checks provoked (two signatures that do not hold, one event of the other mode), and no event it could not handle
+  const events = said.split("\n").filter((l) => /^billing: (a request to the events' route|an event|Stripe's event)/.test(l)).sort();
+  check("the server's log says of Stripe's events only what the checks provoked, an event it could not handle never among them, and holds the signing secret nowhere",
+    JSON.stringify(events) === JSON.stringify(["billing: a request to the events' route was refused: its signature does not hold", "billing: a request to the events' route was refused: its signature does not hold",
+      "billing: an event of live mode was not handled, the key being of test mode"]) && !holds("signing"), events);
+  // what it said of domains: the two the checks provoked (Cloudflare not answering a connect, a connect on Free), and the token nowhere
+  const domains = said.split("\n").filter((l) => /^domains: /.test(l)).sort();
+  check("the server's log says of domains only what the checks provoked, and holds the domains' token nowhere",
+    JSON.stringify(domains) === JSON.stringify(["domains: a domain was asked for by an account that is not on Pro, and refused", "domains: the domain was not connected: Cloudflare answered 503 (10503)"])
+    && !holds("domains"), domains);
 }
-const stop = async () => { server?.stop(); await here?.close(); };
+
+// The first process goes no further than this call; from here on, this is one group's.
+const { group, given: { stack: found, why, google }, check, end } = await sideBySide(NAMES, { given: theStack, atOnce: given ? 1 : undefined, alone: ["twins"], after: ofTheLogs });
+const mine = SIGNED_IN[group];
+if (mine && !found) {
+  if (process.env.CI) check(`sign-in needs the local stack, which CI starts: ${why}`, false);
+  else console.log(`SKIP  these checks sign someone in: ${why}`);
+  await end();
+}
+
+// ── the group's own server ──────────────────────────────────────────────────────────────
+// Three ports for each group, from 3200 on, below those Linux takes for outgoing connections: this
+// server's, and the two after it for the servers a group starts besides (tools/try-checks.ts, tools/gate-checks.ts).
+const origin = (given || `http://localhost:${3200 + NAMES.indexOf(group) * 3}`).replace(/\/+$/, "");
+/** Whether this server has sign-in; a server that was given has whatever it was started with. */
+const signsIn = async () => (await (await fetch(`${origin}/sign-in`)).text()).includes('data-ui="email-form"');
+// the nightly job's secret, made here for the server this starts, as the deploy sets one
+const secret = randomBytes(24).toString("hex");
+const database = found && !given && !mine?.stackDatabase ? await createTestDatabase(found.dbUrl) : null;
+if (database) await migrate(database.db);
+const stack: Stack | null = found && { ...found, dbUrl: database?.url ?? found.dbUrl };
+// the edge Worker, its KV and R2 filled by the stand-ins the server publishes to, for a server of this check's own with sign-in
+const here: PublishingHere | null = stack && !given ? await startPublishing(origin) : null;
+if (given) {
+  // a server that was given has no word to wait for: it is there once it answers
+  if (!(await settled(() => answers(origin), (up) => up, 30_000))) throw new Error(`The web app is not being served at ${origin}: nothing is listening there.`);
+}
+// Sign-in on, against the stack, or off: whatever the shell has set is replaced, so the server
+// is never half set up by a variable left over from something else. here.env names every stand-in,
+// Stripe's among them: nothing this server asks reaches a real service.
+const server = given ? null : await serveWeb(Number(new URL(origin).port), { ...(stack ? { ...appEnv(stack, origin), SCENA_GOOGLE_SIGN_IN: google ? "on" : "off" } : NO_SIGN_IN), ...here?.env, CRON_SECRET: secret });
+const chrome = await launch({ fileAccess: false });
+/** Everything this group started, closed, and its process ended. */
+const finish = async () => {
+  await chrome.close();
+  server?.stop();
+  await here?.close();
+  await database?.drop();
+  await end(server && here && { log: server.said(), keys: { stripe: here.env.SCENA_STRIPE_SECRET_KEY!, signing: here.env.SCENA_STRIPE_WEBHOOK_SECRET!, domains: here.env.SCENA_DOMAINS_API_TOKEN! } } satisfies Said);
+};
+
+if (mine) {
+  if (given && mine.publishing) console.log("SKIP  these checks need the server this starts, with the stand-ins' addresses");
+  // a server that was given is checked only when it has the stack's sign-in (SCENA_SITE_URL set to its own address)
+  else if (given && !(await signsIn())) console.log(`SKIP  these checks sign someone in: ${origin} has no sign-in set up for the local stack (pnpm stack:env)`);
+  else await mine.run({ chrome, origin, stack: stack!, google, check, out, here: here!, secret });
+  await finish();
+}
+if (group === "pages") {
+  // The theme's typeface on the app's own pages, each opened cold with Inter's file held back and
+  // then let go (tools/theme-face-checks.ts); the sign-in page where this server has sign-in.
+  await themeFaceChecks({ chrome, origin, signIn: await signsIn(), check });
+  // The Privacy and Terms pages, the footer under every app page, and sign-in's agreement (tools/legal-checks.ts)
+  await legalChecks({ chrome, origin, signIn: await signsIn(), check, out });
+  await finish();
+}
+if (group === "landing") {
+  // The landing page itself (tools/landing-checks.ts), and someone signed in there where this server has sign-in
+  await landingChecks({ chrome, origin, stack: (await signsIn()) ? stack : null, check, out });
+  await finish();
+}
+
+// From here on, the group "app".
 
 // ── what the server sends ───────────────────────────────────────────────────────────────
 const get = async (path: string, headers: Record<string, string> = {}) => {
@@ -222,7 +304,6 @@ check("a page that does not exist is a 404 under the policy too, on the app's ow
   missing.every((m) => m.status === 404 && m.policy && m.shell && m.title && m.noindex), missing);
 
 // ── the studio, in a browser ────────────────────────────────────────────────────────────
-const chrome = await launch({ port: 9347, fileAccess: false });
 const page = await chrome.newPage();
 await page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
@@ -531,17 +612,6 @@ const onceAtHome = await page.call<{ styles: number; preloads: number; faces: nu
 check("from the landing page to the studio and back, in one document, Inter's rules and its preload are there once, and its faces are not made again",
   [onceInStudio, onceAtHome].every((o) => o.styles === 1 && o.preloads === 1 && o.faces === THEME_FACE.files.length + 1), { studio: onceInStudio, home: onceAtHome });
 
-// The theme's typeface on the app's own pages, each opened cold with Inter's file held back and
-// then let go (tools/theme-face-checks.ts); the sign-in page where this server has sign-in.
-const hasSignIn = (await (await fetch(`${origin}/sign-in`)).text()).includes('data-ui="email-form"');
-await themeFaceChecks({ chrome, origin, signIn: hasSignIn, check });
-// The Privacy and Terms pages, the footer under every app page, and sign-in's agreement (tools/legal-checks.ts)
-await legalChecks({ chrome, origin, signIn: hasSignIn, check, out });
-// The landing page itself (tools/landing-checks.ts), and someone signed in there where this server has sign-in
-const landingStarted = Date.now();
-await landingChecks({ chrome, origin, stack: hasSignIn ? stack : null, check, out });
-console.log(`NOTE  the landing page's checks took ${Math.round((Date.now() - landingStarted) / 1000)} s`);
-
 // a phone
 await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
 await page.goto(`${origin}/studio`);
@@ -550,79 +620,4 @@ const phone = await page.eval<any>(`({ wide: document.documentElement.scrollWidt
 check("at 375 px the studio fits the screen", onPhone && phone.wide <= 375 && phone.more === true, phone);
 writeFileSync(join(out, "web-studio-375.png"), await page.screenshot());
 
-// ── sign-in, against the local stack ────────────────────────────────────────────────────
-// A server that was given has whatever sign-in it was started with: it is checked only when it
-// has the stack's (SCENA_SITE_URL set to its own address).
-const givenHasSignIn = !given || hasSignIn;
-const signInSkipped = !stack || !givenHasSignIn;
-if (!signInSkipped) {
-  console.log(`NOTE  sign-in against the local stack at ${stack.apiUrl}, Google ${google ? "on" : "off"}`);
-  await signInChecks({ chrome, origin, stack, google, check, out });
-  console.log("NOTE  a signed-in person's draft, saved to their account");
-  await autosaveChecks({ chrome, origin, stack, check, out });
-  console.log("NOTE  the page's address, chosen by its owner");
-  await addressChecks({ chrome, origin, stack, check, out });
-  console.log("NOTE  trying the studio before signing up, and the activation funnel");
-  await tryChecks({ chrome, origin, stack, check, out });
-  if (here) {
-    console.log("NOTE  what follows from a page being published");
-    await publishChecks({ chrome, origin, stack, check, out, outside: here.outside });
-    console.log("NOTE  work saved on an earlier version of a ready-made scene, and the page published on it");
-    const versionsStarted = Date.now();
-    await sceneVersionChecks({ chrome, origin, stack, check });
-    console.log(`NOTE  the scene versions' checks took ${Math.round((Date.now() - versionsStarted) / 1000)} s`);
-    console.log("NOTE  publishing from the editor, to the edge Worker in workerd, with stand-ins for R2, KV and Web Risk");
-    await pipelineChecks({ chrome, origin, stack, check, out, here });
-    console.log("NOTE  a page taken down, by the nightly job and by the admin, with a stand-in for Resend; and the job's counts, with a stand-in for the SQL API, and the stats page");
-    await takeDownChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
-    console.log("NOTE  the account page, its export and its deletion");
-    await accountChecks({ chrome, origin, stack, check, out, here });
-    console.log("NOTE  Pro: the account page's plan, /pro, the stand-in for Stripe's pages, and an account on Pro deleted");
-    const proStarted = Date.now();
-    await proChecks({ chrome, origin, stack, check, out, here });
-    console.log(`NOTE  Pro's checks took ${Math.round((Date.now() - proStarted) / 1000)} s`);
-    console.log("NOTE  what follows the payment: Stripe's events, the seven days, the email, the studio's switch, the line back when Pro ends");
-    const eventsStarted = Date.now();
-    await webhookChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
-    console.log(`NOTE  the events' checks took ${Math.round((Date.now() - eventsStarted) / 1000)} s`);
-    console.log("NOTE  a domain of one's own: connected, checked, live at the local Worker, removed, its 14 days after Pro, deleted, against a stand-in for Cloudflare's custom hostnames");
-    const domainsStarted = Date.now();
-    await domainChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
-    console.log(`NOTE  the domains' checks took ${Math.round((Date.now() - domainsStarted) / 1000)} s`);
-    console.log("NOTE  Gate 1's numbers: the list offered in the studio, joined and left; /admin's \"Pages and Pro\" and the one question, on a server and a database of their own, with the stand-in for Resend");
-    const gateStarted = Date.now();
-    await gateChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
-    console.log(`NOTE  Gate 1's checks took ${Math.round((Date.now() - gateStarted) / 1000)} s`);
-    console.log("NOTE  the emails of an account's first days: the welcome, the two reminders, the page that stops them and a mail app's own \"Unsubscribe\", and \"Your page is live\", on a server and a database of their own, with the stand-in for Resend");
-    const onboardStarted = Date.now();
-    await onboardChecks({ chrome, origin, stack, check, out, here, secret: jobSecret });
-    console.log(`NOTE  the emails' checks took ${Math.round((Date.now() - onboardStarted) / 1000)} s`);
-    if (server) {
-      // the server's own log, which says why a payment failed (billing/pro.ts): read, and holding no key
-      const said = server.said();
-      check("the server's log says why Stripe failed in Pro's checks, and holds Stripe's key nowhere",
-        said.includes("billing: no payment was started: Stripe answered 503 (api_error)") && said.includes("billing: no payment was started: Stripe did not answer (TimeoutError)") && !said.includes(here.env.SCENA_STRIPE_SECRET_KEY!),
-        said.split("\n").filter((l) => l.startsWith("billing:")).slice(0, 6));
-      // what the events' route said: the three the checks provoked (two signatures that do not hold, one event of the other mode), and no event it could not handle
-      const events = said.split("\n").filter((l) => /^billing: (a request to the events' route|an event|Stripe's event)/.test(l)).sort();
-      check("the server's log says of Stripe's events only what the checks provoked, an event it could not handle never among them, and holds the signing secret nowhere",
-        JSON.stringify(events) === JSON.stringify(["billing: a request to the events' route was refused: its signature does not hold", "billing: a request to the events' route was refused: its signature does not hold",
-          "billing: an event of live mode was not handled, the key being of test mode"]) && !said.includes(here.env.SCENA_STRIPE_WEBHOOK_SECRET!), events);
-      // what it said of domains: the two the checks provoked (Cloudflare not answering a connect, a connect on Free), and the token nowhere
-      const domains = said.split("\n").filter((l) => /^domains: /.test(l)).sort();
-      check("the server's log says of domains only what the checks provoked, and holds the domains' token nowhere",
-        JSON.stringify(domains) === JSON.stringify(["domains: a domain was asked for by an account that is not on Pro, and refused", "domains: the domain was not connected: Cloudflare answered 503 (10503)"])
-        && !said.includes(here.env.SCENA_DOMAINS_API_TOKEN!), domains);
-    }
-    console.log("NOTE  the accessibility pass: axe, the keyboard alone, the live regions, reduced motion");
-    await a11yWebChecks({ chrome, origin, stack, check, out, here });
-  } else console.log("SKIP  the publishing checks: they need the server this check starts, with the stand-ins' addresses");
-} else if (stack) {
-  console.log(`SKIP  the sign-in, autosave, address, try-first and publishing checks: ${origin} has no sign-in set up for the local stack (pnpm stack:env)`);
-}
-
-await chrome.close();
-await stop();
-const failures = failed() + (stackMissingOnCi ? 1 : 0);
-console.log(failures ? `\n${failures} check(s) failed` : `\nall checks passed${signInSkipped ? ", and the sign-in, autosave, address, try-first and publishing checks were skipped" : ""}`);
-process.exit(failures ? 1 : 0);
+await finish();

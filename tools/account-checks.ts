@@ -1,8 +1,8 @@
 // The checks of tools/verify-web.ts for the account page, its export and its deletion (item 12b,
 // sheets U, W and X; docs/adr/0017-legal-and-privacy.md), against the local stack, the stand-ins for
 // R2, KV and Resend (tools/outside.ts) and the edge Worker in workerd, whose KV and R2 the stand-ins
-// write into. Checks wait for state, never for time: the address is watched for the isolate's
-// minute, as the pipeline's checks watch it.
+// write into. Checks wait for state, never for time: the address is watched for as long as
+// the isolate keeps a pointer, as the pipeline's checks watch it.
 //
 // What is checked, in order: a person with a page published at an address, which then moved,
 // leaving the old one held, and a file under the page no row names; the studio's top bar (the
@@ -14,7 +14,7 @@
 // by its name and holding what the database keeps of the account; "Delete my account…", the section
 // asking once more, "Keep my account" closing it; a wrong address, said under the field as sign-in
 // says its own, what was typed kept, nothing touched; the right one: the page after it, signed out,
-// the address answering "No page here" at the edge within the minute, no file and no pointer left at
+// the address answering "No page here" at the edge once it reads its pointers again, no file and no pointer left at
 // the stand-ins, no row in the database, no sign-in at the stack, email 4 at the stand-in, nothing of
 // the studio's work kept in this browser and the browser's own random number kept; other tabs'
 // presses after it (a save, the export, the deletion again), each answered as a session that is
@@ -225,13 +225,13 @@ export async function accountChecks({ chrome, origin, stack, check, out, here }:
       && !!s.address && s.address.href === publicUrl(handle) && s.address.target === "_blank" && s.address.rel === "noopener noreferrer" && s.address.underline && s.address.icon && s.address.weight === "500"
       // the tool's 28 px where the pointer is fine, as Sign out's below; the page's on a phone
       // beside the address where they fit, and on a phone, where they do not, under it, the address whole on its line
-      && !!s.copy && s.copy.place === (phone ? "under" : "beside") && s.copy.height === (phone ? 44 : s.signOut.fine ? 28 : 40) && s.copy.size === "13px" && s.copy.icon === 14
+      && !!s.copy && s.copy.place === (phone ? "under" : "beside") && s.copy.height === (phone ? 44 : 28) && s.copy.size === "13px" && s.copy.icon === 14
       // and described, to a screen reader, by the address it copies
       && s.copy.described === `scena.example/${handle}`
       && !!s.state && s.state.size === "13px/20px" && s.state.muted && s.text
       && JSON.stringify(s.buttons.map((b) => b.words)) === JSON.stringify([ACCOUNT.studio, PLAN.see, ACCOUNT.download, ACCOUNT.removeOpen]) && s.buttons.every((b) => b.height === (phone ? 44 : 40) && b.full === phone)
       // the tool's 28 px is for a fine pointer (the shell's .tool); a browser that reports none, as the runner's headless Chrome does, keeps the page's 40
-      && s.signOut.height === (phone ? 44 : s.signOut.fine ? 28 : 40) && s.signOut.size === "13px" && s.danger && JSON.stringify(s.back) === JSON.stringify(["← Back to the studio", "/studio"]) && footerAsDrawn(footer, true) && s.inside, { s, footer });
+      && s.signOut.height === (phone ? 44 : 28) && s.signOut.size === "13px" && s.danger && JSON.stringify(s.back) === JSON.stringify(["← Back to the studio", "/studio"]) && footerAsDrawn(footer, true) && s.inside, { s, footer });
     await shot(pia, `account-${width}-${scheme}.png`);
   }
   await at(pia, 1440, "light");
@@ -326,7 +326,7 @@ export async function accountChecks({ chrome, origin, stack, check, out, here }:
   // at the edge, at the stand-ins, in the database, at the stack, and email 4
   const gone = await atAddress(handle, (a) => a.status === 404 && a.body.toString().includes("No page here"));
   const goneLeft = await atAddress(left, (a) => a.status === 404 && a.body.toString().includes("No page here"));
-  check("the address, and the one it left, answer \"No page here\" at the edge within the isolate's minute",
+  check("the address, and the one it left, answer \"No page here\" at the edge within the time the isolate keeps a pointer",
     gone.status === 404 && gone.body.toString().includes("No page here") && goneLeft.status === 404 && goneLeft.body.toString().includes("No page here"), { status: [gone.status, goneLeft.status] });
   check("no file and no pointer of the page is left at the stand-ins, the one no row named included", (await files()) === 0 && (await pointers()).every((v) => v === null), { files: await files(), pointers: await pointers() });
   const rows = await sql<{ n: number }[]>`select (select count(*) from users where id = ${page.user}) + (select count(*) from pages where id = ${page.id}) + (select count(*) from page_revisions where page_id = ${page.id})

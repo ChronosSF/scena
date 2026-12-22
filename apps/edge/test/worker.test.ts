@@ -20,8 +20,8 @@ const PAGE = "6f1d2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", REV1 = "11111111-2222-4333-
 const OLD_SHA256 = createHash("sha256").update("the runtime of a month ago").digest("base64");
 const APP = "https://app.scena.example";
 
-/** A Worker with its own isolate memory, over stand-ins it is given, and what they were asked. */
-function edge() {
+/** A Worker with its own isolate memory, over stand-ins it is given, and what they were asked; `vars` over its configuration. */
+function edge(vars: Partial<Env> = {}) {
   const kv = new Map<string, string>(), r2 = new Map<string, { body: string | Uint8Array<ArrayBuffer>; meta?: Record<string, string> }>();
   const kept = new Map<string, Response>(), put: { url: string; headers: Record<string, string> }[] = [];
   const reads = { kv: [] as string[], r2: [] as string[] };
@@ -35,6 +35,7 @@ function edge() {
     SPEED: { writeDataPoint: (point) => void speed.push(structuredClone(point)) },
     PUBLIC_HOST: "scena.example",
     APP_ORIGIN: APP,
+    ...vars,
   };
   // what Cloudflare's cache refuses, refused: a request other than GET, a part of an answer, an answer with a cookie
   const cache: EdgeCache = {
@@ -202,6 +203,21 @@ describe("the pointer, kept in the isolate", () => {
     e.publish(PAGE, REV1, "here now");
     vi.advanceTimersByTime(POINTER_MS);
     expect(await (await e.ask("/nobody")).text()).toBe("here now");
+  });
+
+  test("the checks' shorter life of a pointer is only ever shorter, and no deployed configuration has one: more than the minute, nothing, or what is no number is the minute", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00Z") });
+    for (const [given, life] of [["2000", 2000], ["60001", POINTER_MS], ["0", POINTER_MS], ["-5", POINTER_MS], ["soon", POINTER_MS], ["", POINTER_MS], [undefined, POINTER_MS]] as const) {
+      const e = edge({ SHORTER_POINTER_MS: given });
+      await e.ask("/nobody");
+      vi.advanceTimersByTime(life - 1);
+      await e.ask("/nobody");
+      expect(e.reads.kv, `${given}`).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      await e.ask("/nobody");
+      expect(e.reads.kv, `${given}`).toHaveLength(2);
+    }
+    expect(readFileSync(fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)), "utf8")).not.toContain("SHORTER_POINTER_MS");
   });
 
   test("keeps a bounded number of pointers: past them, the one read longest ago goes, and is read again when asked for", async () => {

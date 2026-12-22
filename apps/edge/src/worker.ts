@@ -30,6 +30,12 @@ export interface Env {
   PUBLIC_HOST: string;
   /** The web app's origin, where the landing page is: https://app.scena.example */
   APP_ORIGIN: string;
+  /**
+   * For the checks that wait for a pointer to be read again (tools/pipeline-checks.ts): how long the
+   * isolate keeps one, in milliseconds, when that is less than POINTER_MS. Nothing makes it more, and
+   * wrangler.jsonc does not name it: a deployed Worker keeps a pointer for the minute.
+   */
+  SHORTER_POINTER_MS?: string;
 }
 
 /** The edge cache (the Cache API), as far as the Worker uses it. */
@@ -45,6 +51,7 @@ export interface Waits {
 
 /** How long the isolate keeps a pointer, found or not: a republish shows within the minute (plan §6.2). */
 export const POINTER_MS = 60_000;
+const keptFor = (env: Env): number => { const ms = Number(env.SHORTER_POINTER_MS); return ms > 0 && ms < POINTER_MS ? ms : POINTER_MS; };
 /** How many pointers it keeps at most: past that, the one read longest ago goes. */
 export const POINTERS_KEPT = 1000;
 
@@ -239,7 +246,7 @@ export function makeHandler() {
 
   async function pointerAt(env: Env, key: string): Promise<Pointer | null> {
     const now = Date.now(), had = kept.get(key);
-    if (had && now - had.at < POINTER_MS) return had.pointer;
+    if (had && now - had.at < keptFor(env)) return had.pointer;
     const pointer = readPointer(await env.POINTERS.get(key, "json"));
     kept.delete(key); // to the end of the order, as the newest
     kept.set(key, { at: now, pointer });

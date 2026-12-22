@@ -20,7 +20,7 @@ import { CODE, NOTICES, SEND } from "../apps/web/auth/messages.ts";
 import { sessionCookie } from "../apps/web/auth/cookie.ts";
 import { sleep, type Browser, type Cookie, type Page } from "./cdp.ts";
 import { putPickerOff } from "./autosave-checks.ts";
-import { input, settled } from "./checks.ts";
+import { input, runMark, settled } from "./checks.ts";
 import type { Stack } from "./stack.ts";
 
 export interface SignInRun {
@@ -43,7 +43,7 @@ export async function signInChecks({ chrome, origin, stack, google, check, out }
   const isSession = (name: string) => name === COOKIE.name || new RegExp(`^${COOKIE.name}\\.\\d+$`).test(name);
   const db = connect(stack.dbUrl, { max: 2 });
   const sql = db.$client;
-  const run = Date.now().toString(36);
+  const run = runMark();
   let people = 0;
   const newAddress = (what: string) => `${what}-${run}-${++people}@example.com`;
 

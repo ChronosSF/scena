@@ -3,7 +3,9 @@
 // will (item 9). The page asks nothing of any other origin and shows its name in its own face;
 // and with that face's file held back until the page has painted, then let go, the text changes
 // face without moving the page: the layout shifts, summed as Lighthouse sums them (CLS, in
-// session windows), stay under the plan's budget (§8.1, BUDGET.cls). The same page without its fallback face in
+// session windows), stay under the plan's budget (§8.1, BUDGET.cls), and the fallback face sets text as
+// wide as the face does. On Linux, which ships neither Arial nor Verdana, the text is held in what stands
+// in for them, with the numbers that ship (STAND_INS). The same page without its fallback face in
 // the stack is measured beside it, for comparison. A page whose text is Latin asks for its Latin
 // file alone; one with a Polish name and a Bulgarian bio asks for the Latin Extended and Cyrillic
 // files as well, and is drawn in its face alone where the face has those letters. Run by
@@ -13,12 +15,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { renderPage } from "@scena/renderer";
-import { DEFAULT_TYPEFACE, TYPEFACES, faceFont, faceSlug, fontFile, type PageDocument, type Subset, type Typeface } from "@scena/scene";
+import { DEFAULT_TYPEFACE, TYPEFACES, faceFont, faceSlug, fontFile, type Face, type PageDocument, type Subset, type Typeface } from "@scena/scene";
 import { CLICK_PATH, TIMES_PATH, VIEW_PATH } from "@scena/scene/beacon";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import type { Browser } from "./cdp.ts";
+import type { Browser, Page } from "./cdp.ts";
 import { BUDGET, facesOf, isFace, originOf, settled } from "./checks.ts";
-import { FONTS_DIR } from "./typefaces.ts";
+import { FONTS_DIR, SAMPLE } from "./typefaces.ts";
 
 type Check = (label: string, ok: boolean, detail?: unknown) => void;
 
@@ -93,6 +95,50 @@ export async function serve(pages: Map<string, string>) {
   };
 }
 
+/**
+ * What stands in for the system face a fallback face is over, on a machine that has none: Linux
+ * ships neither Arial nor Verdana. Liberation Sans, which Chrome's own package for Linux needs, was
+ * drawn to Arial's widths, letter for letter; DejaVu Sans, which the runner's image and most desktops
+ * have, is 0.4% narrower than Verdana (docs/adr/0029-checks-side-by-side.md). A page is held in it with
+ * the numbers it ships with, only the system face's name changed (`heldOver`), and holds() measures
+ * that those numbers fit it.
+ */
+const STAND_INS: Record<string, string> = { Arial: "Liberation Sans", Verdana: "DejaVu Sans" };
+
+/**
+ * The system face `face`'s fallback face is over on this machine: its own where there is one, as there
+ * is on Windows (which is then held to it, whatever a probe says), or what stands in for it; null where
+ * there is neither.
+ */
+export async function systemFace(chrome: Browser, face: Face): Promise<string | null> {
+  const own = face.fallbackFace.local, other = STAND_INS[own];
+  if (process.platform === "win32") return own;
+  const here = await facesHere(chrome, other ? [own, other] : [own]);
+  return here.has(own) ? own : other && here.has(other) ? other : null;
+}
+
+/** A document, or CSS, with `face`'s fallback face over the system face `local` instead of its own, its numbers as they are. */
+export const heldOver = (html: string, face: Face, local: string) => html.replaceAll(`src:local("${face.fallbackFace.local}")`, `src:local("${local}")`);
+
+/** Says that a page's shift is not checked, there being no system face to hold its text in: a skip, but a failure on CI, whose image has the stand-ins. */
+export function noSystemFace(check: Check, what: string, face: Face, measured: unknown): void {
+  const why = `${what}: ${face.family}'s fallback face stands on ${face.fallbackFace.local}, and this machine has neither that nor what stands in for it, so the held face and the shift are not checked`;
+  if (process.env.CI) check(why, false, measured); else console.log(`SKIP  ${why}  ${JSON.stringify(measured)}`);
+}
+
+/**
+ * How wide the fallback face sets the sample its size was made from (tools/typefaces.ts), over how
+ * wide the face itself sets it, letter by letter, so that no pair is moved closer or joined: 1 where
+ * its numbers fit the system face it is over. To be called in the page with the family and SAMPLE
+ * once both faces are there.
+ */
+const WIDTH = `(family, sample) => { const c = document.createElement("canvas").getContext("2d");
+  const wide = (f) => { c.font = '400 100px "' + f + '"'; return [...sample].reduce((sum, letter) => sum + c.measureText(letter).width, 0); };
+  return Math.round((wide(family + " Fallback") / wide(family)) * 10000) / 10000; }`;
+export const widthHeld = (page: Page, face: Face) => page.call<number>(WIDTH, face.family, SAMPLE);
+/** Whether a fallback face's numbers fit the system face it is over: its text as wide as the face's own, within half a percent. */
+export const fits = (width: number) => Math.abs(width - 1) <= 0.005;
+
 const inFace = (names: string[], family: string) => names.some((n) => isFace(n, family));
 
 /** Two frames, so that whatever the last change laid out has been painted (and its shifts recorded). */
@@ -129,6 +175,8 @@ interface Loaded {
   bio: string[];
   cls: number;
   shifts: unknown[];
+  /** how wide the fallback face sets the sample, over the face itself (widthHeld) */
+  width: number;
   /** every request the page made, the typefaces' files among them by name, and the console's errors */
   requests: string[];
   fonts: string[];
@@ -158,7 +206,7 @@ async function load(chrome: Browser, server: Awaited<ReturnType<typeof serve>>, 
   const arrived = await facesOf(page.send, "h1.name"), bio = await facesOf(page.send, "p.bio");
   const { cls, shifts } = await page.call<{ cls: number; shifts: unknown[] }>(SHIFTS);
   const fonts = page.requests.filter((u) => originOf(u) === server.origin && /^\/fonts\/[^/]+$/.test(new URL(u).pathname)).map((u) => new URL(u).pathname.slice(7));
-  const result = { held: before, arrived, bio, cls, shifts, requests: [...page.requests], fonts, errors: page.logs.filter((l) => /^(error|exception)/i.test(l)) };
+  const result = { held: before, arrived, bio, cls, shifts, width: await widthHeld(page, face), requests: [...page.requests], fonts, errors: page.logs.filter((l) => /^(error|exception)/i.test(l)) };
   await page.close();
   return result;
 }
@@ -167,9 +215,11 @@ export async function typefaceChecks({ chrome, check }: { chrome: Browser; check
   // the default face, and the one whose name is set largest (the first, of those with the largest size factor)
   const largest = TYPEFACES.reduce((a, b) => (b.size > a.size ? b : a));
   const faces = [DEFAULT_TYPEFACE, largest];
-  const pages = new Map<string, string>();
+  const pages = new Map<string, string>(), over = new Map<Typeface, string | null>();
   for (const face of faces) {
-    pages.set(faceSlug(face), published(face));
+    const local = await systemFace(chrome, face);
+    over.set(face, local);
+    pages.set(faceSlug(face), local ? heldOver(published(face), face, local) : published(face));
     // the control: the same page, its stack without the fallback face, as the text fell back before
     pages.set(`${faceSlug(face)}-unmatched`, published(face).split(`"${face.family} Fallback", `).join(""));
   }
@@ -180,23 +230,20 @@ export async function typefaceChecks({ chrome, check }: { chrome: Browser; check
   // by parsed origin, not by how an address's text begins
   const elsewhere = (r: Loaded) => r.requests.filter((u) => new URL(u).protocol !== "data:" && originOf(u) !== server.origin);
   try {
-    const here = await facesHere(chrome, faces.map((f) => f.fallbackFace.local));
     for (const face of faces) {
       const r = await load(chrome, server, faceSlug(face), face);
       check(`a page in ${face.family}, rendered for publishing, asks nothing of any origin but its own and for its Latin file alone, and shows its name in its own face`,
         elsewhere(r).length === 0 && same(r.fonts, named(face, ["latin"])) && inFace(r.arrived, face.family) && r.errors.length === 0,
         { requests: r.requests.map((u) => u.replace(server.origin, "")), name: r.arrived, errors: r.errors });
       const unmatched = await load(chrome, server, `${faceSlug(face)}-unmatched`, face);
-      const measured = { cls: +r.cls.toFixed(4), withoutFallbackFace: +unmatched.cls.toFixed(4), held: r.held, shifts: r.shifts, unmatchedShifts: unmatched.shifts };
-      // The fallback face stands on a system face, which only some machines have. Windows has every
-      // one of them, so there it is checked whatever the probe says; elsewhere a missing one means the
-      // text falls back to the stack as it always did, and there is nothing of ours to measure.
-      if (!here.has(face.fallbackFace.local) && process.platform !== "win32") {
-        console.log(`SKIP  ${face.family}'s fallback face stands on ${face.fallbackFace.local}, which this machine does not have  ${JSON.stringify(measured)}`);
+      const measured = { cls: +r.cls.toFixed(4), width: r.width, withoutFallbackFace: +unmatched.cls.toFixed(4), held: r.held, shifts: r.shifts, unmatchedShifts: unmatched.shifts };
+      const local = over.get(face);
+      if (!local) {
+        noSystemFace(check, "a page rendered for publishing", face, measured);
         continue;
       }
-      check(`${face.family}'s file held back, then let go: the name shows in the fallback face (${face.fallbackFace.local}) and then its own, and the layout shift is under ${BUDGET.cls}`,
-        inFace(r.held, face.fallbackFace.local) && !inFace(r.held, face.family) && inFace(r.arrived, face.family) && r.cls < BUDGET.cls, measured);
+      check(`${face.family}'s file held back, then let go: the name shows in the fallback face (${local}), as wide as its own within half a percent, and then its own, and the layout shift is under ${BUDGET.cls}`,
+        inFace(r.held, local) && !inFace(r.held, face.family) && inFace(r.arrived, face.family) && fits(r.width) && r.cls < BUDGET.cls, measured);
     }
     // A Polish name and a Bulgarian bio. Shantell Sans has both subsets: the page asks for the three
     // files, preloaded or not, and nothing else, and draws the name and the bio in Shantell Sans alone.
@@ -221,7 +268,7 @@ export async function typefaceChecks({ chrome, check }: { chrome: Browser; check
 }
 
 /** Which of the given system faces this machine has: text set in one, or else in monospace, is drawn in it. */
-export async function facesHere(chrome: Browser, families: string[]): Promise<Set<string>> {
+async function facesHere(chrome: Browser, families: string[]): Promise<Set<string>> {
   const page = await chrome.newPage();
   const found = new Set<string>();
   for (const family of families) {

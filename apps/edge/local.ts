@@ -90,8 +90,8 @@ async function run(worker: Input, outbound: (asked: string) => void): Promise<Lo
   }
 }
 
-/** The edge Worker (wrangler.jsonc), with `vars` over its configuration's. */
-export const startEdge = (vars: { PUBLIC_HOST: string; APP_ORIGIN: string }, outbound: (asked: string) => void) =>
+/** The edge Worker (wrangler.jsonc), with `vars` over its configuration's, and the shorter life of a pointer for a check that would wait out the minute. */
+export const startEdge = (vars: { PUBLIC_HOST: string; APP_ORIGIN: string; SHORTER_POINTER_MS?: string }, outbound: (asked: string) => void) =>
   run({ configPath: join(here, "wrangler.jsonc"), vars }, outbound);
 
 /** The control: a Worker that asks the network for `target` at each request (test/asks-the-network.ts). */

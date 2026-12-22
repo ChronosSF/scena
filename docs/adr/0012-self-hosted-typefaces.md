@@ -185,8 +185,9 @@ route, which serves none of them). Pages keep their woff2 files.
   back until the page has painted (in the fallback face), then let go: CLS under 0.05, with the
   same page without the fallback face measured beside it. Chrome marks the first shifts after the
   check's emulated screen as following input; no input is given, so all count, as Lighthouse
-  counts them. Off Windows, a machine without the fallback face's system face (CI's Linux,
-  likely) prints the shift and skips that check. And a Polish name with a Bulgarian bio: in Shantell Sans, the three files and nothing else, both drawn in
+  counts them. On Linux, which ships neither Arial nor Verdana (CI's runner), the page is held in what
+  stands in for them, with the same numbers, since [ADR 0029](0029-checks-side-by-side.md), Decision 4;
+  a machine with neither prints the shift and skips that check. And a Polish name with a Bulgarian bio: in Shantell Sans, the three files and nothing else, both drawn in
   Shantell Sans alone; in Patrick Hand, two files, and the bio falls back to the stack.
 - `pnpm verify:web`: the files' headers, hashes and 404s, and the app's 404 page under the policy
   below `/fonts/`; no host in the policy, and Inter's rules and preload once in each page; the

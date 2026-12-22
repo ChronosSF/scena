@@ -61,10 +61,11 @@ enabled = false
 [auth]
 enabled = true
 # The web app's address when it runs with `pnpm dev:web`. Supabase Auth accepts any address on
-# the same host as a place to send a person back to, so the build that `pnpm verify:web` serves
-# on port 3190 is accepted too; the list below says so in as many words.
+# the same host as a place to send a person back to, so the builds that `pnpm verify:web` serves,
+# one for each group of its checks on ports from 3200 on, are accepted too; the list below names
+# the first.
 site_url = "http://localhost:3100"
-additional_redirect_urls = ["http://localhost:3100/**", "http://localhost:3190/**"]
+additional_redirect_urls = ["http://localhost:3100/**", "http://localhost:3200/**"]
 # An hour, as on a hosted project. The checks make a session run out by other means.
 jwt_expiry = 3600
 enable_refresh_token_rotation = true

@@ -7,7 +7,8 @@
 // there is answered with the Worker's own answer, headers and all; nothing goes to the network.
 // The people are tools/autosave-checks.ts's (accountPeople), each in a browser of their own.
 // Checks wait for what they are about to assert, never for a time; a republish and an unpublish
-// are watched at the address for the isolate's minute, which is what they are checked against.
+// are watched at the address for as long as the isolate keeps a pointer (POINTER_KEPT, below), which
+// is what they are checked against.
 //
 // What is checked, in order: the typefaces' files put into R2 by the production tool, and not
 // replaced when it runs again; Publish with no address yet, which opens the address picker first
@@ -24,7 +25,7 @@
 // and back with it at the next publish; its badge, at 375 px light and dark, followed to the
 // app's home page, where the browser's arrival is recorded once, and the home page with no ?from=
 // or a wrong one; the studio after the publish, and its Preview; the time a publish takes; a change and a republish,
-// seen within the isolate's minute; a link on Google's unsafe list, with Google's advisory under
+// seen within that time; a link on Google's unsafe list, with Google's advisory under
 // its row (at 1440 and 375 px, light and dark), a link with no address, and a
 // draft an older studio stored with a link with no title, each a row that brings the link up; too
 // many publishes; Publish pressed twice; the connection cut on the way there, and on the way back;
@@ -71,10 +72,15 @@ import { uploadFonts } from "./upload-fonts.ts";
 
 /** The public host, as the studio writes its addresses (ADDRESS_PREFIX): the local Worker is given it, and Chrome is answered there. */
 const PUBLIC_HOST = new URL(publicUrl("x")).host;
-/** How long the isolate keeps a pointer, as the plan says it: the check's own number. */
-const MINUTE = 60_000;
-/** How long a watch asks before it gives up on the new answer: the minute, and half a minute for a slow machine. */
-const WATCHED = MINUTE + 30_000;
+/**
+ * How long the local Worker keeps a pointer in these checks, in milliseconds: the minute it ships with
+ * made short, by the one setting that can (SHORTER_POINTER_MS, apps/edge/src/worker.ts), so that the
+ * checks that wait for a new answer at an address wait seconds. That it is a minute as shipped, not a
+ * moment less, is pnpm verify:edge's to see, and apps/edge/test/worker.test.ts's.
+ */
+const POINTER_KEPT = 2000;
+/** How long a watch asks before it gives up on the new answer: that, and half a minute for a slow machine. */
+const WATCHED = POINTER_KEPT + 30_000;
 
 export interface Answer { status: number; headers: Record<string, string>; body: Buffer }
 
@@ -96,7 +102,7 @@ export interface PublishingHere {
 /** Starts the Worker (its landing page at `app`), the stand-ins, and puts the typefaces' files into its R2 by the production tool, twice. */
 export async function startPublishing(app: string): Promise<PublishingHere> {
   const outbound: string[] = [];
-  const edge = await startEdge({ PUBLIC_HOST, APP_ORIGIN: app }, (u) => outbound.push(u));
+  const edge = await startEdge({ PUBLIC_HOST, APP_ORIGIN: app, SHORTER_POINTER_MS: String(POINTER_KEPT) }, (u) => outbound.push(u));
   // the app's origin too: where the stand-in for Stripe sends a browser back to
   const stand = await startOutside(workerStore(edge.bindings), app);
   const setup = readPublishConfig(stand.env);
@@ -298,7 +304,7 @@ export function publishingPeople(h: ReturnType<typeof accountPeople>, here: Publ
   };
   /** Gives every link an address of its own, through the studio's store, as typing them would: a page on a ready-made scene starts with none. */
   const fillLinks = (p: Person) => p.page.call(`() => { document.activeElement?.blur(); sceneStudio.store.change(({ page }) => { for (const [id, l] of Object.entries(page.links)) l.url = "https://example.com/" + id; }); }`);
-  /** The page the Worker serves at `handle`, once `done` holds of it (a pointer is kept a minute, so this waits at most that, and half a minute more). */
+  /** The page the Worker serves at `handle`, once `done` holds of it (asked for as long as a pointer is kept, and half a minute more). */
   const atAddress = (handle: string, done: (a: Answer) => boolean) => settled(() => here.ask(`/${handle}`), done, WATCHED);
   /**
    * A page of the public host opened in Chrome, in a browser of its own, at 375 px: every request to
@@ -336,7 +342,7 @@ export function publishingPeople(h: ReturnType<typeof accountPeople>, here: Publ
 
 export async function pipelineChecks({ chrome, origin, stack, check, out, here }: PipelineRun): Promise<void> {
   const h = accountPeople({ chrome, origin, stack });
-  const { db, sql, person, toStudio, chooseDesk, typeTitle, pressBeside, actionsSent, savesSent, newAddress, stored, saveElsewhere, savedAs } = h;
+  const { db, sql, person, toStudio, chooseDesk, typeTitle, pressBeside, actionsSent, savesSent, newAddress, stored, saveElsewhere, forgetAttempts, savedAs } = h;
   const revisionsOf = async (pageId: string) => (await h.revisionsOf(pageId)).length;
   type Person = Awaited<ReturnType<typeof person>>;
   const run = Date.now().toString(36);
@@ -357,8 +363,6 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     notePublished: async () => 0, firstPublished: () => {}, turn: async () => true, outside: here.outside, card: (scene, page) => drawCard(scene, page, FONTS_DIR),
   });
   const publishElsewhere = async (email: string) => { const s = await stored(email); const a = await publishFor(elsewhere(s), { revision: s.revision }); if (!a.ok) throw new Error(`not published elsewhere: ${a.reason}`); return a; };
-  /** The attempts the rate limit counts, taken away: the checks publish more often than a person does, and the limit is checked on its own. */
-  const forgetAttempts = (email: string) => sql`delete from publish_attempts where user_id = (select id from users where email = ${email})`;
 
   // ── the studio ──────────────────────────────────────────────────────────────────────────
   const { button, shown, publishNow, closeShown, typeUrl, fillLinks, atAddress, visit } = publishingPeople(h, here, chrome);
@@ -620,7 +624,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
         && (!f.button[2] || (f.button[2].dimmed && f.button[2].words === BUTTON.publishing && f.button[2].primary)) && f.primaries === 1 && f.over <= 0),
       Object.fromEntries(Object.entries(facesAt).map(([w, f]) => [w, `${f.button.map((b) => `${b.face} ${b.box}`).join(" / ")}${JSON.stringify(f.publish) === JSON.stringify(f.published) ? "" : " (moved)"}`])));
 
-    // ── a change and a republish, seen at the address within the isolate's minute ─────────
+    // ── a change and a republish, seen at the address ─────────────────────────────────────
     await forgetAttempts(piaAddress);
     await change(pia, piaAddress, "Republished within the minute");
     const lastRead = Date.now();
@@ -768,7 +772,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
 
     // ── the republish, seen at the address ────────────────────────────────────────────────
     const seen = await watch;
-    check("a change and a republish: the address shows the new page within the isolate's minute of the last read before it",
+    check("a change and a republish: the address shows the new page within the time the isolate keeps a pointer, from the last read before it",
       old.status === 200 && !old.body.equals(newObject) && seen.ok && seen.at - lastRead <= WATCHED, { secondsAfterTheLastRead: (seen.at - lastRead) / 1000, ok: seen.ok });
 
     // ── two tabs ──────────────────────────────────────────────────────────────────────────
@@ -1055,7 +1059,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await settled(async () => (await stored(kimAddress)).status, (s) => s === "unpublished", 10_000);
     const unpublishedFrom = Date.now();
     const kimDown = atAddress(kimHandle, (a) => a.status === 404).catch((): Answer => ({ status: 0, headers: {}, body: Buffer.alloc(0) }));
-    // the image goes with the page: asked until it answers no more, for the isolate's minute and half a minute more
+    // the image goes with the page: asked until it answers no more, for as long as a pointer is kept and half a minute more
     const kimImageDown = settled(() => ask(kimImage!), (a) => a.status === 404, WATCHED).then((a) => ({ status: a.status, type: a.headers["content-type"], at: Date.now() }), () => ({ status: 0, type: "", at: Date.now() }));
     // a change of address, for a page whose addresses nobody has asked for yet
     const lee = await h.counted(), leeAddress = newAddress("pipe-lee"), leeHandle = `pl-${run}`;
@@ -1158,9 +1162,9 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
       ways.every((w) => w.carries === w.live), Object.fromEntries(ways.map((w) => [w.way, w.carries === w.live ? "its own" : w])));
     console.log(`NOTE  a change of address of a published page, from the press to the address in the studio: ${renderedIn} ms with the page rendered again at it, ${pointedIn} ms back to one it holds, a pointer alone (local stand-ins)`);
     const down = await kimDown, imageDown = await kimImageDown;
-    check("unpublish: the address says \"Nothing here yet\", within the isolate's minute of the last read",
+    check("unpublish: the address says \"Nothing here yet\", within the time the isolate keeps a pointer, from the last read",
       down.status === 404 && down.body.toString().includes("Nothing here yet") && Date.now() - unpublishedFrom <= WATCHED, { status: down.status, seconds: (Date.now() - unpublishedFrom) / 1000 });
-    check("unpublish: the page's link preview image is gone from its address with it, within the same minute: a plain 404",
+    check("unpublish: the page's link preview image is gone from its address with it, within the same time: a plain 404",
       imageDown.status === 404 && imageDown.type === "text/plain; charset=utf-8" && imageDown.at - unpublishedFrom <= WATCHED, { ...imageDown, seconds: (imageDown.at - unpublishedFrom) / 1000 });
     // published again: a new revision, with its own image; the image of the one before answers again with the page, watched while the checks below go on
     await forgetAttempts(kimAddress);
@@ -1183,7 +1187,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
       !own.button && own.bar.exportPrimary && own.bar.exportShown && !out1.button && out1.bar.exportPrimary, { own, signedOut: out1 });
 
     const kimAgain = await kimBack;
-    check("published again after the unpublish: its new revision's image answers at its own address within the isolate's minute, and the image before answers again with the page",
+    check("published again after the unpublish: its new revision's image answers at its own address within the time the isolate keeps a pointer, and the image before answers again with the page",
       k3.live !== k1.live && kimAgain.fresh === 200 && kimAgain.before === 200, kimAgain);
 
     // ── a published page's description (docs/adr/0015-link-preview-image.md) ──────────────

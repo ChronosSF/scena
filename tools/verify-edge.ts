@@ -36,8 +36,8 @@ import { renderPublished } from "../apps/web/publishing/decide.ts";
 import { asPublished } from "../apps/web/publishing/rules.ts";
 import { LOOKS, axe, look, type AxeFinding } from "./a11y.ts";
 import { launch, repoRoot, type Browser, type Page } from "./cdp.ts";
-import { BUDGET, answerAway, checks, facesOf, hide, isFace, originOf, pointsLogged, settled } from "./checks.ts";
-import { SHIFTS, TWO_FRAMES, facesHere } from "./typeface-checks.ts";
+import { BUDGET, answerAway, changeDocument, checks, facesOf, hide, isFace, originOf, pointsLogged, settled } from "./checks.ts";
+import { SHIFTS, TWO_FRAMES, fits, heldOver, noSystemFace, systemFace, widthHeld } from "./typeface-checks.ts";
 import { FONTS_DIR } from "./typefaces.ts";
 
 const out = join(repoRoot, "tools", "out");
@@ -64,7 +64,7 @@ const outbound: string[] = [];
 const edge: LocalWorker = await startEdge({ PUBLIC_HOST: "localhost", APP_ORIGIN: APP }, (u) => outbound.push(u));
 const port = new URL(edge.origin).port;
 const PUBLIC = `http://localhost:${port}`, CUSTOM = `http://127.0.0.1:${port}`;
-const chrome: Browser = await launch({ port: 9351, fileAccess: false });
+const chrome: Browser = await launch({ fileAccess: false });
 
 interface Answer { status: number; headers: Record<string, string>; body: Buffer }
 /** A request as curl sends one: to the Worker's port, with the Host header given, and the headers and the body given, nothing else. */
@@ -371,12 +371,13 @@ process.exit(failed() ? 1 : 0);
 // ── the checks in Chrome ────────────────────────────────────────────────────────────────────
 /** The checks in Chrome, of the Worker serving PUBLIC and CUSTOM, its page "pia" published with the ids `pia`. */
 async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string; revision: string }) {
-  const fallbackHere = process.platform === "win32" || (await facesHere(chrome, [DEFAULT_TYPEFACE.fallbackFace.local])).has(DEFAULT_TYPEFACE.fallbackFace.local);
+  // the system face the 404's text is held in here: its fallback face's own, or what stands in for that
+  const local = await systemFace(chrome, DEFAULT_TYPEFACE);
   const latin = fontFile(DEFAULT_TYPEFACE, DEFAULT_TYPEFACE.files.find((f) => f.subset === "latin")!);
 
   /**
    * A page opened cold in a browser of its own, at a phone's width or a laptop's, light or dark; `hold` keeps /fonts/ back until it
-   * has painted; `referrer`, the address it was opened from, given whole; `away`, a link followed from it arriving with nothing
+   * has painted, its fallback face over the system face this machine has (`local`); `referrer`, the address it was opened from, given whole; `away`, a link followed from it arriving with nothing
    * gone out (answerAway); `asBrowser`, sending this Chrome's user agent as it says it with a window, a visitor's, where headless
    * it names itself HeadlessChrome, which the Worker does not count. `viewAnswers` are the statuses its views were answered with,
    * `timesAnswers` its load's times'.
@@ -397,8 +398,11 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
     const held: string[] = [];
     let release = async () => {};
     if (hold) {
-      const off = page.on("Fetch.requestPaused", (p) => { held.push(p.requestId); });
-      await page.send("Fetch.enable", { patterns: [{ urlPattern: `${originOf(url)}/fonts/*`, requestStage: "Request" }] });
+      const off = page.on("Fetch.requestPaused", (p) => {
+        // (the page may have gone; a document left unanswered fails the check by itself)
+        if (p.responseStatusCode !== undefined) void changeDocument(page, p, (html) => heldOver(html, DEFAULT_TYPEFACE, local!)).catch(() => {}); else held.push(p.requestId);
+      });
+      await page.send("Fetch.enable", { patterns: [{ urlPattern: `${originOf(url)}/fonts/*`, requestStage: "Request" }, ...(local ? [{ urlPattern: url, resourceType: "Document", requestStage: "Response" }] : [])] });
       release = async () => { off(); for (const id of held.splice(0)) await page.send("Fetch.continueRequest", { requestId: id }); await page.send("Fetch.disable"); };
     } else if (away) await answerAway(page);
     await page.send("Page.navigate", { url, ...(referrer ? { referrer, referrerPolicy: "unsafeUrl" } : {}) });
@@ -562,9 +566,9 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
   // the 404's layout shift, its typeface held back until it has painted and then let go
   const held = await open(`${PUBLIC}/nobody`, { hold: true });
   const shift = await held.page.call<{ cls: number; shifts: unknown[] }>(SHIFTS);
-  const measured = { cls: +shift.cls.toFixed(4), held: held.heldFaces, arrived: held.faces, shifts: shift.shifts };
-  if (!fallbackHere) console.log(`SKIP  the 404's held face: its fallback face stands on ${DEFAULT_TYPEFACE.fallbackFace.local}, which this machine does not have  ${JSON.stringify(measured)}`);
-  else check(`the 404 with its typeface held back until it has painted, then let go: the heading in the fallback face (${DEFAULT_TYPEFACE.fallbackFace.local}), then in its own, and the layout shift under ${BUDGET.cls}`,
-    held.heldFaces.some((n) => isFace(n, DEFAULT_TYPEFACE.fallbackFace.local)) && held.faces.some((n) => isFace(n, DEFAULT_TYPEFACE.family)) && shift.cls < BUDGET.cls, measured);
+  const measured = { cls: +shift.cls.toFixed(4), width: await widthHeld(held.page, DEFAULT_TYPEFACE), held: held.heldFaces, arrived: held.faces, shifts: shift.shifts };
+  if (!local) noSystemFace(check, "the 404", DEFAULT_TYPEFACE, measured);
+  else check(`the 404 with its typeface held back until it has painted, then let go: the heading in the fallback face (${local}), as wide as its own within half a percent, then in its own, and the layout shift under ${BUDGET.cls}`,
+    held.heldFaces.some((n) => isFace(n, local)) && held.faces.some((n) => isFace(n, DEFAULT_TYPEFACE.family)) && fits(measured.width) && shift.cls < BUDGET.cls, measured);
   await held.close();
 }

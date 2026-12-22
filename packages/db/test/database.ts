@@ -11,6 +11,8 @@ export const DATABASE_URL = process.env.DATABASE_URL;
 
 export interface TestDatabase {
   db: Database;
+  /** Where it is: the server's address, with this database's name. */
+  url: string;
   /** A role that is not the tables' owner and logs in nowhere, for the row-level security tests. */
   role: string;
   drop(): Promise<void>;
@@ -39,20 +41,22 @@ async function dropLeftBehind(admin: postgres.Sql): Promise<void> {
   for (const { name } of roles) if (leftBehind(name)) await quietly(admin`drop role if exists ${admin(name)}`);
 }
 
-export async function createTestDatabase(): Promise<TestDatabase> {
-  if (!DATABASE_URL) throw new Error("DATABASE_URL is not set");
-  const admin = postgres(DATABASE_URL, { max: 1, onnotice: () => {} });
+/** On the server DATABASE_URL names, or the one given: the browser checks' is the local stack's (tools/gate-checks.ts, tools/verify-web.ts). */
+export async function createTestDatabase(server = DATABASE_URL): Promise<TestDatabase> {
+  if (!server) throw new Error("DATABASE_URL is not set");
+  const admin = postgres(server, { max: 1, onnotice: () => {} });
   await dropLeftBehind(admin);
   // the time it is made goes in its name, which is how a later run knows one that was left behind
   const name = `${PREFIX}${Date.now()}_${randomBytes(4).toString("hex")}`, role = `${name}_outsider`;
   // names are written as identifiers by postgres.js (admin(name)), never pasted into the text
   await admin`create database ${admin(name)}`;
   await admin`create role ${admin(role)} nologin`;
-  const url = new URL(DATABASE_URL);
+  const url = new URL(server);
   url.pathname = `/${name}`;
   const db = connect(url.toString(), { max: 4 });
   return {
     db,
+    url: url.toString(),
     role,
     async drop() {
       await disconnect(db);

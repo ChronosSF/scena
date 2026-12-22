@@ -96,6 +96,12 @@ export interface Browser {
   /** Lets the pages of the context (or the default profile) save what they download into the folder `path`, as a person's browser saves a file, by the name the answer gives it. */
   downloadTo: (path: string, context?: string) => Promise<void>;
   trace: <T>(fn: () => Promise<T>, categories: string[]) => Promise<{ result: T; events: Json[] }>;
+  /**
+   * The processor time, in ms, that the pages' processes and the one that draws for them have used
+   * since they started, on every thread: what a page's work costs, however long it was kept waiting
+   * for a processor. The browser's own processes, busy with work of their own, are left out.
+   */
+  cpuTime: () => Promise<number>;
   close: () => Promise<void>;
 }
 
@@ -106,13 +112,15 @@ const START_MS = 30_000;
 function startFailure(exe: string, port: number, what: string, said: string): string {
   const lines = said.split("\n").map((l) => l.trim()).filter(Boolean).slice(-12);
   return [
-    `Chrome did not open its debugging port (${port}): it ${what}.`,
+    `Chrome did not open its debugging port${port ? ` (${port})` : ""}: it ${what}.`,
     `  ${exe}`,
     ...(lines.length ? ["  Chrome said:", ...lines.map((l) => `    ${l}`)] : ["  Chrome said nothing."]),
   ].join("\n");
 }
 
 /**
+ * `port`: the debugging port, or 0, the usual, for one that is free, which Chrome chooses and says:
+ * several run side by side (tools/side-by-side.ts), and only what has to be told the port names one.
  * `local`: Chrome reaches nothing beyond this machine. Its own requests in the background (updates
  * of its components, its lists, its field trials: a fresh profile made a dozen, to Google) are
  * off, as Chrome's switch for network performance testing turns them off; no host resolves but
@@ -122,14 +130,18 @@ function startFailure(exe: string, port: number, what: string, said: string): st
  * whatever this machine's own setting says (a Remote Desktop session asks for reduced motion), for
  * the pages a check cannot emulate it in itself (Lighthouse opens its own).
  */
-export async function launch({ port = 9333, headed = false, gpu = true, fileAccess = true, local = false, motion = false } = {}): Promise<Browser> {
+export async function launch({ port = 0, headed = false, gpu = true, fileAccess = true, local = false, motion = false } = {}): Promise<Browser> {
   const exe = CANDIDATES.find((p) => existsSync(p));
   if (!exe) throw new Error("No Chrome or Edge found; set CHROME_PATH.");
   const profile = mkdtempSync(join(tmpdir(), "scena-cdp-"));
   const flags = [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
     "--hide-scrollbars", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
     // a desktop's packages can add an extension to every new profile (KDE's do), and its script then shows in a page's requests
-    "--disable-extensions"];
+    "--disable-extensions",
+    // a mouse, as a desktop has one: headless Chrome on Linux reports no pointer at all, and a rule under
+    // (pointer: fine) or (hover: hover) would not apply (Blink's own numbers: 4 a fine pointer, 2 one that
+    // hovers). Emulated touch is a coarse pointer all the same
+    "--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2"];
   if (local) flags.push("--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "--disable-features=MediaRouter");
   if (motion) flags.push("--force-prefers-no-reduced-motion");
   if (fileAccess) flags.push("--allow-file-access-from-files");
@@ -146,6 +158,8 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
     try { return spawn(exe, [...flags, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] }); }
     catch (e) { throw failed(`could not be started (${(e as Error).message})`); }
   })();
+  // a check that throws ends this process without closing its browser: Chrome goes with it all the same
+  process.on("exit", () => proc.kill());
   let said = "", ended = "";
   proc.stderr.setEncoding("utf8");
   proc.stderr.on("data", (text: string) => { said = (said + text).slice(-6000); });
@@ -154,9 +168,10 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
   proc.on("close", (code, signal) => { ended = signal ? `was stopped by ${signal}` : `exited with code ${code}`; });
   // Chrome prints the address of its debugging server once it is up, and that is the address to
   // use: it may not be 127.0.0.1 (when that port is taken, Chrome listens on the IPv6 loopback
-  // alone). The port is asked as well, for a build that prints nothing. Waiting stops as soon
-  // as Chrome has gone.
+  // alone). A port that was named is asked as well, for a build that prints nothing. Waiting stops
+  // as soon as Chrome has gone.
   const asked = async (): Promise<string> => {
+    if (!port) return "";
     // a second at most: whatever holds the port may accept the question and never answer it
     try { return ((await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) })).json()) as { webSocketDebuggerUrl?: string }).webSocketDebuggerUrl || ""; } catch { return ""; }
   };
@@ -175,7 +190,7 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
   // 127.0.0.1. The first start on a runner takes seconds, and how many changes with the
   // runner image: a failure to start is read against these lines.
   if (process.env.CI) {
-    const usual = address.startsWith(`ws://127.0.0.1:${port}/`);
+    const usual = address.startsWith(`ws://127.0.0.1:${port ? `${port}/` : ""}`);
     console.log(`NOTE  Chrome started in ${((Date.now() - started) / 1000).toFixed(1)} s${usual ? "" : `, at ${address}`}`);
   }
   const ws = new WebSocket(address);
@@ -305,7 +320,10 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
       frameSend: (method, params = {}, index) => send(method, params, frame(index)),
       frameCount: () => frames.length,
       async click(x, y) {
-        await mouse("mouseMoved", x, y);
+        // Chrome answers a move with the next frame it draws, and in a tab behind another it draws none:
+        // it then answers after five seconds. The press, which it takes at once, takes the move with it,
+        // the move first, so a move not answered within a few frames is not waited for.
+        await Promise.race([mouse("mouseMoved", x, y), sleep(100)]);
         await mouse("mousePressed", x, y, { clickCount: 1, buttons: 1 });
         await mouse("mouseReleased", x, y, { clickCount: 1 });
       },
@@ -360,6 +378,7 @@ export async function launch({ port = 9333, headed = false, gpu = true, fileAcce
   return {
     newPage,
     trace,
+    cpuTime: async () => (await send("SystemInfo.getProcessInfo")).processInfo.filter((p: Json) => p.type === "renderer" || p.type === "GPU").reduce((ms: number, p: Json) => ms + p.cpuTime * 1000, 0),
     close,
     newContext: async () => (await send("Target.createBrowserContext", {})).browserContextId,
     closeContext: async (context) => { await send("Target.disposeBrowserContext", { browserContextId: context }); },

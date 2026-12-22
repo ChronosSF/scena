@@ -24,9 +24,10 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { connect, disconnect, deleteAccount, accountToDelete, gateNumbers, type Database } from "@scena/db";
+import { deleteAccount, accountToDelete, gateNumbers, type Database } from "@scena/db";
 import { PIA_PAGE } from "@scena/scenes";
 import { migrate } from "../packages/db/src/migrate.ts";
+import { createTestDatabase } from "../packages/db/test/database.ts";
 import type { Fact } from "../apps/web/activation/funnel.ts";
 import { BAR } from "../apps/web/drafts/messages.ts";
 import { LIST, QUESTION } from "../apps/web/gate/messages.ts";
@@ -41,9 +42,6 @@ import { settled } from "./checks.ts";
 import type { PipelineRun } from "./pipeline-checks.ts";
 import { appEnv } from "./stack.ts";
 import { serveWeb } from "./web-server.ts";
-
-/** The checks' own server's port: beside verify-web's (3190) and the one with no sign-in (tools/try-checks.ts). */
-const GATE_PORT = 3192;
 
 /** The studio's strip as a person sees it: its first sentence and all its words, its control and whether it is quiet, where a link leads, its X, its icon, and whether it is whole on the screen. */
 interface Strip { lead: string; words: string; action: string; ui: string; ghost: boolean; href: string | null; hide: boolean; icon: string; inside: boolean }
@@ -129,19 +127,18 @@ export async function seedSheet(sql: Database["$client"]): Promise<void> {
     from unnest(${ids(online, "user")}::uuid[]) with ordinality as t(u, n)`;
 }
 
+/** The port of the checks' own server: two after the one under check, which verify-web.ts leaves free for it. */
+export const ownPort = (origin: string) => Number(new URL(origin).port) + 2;
+
 /**
  * A database of these checks' own on the stack's Postgres, migrated, removed afterwards; and the
- * build served again on it, with sign-in against the stack, email at the stand-in for Resend (of the
+ * build served again on it, on `port`, with sign-in against the stack, email at the stand-in for Resend (of the
  * stand-ins' variables, `stand`), and the job's secret, nothing else of the stand-ins but the
  * variables named in `also` (publishing's, for tools/onboard-checks.ts): no counting, no billing.
  * tools/design-shots.ts takes its pictures on one too.
  */
-export async function ownServer(stack: PipelineRun["stack"], stand: Record<string, string>, secret: string, port = GATE_PORT, also: readonly string[] = []) {
-  const admin = connect(stack.dbUrl, { max: 1 }).$client, name = `scena_gate_${Date.now()}`;
-  await admin`create database ${admin(name)}`;
-  const url = new URL(stack.dbUrl);
-  url.pathname = `/${name}`;
-  const db = connect(url.toString(), { max: 2 });
+export async function ownServer(stack: PipelineRun["stack"], stand: Record<string, string>, secret: string, port: number, also: readonly string[] = []) {
+  const { db, url, drop } = await createTestDatabase(stack.dbUrl);
   await migrate(db);
   const origin = `http://localhost:${port}`;
   // every stand-in's variable named, and left empty but email's: whatever the shell has set is replaced
@@ -149,18 +146,14 @@ export async function ownServer(stack: PipelineRun["stack"], stand: Record<strin
   const email = Object.fromEntries(["SCENA_RESEND_API_KEY", "SCENA_EMAIL_FROM", "SCENA_EMAIL_REPLY_TO", "SCENA_RESEND_URL", ...also].map((k) => [k, stand[k]!]));
   let server: Awaited<ReturnType<typeof serveWeb>> | null = null;
   try {
-    server = await serveWeb(port, { ...appEnv(stack, origin), DATABASE_URL: url.toString(), SCENA_GOOGLE_SIGN_IN: "off", ...none, ...email, CRON_SECRET: secret });
+    server = await serveWeb(port, { ...appEnv(stack, origin), DATABASE_URL: url, SCENA_GOOGLE_SIGN_IN: "off", ...none, ...email, CRON_SECRET: secret });
   } catch (e) {
-    await disconnect(db);
-    await admin`drop database if exists ${admin(name)} with (force)`;
-    await admin.end();
+    await drop();
     throw e;
   }
   const close = async () => {
     server?.stop();
-    await disconnect(db);
-    await admin`drop database if exists ${admin(name)} with (force)`;
-    await admin.end();
+    await drop();
   };
   return { db, sql: db.$client, origin, server, close };
 }
@@ -303,7 +296,7 @@ export async function gateChecks({ chrome, origin, stack, check, out, here, secr
   await h.done();
 
   // ── /admin and the question, on a server and a database of these checks' own ─────────────────────
-  const own = await ownServer(stack, here.env, secret);
+  const own = await ownServer(stack, here.env, secret, ownPort(origin));
   const g = accountPeople({ chrome, origin: own.origin, stack });
   try {
     await gateOnOwn({ chrome, check, here, secret, own, g, found, evidence });

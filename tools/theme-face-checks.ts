@@ -11,14 +11,13 @@ import { fontFaces } from "@scena/renderer";
 import { fontFile } from "@scena/scene";
 import { THEME_FACE, THEME_LATIN } from "@scena/studio/fonts";
 import type { Browser, Page } from "./cdp.ts";
-import { BUDGET, facesOf, isFace, originOf, settled } from "./checks.ts";
-import { SHIFTS, TWO_FRAMES, facesHere } from "./typeface-checks.ts";
+import { BUDGET, changeDocument, facesOf, isFace, originOf, settled } from "./checks.ts";
+import { SHIFTS, TWO_FRAMES, fits, heldOver, noSystemFace, systemFace, widthHeld } from "./typeface-checks.ts";
 
 type Check = (label: string, ok: boolean, detail?: unknown) => void;
 
 const INTER_FILES = THEME_FACE.files.map((f) => fontFile(THEME_FACE, f));
-const FALLBACK = THEME_FACE.fallbackFace.local;
-/** The fallback face's rule as the layout writes it, the last of the theme's face's rules: the control takes it out. */
+/** The fallback face's rule as the layout writes it, the last of the theme's face's rules: the control takes it out, and a machine without its system face has it over what stands in for that. */
 const RULES = fontFaces(THEME_FACE, "/fonts/");
 const FALLBACK_RULE = RULES.slice(RULES.lastIndexOf("@font-face"));
 
@@ -47,21 +46,24 @@ interface Loaded {
   shift: number;
   cls: number;
   shifts: unknown[];
+  /** how wide the fallback face sets the sample, over Inter itself (widthHeld) */
+  width: number;
   weights: number[];
   /** the requests to any other origin; Inter's files asked of this one, by name; the console's errors */
   elsewhere: string[];
   inter: string[];
   errors: string[];
-  /** the control: whether the fallback face's rule was there to take out */
-  taken?: boolean;
+  /** whether the document that arrived had the fallback face's rule, to be changed; true when nothing was to change */
+  taken: boolean;
 }
 
 /**
  * Opens a place cold at `width`, Inter's Latin file held back at the browser (the Fetch domain)
- * until the page has painted, then let go. With `bare`, the document's fallback rule is taken out
- * as it arrives: the control, the text falling back to the stack as before.
+ * until the page has painted, then let go. `rule`: what the document's fallback rule is changed to
+ * as it arrives, when it is not to be as it was sent: "" for the control, the text falling back to
+ * the stack as before.
  */
-async function load(chrome: Browser, origin: string, place: Place, width: number, bare = false): Promise<Loaded> {
+async function load(chrome: Browser, origin: string, place: Place, width: number, rule = FALLBACK_RULE): Promise<Loaded> {
   const context = await chrome.newContext();
   let off = () => {};
   try {
@@ -69,7 +71,7 @@ async function load(chrome: Browser, origin: string, place: Place, width: number
     await page.send("Emulation.setDeviceMetricsOverride", { width, height: width < 768 ? 812 : 900, deviceScaleFactor: 1, mobile: width < 768 });
     await page.send("Network.enable");
     const held: string[] = [];
-    let released = false, taken: boolean | undefined;
+    let released = false, taken = rule === FALLBACK_RULE;
     off = page.on("Fetch.requestPaused", (p) => {
       if (p.responseStatusCode === undefined) {
         // Inter's file: held until let go, and any later request for it let through
@@ -77,18 +79,13 @@ async function load(chrome: Browser, origin: string, place: Place, width: number
         else held.push(p.requestId);
         return;
       }
-      // the document, for the control: its fallback rule taken out, the rest as it was
-      void (async () => {
-        const { body, base64Encoded } = await page.send("Fetch.getResponseBody", { requestId: p.requestId });
-        const html = base64Encoded ? Buffer.from(body, "base64").toString("utf8") : body;
-        taken = html.includes(FALLBACK_RULE);
-        const headers = (p.responseHeaders as { name: string; value: string }[]).filter((h) => !/^content-(length|encoding)$/i.test(h.name));
-        await page.send("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: p.responseStatusCode, responseHeaders: headers, body: Buffer.from(html.replace(FALLBACK_RULE, "")).toString("base64") });
-      })().catch(() => {}); // the page may have gone; a document left unanswered fails the check by itself
+      // the document: its fallback rule changed, the rest as it was
+      void changeDocument(page, p, (html) => { taken = html.includes(FALLBACK_RULE); return html.replace(FALLBACK_RULE, () => rule); })
+        .catch(() => {}); // the page may have gone; a document left unanswered fails the check by itself
     });
     await page.send("Fetch.enable", { patterns: [
       { urlPattern: `${origin}/fonts/${THEME_LATIN}`, requestStage: "Request" },
-      ...(bare ? [{ urlPattern: `${origin}${place.path}`, resourceType: "Document", requestStage: "Response" }] : []),
+      ...(rule !== FALLBACK_RULE ? [{ urlPattern: `${origin}${place.path}`, resourceType: "Document", requestStage: "Response" }] : []),
     ] });
     await page.send("Page.navigate", { url: origin + place.path });
     // the page has asked for Inter, and its first paint, with the text in it, is done
@@ -110,10 +107,10 @@ async function load(chrome: Browser, origin: string, place: Place, width: number
     // by parsed origin, not by how an address's text begins; data: and blob: are this page's own
     const own = (u: string) => /^(data|blob):$/.test(new URL(u).protocol) || originOf(u) === origin;
     return {
-      held: before, arrived, shift: +after.cls.toFixed(4), cls: +whole.cls.toFixed(4), shifts: whole.shifts, weights,
+      held: before, arrived, shift: +after.cls.toFixed(4), cls: +whole.cls.toFixed(4), shifts: whole.shifts, width: await widthHeld(page, THEME_FACE), weights, taken,
       elsewhere: page.requests.filter((u) => !own(u)),
       inter: [...new Set(page.requests.filter((u) => originOf(u) === origin && INTER_FILES.includes(new URL(u).pathname.slice(7))).map((u) => new URL(u).pathname.slice(7)))],
-      errors: page.logs.filter((l) => /^(error|exception)/i.test(l)), ...(bare ? { taken } : {}),
+      errors: page.logs.filter((l) => /^(error|exception)/i.test(l)),
     };
   } finally {
     off();
@@ -122,26 +119,31 @@ async function load(chrome: Browser, origin: string, place: Place, width: number
 }
 
 export async function themeFaceChecks({ chrome, origin, signIn, check }: { chrome: Browser; origin: string; signIn: boolean; check: Check }): Promise<void> {
-  // The fallback face stands on a system face. Windows has it, so there it is checked whatever the
-  // probe says. Elsewhere a missing one means the text is held in the machine's own face, which
+  // The system face the text is held in here. With none, it is held in the machine's own face, which
   // is not ours to measure: the shift is printed, and neither it nor the held face is checked.
-  const fallbackHere = process.platform === "win32" || (await facesHere(chrome, [FALLBACK])).has(FALLBACK);
+  const local = await systemFace(chrome, THEME_FACE);
+  const rule = local ? heldOver(FALLBACK_RULE, THEME_FACE, local) : FALLBACK_RULE;
   for (const place of [STUDIO, HOME, ...(signIn ? [SIGN_IN] : [])]) {
     const widths: Record<string, unknown> = {};
     let ok = true;
     for (const width of [375, 1440]) {
       const r = await load(chrome, origin, place, width);
-      const bare = await load(chrome, origin, place, width, true);
+      // The page as it is served, and, where its fallback face's system face is not here, once more over
+      // what stands in for that: a document changed on its way is a stranger's to Chrome, which then
+      // refuses the landing page's framed desk its typeface from this machine, so what the page asks
+      // for and logs is read of the first alone.
+      const held = rule === FALLBACK_RULE ? r : await load(chrome, origin, place, width, rule);
+      const bare = await load(chrome, origin, place, width, "");
       // Latin text asks for Inter's Latin file alone: each rule has its subset's range
       ok &&= r.elsewhere.length === 0 && r.inter.join() === THEME_LATIN && r.errors.length === 0
         && r.arrived.length > 0 && r.arrived.every((n) => isFace(n, THEME_FACE.family))
-        && r.weights.length > 0 && r.weights.every((w) => THEME_FACE.weights.includes(w)) && bare.taken === true
-        && (!fallbackHere || (r.held.length > 0 && r.held.every((n) => isFace(n, FALLBACK)) && r.shift < BUDGET.cls));
-      widths[width] = { shift: r.shift, withoutFallbackFace: bare.shift, cls: r.cls, held: r.held, arrived: r.arrived, weights: r.weights,
-        elsewhere: r.elsewhere, inter: r.inter, errors: r.errors, ...(r.shift >= BUDGET.cls || r.cls >= BUDGET.cls ? { shifts: r.shifts } : {}) };
+        && r.weights.length > 0 && r.weights.every((w) => THEME_FACE.weights.includes(w)) && held.taken && bare.taken
+        && (!local || (held.held.length > 0 && held.held.every((n) => isFace(n, local)) && held.arrived.every((n) => isFace(n, THEME_FACE.family)) && fits(held.width) && held.shift < BUDGET.cls));
+      widths[width] = { shift: held.shift, withoutFallbackFace: bare.shift, cls: held.cls, width: held.width, held: held.held, arrived: r.arrived, weights: r.weights,
+        elsewhere: r.elsewhere, inter: r.inter, errors: r.errors, ...(held.shift >= BUDGET.cls || held.cls >= BUDGET.cls ? { shifts: held.shifts } : {}) };
     }
-    if (!fallbackHere) console.log(`SKIP  ${place.name}: Inter's fallback face stands on ${FALLBACK}, which this machine does not have, so the held face and the shift are not checked  ${JSON.stringify(widths)}`);
-    check(`${place.name}, cold, Inter's Latin file held back until it has painted and then let go, at 375 and 1440 px: nothing asked of any origin but this one, and of Inter's files the Latin one alone; the text ${fallbackHere ? `in the fallback face (${FALLBACK}) and ` : ""}then in Inter, at weights Inter's files have${fallbackHere ? `; the layout shift as Inter arrives under ${BUDGET.cls}` : ""}`,
+    if (!local) noSystemFace(check, place.name, THEME_FACE, widths);
+    check(`${place.name}, cold, Inter's Latin file held back until it has painted and then let go, at 375 and 1440 px: nothing asked of any origin but this one, and of Inter's files the Latin one alone; the text ${local ? `in the fallback face (${local}), as wide as Inter within half a percent, and ` : ""}then in Inter, at weights Inter's files have${local ? `; the layout shift as Inter arrives under ${BUDGET.cls}` : ""}`,
       ok, widths);
   }
 }

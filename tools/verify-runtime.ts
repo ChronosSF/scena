@@ -9,7 +9,13 @@
 // draws the sheet's card (tools/card-checks.ts); and a published page's beacons, its view, its
 // clicks and its load's times, taken by the server where it is served, and what sends none (plan
 // §6.4, §9.2). Run `pnpm build` first.
-//   pnpm verify:runtime
+//
+// Nothing here is decided by how busy the machine is (docs/adr/0029-checks-side-by-side.md). The
+// runtime's gate times frames by the page's own clock; the pages that check what it then does are
+// given one that moves on by the same time at every frame (`frame`), and what a seed change really
+// costs is measured in processor time (workPerChange).
+//   pnpm verify:runtime          its groups side by side (tools/side-by-side.ts)
+//   pnpm verify:runtime boil     one of them
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -21,21 +27,41 @@ import { DESK_SCENE, PIA_PAGE, framesDemo } from "@scena/scenes";
 import { notPlaced } from "@scena/scenes/testing";
 import { LOOKS, axe, axOf, keys, look, tree, type AxeFinding } from "./a11y.ts";
 import { launch, repoRoot, sleep, type Page } from "./cdp.ts";
-import { answerAway, checks, drawingInFrame, hide, input, lcpSeen, settled } from "./checks.ts";
+import { answerAway, drawingInFrame, hide, input, lcpSeen, settled } from "./checks.ts";
 import { serve, typefaceChecks } from "./typeface-checks.ts";
 import { cardChecks } from "./card-checks.ts";
+import { sideBySide } from "./side-by-side.ts";
 
 const distPath = (f: string) => join(dirname(fileURLToPath(import.meta.url)), "..", "apps/studio/dist", f);
 const dist = (f: string) => pathToFileURL(distPath(f)).href;
 const url = dist("demo-desk.html"), framesUrl = dist("demo-frames.html");
-const chrome = await launch({ port: 9336, fileAccess: false });
-const { check, failed } = checks();
+// the first process goes no further than this call; from here on, this is one group's
+const { group, check, end } = await sideBySide(["boil", "a11y", "published"]);
+const chrome = await launch({ fileAccess: false });
+if (group === "a11y") {
+  await a11yChecks(); // docs/research/a11y-m2.md
+  await chrome.close();
+  await end();
+}
+if (group === "published") {
+  await typefaceChecks({ chrome, check }); // a published page's typefaces, from its own origin
+  await cardChecks({ chrome, check }); // the link preview image against sheet K, as Chrome draws the sheet's card
+  await beaconChecks(); // a published page's beacons and its load's times (plan §6.4, §9.2)
+  await chrome.close();
+  await end();
+}
+
+// From here on, the group "boil".
 interface State { boil?: string; ms?: string; lite?: string; octaves: string; seed: string }
 const STATE = `(() => { const d = document.documentElement.dataset, t = [...document.querySelectorAll("filter.boil feTurbulence")];
   return { boil: d.boil, ms: d.boilMs, lite: d.lite, octaves: t[0].getAttribute("numOctaves"), seed: t[0].getAttribute("seed") }; })()`;
 
-interface Fresh { cores?: number; memory?: number; saveData?: boolean; reduce?: string; slowFrames?: number; clock?: boolean; height?: number; page?: string }
-async function fresh({ cores, memory, saveData, reduce = "no-preference", slowFrames, clock, height = 812, page: target = url }: Fresh = {}): Promise<Page> {
+/**
+ * `frame`: how long each frame takes by the page's own clock, whatever it takes on this machine; or,
+ * with `slowFrames`, the machine's own clock, each frame kept busy that long by the page.
+ */
+interface Fresh { cores?: number; memory?: number; saveData?: boolean; reduce?: string; frame?: number; slowFrames?: number; clock?: boolean; height?: number; page?: string }
+async function fresh({ cores, memory, saveData, reduce = "no-preference", frame = 16.7, slowFrames, clock, height = 812, page: target = url }: Fresh = {}): Promise<Page> {
   const page = await chrome.newPage();
   await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height, deviceScaleFactor: 2, mobile: true });
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce }] });
@@ -45,31 +71,68 @@ async function fresh({ cores, memory, saveData, reduce = "no-preference", slowFr
   if (memory) pre += `Object.defineProperty(Navigator.prototype, "deviceMemory", { get: () => ${memory} });`;
   if (saveData) pre += `Object.defineProperty(Navigator.prototype, "connection", { get: () => ({ saveData: true }) });`;
   if (slowFrames) pre += `{ const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (cb) => raf((t) => { const end = performance.now() + ${slowFrames}; while (performance.now() < end); cb(t); }); }`;
+  // the callbacks of one frame are given one time, as the browser gives them one
+  else pre += `{ const raf = window.requestAnimationFrame.bind(window); let at = 0, last = -1; window.requestAnimationFrame = (cb) => raf((t) => { if (t !== last) { last = t; at += ${frame}; } cb(at); }); performance.now = () => at; }`;
   if (clock) pre += `{ const now = Date.now.bind(Date); let skew = 0; Date.now = () => now() + skew; window.__advance = (ms) => { skew += ms; }; }`;
-  if (pre) await page.send("Page.addScriptToEvaluateOnNewDocument", { source: pre });
-  await page.goto(target, 1200);
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: pre });
+  await page.goto(target, 0);
+  // the gate has decided: a page still timing its frames, or waiting to time them again, says so
+  await settled(() => page.eval<string | undefined>(`document.documentElement.dataset.boil`), (b) => !!b && b !== "measuring", 15_000);
   return page;
 }
-const seedsOver = async (page: Page, ms: number) => { const seen = new Set<string>(); for (let i = 0; i < ms / 50; i++) { seen.add((await page.eval<State>(STATE)).seed); await sleep(50); } return [...seen].sort(); };
+/** Every seed the drawing is drawn with over `ms`, and on until there are `want` of them, or five seconds have passed. */
+const seedsOver = async (page: Page, ms: number, want = 0) => {
+  const seen = new Set<string>(), from = Date.now();
+  for (let past = 0; past < ms || (seen.size < want && past < 5000); past = Date.now() - from) { seen.add((await page.eval<State>(STATE)).seed); await sleep(50); }
+  return [...seen].sort();
+};
+/** The page's state once the boil is as `boil` says, or as it is after five seconds. */
+const boilIs = (page: Page, boil: string) => settled(() => page.eval<State>(STATE), (s) => s.boil === boil);
 
-// 1. capable device
-let p = await fresh({ cores: 8, memory: 8 });
+/**
+ * The most a seed change may cost, in ms of processor time: a quarter of the 150 ms between two of
+ * them, which is the plan's "CPU busy < 25 percent while boiling" (§8.1). It is under the 40 ms a frame
+ * may take before the runtime's gate stops the boil, which a frame's whole work, one core doing all of
+ * it, therefore never reaches.
+ */
+const WORK_MS = 0.25 * DESK_SCENE.effects.boil.intervalMs;
+/**
+ * What a seed change costs this page, in ms of processor time: 60 of them, each drawn before the next,
+ * on a page as fresh() opens it, its own boil held by reduced motion so that these are the only ones.
+ */
+async function workPerChange(how: Fresh): Promise<number> {
+  const page = await fresh({ ...how, reduce: "reduce" }), N = 60;
+  const from = await chrome.cpuTime();
+  await page.call(`async (n, seeds) => { const t = [...document.querySelectorAll("filter.boil feTurbulence")];
+    for (let i = 0; i < n; i++) { t.forEach((x) => x.setAttribute("seed", String(seeds[i % seeds.length]))); await new Promise((r) => requestAnimationFrame(r)); } }`, N, [2, 7, 13]);
+  const work = (await chrome.cpuTime()) - from;
+  await page.close();
+  return Math.round((work / N) * 10) / 10;
+}
+
+// 1. capable device, its frames of 39 ms just under the gate's 40
+let p = await fresh({ cores: 8, memory: 8, frame: 39 });
+await sleep(1200); // not a wait for something to happen: time for an error that should not come
 let s = await p.eval<State>(STATE);
 const logs = p.logs.filter((l) => /^(error|exception)/i.test(l));
 check("page loads from file:// with a clean console (no CSP violations)", logs.length === 0, logs);
-check("capable device boils with 2 octaves and 3 seeds", s.boil === "on" && !s.lite && s.octaves === "2" && Number(s.ms) < 40, { ...s, seeds: await seedsOver(p, 900) });
+const seeds = await seedsOver(p, 900, 3);
 await p.close();
+let work = await workPerChange({ cores: 8, memory: 8 });
+check(`capable device boils with 2 octaves and 3 seeds, at frames of 39 ms as at any under 40; and a seed change costs it under ${WORK_MS} ms of processor time, a quarter of the time to the next`,
+  s.boil === "on" && !s.lite && s.octaves === "2" && Number(s.ms) === 39 && seeds.length === 3 && work > 0 && work < WORK_MS, { ...s, seeds, work });
 
 // 2. lite mode: 4 cores and 4 GB
-p = await fresh({ cores: 4, memory: 4 });
+p = await fresh({ cores: 4, memory: 4, frame: 39 });
 s = await p.eval<State>(STATE);
-const liteSeeds = await seedsOver(p, 1200);
-check("4 cores + 4 GB starts in lite mode: 1 octave, 2 seeds", s.boil === "on" && s.lite === "1" && s.octaves === "1" && liteSeeds.length === 2, { ...s, seeds: liteSeeds });
+const liteSeeds = await seedsOver(p, 1200, 2);
 await p.close();
+work = await workPerChange({ cores: 4, memory: 4 });
+check(`4 cores + 4 GB starts in lite mode: 1 octave, 2 seeds, at the same frames; and a seed change costs it under ${WORK_MS} ms of processor time too`,
+  s.boil === "on" && s.lite === "1" && s.octaves === "1" && liteSeeds.length === 2 && work > 0 && work < WORK_MS, { ...s, seeds: liteSeeds, work });
 
 // 3. slow frames: the gate measures five seed changes, retries once after 2 s, then goes static
 p = await fresh({ cores: 8, memory: 8, slowFrames: 55 });
-await sleep(3500);
 s = await p.eval<State>(STATE);
 const staticSeeds = await seedsOver(p, 600);
 check("average frame over 40 ms leaves the scene static", s.boil === "static" && Number(s.ms) > 40 && staticSeeds.length === 1, { ...s, seeds: staticSeeds });
@@ -89,29 +152,29 @@ await p.close();
 
 // 6. offscreen: scroll the drawing out of view, then back
 p = await fresh({ height: 420 });
-await p.eval(`window.scrollTo(0, document.body.scrollHeight)`); await sleep(400);
-const off = await p.eval<State>(STATE);
-await p.eval(`window.scrollTo(0, 0)`); await sleep(400);
-const back = await p.eval<State>(STATE);
+await p.eval(`window.scrollTo(0, document.body.scrollHeight)`);
+const off = await boilIs(p, "paused");
+await p.eval(`window.scrollTo(0, 0)`);
+const back = await boilIs(p, "on");
 check("pauses when the scene scrolls out of view, resumes when back", off.boil === "paused" && back.boil === "on", { off: off.boil, back: back.boil });
 await p.close();
 
 // 7. hidden tab
 p = await fresh();
 await p.send("Emulation.setFocusEmulationEnabled", { enabled: false });
-await hide(p, true); await sleep(200);
-const hid = await p.eval<State>(STATE);
-await hide(p, false); await sleep(300);
-const vis = await p.eval<State>(STATE);
+await hide(p, true);
+const hid = await boilIs(p, "paused");
+await hide(p, false);
+const vis = await boilIs(p, "on");
 check("pauses while the tab is hidden, resumes when shown", hid.boil === "paused" && vis.boil === "on", { hidden: hid.boil, shown: vis.boil });
 await p.close();
 
 // 8. idle for 45 s (clock advanced), then a pointer move
 p = await fresh({ clock: true });
-await p.eval(`window.__advance(46000)`); await sleep(400);
-const idle = await p.eval<State>(STATE);
-await p.eval(`window.dispatchEvent(new PointerEvent("pointermove"))`); await sleep(300);
-const woke = await p.eval<State>(STATE);
+await p.eval(`window.__advance(46000)`);
+const idle = await boilIs(p, "paused");
+await p.eval(`window.dispatchEvent(new PointerEvent("pointermove"))`);
+const woke = await boilIs(p, "on");
 check("pauses after 45 s without interaction, resumes on pointer", idle.boil === "paused" && woke.boil === "on", { idle: idle.boil, woke: woke.boil });
 await p.close();
 
@@ -120,6 +183,8 @@ await p.close();
 const FRAMES = `[...document.querySelectorAll(".frs")].map((s) => { const on = [...s.children].map((f) => getComputedStyle(f).opacity === "1"); return on.filter(Boolean).length === 1 ? on.indexOf(true) : "x"; }).join("")`;
 const framesOver = async (page: Page, ms: number) => { const seen = new Set<string>(); for (let i = 0; i < ms / 60; i++) { seen.add(await page.eval<string>(FRAMES)); await sleep(60); } return [...seen].sort(); };
 const fr = (page: Page) => page.eval<string | undefined>(`document.documentElement.dataset.fr`);
+/** The frames' state (data-fr) and that of their animation, once the animation's is `state`, or as they are after five seconds. */
+const framesAre = (page: Page, state: string) => settled(async () => ({ fr: await fr(page), state: await page.eval<string>(`document.querySelector(".fr").getAnimations()[0]?.playState`) }), (now) => now.state === state);
 
 p = await fresh({ page: framesUrl, cores: 8, memory: 8 });
 const flogs = p.logs.filter((l) => /^(error|exception)/i.test(l));
@@ -137,18 +202,19 @@ await p.close();
 
 p = await fresh({ page: framesUrl });
 await p.send("Emulation.setFocusEmulationEnabled", { enabled: false });
-await hide(p, true); await sleep(200);
-const fHidden = { fr: await fr(p), state: await p.eval<string>(`document.querySelector(".fr").getAnimations()[0]?.playState`) };
-await hide(p, false); await sleep(300);
-const fShown = { fr: await fr(p), state: await p.eval<string>(`document.querySelector(".fr").getAnimations()[0]?.playState`) };
+await hide(p, true);
+const fHidden = await framesAre(p, "paused");
+await hide(p, false);
+const fShown = await framesAre(p, "running");
 check("frames pause with the boil while the tab is hidden, and resume", fHidden.fr === "paused" && fHidden.state === "paused" && fShown.fr === "on" && fShown.state === "running", { hidden: fHidden, shown: fShown });
 await p.close();
 
 p = await fresh({ page: framesUrl, clock: true });
-await p.eval(`window.__advance(46000)`); await sleep(400);
-const fIdle = await fr(p);
-await p.eval(`window.dispatchEvent(new PointerEvent("pointermove"))`); await sleep(300);
-check("frames pause after 45 s without interaction, and resume on pointer", fIdle === "paused" && (await fr(p)) === "on", { idle: fIdle, woke: await fr(p) });
+await p.eval(`window.__advance(46000)`);
+const fIdle = (await framesAre(p, "paused")).fr;
+await p.eval(`window.dispatchEvent(new PointerEvent("pointermove"))`);
+const fWoke = (await framesAre(p, "running")).fr;
+check("frames pause after 45 s without interaction, and resume on pointer", fIdle === "paused" && fWoke === "on", { idle: fIdle, woke: fWoke });
 await p.close();
 
 // ---------------------------------------------------------------- a published page in a frame says nothing to its parent
@@ -244,20 +310,8 @@ check("only the studio preview's page scrolls itself, to its open panel; a page 
   && placed.preview.scrolled > 0 && placed.preview.open && placed.preview.title === "Envelope" && inView(placed.preview), placed);
 await p.close();
 
-// ---------------------------------------------------------------- accessibility (docs/research/a11y-m2.md)
-await a11yChecks();
-
-// ---------------------------------------------------------------- a published page's typefaces, from its own origin
-await typefaceChecks({ chrome, check });
-
-// ---------------------------------------------------------------- the link preview image against sheet K, as Chrome draws the sheet's card
-await cardChecks({ chrome, check });
-
-// ---------------------------------------------------------------- a published page's beacons and its load's times (plan §6.4, §9.2)
-await beaconChecks();
-
 await chrome.close();
-process.exit(failed() ? 1 : 0);
+await end();
 
 /**
  * A published page's view, clicks and load's times, as Chrome sends them and a local server takes

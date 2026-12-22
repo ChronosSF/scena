@@ -330,7 +330,7 @@ export const weightsOf = (f: FontInfo): [number, number] => {
  * by how often each letter is used, with its spaces. It is the sample Next.js's own font
  * fallbacks are made from (next/font), so the method is a known one.
  */
-const SAMPLE = "aaabcdeeeefghiijklmnnoopqrrssttuvwxyz      ";
+export const SAMPLE = "aaabcdeeeefghiijklmnnoopqrrssttuvwxyz      ";
 const averageWidth = (f: FontInfo): number => [...SAMPLE].reduce((sum, c) => sum + f.advance(c), 0) / SAMPLE.length / f.unitsPerEm;
 
 /** The fallback face's numbers for a face, over a system face: percentages, as the descriptors take them. */

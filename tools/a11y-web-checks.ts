@@ -6,10 +6,13 @@
 // problems reached and said; the live regions are held by their role and politeness as Chrome gives
 // them; and with reduced motion asked for nothing on the app's pages animates. Checks wait for state,
 // never for time.
+import { randomUUID } from "node:crypto";
+import { weeksAt } from "../apps/web/stats/speed.ts";
 import { accountPeople, putPickerOff } from "./autosave-checks.ts";
 import { LOOKS, UNPRESSABLE, axOf, axeLooks, keys, look, tree, unclear, type AxeFinding } from "./a11y.ts";
 import { settled } from "./checks.ts";
 import { publishingPeople, type PipelineRun } from "./pipeline-checks.ts";
+import { SAMPLE_WEEKS, weekPoint } from "./speed-checks.ts";
 import type { Page } from "./cdp.ts";
 
 /** What the page's place for problems and news says, and how Chrome gives it to a screen reader. */
@@ -161,12 +164,15 @@ export async function a11yWebChecks({ chrome, origin, stack, check, here }: Pipe
 
   // ── /admin, the report in it, by the keyboard: "Take down" said to be off until a reason is chosen ──
   await h.sql`update users set is_admin = true where email = ${address}`;
+  // its speed for visitors has a table once there are times: the sheet's sample weeks (tools/speed-checks.ts)
+  const weeks = weeksAt(Date.now());
+  here.stand.speed.push(...SAMPLE_WEEKS.map(([loads, lcp, inp], w) => weekPoint(randomUUID(), weeks[w]!, loads, lcp, inp)));
   await p.page.goto(`${origin}/admin`);
   await settled(() => p.page.eval<boolean>(`!!document.querySelector('[data-ui="report-acts"]')`), (there) => there, 10_000);
   await axeAll(p.page, "admin");
   const adminWalk = await k.walk();
   await p.page.goto(`${origin}/admin`);
-  // the first report on /admin: this page's, the latest reported (other checks' reports may be under it)
+  // the first report on /admin: this page's, the latest reported
   const cases = () => p.page.eval<number>(`document.querySelectorAll('[data-ui="report-acts"]').length`);
   const before = await cases();
   const takeDown = await k.tabTo("take-down");
@@ -181,7 +187,7 @@ export async function a11yWebChecks({ chrome, origin, stack, check, here }: Pipe
   await k.tabTo("dismiss");
   await k.press("Enter");
   const dismissed = (await settled(cases, (n) => n === before - 1, 10_000)) === before - 1;
-  // the speed for visitors (item 19b; tools/speed-checks.ts left its weeks in the stand-in): it holds
+  // the speed for visitors (item 19b), with the weeks given to the stand-in above: it holds
   // no control, so the keyboard goes from Activation's last range to Sign out; to a screen reader, its
   // heading, and its table named by its four columns and by its weeks
   const ax = await tree(p.page);

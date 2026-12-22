@@ -4,7 +4,7 @@
 // job is asked for as Vercel's Cron asks, a GET with the secret verify-web.ts gave the server; the
 // admin's take-down, dismissal and allowing again are /admin's buttons, pressed by a person whose
 // profile has the flag, set by hand as ADR 0006 says. Checks wait for state, never for time: the
-// address is watched for the isolate's minute, as the pipeline's checks watch it.
+// address is watched for as long as the isolate keeps a pointer, as the pipeline's checks watch it.
 //
 // What is checked, in order: the job's address answering as an address with nothing at it, for
 // anyone but its scheduler, and doing nothing then; issue 28's test, end to end (a page published
@@ -45,6 +45,7 @@ import { accountPeople, HEAR } from "./autosave-checks.ts";
 import { countable } from "../apps/web/stats/rollup.ts";
 import { hide, input, lcpSeen, pointsLogged, settled } from "./checks.ts";
 import { LEGAL_LINKS_NOW, footerAsDrawn, type LegalLinks } from "./legal-checks.ts";
+import { seed } from "./gate-checks.ts";
 import { publishingPeople, type Answer, type PipelineRun } from "./pipeline-checks.ts";
 import { moreMenu } from "./publish-checks.ts";
 import { speedChecks } from "./speed-checks.ts";
@@ -249,6 +250,8 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     check("a page published with a clean link, from the studio: live at its address, Published", piaLive && s1.status === "published" && atFirst.status === 200 && (await button(pia))?.face === "published", { status: s1.status, at: atFirst.status });
 
     here.stand.unsafe.set(shopUrl, "SOCIAL_ENGINEERING");
+    // five other people's pages, live and due as this one is, none with a link Google lists: the job reads them too, and leaves them
+    const others = await seed(sql, "td-other", 5, 2);
     // asked by anyone else meanwhile: nothing is done
     await Promise.all([job({ headers: CRON }), job({ method: "POST", headers: { ...CRON, authorization: `Bearer ${secret}` } })]);
     const untouched = (await stored(piaAddress)).status;
@@ -267,16 +270,16 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
       && JSON.stringify(Object.keys(domains ?? {})) === JSON.stringify(["read", "ending", "kept", "disconnected", "dropped", "holdsEnded", "waiting"]) && Object.values(domains).every(Number.isInteger)
       && JSON.stringify(Object.keys(questions ?? {})) === JSON.stringify(["asked", "failed", "waiting"]) && Object.values(questions).every(Number.isInteger)
       && JSON.stringify(Object.keys(emails ?? {})) === JSON.stringify(["welcomed", "reminded", "failed", "waiting"]) && Object.values(emails).every(Number.isInteger)
-      && numbers.takenDown! >= 1 && s2.status === "unpublished" && s2.live === null && s2.handle === handle && down?.by === "check"
+      && numbers.checked === others.length + 1 && numbers.takenDown === 1 && s2.status === "unpublished" && s2.live === null && s2.handle === handle && down?.by === "check"
       && JSON.stringify(down.links.map(({ slot, name, url }) => ({ slot, name, url }))) === JSON.stringify(links),
       { numbers, counts, status: s2.status, down });
-    console.log(`NOTE  one run of the nightly job over the stack's ${numbers.checked! + numbers.unchecked!} live pages due (these checks' and every earlier run's not asked about in the last day), and its days to count: ${took} ms, ${JSON.stringify({ ...numbers, counts })}`);
+    console.log(`NOTE  one run of the nightly job over the ${numbers.checked! + numbers.unchecked!} live pages due, and its days to count: ${took} ms, ${JSON.stringify({ ...numbers, counts })}`);
     const sent = here.stand.mail.slice(mails).filter((m) => m.to === piaAddress);
     const email1 = EMAIL.checked(handle, links);
     check("its owner's email is at the stand-in, once, with the words of sheet T's email 1, from Scena, replies to the address set up",
       sent.length === 1 && sent[0]!.subject === email1.subject && sent[0]!.text === email1.text && sent[0]!.from === here.env.SCENA_EMAIL_FROM && sent[0]!.replyTo === here.env.SCENA_EMAIL_REPLY_TO, sent);
     const gone = await atAddress(handle, nothingHere);
-    check("the address shows \"Nothing here yet\", the Worker's page for an address with no live revision, within the isolate's minute: the edge was told", nothingHere(gone), { status: gone.status });
+    check("the address shows \"Nothing here yet\", the Worker's page for an address with no live revision, within the time the isolate keeps a pointer: the edge was told", nothingHere(gone), { status: gone.status });
 
     // the studio: the tab open hears it at its next answer from the server
     const checkedDown = { by: "check" as const, at: down!.at, links };
@@ -567,7 +570,7 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     check("after Back and Forward, which bring back the route as first sent, before the take-down, and after a reload: the strip, and Publish off",
       kimSame && kimBF.strip?.words === heldWords && !!kimBF.off?.off && kimReload.strip?.words === heldWords && !!kimReload.off?.off, { kimBF, kimReload });
     const kimAt = await kimGone;
-    check("the held page's address shows \"Nothing here yet\" within the isolate's minute", nothingHere(kimAt), { status: kimAt.status });
+    check("the held page's address shows \"Nothing here yet\" within the time the isolate keeps a pointer", nothingHere(kimAt), { status: kimAt.status });
 
     // ── another page reported, and dismissed; the buttons pressed by someone who is not the admin ─
     // Pia's page, live again: reported, for phishing, with an address given

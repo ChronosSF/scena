@@ -354,6 +354,8 @@ export async function domainChecks({ chrome, origin, stack, check, out, here, se
     again?.state === "waiting" && noJsLive?.tally === DOMAIN.tally.live && noJsRemoved?.state === "empty" && (await pointer(hostKey(name))) === null && !stand.domains.named(name), { again: again?.state, noJsLive: noJsLive?.tally, noJsRemoved: noJsRemoved?.state });
 
   // ── connected again and live; then Pro ends at Stripe: the 14 days ────────────────────────
+  // (a "Check now" this soon after a connect takes a turn of its own: apps/web/domains/domains.ts, checkFor)
+  await h.forgetAttempts(eveAddress);
   await toAccount(eve, (s) => s?.state === "empty");
   await connect(eve, name, (s) => s?.state === "waiting");
   stand.domains.say(name, { status: "active", ssl: "active" });

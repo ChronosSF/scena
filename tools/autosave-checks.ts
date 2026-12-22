@@ -24,7 +24,7 @@ import type { PageDocument } from "@scena/scene";
 import { LATER_KEY } from "../apps/web/address/messages.ts";
 import { NOTICES, REFUSED_LEAD, WORDS } from "../apps/web/drafts/messages.ts";
 import { sleep, type Browser, type Page } from "./cdp.ts";
-import { input, settled } from "./checks.ts";
+import { input, runMark, settled } from "./checks.ts";
 import type { Stack } from "./stack.ts";
 
 export interface AutosaveRun {
@@ -109,7 +109,7 @@ export type Stored = {
 export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chrome" | "origin" | "stack">) {
   const db = connect(stack.dbUrl, { max: 2 });
   const sql = db.$client;
-  const run = Date.now().toString(36);
+  const run = runMark();
   let people = 0;
   const newAddress = (what: string) => `${what}-${run}-${++people}@example.com`;
 
@@ -208,6 +208,11 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
     const r = await saveDraft(db, { pageId: s.id, userId: s.user, draft: s.draft, base: s.revision });
     if (!r.ok) throw new Error(r.problems.join("; "));
   };
+  /**
+   * The publish turns the account has taken (PUBLISH_LIMIT, packages/db), given back: the checks
+   * publish, and connect a domain, more often than a person does, and the limit is checked on its own.
+   */
+  const forgetAttempts = (address: string) => sql`delete from publish_attempts where user_id = (select id from users where email = ${address})`;
   /** Waits until the account has the title the tab typed, and the tab says so: its save has gone and been answered. */
   const savedAs = (p: Person, address: string, title: string) =>
     settled(async () => ({ stored: (await pageOf(address))?.title, saying: (await indicator(p))?.saving }), (s) => s.stored === title && s.saying === "saved", 10_000);
@@ -290,7 +295,7 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
     const seen = (await mailsTo(address)).length;
     return { code: () => codeFor(address, seen).finally(() => sentAt.set(address, Date.now())) };
   };
-  return { db, sql, newAddress, person, counted, studioReady, toStudio, where, indicator, indicatorAt, announced, actionsSent, savesSent, titleIn, savedHere, pageOf, stored, revisionsOf, saveElsewhere, savedAs,
+  return { db, sql, newAddress, person, counted, studioReady, toStudio, where, indicator, indicatorAt, announced, actionsSent, savesSent, titleIn, savedHere, pageOf, stored, revisionsOf, saveElsewhere, forgetAttempts, savedAs,
     signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument, notice, place, topBar, dialogs, heard, toast, aside, focused, pressBeside, nextCode, errors, done };
 }
 

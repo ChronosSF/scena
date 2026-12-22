@@ -1,7 +1,8 @@
 // What the headless-Chrome checks share (verify-studio, verify-web, verify-runtime, verify-edge,
 // budget): the plan's performance budget; the PASS/FAIL line with its count of failures, real
 // input to a page by selector, a wait for what a check is about to assert, and where a drawing is
-// in a framed page; and the studio's realistic page, made as a person makes it.
+// in a framed page; and the studio's realistic page, made as a person makes it. How their groups run
+// side by side is tools/side-by-side.ts.
 import { LIMITS } from "@scena/scene";
 import { fixture, sleep, type Page } from "./cdp.ts";
 
@@ -126,6 +127,17 @@ export function answerHere(page: Page, e: { requestId: string; request: { url: s
 }
 
 /**
+ * Answers a document a page's Fetch paused at its response (requestStage "Response") with what
+ * `change` makes of it, its status and its headers, the policy among them, as they were.
+ */
+export async function changeDocument(page: Page, e: { requestId: string; responseStatusCode?: number; responseHeaders?: { name: string; value: string }[] }, change: (html: string) => string): Promise<void> {
+  const { body, base64Encoded } = await page.send("Fetch.getResponseBody", { requestId: e.requestId });
+  const html = base64Encoded ? Buffer.from(body, "base64").toString("utf8") : body;
+  const headers = e.responseHeaders!.filter((h) => !/^content-(length|encoding)$/i.test(h.name));
+  await page.send("Fetch.fulfillRequest", { requestId: e.requestId, responseCode: e.responseStatusCode, responseHeaders: headers, body: Buffer.from(change(html)).toString("base64") });
+}
+
+/**
  * The data points a local Worker wrote, as the lines it logged of them (apps/edge/local.ts, logs):
  * the Worker logs each point its binding took (apps/edge/src/worker.ts), which is how a check sees
  * what Analytics Engine was given, since the local binding keeps none. A view's or a click's has
@@ -164,6 +176,9 @@ export const isFace = (name: string, family: string) => name === family || name.
  * is kept in `window.__copied`, for the check to read, and the real clipboard is left alone.
  */
 export const CLIPBOARD_HERE = `(() => { navigator.clipboard.writeText = async (text) => { window.__copied = text; }; })()`;
+
+/** What marks this process's accounts at the stack, in their addresses: the time, and the process, since groups side by side (tools/side-by-side.ts) may start in one millisecond. */
+export const runMark = () => Date.now().toString(36) + (process.pid % 1296).toString(36).padStart(2, "0");
 
 /** `check` prints PASS or FAIL with its detail, and `failed()` says how many did not pass. */
 export function checks() {

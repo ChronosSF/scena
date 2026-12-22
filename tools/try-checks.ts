@@ -12,9 +12,9 @@
 // work becomes the account's, said once with whose account); with a page in the account, the
 // question, alone, then the address picker, and each answer, with nothing sent meanwhile;
 // Back and Forward after an answer; the round trips between two devices, and signing out and in
-// again; counting, in two tabs at once, again, with storage refused, on a second browser, and on a
-// browser seen before the person signed up elsewhere; /admin's funnel against the database, at
-// each range, on a phone and at laptop widths; and no error logged.
+// again; counting, on a second browser, and on a browser seen before the person signed up elsewhere;
+// /admin's funnel against the database, at each range, on a phone and at laptop widths; and no error
+// logged. And, a group of its own (twinChecks): counting in two tabs at once, and with storage refused.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,8 +28,8 @@ import { settled } from "./checks.ts";
 import type { Stack } from "./stack.ts";
 import { NO_SIGN_IN, serveWeb } from "./web-server.ts";
 
-/** Where the build is served with no sign-in, beside the one under check (verify-web.ts's is 3190, design-shots.ts's 3193). */
-const PLAIN_PORT = 3191;
+/** The desk's button in the open scene picker. */
+const deskUse = 'dialog.picker[open] [data-scene="desk"] [data-ui="scene-use"]';
 
 export interface TryRun {
   chrome: Browser;
@@ -45,21 +45,28 @@ const ASKED_NOW = `(() => { const d = document.querySelector('dialog[open] [data
   return { title: d.querySelector(".dlg-title").textContent, account: sub("account"), here: sub("here"), note: d.querySelector(".field-hint").textContent, later: d.querySelector('[data-ui="keep-later"]').textContent,
     heading: document.activeElement === d.querySelector(".dlg-title"), open: document.querySelectorAll("dialog[open]").length }; })()`;
 
+/** What these checks read of the counting: the id a browser keeps for itself, and the steps the database has for one. */
+function countedBy({ sql }: ReturnType<typeof accountPeople>) {
+  type Person = Awaited<ReturnType<ReturnType<typeof accountPeople>["person"]>>;
+  const visitorOf = (p: Person) => p.page.call<string | null>(`(key) => { try { return JSON.parse(localStorage.getItem(key) || "null")?.id ?? null; } catch { return null; } }`, VISITOR_KEY);
+  // in the order of the steps (the enum's), not of their names
+  const stepsOf = async (id: string | null) => (id ? [...await sql<{ step: string; user: string | null }[]>`select step::text as step, user_id::text as user from activation_steps where visitor = ${id} order by activation_steps.step`] : []);
+  return { visitorOf, stepsOf };
+}
+
 export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): Promise<void> {
   const h = accountPeople({ chrome, origin, stack });
   const { db, sql, person, studioReady, where, indicatorAt, actionsSent, savesSent, titleIn, savedHere, pageOf, chooseDesk, typeTitle } = h;
   const { notice, place, dialogs, heard, toast, aside, focused, counted, toStudio, pressBeside, topBar } = h;
+  const { visitorOf, stepsOf } = countedBy(h);
   type Person = Awaited<ReturnType<typeof person>>;
 
   const asked = (p: Person) => p.page.eval<Asked | null>(ASKED_NOW);
-  const visitorOf = (p: Person) => p.page.call<string | null>(`(key) => { try { return JSON.parse(localStorage.getItem(key) || "null")?.id ?? null; } catch { return null; } }`, VISITOR_KEY);
   /** The steps this browser has noted that the server recorded. */
   const notedBy = (p: Person) => p.page.call<string[]>(`(key) => { try { return JSON.parse(localStorage.getItem(key) || "null")?.noted ?? []; } catch { return []; } }`, VISITOR_KEY);
   /** What this browser has saved of the studio's work: its scene's licence, the newsletter link's title, and what is selected. */
   const savedWork = (p: Person) => p.page.eval<{ license: string; title: string | null; sel: string | null } | null>(`(() => { const s = JSON.parse(localStorage.getItem("scene-studio/v1") || "null");
     return s && { license: s.scene.license, title: s.page.links.newsletter ? s.page.links.newsletter.title : null, sel: s.sel }; })()`);
-  // in the order of the steps (the enum's), not of their names
-  const stepsOf = async (id: string | null) => (id ? [...await sql<{ step: string; user: string | null }[]>`select step::text as step, user_id::text as user from activation_steps where visitor = ${id} order by activation_steps.step`] : []);
   const userOf = async (email: string) => (await sql<{ id: string }[]>`select id::text as id from users where email = ${email}`)[0]?.id ?? null;
   const asideTitle = async (p: Person) => (await aside(p)).title;
 
@@ -67,7 +74,8 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     // ── a server with no sign-in: no strip, no id, no step ────────────────────────────────
     // The production build served again without sign-in, as on a server that has none. A server
     // that was given (the dev server) may have no build to serve: then this one is skipped.
-    const plain = await serveWeb(PLAIN_PORT, NO_SIGN_IN).catch((e: Error) => { console.log(`SKIP  a server with no sign-in shows no strip: ${e.message.split("\n")[0]}`); return null; });
+    // It is on the port after the one under check, which verify-web.ts leaves free for it.
+    const plain = await serveWeb(Number(new URL(origin).port) + 1, NO_SIGN_IN).catch((e: Error) => { console.log(`SKIP  a server with no sign-in shows no strip: ${e.message.split("\n")[0]}`); return null; });
     if (plain) {
       const pia = await person();
       await pia.page.goto(`${plain.origin}/studio`);
@@ -287,7 +295,6 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     const kit = await person();
     await toStudio(kit);
     await kit.keys.clickOn('[data-ui="empty-scenes"]');
-    const deskUse = 'dialog.picker[open] [data-scene="desk"] [data-ui="scene-use"]';
     const deskAt = (await kit.keys.stillCenter(deskUse, 10_000))!;
     await kit.page.click(deskAt[0], deskAt[1]);
     const unsaved = await kit.page.eval<string | null>(`JSON.parse(localStorage.getItem("scene-studio/v1") || "null")?.scene.license ?? null`);
@@ -471,39 +478,7 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
       !!askedAgain && askedAgain.here === versionLine({ name: "Your Name", links: 5, at: yanChanged }, "changed", Date.now()) && keptOwn?.title === "Typed while signed out" && (await asideTitle(yanA)) === "From B",
       { asked: askedAgain?.here, stored: keptOwn?.title });
 
-    // ── counting ──────────────────────────────────────────────────────────────────────────
-    // Two tabs of a fresh browser, opened at once. Headless Chrome rarely lets two tabs race
-    // between reading the id and writing it, so a third tab of the same browser holds the
-    // browser's lock first: while it does, neither tab makes an id; once it lets go, they make one.
-    const twin = await person();
-    const holder = await person(twin.context);
-    await holder.page.goto(origin);
-    await holder.page.call(`(name) => { navigator.locks.request(name, () => new Promise((release) => { window.__release = release; })); }`, VISITOR_LOCK);
-    const twin2 = await person(twin.context);
-    await Promise.all([twin.page.goto(`${origin}/studio`, 0), twin2.page.goto(`${origin}/studio`, 0)]);
-    await Promise.all([studioReady(twin), studioReady(twin2)]);
-    await sleep(1000); // not a wait for something to happen: time for an id that must not be made while the lock is held
-    const whileHeld = [await visitorOf(twin), await visitorOf(twin2)];
-    await holder.page.eval(`window.__release()`);
-    const twins = await settled(async () => [await visitorOf(twin), await visitorOf(twin2)], (ids) => !!ids[0] && !!ids[1], 10_000);
-    const twinRows = await settled(() => stepsOf(twins[0]), (rows) => rows.length > 0, 10_000);
-    // storage refused: nothing recorded, nothing fails, and the strip still comes after a change
-    const shut = await person();
-    await shut.page.send("Page.addScriptToEvaluateOnNewDocument", { source: `Object.defineProperty(window, "localStorage", { get() { throw new DOMException("The storage is refused.", "SecurityError"); } });` });
-    await toStudio(shut);
-    // chooseDesk waits for this browser's saved copy, which here there is none of: the studio's store has the desk
-    await shut.keys.clickOn('[data-ui="empty-scenes"]');
-    await shut.keys.stillCenter(deskUse, 10_000);
-    await shut.keys.clickOn(deskUse);
-    await settled(() => shut.page.eval<string>(`sceneStudio.store.getSnapshot().scene.license`), (l) => l === "builtin");
-    await typeTitle(shut, "Kept nowhere");
-    await pressBeside(shut);
-    const shutBar = await settled(() => notice(shut), (n) => !!n, 5000);
-    await sleep(800); // not a wait for something to happen: time for a step that should not be sent
-    const shutSent = (await actionsSent(shut)).filter((a) => !!a.body?.includes('"visitor"')).length;
-    check("counting: two tabs opened at once are one visit under one id, made under the browser's lock and recorded once; a browser that refuses its storage records nothing and fails nothing, and its strip still comes",
-      whileHeld[0] === null && whileHeld[1] === null && !!twins[0] && twins[0] === twins[1] && twinRows.filter((r) => r.step === "opened").length === 1 && !!shutBar && shutSent === 0,
-      { whileHeld, twins, rows: twinRows.length, shutBar: !!shutBar, shutSent });
+    // ── counting (and two tabs at once, twinChecks below) ─────────────────────────────────
     // the same person's second browser is a sign-in of its own, the account one sign-up
     const yanUser = await userOf(yanAddress);
     const yanBrowsers = await sql<{ visitor: string }[]>`select visitor::text as visitor from activation_steps where step = 'signed-in' and user_id = ${yanUser}`;
@@ -563,6 +538,57 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
 
     const logged = h.errors();
     check("no page of these checks logged an error, or anything the policy had to refuse", logged.length === 0, logged.join(" | ").slice(0, 600));
+  } finally {
+    await h.done();
+  }
+}
+
+/**
+ * Two tabs of one browser opened at once, and a browser that refuses its storage: counted by
+ * tools/verify-web.ts as a group that runs alone. Whether the second tab reads the id the first has
+ * just written turns on Chrome's processes being given a processor in time (localStorage reaches
+ * another tab's by a way of its own, which the lock does not wait for), so beside other groups it
+ * would say how busy the machine is (docs/adr/0029-checks-side-by-side.md, Open).
+ */
+export async function twinChecks({ chrome, origin, stack, check }: TryRun): Promise<void> {
+  const h = accountPeople({ chrome, origin, stack });
+  const { person, studioReady, actionsSent, typeTitle, notice, toStudio, pressBeside } = h;
+  const { visitorOf, stepsOf } = countedBy(h);
+  try {
+    // Two tabs of a fresh browser, opened at once. Headless Chrome rarely lets two tabs race
+    // between reading the id and writing it, so a third tab of the same browser holds the
+    // browser's lock first: while it does, neither tab makes an id; once it lets go, they make one.
+    const twin = await person();
+    const holder = await person(twin.context);
+    await holder.page.goto(origin);
+    await holder.page.call(`(name) => { navigator.locks.request(name, () => new Promise((release) => { window.__release = release; })); }`, VISITOR_LOCK);
+    const twin2 = await person(twin.context);
+    await Promise.all([twin.page.goto(`${origin}/studio`, 0), twin2.page.goto(`${origin}/studio`, 0)]);
+    await Promise.all([studioReady(twin), studioReady(twin2)]);
+    await sleep(1000); // not a wait for something to happen: time for an id that must not be made while the lock is held
+    const whileHeld = [await visitorOf(twin), await visitorOf(twin2)];
+    await holder.page.eval(`window.__release()`);
+    const twins = await settled(async () => [await visitorOf(twin), await visitorOf(twin2)], (ids) => !!ids[0] && !!ids[1], 10_000);
+    const twinRows = await settled(() => stepsOf(twins[0]), (rows) => rows.length > 0, 10_000);
+    // storage refused: nothing recorded, nothing fails, and the strip still comes after a change
+    const shut = await person();
+    await shut.page.send("Page.addScriptToEvaluateOnNewDocument", { source: `Object.defineProperty(window, "localStorage", { get() { throw new DOMException("The storage is refused.", "SecurityError"); } });` });
+    await toStudio(shut);
+    // chooseDesk waits for this browser's saved copy, which here there is none of: the studio's store has the desk
+    await shut.keys.clickOn('[data-ui="empty-scenes"]');
+    await shut.keys.stillCenter(deskUse, 10_000);
+    await shut.keys.clickOn(deskUse);
+    await settled(() => shut.page.eval<string>(`sceneStudio.store.getSnapshot().scene.license`), (l) => l === "builtin");
+    await typeTitle(shut, "Kept nowhere");
+    await pressBeside(shut);
+    const shutBar = await settled(() => notice(shut), (n) => !!n, 5000);
+    await sleep(800); // not a wait for something to happen: time for a step that should not be sent
+    const shutSent = (await actionsSent(shut)).filter((a) => !!a.body?.includes('"visitor"')).length;
+    check("counting: two tabs opened at once are one visit under one id, made under the browser's lock and recorded once; a browser that refuses its storage records nothing and fails nothing, and its strip still comes",
+      whileHeld[0] === null && whileHeld[1] === null && !!twins[0] && twins[0] === twins[1] && twinRows.filter((r) => r.step === "opened").length === 1 && !!shutBar && shutSent === 0,
+      { whileHeld, twins, rows: twinRows.length, shutBar: !!shutBar, shutSent });
+    const logged = h.errors();
+    if (logged.length) check("no page of these checks logged an error, or anything the policy had to refuse", false, logged.join(" | ").slice(0, 600));
   } finally {
     await h.done();
   }

@@ -6,6 +6,7 @@
 // a page going from one ready-made scene to another with its links (switchChecks, docs/adr/0028-switching-scene.md).
 //   node tools/verify-studio.ts                the static build, opened from file:// (run pnpm build first)
 //   node tools/verify-studio.ts http://localhost:5173/   the dev server
+//   node tools/verify-studio.ts a11y           one of its groups, which run side by side (tools/side-by-side.ts)
 // Screenshots go to tools/out/.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,16 +19,19 @@ import { firstDesk, smallDesk } from "@scena/scenes/testing";
 import { FIRST_FACES_HREF, MORE_FACES_HREF } from "@scena/studio/fonts";
 import { LOOKS, UNPRESSABLE, axOf, axe, axeLooks, keys, look, unclear, type AxeFinding } from "./a11y.ts";
 import { fixture, launch, sleep } from "./cdp.ts";
-import { BUDGET, checks, dataBlock, deskWithBoard, drawingInFrame, emptyWorkspace, input, settled } from "./checks.ts";
+import { BUDGET, dataBlock, deskWithBoard, drawingInFrame, emptyWorkspace, input, settled } from "./checks.ts";
+import { givenAddress, sideBySide } from "./side-by-side.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "tools", "out");
 mkdirSync(out, { recursive: true });
-const target = process.argv[2] || pathToFileURL(join(root, "apps/studio/dist/index.html")).href;
+const target = givenAddress() || pathToFileURL(join(root, "apps/studio/dist/index.html")).href;
 
-const { check, failed } = checks();
+// "studio" is this file from "boot clean" on; each other group is the function of its name. The first
+// process goes no further than this call; from here on, this is one group's.
+const { group, check, end } = await sideBySide(["studio", "a11y", "scenes"]);
 
-const chrome = await launch({ port: 9341, fileAccess: false });
+const chrome = await launch({ fileAccess: false });
 const page = await chrome.newPage();
 await page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
@@ -85,6 +89,14 @@ const hookDownloads = () => page.eval(`(() => {
   };
 })()`);
 const downloads = () => page.eval<Record<string, string>>(`(async () => { const o = {}; for (const [k, v] of Object.entries(window.__dl)) o[k] = await v; return o; })()`);
+
+const others: Record<string, () => Promise<void>> = { a11y: a11yChecks, scenes: async () => { await versionChecks(); await switchChecks(); } };
+if (others[group]) {
+  await page.goto(target, 1200);
+  await others[group]();
+  await chrome.close();
+  await end();
+}
 
 // boot clean
 await page.goto(target, 1200);
@@ -1126,13 +1138,8 @@ await clickOn('dialog[open] [data-ui="aside-discard"]');
 const gone = await page.eval<any>(`({ kept: localStorage.getItem("scene-studio/v1/set-aside"), dialog: !!document.querySelector("dialog[open]"), offered: sceneStudio.store.getSnapshot().setAside })`);
 check("discarding removes the copy and the menu entry", gone.kept === null && gone.dialog === false && gone.offered === false, gone);
 
-await a11yChecks();
-await versionChecks();
-await switchChecks();
-
 await chrome.close();
-console.log(failed() ? `\n${failed()} check(s) failed` : "\nall checks passed");
-process.exit(failed() ? 1 : 0);
+await end();
 
 /** Pia's desk as sheet AK has it: her five links, titled as there. */
 function sheetPage(): PageDocument {

@@ -36,7 +36,7 @@ import { FIELD } from "./address-checks.ts";
 import { accountPeople } from "./autosave-checks.ts";
 import { sleep } from "./cdp.ts";
 import { settled } from "./checks.ts";
-import { ownServer } from "./gate-checks.ts";
+import { ownPort, ownServer } from "./gate-checks.ts";
 import { publishingPeople, type PipelineRun } from "./pipeline-checks.ts";
 
 /** The stop page as anyone sees it: its title, its sentence, its button and whether it is at the card's width, where the focus is, the footer, and whether anything runs off the side. */
@@ -50,10 +50,10 @@ const STOP_NOW = `(() => { const h = document.querySelector("main h1"); if (!h) 
 /** Publishing's variables at the stand-ins, every address theirs: nothing reaches Cloudflare or Google. */
 const PUBLISHING = [...PUBLISH_VARIABLES, "SCENA_R2_URL", "SCENA_CLOUDFLARE_API_URL", "SCENA_WEB_RISK_URL"];
 
-export async function onboardChecks({ chrome, stack, check, out, here, secret }: PipelineRun & { secret: string }): Promise<void> {
+export async function onboardChecks({ chrome, origin: checked, stack, check, out, here, secret }: PipelineRun & { secret: string }): Promise<void> {
   const evidence = join(out, "item-25-evidence");
   mkdirSync(evidence, { recursive: true });
-  const own = await ownServer(stack, here.env, secret, undefined, PUBLISHING);
+  const own = await ownServer(stack, here.env, secret, ownPort(checked), PUBLISHING);
   const g = accountPeople({ chrome, origin: own.origin, stack });
   type Person = Awaited<ReturnType<typeof g.person>>;
   const found: Record<string, AxeFinding[]> = {};

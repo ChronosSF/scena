@@ -21,7 +21,7 @@ const livePage = (over: Partial<Page> = {}): Page => pageRow({ handle: "pia", st
 const AT = new Date(Date.UTC(2026, 10, 24, 13, 2)), BEFORE_AT = new Date(Date.UTC(2026, 10, 20, 8, 15));
 const publication = (over: Partial<Publication> = {}): Publication => ({
   status: "published",
-  live: { id: LIVE, number: 3, work: 3, sceneId: "desk", sceneVersion: PIA_PAGE.scene.version, document: clone(PIA_PAGE), publishedAt: AT, publishedBy: USER, htmlSha256: "0".repeat(64) },
+  live: { id: LIVE, number: 3, work: 3, sceneId: "desk", sceneVersion: PIA_PAGE.scene.version, document: clone(PIA_PAGE), publishedAt: AT, publishedBy: USER, htmlSha256: "0".repeat(64), card: LIVE },
   before: { id: BEFORE, number: 2, publishedAt: BEFORE_AT },
   takenDown: null,
   domain: null,

@@ -58,7 +58,7 @@ export interface AccountExport {
     status: PageStatus;
     /** The draft as last saved. */
     draft: PageDocument;
-    /** Every revision, the first first. */
+    /** Every revision its owner's publishes made, the first first: not one the app only rendered again. */
     revisions: { number: number; publishedAt: Date; document: PageDocument }[];
     /** Its counts of each day (stats.ts), the first day first, a day's views before its clicks. */
     counts: (Omit<DayCount, "pageId"> & { day: string })[];
@@ -111,9 +111,11 @@ export async function accountExport(db: Database, userId: string): Promise<Accou
       .where(and(eq(onboardingEmails.userId, userId), isNotNull(onboardingEmails.sentAt))).orderBy(asc(onboardingEmails.sentAt), asc(onboardingEmails.kind)))
       .map((e) => ({ kind: e.kind, sentAt: e.sentAt! }));
     const [page] = await tx.select({ id: pages.id, handle: pages.handle, status: pages.status, draft: pages.draft }).from(pages).where(eq(pages.userId, userId));
+    // not one that is an earlier one's document over again, the same publish: the app rendered it again, and its owner published nothing (revisions.ts, followRenderer)
     const revisions = page
       ? await tx.select({ number: pageRevisions.number, publishedAt: pageRevisions.publishedAt, document: pageRevisions.document }).from(pageRevisions)
-        .where(eq(pageRevisions.pageId, page.id)).orderBy(asc(pageRevisions.number))
+        .where(and(eq(pageRevisions.pageId, page.id), sql`not exists (select 1 from page_revisions e where e.page_id = ${pageRevisions.pageId} and e.number < ${pageRevisions.number}
+          and coalesce(e.work, e.number) = ${pageRevisions.work} and e.document = ${pageRevisions.document})`)).orderBy(asc(pageRevisions.number))
       : [];
     const s = pageStatsDaily;
     const counts = page

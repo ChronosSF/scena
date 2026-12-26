@@ -425,7 +425,8 @@ schema"): it reads every column of every table of the public schema from the dat
 when one is neither in the file nor named, with its reason, as left out; and checks that what is in
 the file is what the database keeps, read by SQL of its own, and nothing of anyone else's. In it:
 `users.email`, `display_name`, `created_at`, `last_seen_at`; `pages.handle`, `status`, `draft`;
-`page_revisions.number`, `published_at`, `document`; `audit_log.action`, `created_at`, `meta` (the
+`page_revisions.number`, `published_at`, `document` (*since issue 121*, not of a version the app only
+rendered again, which its owner did not publish: [ADR 0014](0014-publish-pipeline.md)); `audit_log.action`, `created_at`, `meta` (the
 entries whose `user_id` is the account's, and the take-downs of its page and their lifting);
 `activation_steps.step`, `created_at` (the steps linked to the account); since item 20, every column of
 `subscriptions` but `user_id` (`plan`, `every`, `status`, `current_period_end` as `paidUntil`,
@@ -440,7 +441,7 @@ entries whose `user_id` is the account's, and the take-downs of its page and the
 | `users.is_admin` | set by hand for the founder's own account; nothing the person did or gave |
 | `users.deleted_at` | set only while the account is being deleted, when there is no account to ask |
 | `pages.previous_handle`, `handle_changed_at` | the activity's change of address says both, with when |
-| `pages.draft_revision`, `published_revision_id`, `closed_through`, `links_checked_at`, `created_at`, `updated_at`; `page_revisions.work`, `html_sha256` | the app's own bookkeeping (a save counter, which version is live, how far back "the version before" goes, the nightly check's turn, the row's stamps, a file's hash); the status says whether a version is live |
+| `pages.draft_revision`, `published_revision_id`, `closed_through`, `links_checked_at`, `created_at`, `updated_at`; `page_revisions.work`, `html_sha256`, `card`; `replaced_files.*` (issue 121) | the app's own bookkeeping (a save counter, which version is live, how far back "the version before" goes, the nightly check's turn, the row's stamps, a file's hash, whose picture a version's page names, and the files of pages rendered again that are about to be removed); the status says whether a version is live |
 | `pages.taken_down` | why a page taken down is not live while it is: the activity's take-down says it, with when, and its lifting |
 | `page_revisions.scene_id`, `scene_version`, `published_by` | the document says the first two; the third is always the account |
 | `publish_attempts.*` | a publish's moment, kept ten minutes for the rate limit and then removed: the activity has every publish |

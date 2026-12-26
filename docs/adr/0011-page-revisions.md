@@ -36,7 +36,10 @@ is `published` exactly while it points at one.
 the other two out: [ADR 0014](0014-publish-pipeline.md), Decision 9). A row is never changed (Decision 2),
 so a column added now could never be filled in for the rows written before the pipeline exists:
 nullable, it would say "a revision may have no HTML" for good, a thing the schema could not back
-(ADR 0005 kept `published_revision_id` out for the same reason). The keys follow from the ids
+(ADR 0005 kept `published_revision_id` out for the same reason). *Since issue 121* a revision also has
+`card`, whose link preview image its page names when not its own (null for every row before it, and right
+for them), and is not always a publish: the app writes one when it renders the live page again
+([ADR 0014](0014-publish-pipeline.md), "What issue 121 adds"). The keys follow from the ids
 (`p/{pageId}/{revisionId}.html`), and the hash's shape is the pipeline's to choose. Item 10 adds
 them, filled as the row is written. No revision exists in production before then: nothing in the
 built app calls the publish action, which is not among the build's server actions (Decision 4).

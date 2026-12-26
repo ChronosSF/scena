@@ -253,7 +253,9 @@ Web Risk, the draft and its "unpublished changes" untouched, written as the same
 "the version before"), and recorded as `page.follow-plan` with the revision before and after, so the
 version history says what happened. A page live with the line, or not live, is left as it is,
 nothing written and nothing told to the edge. It asks no plan: **the plan is asked once, by whoever
-found the account Free**. **When:** after the answer to any of Stripe's events whose write leaves the
+found the account Free**. (*Since issue 121* this and a change of address are one operation, `followLive` and
+`renderedAgain`, whose third reason is the renderer's own change, and the file without the line is removed
+by a later night's job: [ADR 0014](0014-publish-pipeline.md), "What issue 121 adds".) **When:** after the answer to any of Stripe's events whose write leaves the
 row Free (`planOf`): an end (`customer.subscription.deleted`, or an update to `canceled` or
 `incomplete_expired`), the tries run out to `unpaid` after the seven days, any event of the row's
 subscription after them; and for an end only the clock brings (the seven days running out while

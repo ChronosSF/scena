@@ -23,6 +23,9 @@
 //   checked when they were published, and none published up to a take-down for abuse: that ends
 //   "the version before" for them, packages/db, workBefore), runs the page's rules again, or records
 //   a step.
+// - The live page is rendered again with nobody publishing it for three reasons, one way (renderedAgain):
+//   its address changed (followAddressFor), its account's Pro ended (followPlanFor), or this server
+//   would render it otherwise than it is (again.ts, which the nightly job asks).
 //
 // The order of a publish, and what each place it can stop leaves behind: docs/adr/0014-publish-pipeline.md.
 // docs/adr/0011-page-revisions.md
@@ -80,6 +83,8 @@ export interface PublishingQueries extends Pick<DraftQueries, "pageOf" | "publis
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 const NOT_SET_UP = { ok: false, reason: "not-set-up" } as const;
 const LIMITED = { ok: false, reason: "limited" } as const;
+/** Why a page is not rendered on a server that ships no scene by its scene's id. */
+export const NO_SCENE = "the page is on a scene this server does not have";
 
 /**
  * What the studio's route for the picture in "Your page is live" answers with the picture
@@ -96,19 +101,21 @@ export const LIVE_CARD_HEADERS = { ...CARD_HEADERS, "Cache-Control": "private, m
  * reason, so that it says nothing of whether a revision exists. Who is asking comes from the session
  * alone, and is asked first; the key is made of the database's own ids (their page, its published
  * revision), never of what the address carried, which (`asked`) is held to an id's shape and then
- * compared, by equality, with the live revision's id. Nothing here for no one signed in (or no one
+ * compared, by equality, with the id of the revision whose image the live one names: its own, or, for
+ * a page rendered again whose image came out the same, the one it was drawn for (Published.card).
+ * Nothing here for no one signed in (or no one
  * that can be told), no page, a page not published or taken down, any other id (a made-up one,
  * another account's revision, an earlier one of their own), publishing not set up, R2 failing, or
  * the file not there; the last two logged, as a failure to read is.
  */
-export async function liveCardFor(q: Pick<PublishingQueries, "who" | "pageOf" | "outside">, asked: string): Promise<Uint8Array<ArrayBuffer> | null> {
+export async function liveCardFor(q: Pick<PublishingQueries, "who" | "pageOf" | "published" | "outside">, asked: string): Promise<Uint8Array<ArrayBuffer> | null> {
   const asking = await q.who();
   if (!asking.ok || !isId(asked) || !q.outside) return null;
   try {
     const page = await q.pageOf(asking.account.id);
-    const live = page?.publishedRevisionId ?? null;
-    if (!page || live === null || asked !== live) return null;
-    const png = await q.outside.get(cardKey(page.id, live));
+    const live = page && page.publishedRevisionId !== null ? await q.published(page) : null;
+    if (!page || live?.status !== "published" || asked !== (live.card ?? live.revision)) return null;
+    const png = await q.outside.get(cardKey(page.id, asked));
     if (!png) console.error("publishing: the live page's link preview image is not in R2");
     return png;
   } catch (e) {
@@ -165,12 +172,16 @@ async function refused(q: PublishingQueries, userId: string, what: string, r: Re
 /**
  * A page as a publish renders it, the one way: `page` as its account publishes it (rules.ts,
  * asPublished), with the typefaces at /fonts/ (ADR 0012), its link preview image named at its
- * address under the revision (docs/adr/0015-link-preview-image.md), and the page's id and the
+ * address under the revision whose image it is, `card`, its own unless said
+ * (docs/adr/0015-link-preview-image.md), and the page's id and the
  * revision's for its beacons (plan §6.4). upload renders with it, and so does pnpm budget
- * (tools/budget.ts), which holds what it renders to the plan's performance budget.
+ * (tools/budget.ts), which holds what it renders to the plan's performance budget; and again.ts, which
+ * finds by it the live pages this would render otherwise. So what a published page is made of has to
+ * come through here, and be the same for the same page: a clock or a chance in it would have every
+ * page rendered again every night.
  */
-export function renderPublished(scene: SceneDocument, page: PageDocument, ids: { page: string; revision: string }): string {
-  return renderPage(scene, page, { fonts: "/fonts/", card: new URL(cardPath(page.handle, ids.revision), publicUrl(page.handle)).href, ids }).html;
+export function renderPublished(scene: SceneDocument, page: PageDocument, ids: { page: string; revision: string }, card = ids.revision): string {
+  return renderPage(scene, page, { fonts: "/fonts/", card: new URL(cardPath(page.handle, card), publicUrl(page.handle)).href, ids }).html;
 }
 
 /**
@@ -183,16 +194,23 @@ export function renderPublished(scene: SceneDocument, page: PageDocument, ids: {
  * waits for both: the revision, made ready for the database to write whole. Either failing fails
  * the publish before the transaction, so no revision is written and nothing points at either; the
  * one that went up is removed again (takeBack).
+ *
+ * `had`, for a page rendered again at the address it is at: the revision whose image it names now. The
+ * image is drawn, and when it is that one, byte for byte (the same page gives the same bytes), the page
+ * goes on naming it and no other is uploaded, so that a link sent before keeps its picture and its
+ * picture its address. One that cannot be read to compare is not kept.
  */
-export async function upload(outside: Outside, pageId: string, page: PageDocument, card: PublishingQueries["card"]): Promise<Made> {
+export async function upload(outside: Outside, pageId: string, page: PageDocument, card: PublishingQueries["card"], had?: string): Promise<Made> {
   const scene = sceneOf(page);
-  if (!scene) throw new Error("the page is on a scene this server does not have");
+  if (!scene) throw new Error(NO_SCENE);
   const id = randomUUID();
-  const html = renderPublished(scene, page, { page: pageId, revision: id });
   const png = await card(scene, page).catch((e: unknown) => { throw new Error(`the link preview image could not be made: ${whatFailed(e)}`); });
+  const kept = had === undefined ? null : await outside.get(cardKey(pageId, had)).catch(() => null);
+  const image = had !== undefined && kept !== null && Buffer.compare(kept, png) === 0 ? had : id;
+  const html = renderPublished(scene, page, { page: pageId, revision: id }, image);
   // a new id is a new key: "there" can only be this very upload, answered once already
   const sent = await Promise.allSettled([
-    outside.put(cardKey(pageId, id), png, CARD_HEADERS["Content-Type"]),
+    ...(image === id ? [outside.put(cardKey(pageId, id), png, CARD_HEADERS["Content-Type"])] : []),
     outside.put(pageKey(pageId, id), html, "text/html; charset=utf-8", { [SCRIPT_SHA256]: RUNTIME_SHA256 }),
   ]);
   const failed = sent.find((s) => s.status === "rejected");
@@ -200,7 +218,7 @@ export async function upload(outside: Outside, pageId: string, page: PageDocumen
     await takeBack(outside, pageId, id);
     throw failed.reason;
   }
-  return { id, htmlSha256: await sha256Hex(html) };
+  return { id, htmlSha256: await sha256Hex(html), ...(image === id ? {} : { card: image }) };
 }
 
 /**
@@ -222,7 +240,7 @@ async function takeBack(outside: Outside, pageId: string, id: string): Promise<v
  * commit whose answer was lost may have written it, and then it is live and its files stay; a page
  * that cannot be read leaves them, for the account's deletion.
  */
-async function written(q: Pick<PublishingQueries, "pageOf">, outside: Outside, page: { pageId: string; userId: string }, made: Made, write: () => Promise<Done>): Promise<Done> {
+async function written(q: Pick<PublishingQueries, "pageOf">, outside: Outside, page: PageRef, made: Made, write: () => Promise<Done>): Promise<Done> {
   let done: Done;
   try {
     done = await write();
@@ -241,18 +259,45 @@ async function written(q: Pick<PublishingQueries, "pageOf">, outside: Outside, p
  * address it was not rendered for, or with the badge it was not rendered with), takes a publish turn
  * (LIMITED with none left, nothing changed; none for the badge put back once Pro has ended, which
  * nobody pressed anything for, `turn` false), renders that revision as the account publishes it at
- * that address on `plan` (rules.ts, asPublished), uploads it as a publish's is, and asks again with it
+ * that address on `plan` (rules.ts, asPublished), or, with no plan asked (null), as it is, uploads it
+ * as a publish's is, its image kept where it is at the address already (upload), and asks again with it
  * made, for the database to write as the same work (packages/db, Rendered); what it uploaded is
  * removed when the database does not write it (written). The work is not checked again, nor its
  * links asked about: it was, when it was published.
  */
-async function rendering(q: Pick<PublishingQueries, "turn" | "card" | "pageOf">, outside: Outside, page: { pageId: string; userId: string }, plan: Plan, ask: (made: Rendered | null) => Promise<Done>, turn = true): Promise<Done | typeof LIMITED> {
+async function rendering(q: Pick<PublishingQueries, "turn" | "card" | "pageOf">, outside: Outside, page: PageRef, plan: Plan | null, ask: (made: Rendered | null) => Promise<Done>, turn = true): Promise<Done | typeof LIMITED> {
   const done = await ask(null);
   if (!done.ok || !done.render) return done;
   if (turn && !(await q.turn(page.userId))) return LIMITED;
-  const { revision, handle } = done.render, document = asPublished(revision.document, handle, plan);
-  const made: Rendered = { ...(await upload(outside, page.pageId, document, q.card)), of: revision.id, handle, badge: document.badge === true };
+  const { revision, handle } = done.render, document = plan === null ? revision.document : asPublished(revision.document, handle, plan);
+  const had = revision.document.handle === handle ? revision.card : undefined;
+  const made: Rendered = { ...(await upload(outside, page.pageId, document, q.card, had)), of: revision.id, handle, badge: document.badge === true };
   return written(q, outside, page, made, () => ask(made));
+}
+
+/** A person's page, as the operations are asked for it: by its id and theirs. */
+export interface PageRef { pageId: string; userId: string }
+
+/**
+ * The live page rendered again with nobody publishing it: the one way, for each of the three reasons
+ * (followAddressFor, followPlanFor, and again.ts's, followRendererFor), `follow` being the reason's own
+ * operation (packages/db, followLive). The database says what to render, if anything; it is rendered and
+ * uploaded as a publish's is (rendering); and the database writes it, telling the edge inside, only over
+ * the work it was rendered from. What the reasons differ by: `plan`, the plan it is rendered on, or null
+ * to leave the badge as it is; and `turn`, whether it takes a publish turn, as a change of address does,
+ * being a press of the person's, and the two others do not. Answers the database's answer, or null
+ * when it could not be done, the reason in the server's log after `not` ("the page was not …").
+ */
+export async function renderedAgain<P extends Plan | null>(q: Pick<PublishingQueries, "pageOf" | "turn" | "card">, outside: Outside, page: PageRef, not: string, how: { plan: () => Promise<P>; turn: boolean }, follow: (made: Rendered | null, tell: TellEdge, plan: P) => Promise<Done>): Promise<Extract<Done, { ok: true }> | null> {
+  try {
+    const plan = await how.plan();
+    const done = await told(q.pageOf, page.userId, outside, (tell) => rendering(q, outside, page, plan, (made) => follow(made, tell, plan), how.turn));
+    if (done.ok) return done;
+    console.error(`publishing: the page was not ${not} (${done.reason})${"problems" in done ? `: ${done.problems.join("; ")}` : ""}`);
+  } catch (e) {
+    console.error(`publishing: the page was not ${not}: ${whatFailed(e)}`);
+  }
+  return null;
 }
 
 /**
@@ -361,16 +406,10 @@ export async function versionBeforeFor(q: PublishingQueries, sent: unknown): Pro
  * read again when the render was refused; it throws only when that cannot be read.
  */
 export async function followAddressFor(q: Pick<PublishingQueries, "pageOf" | "published" | "turn" | "outside" | "card" | "follow" | "plan">, userId: string, pageId: string): Promise<Published> {
-  const outside = q.outside;
-  if (outside) {
-    try {
-      const plan = await q.plan(userId);
-      const done = await told(q.pageOf, userId, outside, (tell) => rendering(q, outside, { pageId, userId }, plan, (made) => q.follow({ pageId, userId, made, ...(plan === "free" ? { badge: true } : {}) }, tell)));
-      if (done.ok) return publishedOf(done.publication);
-      console.error(`publishing: the page was not rendered again at its address (${done.reason})${"problems" in done ? `: ${done.problems.join("; ")}` : ""}`);
-    } catch (e) {
-      console.error(`publishing: the page was not rendered again at its address: ${whatFailed(e)}`);
-    }
+  if (q.outside) {
+    const done = await renderedAgain(q, q.outside, { pageId, userId }, "rendered again at its address", { plan: () => q.plan(userId), turn: true },
+      (made, tell, plan) => q.follow({ pageId, userId, made, ...(plan === "free" ? { badge: true } : {}) }, tell));
+    if (done) return publishedOf(done.publication);
   }
   const page = await q.pageOf(userId);
   return page ? q.published(page) : { status: "draft" };
@@ -389,14 +428,7 @@ export async function followAddressFor(q: Pick<PublishingQueries, "pageOf" | "pu
  * job to try again.
  */
 export async function followPlanFor(q: Pick<PublishingQueries, "pageOf" | "turn" | "outside" | "card" | "followPlan">, userId: string, pageId: string): Promise<boolean> {
-  const outside = q.outside;
-  if (!outside) return false;
-  try {
-    const done = await told(q.pageOf, userId, outside, (tell) => rendering(q, outside, { pageId, userId }, "free", (made) => q.followPlan({ pageId, userId, made }, tell), false));
-    if (done.ok) return done.publication.live === null || done.publication.live.document.badge === true;
-    console.error(`publishing: the page was not given its badge back (${done.reason})${"problems" in done ? `: ${done.problems.join("; ")}` : ""}`);
-  } catch (e) {
-    console.error(`publishing: the page was not given its badge back: ${whatFailed(e)}`);
-  }
-  return false;
+  if (!q.outside) return false;
+  const done = await renderedAgain(q, q.outside, { pageId, userId }, "given its badge back", { plan: async () => "free", turn: false }, (made, tell) => q.followPlan({ pageId, userId, made }, tell));
+  return done !== null && (done.publication.live === null || done.publication.live.document.badge === true);
 }

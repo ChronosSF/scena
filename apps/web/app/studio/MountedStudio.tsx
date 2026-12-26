@@ -201,11 +201,11 @@ const noPublished = () => null;
 /**
  * "Your page is live" for the page at `address`, from what is published as the tab last heard it:
  * the page's own domain while the server last said it is live there too (item 22, sheet AF), which
- * the dialog hands over; and the revision live with its page as published, which "How it looks in
- * a message" shows (item 24, sheet AH), never the work open here.
+ * the dialog hands over; and the revision live, by the one whose picture it has, with its page as
+ * published, which "How it looks in a message" shows (item 24, sheet AH), never the work open here.
  */
 const liveShown = (address: string, published: Published | null): PublishShown => (published?.status === "published"
-  ? { kind: "live", address, domain: published.domain ?? null, sent: { revision: published.revision, page: published.page } }
+  ? { kind: "live", address, domain: published.domain ?? null, sent: { revision: published.card ?? published.revision, page: published.page } }
   : { kind: "live", address, domain: null, sent: null });
 
 /** What the address row says under an address of the account's: whether the page is published, and when, and whether the work has moved on since; or when it was taken down. */

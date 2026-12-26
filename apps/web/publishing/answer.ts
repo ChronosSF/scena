@@ -31,16 +31,17 @@ export type Down = TakenDownAt<number>;
  * compares its work with, and goes back to) and what "the version before" goes to, if there is
  * one: the work published before it (packages/db, Publication). `at` is when the person published
  * the work shown. `domain`, the page's own domain while Cloudflare was last heard to say it is live
- * there too (item 22): what the dialog after Publish hands over in place of the address.
+ * there too (item 22): what the dialog after Publish hands over in place of the address. `card`, the
+ * revision whose link preview image the page names, when it is not its own (packages/db, Revision.card).
  */
 export type Published =
   | { status: "draft" | "unpublished"; down?: Down }
-  | ({ status: "published"; page: PageDocument; before: RevisionSeen | null; domain?: string } & RevisionSeen);
+  | ({ status: "published"; page: PageDocument; before: RevisionSeen | null; domain?: string; card?: string } & RevisionSeen);
 
 /**
  * Where this app serves the link preview image of the signed-in account's live revision, for "Your
- * page is live" (app/studio/card/[revision]/route.ts): by the revision, so that each publish is a
- * new address and the browser may keep the file. docs/adr/0015-link-preview-image.md
+ * page is live" (app/studio/card/[revision]/route.ts): by the revision whose image it is, so that each
+ * publish is a new address and the browser may keep the file. docs/adr/0015-link-preview-image.md
  */
 export const liveCardPath = (revision: string): string => `/studio/card/${revision}`;
 
@@ -52,7 +53,7 @@ export function publishedOf(p: Publication | null): Published {
   }
   return {
     status: "published", revision: p.live.id, at: p.live.publishedAt.getTime(), page: p.live.document, before: p.before && { revision: p.before.id, at: p.before.publishedAt.getTime() },
-    ...(p.domain ? { domain: p.domain } : {}),
+    ...(p.domain ? { domain: p.domain } : {}), ...(p.live.card === p.live.id ? {} : { card: p.live.card }),
   };
 }
 

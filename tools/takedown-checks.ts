@@ -259,10 +259,10 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     const mails = here.stand.mail.length;
     const started = Date.now();
     const answer = await job();
-    const took = Date.now() - started, { plans, domains, deletions, counts, emails, questions, ...numbers } = await answer.json() as Record<string, number> & { plans: Record<string, number>; domains: Record<string, number>; deletions: Record<string, number>; counts: Record<string, number>; emails: Record<string, number>; questions: Record<string, number> };
+    const took = Date.now() - started, { plans, domains, deletions, counts, emails, questions, renders, ...numbers } = await answer.json() as Record<string, number> & { plans: Record<string, number>; domains: Record<string, number>; deletions: Record<string, number>; counts: Record<string, number>; emails: Record<string, number>; questions: Record<string, number>; renders: Record<string, number> };
     const s2 = await stored(piaAddress), down = await downOf(s2.id);
     const links = [{ slot: "shop", name: s1.draft.links.shop!.title.trim() || "shop", url: shopUrl }];
-    // and, since item 12b, the deletions it finished (account/delete.ts, finishDeletions), since item 17 the days it counted (stats/rollup.ts), since item 21 Pro's ends the clock brought (billing/nightly.ts), since item 22 the domains it went through (domains/domains.ts), since item 23b the accounts it asked the one question (gate/question.ts), and since item 25 the emails of accounts' first days it sent (onboard/emails.ts): numbers too
+    // and, since item 12b, the deletions it finished (account/delete.ts, finishDeletions), since item 17 the days it counted (stats/rollup.ts), since item 21 Pro's ends the clock brought (billing/nightly.ts), since item 22 the domains it went through (domains/domains.ts), since item 23b the accounts it asked the one question (gate/question.ts), since item 25 the emails of accounts' first days it sent (onboard/emails.ts), and since issue 121 the live pages it rendered again (publishing/again.ts; tools/again-checks.ts): numbers too
     check("one run of the nightly job, asked with its secret, answers its numbers and nothing else, and takes the page down in the database: not live, the address and the draft kept, taken down by the check for the shop link",
       untouched === "published" && answer.status === 200 && JSON.stringify(Object.keys(numbers)) === JSON.stringify(["checked", "takenDown", "unchecked", "followed", "waiting"]) && Object.values(numbers).every(Number.isInteger)
       && JSON.stringify(Object.keys(deletions ?? {})) === JSON.stringify(["finished", "waiting", "holdsEnded"]) && Object.values(deletions).every(Number.isInteger)
@@ -271,10 +271,11 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
       && JSON.stringify(Object.keys(domains ?? {})) === JSON.stringify(["read", "ending", "kept", "disconnected", "dropped", "holdsEnded", "waiting"]) && Object.values(domains).every(Number.isInteger)
       && JSON.stringify(Object.keys(questions ?? {})) === JSON.stringify(["asked", "failed", "waiting"]) && Object.values(questions).every(Number.isInteger)
       && JSON.stringify(Object.keys(emails ?? {})) === JSON.stringify(["welcomed", "reminded", "failed", "waiting"]) && Object.values(emails).every(Number.isInteger)
+      && JSON.stringify(Object.keys(renders ?? {})) === JSON.stringify(["rendered", "failed", "waiting", "removed"]) && Object.values(renders).every(Number.isInteger)
       && numbers.checked === others.length + 1 && numbers.takenDown === 1 && s2.status === "unpublished" && s2.live === null && s2.handle === handle && down?.by === "check"
       && JSON.stringify(down.links.map(({ slot, name, url }) => ({ slot, name, url }))) === JSON.stringify(links),
       { numbers, counts, status: s2.status, down });
-    console.log(`NOTE  one run of the nightly job over the ${numbers.checked! + numbers.unchecked!} live pages due, and its days to count: ${took} ms, ${JSON.stringify({ ...numbers, counts })}`);
+    console.log(`NOTE  one run of the nightly job over the ${numbers.checked! + numbers.unchecked!} live pages due, and its days to count: ${took} ms, ${JSON.stringify({ ...numbers, counts, renders })}`);
     const sent = here.stand.mail.slice(mails).filter((m) => m.to === piaAddress);
     const email1 = EMAIL.checked(handle, links);
     check("its owner's email is at the stand-in, once, with the words of sheet T's email 1, from Scena, replies to the address set up",

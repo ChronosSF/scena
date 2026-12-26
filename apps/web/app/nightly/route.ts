@@ -28,7 +28,10 @@
 // docs/adr/0026-onboarding-emails.md). Last, Gate 1's one question, asked by
 // email of each account whose page has been online for 30 days, once, ASKED_A_NIGHT at most
 // (gate/question.ts, askQuestions; docs/adr/0024-gate-numbers.md). Neither, on a server with no email
-// service or no address of its own for the link, which the log says, and why. What any part could
+// service or no address of its own for the link, which the log says, and why. And after them all, the live
+// pages this server would render otherwise than they are, rendered again, and the files of those rendered
+// again before removed (publishing/again.ts; docs/adr/0014-publish-pipeline.md): last, since a page of an
+// older render is a good page still, and nothing else has to wait for it. What any part could
 // not reach waits, said as `waiting` in the answer and the log. Its answer is the run's numbers, which go to the server's log too; it names no page,
 // link, address or account. A part that could not run or stopped makes it answer an error (503 for
 // no publishing or no counting, 500 for a stop), after the others have run.
@@ -36,7 +39,9 @@
 // With `?day=YYYY-MM-DD`, from the same scheduler with the same secret (the founder by hand, say),
 // it counts that day alone, again whether or not it was, and answers its numbers: a day that has
 // been over for two hours and is among those a run may count (stats/rollup.ts, dayNamed); any other
-// is a 400.
+// is a 400. With `?render`, likewise, it renders the live pages again and does nothing else, with the
+// whole run's time: for a change that cannot wait for the night, asked again, five minutes after the
+// last, until nothing waits.
 
 import { notFound } from "next/navigation";
 import { finishDeletions, type Finished } from "../../account/delete.ts";
@@ -50,9 +55,11 @@ import { askQueries } from "../../gate/queries.ts";
 import { askQuestions, type AskedRun } from "../../gate/question.ts";
 import { remind, type RemindedRun } from "../../onboard/emails.ts";
 import { remindQueries } from "../../onboard/queries.ts";
+import { renderAgain, type AgainRun } from "../../publishing/again.ts";
 import { followPlanFor } from "../../publishing/decide.ts";
 import { mayRun } from "../../publishing/job.ts";
-import { takeDownQueries } from "../../publishing/queries.ts";
+import type { Outside } from "../../publishing/outside.ts";
+import { againQueries, takeDownQueries } from "../../publishing/queries.ts";
 import { NIGHTLY, nightly, type NightlyRun } from "../../publishing/takedown.ts";
 import { countQueries } from "../../stats/queries.ts";
 import { countDays, dayNamed, type Counted } from "../../stats/rollup.ts";
@@ -62,6 +69,13 @@ export const maxDuration = 300;
 
 const NO_COUNTING = "nightly: counting is not set up on this server, so no day was counted";
 const countsSaid = (c: Counted) => `days counted ${c.days}, still waiting ${c.waiting}`;
+const NO_PUBLISHING = "nightly: publishing is not set up on this server, so no link was checked and no page followed";
+const againSaid = (r: AgainRun) => `pages rendered again ${r.rendered}, could not be ${r.failed}, still waiting ${r.waiting}, replaced files removed ${r.removed}`;
+/** The live pages this server would render otherwise, rendered again; null when that stopped, the reason in the log. */
+const rendersAgain = (outside: Outside, inTime: () => boolean): Promise<AgainRun | null> => renderAgain(againQueries(), outside, inTime).catch((e: unknown) => {
+  console.error(`nightly: the live pages could not be rendered again: ${whatFailed(e)}`);
+  return null;
+});
 
 export async function GET(request: Request): Promise<Response> {
   // first, and before anything else is read or asked
@@ -69,7 +83,7 @@ export async function GET(request: Request): Promise<Response> {
   // one clock for the run: the links' part starts pages until its share is up, the others until the run's time is
   const started = Date.now(), inTime = () => Date.now() - started < NIGHTLY.startMs, linksInTime = () => Date.now() - started < NIGHTLY.linksMs;
   const took = () => `in ${((Date.now() - started) / 1000).toFixed(1)} s`;
-  const asked = new URL(request.url).searchParams.get("day");
+  const params = new URL(request.url).searchParams, asked = params.get("day");
   const c = countQueries();
   if (asked !== null) {
     if (!c.ask) { console.error(NO_COUNTING); return new Response(null, { status: 503 }); }
@@ -87,6 +101,13 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   const q = takeDownQueries();
+  if (params.has("render")) {
+    if (!q.outside) { console.error(NO_PUBLISHING); return new Response(null, { status: 503 }); }
+    const renders = await rendersAgain(q.outside, inTime);
+    if (!renders) return new Response(null, { status: 500 });
+    console.log(`nightly: the live pages alone: ${againSaid(renders)}; ${took()}`);
+    return Response.json({ renders });
+  }
   let plans: PlansRun | null = null;
   const pq = plansQueries(q.outside ? (userId, pageId) => followPlanFor(q, userId, pageId) : null);
   try {
@@ -102,7 +123,7 @@ export async function GET(request: Request): Promise<Response> {
     console.error(`nightly: the domains could not be gone through: ${whatFailed(e)}`);
   }
   let run: NightlyRun | null = null;
-  if (!q.outside) console.error("nightly: publishing is not set up on this server, so no link was checked and no page followed");
+  if (!q.outside) console.error(NO_PUBLISHING);
   else {
     try {
       run = await nightly(q, q.outside, linksInTime);
@@ -148,6 +169,8 @@ export async function GET(request: Request): Promise<Response> {
       console.error(`nightly: nobody could be asked the question: ${whatFailed(e)}`);
     }
   }
+  // the live pages rendered again, after everything else
+  const renders = q.outside && await rendersAgain(q.outside, inTime);
   const said = [
     plans && `Pro ended by the clock ${plans.lapsed}, lines given back ${plans.lines}, still waiting ${plans.waiting}, events forgotten ${plans.forgotten}`,
     domains && `domains read ${domains.read}, 14 days begun ${domains.ending}, kept ${domains.kept}, disconnected ${domains.disconnected}, deleted at Cloudflare ${domains.dropped}, holds ended ${domains.holdsEnded}, still waiting ${domains.waiting}`,
@@ -156,11 +179,12 @@ export async function GET(request: Request): Promise<Response> {
     counts && countsSaid(counts),
     emails && `welcomes sent again ${emails.welcomed}, reminders sent ${emails.reminded}, not taken by the email service ${emails.failed}, still waiting ${emails.waiting}`,
     questions && `asked the question ${questions.asked}, not taken by the email service ${questions.failed}, still waiting ${questions.waiting}`,
+    renders && againSaid(renders),
   ].filter(Boolean);
   if (said.length) console.log(`nightly: ${said.join("; ")}; ${took()}`);
   if (!q.outside || !c.ask) return new Response(null, { status: 503 });
-  if (!plans || !domains || !run || !deletions || !counts || ("q" in rq && !emails) || ("q" in aq && !questions)) return new Response(null, { status: 500 });
-  return Response.json({ ...run, plans, domains, deletions, counts, emails, questions });
+  if (!plans || !domains || !run || !deletions || !counts || !renders || ("q" in rq && !emails) || ("q" in aq && !questions)) return new Response(null, { status: 500 });
+  return Response.json({ ...run, plans, domains, deletions, counts, emails, questions, renders });
 }
 
 /** Every other method: nothing here. */

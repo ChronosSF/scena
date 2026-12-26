@@ -14,7 +14,8 @@
   ([issue 29](https://github.com/ChronosSF/scena/issues/29)), the badge on every Free page and
   the count of the arrivals it brings (Decision 12); and, added by item 8
   ([issue 24](https://github.com/ChronosSF/scena/issues/24)), the link preview image drawn and
-  uploaded beside the page ([ADR 0015](0015-link-preview-image.md)). Not part of it: the other
+  uploaded beside the page ([ADR 0015](0015-link-preview-image.md)); and, added by issue 121, every live
+  page rendered again when the app would render it otherwise. Not part of it: the other
   plan's rule (a palette kept for paid plans: billing), custom domains (`d:`),
   analytics, the nightly recheck of published links and the other abuse controls (item 11:
   [ADR 0016](0016-abuse-controls.md), which adds a refusal of its own to the publish, `held`), a
@@ -125,7 +126,8 @@ whose answer was lost has written it, and then it is live and its objects stay; 
 be read leaves them. Best effort: a removal that fails is logged ("publishing: the files of a
 revision that was not written could not be removed"), and the object, never served (nothing points
 at it), stays until its account is deleted, which lists every file under the page and removes it
-([ADR 0017](0017-legal-and-privacy.md), Decision 12).
+([ADR 0017](0017-legal-and-privacy.md), Decision 12). *Since issue 121* the file of a page rendered again
+at its own address is removed too, by a later run of the nightly job ("What issue 121 adds").
 
 ## Decision 3: what the edge is told, by whom
 
@@ -557,7 +559,7 @@ page with the page's address. Plans and billing do not exist (milestone M4): eve
 
 The plan's other rule, a palette kept for paid plans, and the badge's switch for Pro (billing,
 M4); the landing page (issue 48), and anything that shows the arrivals (M6);
-custom domains' pointers; removing an object no row names whose own removal failed, before its account is deleted; retrying a KV write that hit the one-write-a-second limit of a key (it is a failure, and the
+custom domains' pointers; removing an object no row names whose own removal failed, before its account is deleted; a live page's link preview image drawn again by itself (issue 121); retrying a KV write that hit the one-write-a-second limit of a key (it is a failure, and the
 person tries again).
 
 ## Costs and risks
@@ -598,6 +600,195 @@ person tries again).
 - **The stored draft and the live revision differ by the badge** (the draft as the studio sent
   it); nothing compares the two as they are stored.
 
+## What issue 121 adds: a live page rendered again when the app would render it otherwise
+
+[Issue 121](https://github.com/ChronosSF/scena/issues/121), 26 December 2026, briefed and reviewed by the
+founder's coordinator, with Claude as the implementer. A published page is a file rendered once. A
+change to the renderer's page reached only what was published after it: the badge, "Report this page"
+and "Privacy" were each missing from every page published before, and so would the next link the law
+asks for be. No word, screen or email is added or changed. Vittoria (founder) was asked one thing: when it
+runs (below).
+
+### When a renderer change needs a run, and how one is made
+
+**Every change that alters a byte of a page as a publish renders it needs one, and gets it without
+being asked**: the nightly job ends by rendering again each live page this server would render
+otherwise than it is (`publishing/again.ts`, `renderAgain`), so the page shows the change within a day of
+the deploy. That is a change to the foot, the tags, the CSS, the runtime, a ready-made scene
+([ADR 0025](0025-scene-versions.md)) or the public address (`ADDRESS_PREFIX`). A change that leaves a
+page's bytes as they were needs none and causes none, a page the change does not touch included.
+
+**By hand**, with the job's secret, that part alone, which has the whole run's time:
+
+```sh
+curl -H "Authorization: Bearer <the secret>" "https://app.scena.example/nightly?render"
+```
+
+It answers `{"renders":{"rendered":300,"failed":0,"waiting":112,"removed":0}}`. Asked again, five
+minutes after the last, until `waiting` is 0. It is needed when:
+
+- the change cannot wait for the night: a link the law asks for, a mend of the runtime;
+- more than 300 pages are live (`RENDERED_A_RUN`), which is what one night renders.
+
+**What no run brings:**
+
+- **A change to the link preview image alone.** The image is drawn again with its page (below), and
+  what draws it is not looked at by itself: seeing that would cost a drawing of every live page's every
+  night, and the apps that show it keep their own copies of it. The change that needs it says so.
+- **A change to what an object is stored with** (its metadata, its cache header) and to no byte of the
+  page; the Worker's own headers are the Worker's, and reach every page with its deploy.
+- **A page on a scene this server does not have**: left as it is, counted as `failed` each night.
+
+*Not chosen: only when told to*, as the issue has it ("run by hand at a deploy that needs it"). It asks
+the person who deploys to know that a change needs it, and to remember; and the three times above it was
+known, each pull request said so, and the pages stayed as they were. Run every night, a night with nothing
+to do costs reading each live page once, which the links' check does too.
+
+**Decided by the founder on 26 December 2026: "every night as built".** She was offered the other way, a run
+only by hand (`/nightly?render`), and was told the two consequences of this one, which she accepted:
+
+- a change to a ready-made scene reaches live pages within a day, with no word to their owners, so what she
+  was told of the cat's name on 16 December 2026, that pages published before keep the old one until they
+  are published again, no longer holds ([ADR 0025](0025-scene-versions.md));
+- a bad change to the renderer reaches up to 300 live pages the first night.
+
+### How a page is known to be stale
+
+**By the hash the revision has had since the pipeline began** (`html_sha256`, Decision 9). The renderer is
+a pure function (no clock, no network) of the scene, the document and the two ids, and the revision keeps
+or names each. So the live revision's page is rendered once more, under its own ids, and hashed: the same
+hash, and it is this server's page; another, and this server would render it otherwise (`asRendered`). It
+takes 0.2 ms a page, and 0.3 ms with its reading, here.
+
+It is a derived mark, and derived from the page itself rather than from the code:
+
+| The mark | Why not |
+|---|---|
+| A version bumped by hand, with a test that fails until it is | the test needs a derived mark to know, and the bump says nothing that does not |
+| A fingerprint of the renderer's source | changes with a comment, and not with a scene |
+| A fingerprint of some sample pages' renders | says nothing of a change that shows only on a page unlike the samples, and renders every page again for one that touches a few |
+| **The page's own hash** | taken: right for each page, both ways, by construction; no column, nothing to keep in step |
+
+A page published before this has its hash, and is stale only if it differs. One a development machine
+published before the pipeline has none, and is stale once. A run is therefore every live page whose file is
+not this server's: cut off anywhere it has done what it did, the next goes on from there, and the one after
+the last does nothing. What this rests on is that the same page gives the same bytes: a clock or a chance
+in the renderer would have every page rendered again every night, and `test/again.test.ts` publishes in
+each way there is and holds that a run then finds nothing.
+
+### One operation, asked for three reasons
+
+A change of address and the end of Pro already rendered the live page again, each with a transaction and a
+pipeline function of its own that did the same. They are one now, in both places, and this is its third
+reason: `followLive` in `packages/db` (the page locked, what to render answered, and what was made of it
+written as the same work), and `renderedAgain` in `publishing/decide.ts` (rendered, uploaded and written,
+what was not written taken back, the edge told and mended). What differs, and why:
+
+| | A change of address (`followAddress`) | Pro ended (`followPlan`) | The renderer (`followRenderer`) |
+|---|---|---|---|
+| Nothing to do when | live at the address | live with the badge | another revision is live than the one found stale |
+| The badge | the plan's, asked | on | as it is, no plan asked |
+| A publish turn | taken: the person pressed something | none | none |
+| The edge told when nothing changes | yes: a claim made again mends it, as every operation of the person's does | no: asked after every event of Stripe's | no |
+| A revision of the work that is there already | pointed at | pointed at | never: it is the live one, and is what has to go |
+| The record | `page.follow-address`, the person's | `page.follow-plan`, the person's | `page.follow-renderer`, nobody's |
+
+**The badge and the address are not this reason's to change.** The live version is what its account
+published, and the two others keep it so, in the same job and before this: the badge once Stripe has been
+asked whether Pro is really over ([ADR 0022](0022-webhooks.md), Decision 12), the address with a turn. Were
+the plan asked here, a row that is only late would put the badge on a paying owner's page, and an owner on
+Pro again would lose the line without publishing, and with it the unpublished change the studio shows
+them. A page still live at the address it left is passed over: it is rendered by this server when it
+follows its address.
+
+### What does not change
+
+The new revision has the live one's document, its work and the time its owner published it, so "the
+version before" goes where it went, "Published …" says what it said, and the first publish, which Gate 1
+counts from, is untouched. The draft is not read. The page's `updated_at` stays, which the studio
+gives as when the page was last saved. No publish turn, no activation step, no email. The entry in the
+record is nobody's, as the nightly check's are, and the download leaves out both it and the version: a
+version whose document is an earlier one's over again, of the same publish, is not one its owner published
+(`accountExport`).
+
+Three places compared a revision's id where they meant the version a person saw, which an id no longer
+says once a page is rendered again in the night: "Publish the version before…" from a tab open since
+(`publishVersionBefore`), "Revert to last published" from one (`autosave.ts`), and the nightly check's
+take-down of a page rendered again since it asked about its links (`takePageDown`). Each now goes by the
+work.
+
+### The file it replaces, and its image
+
+- **The page's file is removed, by a later run.** Not at once: an isolate keeps a pointer for a minute, and
+  Cloudflare says a change in KV can take 60 seconds or more to be seen everywhere, so for a while a visitor
+  would be sent to a file that is gone and told "Nothing here yet". The transaction notes the revision
+  (`replaced_files`, migration `0023_render_again.sql`), and every run begins by removing the files noted
+  more than ten minutes ago (`REPLACED_KEPT_MINUTES`): the next night's, or the next by hand. One that
+  cannot be removed waits for the run after. **A publish removes nothing, and does not now**: the files of
+  every version stay, for "the version before". What makes this one safe to remove is that it can never be
+  gone back to: the revision that took its place is the same work, at the same address, and newer, which is
+  what a step back points at. So it holds for the page given its line back too, whose file goes the same way,
+  and not for a page rendered at a new address, whose owner may go back to the old one.
+- **Its image stays, and the new page names it, unless what draws it has changed.** The image is drawn, and
+  compared with the one in R2: the same bytes, and nothing is uploaded, the revision noting whose image its
+  page names (`page_revisions.card`, by the same migration, null for its own, held to a revision of the same
+page). Other bytes, and
+  it is the new revision's own. Either way the one before stays at its address, as after a publish
+  ([ADR 0015](0015-link-preview-image.md), Decision 6): a link sent last month keeps its picture, which it
+  would lose with every deploy that touched a page's CSS.
+
+### An owner's own publish at the same moment stands
+
+The page is rendered and uploaded with nothing locked, and written under the lock of its row, which every
+publish takes: the two take turns, so what the edge is told is what the database says. If the owner's
+commits first (a publish, an unpublish, a step back) or the check's take-down does, the live revision is not
+the one that was rendered, nothing is written, and the files are removed. If the render commits first, the
+owner's publish, which compares and writes its draft whatever revision is live, is written over it. Two runs
+at once are the same case: the second writes nothing.
+
+### Web Risk is not asked
+
+The links are the ones asked about when they were published, and the nightly check asks about every live
+page's each night, earlier in the same job: a page with a listed link is down before this part begins, or,
+where Web Risk did not answer or the check ran out of time, by the next night's. Asking again here would be
+a second lookup of the same address in the same hour, and would hold a mend of the page back for a link
+that is as live without it.
+
+### The run
+
+The job's last part, after the question: a page of an older render is a good page, and nothing should wait
+for it. It starts pages until the run's own mark (`NIGHTLY.startMs`), one at a time, 300 at most. **Why 300:**
+Cloudflare's API takes 1,200 requests in five minutes from one account and then refuses all for the next
+five (its page on limits, read on 26 December 2026), KV's writes among them, a publish's pointer too. A
+page rendered writes one pointer, or three when it holds an address it left and has a domain: 900 at the
+most, and the rest is people's. Here, against the stand-ins, a page takes 50 ms; on the wire it is three
+requests and some twenty statements, which has not been measured and has to be under 0.9 s for a run to
+reach its 300.
+
+Its numbers join the answer and the log as `renders`: `rendered`; `failed`, the reason in the log, tried
+again by the next run; `waiting`, stale and left for it, or not looked at before the time was up; `removed`,
+the files. One page's failure stops nothing.
+
+### What it costs, and what to know
+
+- **A bad renderer reaches up to 300 live pages the first night**, and the rest in the nights after, where it
+  reached only what was published after it. What stands before it is what stood before a publish: the stored
+  pages, parity and the browser checks. A deploy rolled back brings the pages back the same way, by its next
+  run.
+- **Only one deployment's nightly job may run this against a database.** A page is stale when it is not what
+  *this* server would render, so a second deployment on the same database with another renderer, a preview
+  build say, would find every page the first one rendered stale, and the two would render the same pages back
+  and forth each night. What holds it today is Vercel's Cron, which the deploy is to set up and which runs for
+  the production deployment alone ([ADR 0016](0016-abuse-controls.md), What the deploy has to set up, 2);
+  nothing in the code does. So a run by hand is asked of the production deployment, and **must not be made
+  from any other build** against its database.
+- **A ready-made scene's change reaches live pages too**, with no word to their owners, as it reaches their
+  drafts ([ADR 0025](0025-scene-versions.md), Decision 2).
+- **Each run that renders a page adds a revision**, about 2 KB, the document over again. They go with the
+  account.
+- **Past 300 live pages a change takes more than one night** unless someone asks by hand; past some
+  thousands, KV's bulk write (many pointers in one request) is the first thing to build.
+
 ## Open questions
 
 - ~~Whether objects no row names should be removed, and when.~~ Settled by item 12b (round 1 of its
@@ -632,3 +823,10 @@ and the host's one source (`packages/renderer/test/render.test.ts`); the arrival
 the badge at 375 px light and dark, followed to the home page and the arrival recorded once, the
 studio after the publish and its Preview, and a request that tries to turn it off
 (`tools/pipeline-checks.ts`), and Revert (`tools/publish-checks.ts`).
+
+Issue 121: `apps/web/test/again.test.ts` (which page is stale; a run's limit, its time and its failures;
+on Postgres and the stand-ins, a page an earlier renderer made rendered again, with everything that does not
+change held to what it was, its image kept or not, and each thing its owner can do in the middle);
+`packages/db/test/db.test.ts` (the operation, the lock both ways, the step back and the take-down);
+`apps/web/test/takedown.test.ts` (the job's part, and `?render` alone); `drafts.test.ts` (Revert after a
+night); `pnpm verify:web`: `tools/again-checks.ts`, in the group `versions`.

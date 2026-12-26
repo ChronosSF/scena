@@ -1599,6 +1599,11 @@ describe("what is published, in the autosave (AccountAutosave)", () => {
     const a = started(account(3, edited("Typed since"), "pia", live()), desk(edited("Typed since")), again);
     expect(await a.keeper.revert(LIVE)).toBe("moved");
     expect([a.studio.replaced, a.keeper.getPublished()]).toEqual([[], live(edited("Published elsewhere"), "11111111-0000-4000-8000-000000000004")]);
+    // the app rendered the page again since, in the night: another revision of the work the person was shown, and it goes back to it
+    const night = fakeBrowser(() => okAnswer(4));
+    night.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: live(undefined, "11111111-0000-4000-8000-000000000004") });
+    const n = started(account(3, edited("Typed since"), "pia", live()), desk(edited("Typed since")), night);
+    expect([await n.keeper.revert(LIVE), n.studio.replaced.map((r) => r.work.page.links.newsletter!.title)]).toEqual(["reverted", [PIA_PAGE.links.newsletter!.title]]);
     // taken down from another device
     const down = fakeBrowser(() => okAnswer(4));
     down.answerRevision({ ok: true, pageId: PAGE, revision: 3, address: "pia", published: { status: "unpublished" } });

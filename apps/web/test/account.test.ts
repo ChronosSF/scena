@@ -682,6 +682,8 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
       "page_revisions.scene_version": "the scene's version: its document says it",
       "page_revisions.published_by": "the account that published it, always this one",
       "page_revisions.html_sha256": "the hash of the file a version was published as: the app's check of the file",
+      "page_revisions.card": "which version's picture a version's page names: the app's own bookkeeping",
+      "replaced_files.revision_id": "a version whose file the app is about to remove, having rendered the page again: the app's own bookkeeping", "replaced_files.replaced_at": "as replaced_files.revision_id",
       "publish_attempts.id": "a publish set going, kept ten minutes for the rate limit and then removed: the activity has every publish",
       "publish_attempts.user_id": "as publish_attempts.id",
       "publish_attempts.attempted_at": "as publish_attempts.id",

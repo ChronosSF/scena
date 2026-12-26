@@ -7,23 +7,23 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { eq, inArray, sql } from "drizzle-orm";
+import { desc, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate as applyMigrations } from "drizzle-orm/postgres-js/migrator";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, allowPublishing, changeHandle, claimEmail, claimQuestion, connectDomain, countsBy, countsByDay, createPage, createUser, daysCounted, dismissReports, hasCounts, fileReport, followAddress, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, noteSubscription, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
+import { activationFunnel, allowPublishing, changeHandle, claimEmail, claimQuestion, connectDomain, countsBy, countsByDay, createPage, createUser, daysCounted, dismissReports, hasCounts, livePages, liveRevisions, noteFileRemoved, fileReport, filesToRemove, followAddress, followRenderer, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, noteSubscription, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPLACED_KEPT_MINUTES, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
 import { brokenUnique, serverError } from "../src/result.ts";
 import { LINKS_CHECKED_EVERY_HOURS } from "../src/revisions.ts";
-import { activationSteps, auditLog, domains, handlesHeld, handlesReserved, pageRevisions, pageStatsDaily, pageStatsDays, pages, publishAttempts, reports, subscriptions, users } from "../src/schema.ts";
+import { activationSteps, auditLog, domains, handlesHeld, handlesReserved, pageRevisions, pageStatsDaily, pageStatsDays, pages, publishAttempts, replacedFiles, reports, subscriptions, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const draftAt = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
-const TABLES = ["activation_steps", "audit_log", "domains", "handles_held", "handles_reserved", "onboarding_emails", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "publish_attempts", "questions", "reports", "stripe_events", "subscriptions", "users"];
+const TABLES = ["activation_steps", "audit_log", "domains", "handles_held", "handles_reserved", "onboarding_emails", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "publish_attempts", "questions", "replaced_files", "reports", "stripe_events", "subscriptions", "users"];
 /** A revision made ready, as the publish pipeline makes one before it publishes: an id, and its file's hash. */
 const made = (): Made => ({ id: randomUUID(), htmlSha256: createHash("sha256").update(randomUUID()).digest("hex") });
 /** An answer that went through, or the test fails with what it was. */
@@ -134,7 +134,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const type = (table: string, column: string) => columns.find((c) => c.table_name === table && c.column_name === column)?.udt_name;
       for (const [table, column] of [["users", "email"], ["pages", "handle"], ["pages", "previous_handle"], ["handles_reserved", "handle"], ["handles_held", "handle"]]) expect(type(table!, column!), `${table}.${column}`).toBe("citext");
       const times = columns.filter((c) => c.column_name.endsWith("_at"));
-      expect(times).toHaveLength(23);
+      expect(times).toHaveLength(24);
       for (const c of times) expect(c.data_type, `${c.table_name}.${c.column_name}`).toBe("timestamp with time zone");
       expect(type("pages", "draft")).toBe("jsonb");
     });
@@ -1330,6 +1330,106 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await everything(pia)).toEqual(was);
     });
 
+    // Issue 121: the live page rendered again as it is, by a renderer that makes another file of it.
+    const renderer = (who: Someone, of: string, made: Rendered | null, told: TellEdge = tell) => followRenderer(db, { pageId: who.page.id, userId: who.user.id, of, made }, told);
+
+    test("the live page rendered again by another renderer: with nothing made, the answer asks for the live revision itself; with it made, it is written as the same work with the same document and the same time, naming the image it is given, and pointed at, the page not stamped; recorded by nobody; the one it replaced is noted, once, for its file to go after a while; the version before is what it was, also asked from the replaced one", async () => {
+      const pia = await pageFor("again-a");
+      const a = await publish(pia);
+      await save(pia, "Second");
+      const b = await publish(pia, true);
+      // its own domain is told with its address
+      expect((await connectDomain(db, { pageId: pia.page.id, userId: pia.user.id, hostname: "links.again-a.com", at: { cloudflareId: "cf-again-a", status: "active", sslStatus: "active" } })).ok).toBe(true);
+      await db.execute(sql`update pages set updated_at = '2026-12-01T03:00:00Z' where id = ${pia.page.id}`);
+      const was = await everything(pia);
+      told.length = 0;
+      const asked = ok(await renderer(pia, b.id, null));
+      expect([asked.changed, asked.render?.revision.id, asked.render?.handle]).toEqual([false, b.id, "again-a"]);
+      expect([await everything(pia), told]).toEqual([was, []]);
+      const m = { ...rendered(b, "again-a", true), card: b.id };
+      const done = ok(await renderer(pia, b.id, m));
+      expect([done.changed, done.publication.live, done.publication.before?.id]).toEqual([true, { ...b, id: m.id, number: 3, htmlSha256: m.htmlSha256, card: b.id }, a.id]);
+      const now = await everything(pia);
+      expect(now.page).toEqual({ ...was.page, publishedRevisionId: m.id });
+      expect(now.revisions.slice(0, 2)).toEqual(was.revisions);
+      const [entry] = await db.select().from(auditLog).where(eq(auditLog.target, `page:${pia.page.id}`)).orderBy(desc(auditLog.id)).limit(1);
+      expect([now.entries.length - was.entries.length, entry!.userId, entry!.action, entry!.meta]).toEqual([1, null, "page.follow-renderer", { from: b.id, to: m.id }]);
+      expect(told.map((p) => [p.handle, p.domain, p.publishedRevisionId])).toEqual([["again-a", "links.again-a.com", m.id]]);
+      // the replaced one's file: not yet, then once
+      const mine = async () => (await filesToRemove(db)).filter((f) => f.pageId === pia.page.id);
+      expect(await mine()).toEqual([]);
+      await db.execute(sql`update replaced_files set replaced_at = now() - make_interval(mins => ${REPLACED_KEPT_MINUTES}::int, secs => 1) where revision_id = ${b.id}`);
+      expect(await mine()).toEqual([{ pageId: pia.page.id, revisionId: b.id }]);
+      await noteFileRemoved(db, b.id);
+      expect(await mine()).toEqual([]);
+      // asked again of the one replaced: another is live, nothing to do
+      const once = await everything(pia);
+      told.length = 0;
+      expect(ok(await renderer(pia, b.id, rendered(b, "again-a", true))).changed).toBe(false);
+      expect([await everything(pia), told]).toEqual([once, []]);
+      // the version before, asked by a tab that saw the replaced one live: the step it asked for, and then twice the same
+      expect(ok(await before(pia, b.id)).publication.live!.id).toBe(a.id);
+      expect(ok(await before(pia, b.id)).changed).toBe(false);
+      // B's work shown again is never the replaced one, whose file is gone: the newest of the work there
+      const b2 = await publish(pia, true);
+      expect(ok(await before(pia, b2.id)).publication.live!.id).toBe(m.id);
+    });
+
+    test("the live revisions at their address are the ones looked at: not a page never published, taken down or live at the address it left; and what does not fit is not written: made from another revision than the live one, for another address, with an image of another page's, or for someone else's page", async () => {
+      const pia = await pageFor("again-b"), never = await pageFor("again-never"), off = await pageFor("again-off"), astray = await pageFor("again-astray");
+      const a = await publish(pia);
+      await save(pia, "Second");
+      const b = await publish(pia);
+      await publish(off);
+      await unpublishPage(db, { pageId: off.page.id, userId: off.user.id });
+      const theirs = await publish(astray);
+      await claim(astray, "again-gone");
+      const ids = [pia, never, off, astray].map((w) => w.page.id), live = await livePages(db);
+      expect(ids.map((id) => live.includes(id))).toEqual([true, false, false, true]);
+      expect(live).toEqual([...live].sort());
+      expect((await liveRevisions(db, ids)).map((r) => [r.pageId, r.userId, r.live])).toEqual([[pia.page.id, pia.user.id, b]]);
+      expect(await liveRevisions(db, [])).toEqual([]);
+      const was = await everything(pia);
+      expect(ok(await renderer(pia, a.id, null))).toMatchObject({ changed: false, publication: { live: { id: b.id } } });
+      expect("render" in ok(await renderer(pia, a.id, null))).toBe(false);
+      for (const m of [rendered(a, "again-b"), rendered(b, "again-elsewhere"), rendered(theirs, "again-b")]) expect(await renderer(pia, b.id, m)).toMatchObject({ ok: false, reason: "moved" });
+      expect(await renderer(pia, b.id, { ...rendered(b, "again-b"), card: "not-an-id" })).toMatchObject({ ok: false, reason: "invalid" });
+      expect(await refusal(renderer(pia, b.id, { ...rendered(b, "again-b"), card: theirs.id }))).toMatch(/page_revisions_card_fk/);
+      expect(await followRenderer(db, { pageId: pia.page.id, userId: astray.user.id, of: b.id, made: null })).toMatchObject({ ok: false, reason: "not-found" });
+      // KV refusing inside undoes it all, the note of the file to remove included
+      expect(await refusal(renderer(pia, b.id, rendered(b, "again-b"), async () => { throw new Error("KV answered 500"); }))).toMatch(/KV answered 500/);
+      expect(await everything(pia)).toEqual(was);
+      expect(await db.select().from(replacedFiles).where(eq(replacedFiles.revisionId, b.id))).toEqual([]);
+    });
+
+    test("the owner's publish and a render of the live page wait for each other at the page's row: whichever comes first, the owner's work is what is live after both, and the render writes nothing over it", async () => {
+      for (const [first, handle] of [["publish", "again-p"], ["render", "again-r"]] as const) {
+        const pia = await pageFor(handle), a = await publish(pia);
+        await save(pia, "The owner's");
+        const held = await holding([pia.page.id]), ops = { publish: () => publish(pia), render: () => renderer(pia, a.id, rendered(a, handle)) };
+        const one = ops[first]();
+        await waiting(1);
+        const two = ops[first === "publish" ? "render" : "publish"]();
+        await waiting(2);
+        await held.release();
+        await Promise.all([one, two]);
+        const live = await liveOf(pia);
+        expect([live.document.links.newsletter!.title, (await revisionsOf(pia)).map((r) => r.work)], first).toEqual(["The owner's", first === "publish" ? [1, 2] : [1, 1, 3]]);
+        // the version before the owner's is the first work, by the revision that still has its file
+        const replaced = first === "render";
+        expect((await publicationOf(db, (await getPageByUser(db, pia.user.id))!)).before!.id === a.id).toBe(!replaced);
+      }
+    });
+
+    test("the nightly check's take-down of a page rendered again since it was asked about takes it down all the same: the links are the same", async () => {
+      const pia = await pageFor("again-down"), a = await publish(pia), m = rendered(a, "again-down");
+      ok(await renderer(pia, a.id, m));
+      const links = [{ slot: "shop", name: "Shop", url: "https://example.com/bad" }];
+      expect(ok(await takePageDown(db, { pageId: pia.page.id, by: "check", revision: a.id, links }, tell))).toMatchObject({ changed: true, publication: { status: "unpublished", live: null } });
+      expect((await entries(pia)).at(-1)).toEqual({ action: "page.take-down", meta: { by: "check", links, revision: m.id } });
+      expect(ok(await renderer(pia, m.id, rendered(m, "again-down")))).toMatchObject({ changed: false, publication: { status: "unpublished" } });
+    });
+
     test("two renders of the live work at one address at once take turns: the first is written, the second finds the page live there and writes nothing, its revision left unwritten", async () => {
       const pia = await pageFor("twice-x");
       const a = await publish(pia);
@@ -2179,6 +2279,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect((await connectDomain(db, { pageId: page.id, userId: user.id, hostname: "links.private-page.com", at: { cloudflareId: "cf-private", status: "pending", sslStatus: "pending_validation" } })).ok).toBe(true);
       expect(await claimQuestion(db, { userId: user.id, keySha256: "c".repeat(64) })).toBe(true);
       expect(await claimEmail(db, { userId: user.id, kind: "live", keySha256: null })).toBe(true);
+      await db.insert(replacedFiles).values({ revisionId: (await getPageByUser(db, user.id))!.publishedRevisionId! });
       for (const table of TABLES) {
         const [{ n }] = await rows<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`) as [{ n: number }];
         expect(n, `rows in ${table}, as the owner`).toBeGreaterThan(0);
@@ -2221,7 +2322,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         pageStatsDays: await tx.select().from(pageStatsDays),
         subscriptions: await tx.select().from(subscriptions),
         domains: await tx.select().from(domains),
-      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [], reports: [], handlesHeld: [], pageStatsDaily: [], pageStatsDays: [], subscriptions: [], domains: [] });
+        replacedFiles: await tx.select().from(replacedFiles),
+      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [], reports: [], handlesHeld: [], pageStatsDaily: [], pageStatsDays: [], subscriptions: [], domains: [], replacedFiles: [] });
 
       // changes: nothing to change
       expect(await asOutsider(async (tx) => [
@@ -2246,7 +2348,8 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         await tx.delete(pageStatsDays).returning({ day: pageStatsDays.day }),
         await tx.update(domains).set({ heldUntil: new Date(0) }).returning({ hostname: domains.hostname }),
         await tx.delete(domains).returning({ hostname: domains.hostname }),
-      ])).toEqual([[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []]);
+        await tx.delete(replacedFiles).returning({ id: replacedFiles.revisionId }),
+      ])).toEqual([[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []]);
 
       // inserts: refused by the row-level security check, not by a missing privilege
       const refusedBySecurity = /new row violates row-level security policy/;
@@ -2260,6 +2363,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await refusal(asOutsider((tx) => tx.insert(reports).values({ pageId: page.id, reason: "other", text: "" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(handlesHeld).values({ handle: "intruder", heldUntil: new Date() })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(domains).values({ hostname: "intruder.com", heldUntil: new Date() })))).toMatch(refusedBySecurity);
+      expect(await refusal(asOutsider((tx) => tx.insert(replacedFiles).values({ revisionId: randomUUID() })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(pageStatsDaily).values({ pageId: page.id, day: "2026-12-08", slotId: "", device: "phone", referrerHost: "intruder.example", count: 1 })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(pageStatsDays).values({ day: "2026-12-08" })))).toMatch(refusedBySecurity);
 

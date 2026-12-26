@@ -85,7 +85,7 @@ the caller emails only when it changed something.
 | | By the nightly check | By the admin |
 |---|---|---|
 | Given | the revision whose links it asked about, and the ones Web Risk listed | the admin's account and one of four reasons |
-| Changes nothing when | another revision is live (its owner published in between: that publish asked about its links), or none | the page is held already |
+| Changes nothing when | another revision is live (its owner published in between: that publish asked about its links), or none; *since issue 121*, not when it is the same work rendered again since, whose links are the same | the page is held already |
 | On a page not live | nothing | held all the same (its owner may have unpublished it a moment ago: the hold is what matters) |
 | On a page the check took down | (nothing: not live) | held from now on, for the admin's reason |
 | Its owner publishes again | as soon as the link is changed: every publish asks Web Risk | not until the admin allows it |
@@ -181,6 +181,11 @@ queries, the world outside and a mailer as the pipeline's are.
   days, waiting }`. On a server that does not count (no token) the others run, the log says so, and
   the route answers 503; a counts' part that stops is logged, and 500. The same route with
   `?day=YYYY-MM-DD` and the same secret counts that day alone (ADR 0018, Decision 7).
+- *Issue 121:* **the live pages rendered again, after everything else** (the emails and the question
+  included): each one this server would render otherwise than it is, 300 a run at most, and the files those
+  rendered before replaced removed (`publishing/again.ts`; [ADR 0014](0014-publish-pipeline.md), "What issue
+  121 adds"). Its numbers are the answer's `renders`; when it stops, 500, after the others. The same route
+  with `?render` and the same secret does that alone, for a change that cannot wait for the night.
 - **Its time.** `maxDuration` 300 s, which Vercel allows on every plan with fluid compute (read on
   7 December 2026: "Configuring Maximum Duration for Vercel Functions"); the job starts a piece of
   work only during its first 270 s (`NIGHTLY.startMs`), so that the longest one piece can take (a

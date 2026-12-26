@@ -297,8 +297,9 @@ take the contract, which would also bring it the typefaces' table.
   (Decision 14). Until a limit exists, a flood of beacons costs a Worker request each (plan §6.5:
   about $0.30 a million beyond the plan's), a data point and a log line each, and nothing else.
 
-A page published before item 15 is not rendered again (issue 121): it carries no ids, its policy
-allows no request, and it sends nothing until its page is published again.
+A page published before item 15 carries no ids, its policy allows no request, and it sends nothing until
+its page is published again, or, *since issue 121*, until the nightly job renders it again
+([ADR 0014](0014-publish-pipeline.md), "What issue 121 adds").
 
 ## Decision 14: a beacon from a browser is one data point in Analytics Engine; a bot's is nothing (item 16)
 

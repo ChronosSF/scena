@@ -14,8 +14,9 @@
 // called without a session writes nothing; two tabs, the last write wins, and the tab that lost
 // says so; another device learns it has fallen behind when it is looked at again; signing in
 // where the account has another version sets the work here aside and asks which to keep; switching
-// devices back and forth opens the newer version quietly; the top bar with the indicator's words
-// at the widths between a phone and a wide window, and its centre still between Saving… and Saved.
+// devices back and forth opens the newer version quietly; the top bar with the indicator's words,
+// and signed out, on four phones' widths and from there to a wide window, and its centre still
+// between Saving… and Saved.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +25,7 @@ import type { PageDocument } from "@scena/scene";
 import { LATER_KEY } from "../apps/web/address/messages.ts";
 import { NOTICES, REFUSED_LEAD, WORDS } from "../apps/web/drafts/messages.ts";
 import { sleep, type Browser, type Page } from "./cdp.ts";
-import { input, runMark, settled } from "./checks.ts";
+import { PHONES, TOP_BAR, fitsPhone, input, runMark, settled, type TopBar } from "./checks.ts";
 import type { Stack } from "./stack.ts";
 
 export interface AutosaveRun {
@@ -86,11 +87,6 @@ const COUNT_DIALOGS = `window.__dialogs = { most: 0, seen: [] }; new MutationObs
 /** What the studio's live region said, from now: each text it took. */
 export const HEAR = `(() => { window.__heard = []; new MutationObserver(() => { const t = document.getElementById("announce").textContent; if (t) window.__heard.push(t); })
   .observe(document.getElementById("announce"), { childList: true, characterData: true, subtree: true }); })()`;
-
-/** Where the top bar's three groups are: whether they keep apart, and whether anything runs off the side. */
-const TOP_BAR = `(() => { const boxes = (s) => [...document.querySelector(s).children].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 1);
-  const a = boxes(".bar-start"), c = boxes(".bar-center"), e = boxes(".bar-end"), l = (b) => Math.min(...b.map((r) => r.left)), r = (b) => Math.max(...b.map((r) => r.right));
-  return { over: document.documentElement.scrollWidth - innerWidth, apart: l(c) >= r(a) && l(e) >= r(c) }; })()`;
 
 /** A person's page as the database has it (accountPeople, pageOf). */
 export type Stored = {
@@ -158,7 +154,16 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
   const toStudio = async (p: Person) => { await p.page.goto(`${origin}/studio`); await studioReady(p); };
   const notice = (p: Person) => p.page.eval<Notice | null>(NOTICE_NOW);
   const place = (p: Person) => p.page.eval<Place>(PLACE);
-  const topBar = (p: Person) => p.page.eval<{ over: number; apart: boolean }>(TOP_BAR);
+  const topBar = (p: Person) => p.page.eval<TopBar>(TOP_BAR);
+  /** The top bar as it is on each of the phones it is held at, which leaves the window at the last. */
+  const onPhones = async (p: Person) => {
+    const bars: Record<number, TopBar> = {};
+    for (const width of PHONES) {
+      await p.page.send("Emulation.setDeviceMetricsOverride", { width, height: 812, deviceScaleFactor: 1, mobile: true });
+      bars[width] = await settled(() => topBar(p), (now, before) => JSON.stringify(now) === JSON.stringify(before), 3000);
+    }
+    return bars;
+  };
   const dialogs = (p: Person) => p.page.eval<{ most: number; seen: string[] }>(`window.__dialogs || { most: -1, seen: [] }`);
   /** What the live region said since HEAR was put in. */
   const heard = (p: Person) => p.page.eval<string[]>(`window.__heard || []`);
@@ -296,11 +301,11 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
     return { code: () => codeFor(address, seen).finally(() => sentAt.set(address, Date.now())) };
   };
   return { db, sql, newAddress, person, counted, studioReady, toStudio, where, indicator, indicatorAt, announced, actionsSent, savesSent, titleIn, savedHere, pageOf, stored, revisionsOf, saveElsewhere, forgetAttempts, savedAs,
-    signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument, notice, place, topBar, dialogs, heard, toast, aside, focused, pressBeside, nextCode, errors, done };
+    signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument, notice, place, topBar, onPhones, dialogs, heard, toast, aside, focused, pressBeside, nextCode, errors, done };
 }
 
 export async function autosaveChecks({ chrome, origin, stack, check, out }: AutosaveRun): Promise<void> {
-  const { sql, newAddress, person, studioReady, where, indicator, indicatorAt, announced, actionsSent, savesSent, titleIn, savedHere, pageOf, signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument, errors, done } = accountPeople({ chrome, origin, stack });
+  const { sql, newAddress, person, studioReady, where, indicator, indicatorAt, announced, actionsSent, savesSent, titleIn, savedHere, pageOf, signIn, chooseDesk, typeTitle, viaHome, backAndForward, sameDocument, topBar, errors, done } = accountPeople({ chrome, origin, stack });
   type Person = Awaited<ReturnType<typeof person>>;
 
   try {
@@ -596,24 +601,22 @@ export async function autosaveChecks({ chrome, origin, stack, check, out }: Auto
     if (cameBackTo.dialog) await leePhone.keys.clickOn(CLOSE_DIALOG);
 
     // ── the top bar with the indicator's words ────────────────────────────────────────────
-    // Signed in, at a phone's width and between 900 px and a wide window, editing and
-    // previewing, with the indicator in its longest words on a ready-made scene ("Changed
-    // elsewhere", the phone above) and on a canvas of one's own ("Saved in this browser").
-    const BAR = `(() => { const boxes = (sel) => [...document.querySelector(sel).children].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 1);
-      const s = boxes(".bar-start"), c = boxes(".bar-center"), e = boxes(".bar-end"), i = document.querySelector(".bar [data-save]");
-      const left = (b) => Math.min(...b.map((r) => r.left)), right = (b) => Math.max(...b.map((r) => r.right)), box = i ? i.getBoundingClientRect() : null;
-      return { startToCentre: Math.round(left(c) - right(s)), centreToEnd: Math.round(left(e) - right(c)), over: document.documentElement.scrollWidth - innerWidth,
-        shown: !!box && box.width > 1 && box.right <= innerWidth, words: !!i && !!i.querySelector(".save-words") && getComputedStyle(i.querySelector(".save-words")).display !== "none" }; })()`;
-    type Bar = { startToCentre: number; centreToEnd: number; over: number; shown: boolean; words: boolean };
+    // On phones and between 900 px and a wide window, editing and previewing: signed in, with the
+    // indicator in its longest words, a warning, on a ready-made scene, Publish beside it ("Changed
+    // elsewhere", the phone above), and on a canvas of one's own ("Saved in this browser"); and
+    // signed out, where the indicator is a check a phone has no room for.
+    const SHOWN = `(() => { const i = document.querySelector(".bar [data-save]"), box = i.getBoundingClientRect(), words = i.querySelector(".save-words"), wide = (s) => { const e = document.querySelector(s); return !!e && e.getBoundingClientRect().width > 1; };
+      return { shown: box.width > 1 && box.right <= innerWidth, words: !!words && getComputedStyle(words).display !== "none", person: wide('.bar [data-ui="account-link"]'), mark: wide(".bar .brand-mark") }; })()`;
+    type Bar = TopBar & { shown: boolean; words: boolean; person: boolean; mark: boolean };
     const bars: ({ who: string; view: string; width: number } & Bar)[] = [];
     const measure = async (p: Person, who: string) => {
       for (const view of ["edit", "preview"]) {
         await p.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
         await p.keys.clickOn(`[data-ui="view-${view}"]`);
-        for (const width of [375, 900, 1024, 1180, 1200, 1280, 1366, 1440]) {
-          await p.page.send("Emulation.setDeviceMetricsOverride", { width, height: width === 375 ? 812 : 900, deviceScaleFactor: 1, mobile: width === 375 });
+        for (const width of [...PHONES, 900, 1024, 1180, 1200, 1280, 1366, 1440]) {
+          await p.page.send("Emulation.setDeviceMetricsOverride", { width, height: width < 900 ? 812 : 900, deviceScaleFactor: 1, mobile: width < 900 });
           // laid out again at the new width: asked until two readings agree
-          bars.push({ who, view, width, ...(await settled(() => p.page.eval<Bar>(BAR), (now, before) => JSON.stringify(now) === JSON.stringify(before), 3000)) });
+          bars.push({ who, view, width, ...(await settled(async () => ({ ...(await topBar(p)), ...(await p.page.eval<Omit<Bar, keyof TopBar>>(SHOWN)) }), (now, before) => JSON.stringify(now) === JSON.stringify(before), 3000)) });
         }
       }
       await p.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -625,10 +628,13 @@ export async function autosaveChecks({ chrome, origin, stack, check, out }: Auto
     await shared.keys.clickOn('[data-ui="reset-blank"]');
     await indicatorAt(shared, "own-scene");
     await measure(shared, "saved in this browser");
-    const wide = (b: (typeof bars)[number]) => b.width >= 1180;
-    check("the top bar with the save indicator, signed in, at 375 px and from 900 to 1440 px, editing and previewing: its groups keep apart, nothing runs off, and the words show where there is room",
-      bars.length === 32 && bars.every((b) => b.startToCentre >= 0 && b.centreToEnd >= 0 && b.over <= 0 && b.shown && b.words === wide(b)),
-      bars.map((b) => `${b.who} ${b.view} ${b.width}: ${b.startToCentre}/${b.centreToEnd}${b.over > 0 ? ` over ${b.over}` : ""}${b.shown ? "" : " hidden"}${b.words ? " words" : ""}`).join(", "));
+    await measure(visitor, "signed out");
+    const phones = bars.filter((b) => b.width < 900), others = bars.filter((b) => b.width >= 900), nobody = (b: (typeof bars)[number]) => b.who === "signed out";
+    const said = (some: typeof bars) => some.map((b) => `${b.who} ${b.view} ${b.width}: ${b.start}/${b.end}${b.over > 0 ? ` over ${b.over}` : ""}${b.covered.length ? ` covered: ${b.covered.join(" ")}` : ""}${b.shown ? "" : " hidden"}${b.words ? " words" : ""}${b.person ? " person" : ""}${b.mark ? "" : " no mark"}`).join(", ");
+    check("the top bar with the save indicator, signed in and signed out, from 900 to 1440 px, editing and previewing: its groups keep apart, nothing runs off, and the indicator's words show where there is room",
+      others.length === 42 && others.every((b) => b.apart && b.over <= 0 && b.shown && b.mark && b.words === (b.width >= 1180 && !nobody(b)) && b.person === !nobody(b)), said(others));
+    check("the top bar on phones of 375, 360, 344 and 320 px, signed in (Publish in it, the indicator a warning; and on drawings of one's own) and signed out, editing and previewing: its groups 8 px apart or more, nothing off the side, every control its own under a press on its middle; the person icon in it at 375 px and at none narrower, the product mark down to 344 px",
+      phones.length === 24 && phones.every((b) => fitsPhone(b) && b.shown === !nobody(b) && !b.words && b.person === (b.width === 375 && !nobody(b)) && b.mark === (b.width >= 344)), said(phones));
 
     // "Saving…" and "Saved" take turns at every save: the centre group, Edit and Preview, must
     // not move between them. At the narrowest width with words, and at 1440 px with the address

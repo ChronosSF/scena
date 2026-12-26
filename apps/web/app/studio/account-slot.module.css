@@ -2,13 +2,16 @@
    (AccountSlot.tsx), among the studio's own; this styles the address the account page's link
    shows. As the window narrows the address goes first, the person icon in its place, then the
    words give way to the icon, and on a phone Sign out gives way to the person icon, whose account
-   page has it (the studio's hide-narrow). At which widths is the studio's to say, since it depends on what its
-   bar holds: AccountSlot.tsx gives the address and the words the studio's two class names for that
-   (studio.css, "account-wide" and "account-words"), and nothing here names a width. A screen reader
-   hears who is signed in, and each control's name, at every width. */
-.account { display: inline-flex; align-items: center; gap: var(--ui-1); min-width: 0; }
-/* the address as sheet W draws it: the link's words, underlined; a long one cut short */
+   page has it (the studio's hide-narrow), and that one, on the narrowest, to More (sheet AL). At which
+   widths is the studio's to say, since it depends on what its bar holds: AccountSlot.tsx gives each the
+   studio's class name for that (studio.css, "account-wide" and the others), and nothing here names a
+   width. A screen reader hears who is signed in, and each control's name, at every width. */
+/* No box of the slot's own, nor of Sign out's form: its controls stand in the bar's row, the bar's gap
+   between them, and one that has given way leaves no gap behind it. */
+.account, .account > form { display: contents; }
+/* the address as sheet W draws it: the link's words, underlined; a long one cut short, at 18 of Inter's
+   zeros, in px so that the bar does not move as Inter arrives (sheet AL) */
 .who {
-  max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 151px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   text-decoration: underline; text-underline-offset: 2px;
 }

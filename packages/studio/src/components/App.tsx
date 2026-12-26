@@ -32,8 +32,10 @@ export interface StudioProps {
    * `account-words`, as a direct child of it next to its icon. Neither is shown where the bar
    * is too narrow, so each control needs a name of its own (an `aria-label`). A link or a button
    * whose words are `account-wide` shows its icon only where they are not shown. A control the bar
-   * has room for on an ample window alone is `account-ample`: below 1024 px it is not shown, and the
-   * host offers it in More (`menu`) instead.
+   * has room for on an ample window alone is `account-ample`, and one it has room for down to an
+   * ordinary phone `account-phone`: below 1024 px, and below 372 px, it is not shown, and the host
+   * offers it in More (`menu`) instead. A box around the controls is best none (`display: contents`),
+   * so that one that is not shown leaves no gap.
    */
   account?: ReactNode;
   /**

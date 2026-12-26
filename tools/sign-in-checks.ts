@@ -20,7 +20,7 @@ import { CODE, NOTICES, SEND } from "../apps/web/auth/messages.ts";
 import { sessionCookie } from "../apps/web/auth/cookie.ts";
 import { sleep, type Browser, type Cookie, type Page } from "./cdp.ts";
 import { putPickerOff } from "./autosave-checks.ts";
-import { input, runMark, settled } from "./checks.ts";
+import { PHONES, TOP_BAR, fitsPhone, input, runMark, settled, type TopBar } from "./checks.ts";
 import type { Stack } from "./stack.ts";
 
 export interface SignInRun {
@@ -98,14 +98,15 @@ export async function signInChecks({ chrome, origin, stack, google, check, out }
 
   /** A new visitor in the studio: the desk chosen, and the newsletter's title typed. */
   async function editInStudio(p: Person, title: string): Promise<void> {
+    /** Presses what matches once it is there and still, however long the machine takes over it. */
+    const press = async (selector: string) => { await p.keys.stillCenter(selector, 10_000); await p.keys.clickOn(selector); };
     await p.page.goto(`${origin}/studio`);
     await studioReady(p);
-    await p.keys.clickOn('[data-ui="empty-scenes"]');
-    await sleep(800);
-    await p.keys.clickOn('dialog.picker [data-scene="desk"] [data-ui="scene-use"]');
-    await sleep(400);
-    await p.keys.clickOn('[data-link-row="newsletter"] .layer-main');
-    await p.keys.clickOn('#inspector [name="link-title"]');
+    await press('[data-ui="empty-scenes"]');
+    await press('dialog.picker[open] [data-scene="desk"] [data-ui="scene-use"]');
+    await settled(() => p.page.eval<boolean>(`!document.querySelector("dialog.picker[open]")`), (closed) => closed, 10_000);
+    await press('[data-link-row="newsletter"] .layer-main');
+    await press('#inspector [name="link-title"]');
     await p.keys.keyWith("a", "KeyA", 2, 65);
     // typed, and the sign-in link pressed at once: the studio's autosave waits a moment after
     // the last change, and the way out must not lose that change
@@ -532,8 +533,14 @@ export async function signInChecks({ chrome, origin, stack, google, check, out }
     check("at 375 px a field's type is 16 px, under which iOS zooms into the field", !!small && small.type === "16px", small?.type);
     await phone.page.goto(`${origin}/studio`);
     await studioReady(phone);
-    const phoneBar = await phone.page.eval<any>(`({ wide: document.documentElement.scrollWidth, account: !!document.querySelector('[data-ui="account"]'), label: (document.querySelector('[data-ui="sign-out"]') || {}).textContent })`);
-    check("at 375 px the studio fits the screen with the account slot in its top bar, signed in", phoneBar.wide <= 375 && phoneBar.account && phoneBar.label === "Sign out", phoneBar);
+    const phoneBars: Record<number, TopBar & { account: boolean; label: string }> = {};
+    for (const width of PHONES) {
+      await phone.page.send("Emulation.setDeviceMetricsOverride", { width, height: 812, deviceScaleFactor: 1, mobile: true });
+      phoneBars[width] = await settled(() => phone.page.eval<(typeof phoneBars)[number]>(`({ ...${TOP_BAR}, account: !!document.querySelector('[data-ui="account"]'), label: (document.querySelector('[data-ui="sign-out"]') || {}).textContent })`),
+        (now, before) => JSON.stringify(now) === JSON.stringify(before), 3000);
+    }
+    check("at 375, 360, 344 and 320 px the studio fits the screen with the account slot in its top bar, signed in, the bar's groups 8 px apart or more and every control its own under a press",
+      Object.values(phoneBars).every((b) => fitsPhone(b) && b.account && b.label === "Sign out"), phoneBars);
     writeFileSync(join(out, "web-sign-in-375.png"), await newPhone.page.screenshot());
 
     // Between a phone and a wide window, signed in: the bar's three groups keep clear of each
@@ -541,11 +548,8 @@ export async function signInChecks({ chrome, origin, stack, google, check, out }
     // window has room for it, and gives way before the studio's own controls do.
     await bo.page.goto(`${origin}/studio`);
     await studioReady(bo);
-    const BAR = `(() => { const boxes = (sel) => [...document.querySelector(sel).children].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 1);
-      const s = boxes(".bar-start"), c = boxes(".bar-center"), e = boxes(".bar-end"), who = document.querySelector('[data-ui="account-link"] span');
-      const left = (b) => Math.min(...b.map((r) => r.left)), right = (b) => Math.max(...b.map((r) => r.right));
-      return { startToCentre: Math.round(left(c) - right(s)), centreToEnd: Math.round(left(e) - right(c)), over: document.documentElement.scrollWidth - innerWidth, address: !!who && getComputedStyle(who).display !== "none" }; })()`;
-    const bars: { view: string; width: number; startToCentre: number; centreToEnd: number; over: number; address: boolean }[] = [];
+    const BAR = `(() => { const who = document.querySelector('[data-ui="account-link"] span'); return { ...${TOP_BAR}, address: !!who && getComputedStyle(who).display !== "none" }; })()`;
+    const bars: (TopBar & { view: string; width: number; address: boolean })[] = [];
     for (const view of ["edit", "preview"]) {
       await bo.keys.clickOn(`[data-ui="view-${view}"]`);
       for (const width of [900, 1024, 1280, 1366, 1440]) {
@@ -556,8 +560,8 @@ export async function signInChecks({ chrome, origin, stack, google, check, out }
     }
     const at = (view: string, width: number) => bars.find((b) => b.view === view && b.width === width)!;
     check("from 900 px up the studio's top bar keeps its groups apart with the account slot in it, editing and previewing, and shows the address only where there is room",
-      bars.every((b) => b.startToCentre >= 0 && b.centreToEnd >= 0 && b.over <= 0) && at("edit", 1440).address && !at("edit", 1366).address && !at("preview", 900).address,
-      bars.map((b) => `${b.view} ${b.width}: ${b.startToCentre}/${b.centreToEnd}${b.over > 0 ? ` over ${b.over}` : ""}${b.address ? " address" : ""}`).join(", "));
+      bars.every((b) => b.apart && b.over <= 0) && at("edit", 1440).address && !at("edit", 1366).address && !at("preview", 900).address,
+      bars.map((b) => `${b.view} ${b.width}: ${b.start}/${b.end}${b.over > 0 ? ` over ${b.over}` : ""}${b.address ? " address" : ""}`).join(", "));
     await bo.keys.clickOn('[data-ui="view-edit"]');
 
     // A dev server's hot reload refuses the other host name above (Next.js's allowedDevOrigins);

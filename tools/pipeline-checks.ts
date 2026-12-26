@@ -60,7 +60,7 @@ import { asPublished } from "../apps/web/publishing/rules.ts";
 import { repoRoot, sleep, type Browser, type Page } from "./cdp.ts";
 import { FIELD } from "./address-checks.ts";
 import { accountPeople, type Stored } from "./autosave-checks.ts";
-import { answerHere, CLIPBOARD_HERE, dataBlock, facesOf, idsIn, input, isFace, originOf, pngSize, settled } from "./checks.ts";
+import { answerHere, CLIPBOARD_HERE, dataBlock, facesOf, fitsPhone, idsIn, input, isFace, originOf, pngSize, settled } from "./checks.ts";
 import type { Stack } from "./stack.ts";
 import { POINTER_KEPT, PUBLIC_HOST, type Answer, type PublishingHere } from "./stand-ins.ts";
 import { FONTS_DIR } from "./typefaces.ts";
@@ -85,7 +85,7 @@ const BUTTON_NOW = `(() => { const b = document.querySelector('[data-ui="publish
     dimmed: getComputedStyle(b).opacity === "0.45", box: [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 2) / 2).join(" ") }; })()`;
 
 /** Where each part of the top bar's end is, and whether Export is the primary and in the bar at all. */
-const BAR_NOW = `(() => { const e = document.querySelector(".bar-end"); const parts = [...e.children].filter((c) => c.getBoundingClientRect().width > 0);
+const BAR_NOW = `(() => { const e = document.querySelector(".bar-end"); const parts = [...e.children].flatMap((c) => (getComputedStyle(c).display === "contents" ? [...c.children] : [c])).filter((c) => c.getBoundingClientRect().width > 0);
   const x = document.querySelector('[data-ui="export"]'), xs = x && getComputedStyle(x);
   return { parts: parts.map((c) => { const r = c.getBoundingClientRect(); return (c.dataset.ui || c.className.split(" ")[0] || c.tagName) + "@" + [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 2) / 2).join(","); }),
     exportShown: !!x && xs.display !== "none", exportPrimary: !!x && x.classList.contains("btn-primary"), primaries: document.querySelectorAll(".bar .btn-primary").length,
@@ -826,7 +826,8 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
       { items, viewed, label: MENU.view });
 
     // ── a phone ───────────────────────────────────────────────────────────────────────────
-    await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+    const atPhone = () => pia.page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+    await atPhone();
     await toStudio(pia);
     const phoneButton = await faceIs(pia, "published"), phoneBar = await bar(pia);
     await pia.keys.clickOn('[data-ui="more"]');
@@ -871,28 +872,31 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
       const ui = await pia.page.eval<string>(`document.activeElement.dataset.ui || ""`);
       byKeys.push([ui, (await pia.page.call<boolean[]>(WHOLE, [ui]))[0]!]);
     }
-    await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
+    await atPhone();
     await closeShown(pia);
-    const phoneTop = await h.topBar(pia);
+    const phoneTop = await h.onPhones(pia);
     // the other two faces: the work changed, then a publish held on its way
     await pia.page.call(`(title) => { sceneStudio.store.change(({ page }) => { page.links.newsletter.title = title; }); }`, "Changed on the phone");
-    const phonePublish = await faceIs(pia, "publish");
+    await atPhone();
+    const phonePublish = await faceIs(pia, "publish"), phoneTopPublish = await h.onPhones(pia);
+    await atPhone();
     await savedAs(pia, piaAddress, "Changed on the phone");
     await forgetAttempts(piaAddress);
     await pia.page.eval(HOLD_PUBLISH);
     await pia.keys.clickOn('[data-ui="publish"]');
     await settled(() => pia.page.eval<number>(`window.__heldPublish`), (n) => n > 0, 10_000);
-    const phonePublishing = await faceIs(pia, "publishing"), phoneTopPublishing = await h.topBar(pia);
+    const phonePublishing = await faceIs(pia, "publishing"), phoneTopPublishing = await h.onPhones(pia);
+    await atPhone();
     await pia.page.eval(`window.__letItGo()`);
     await settled(() => shown(pia), (d) => !!d, 15_000);
     await closeShown(pia);
-    check("on a phone Publish keeps its word, without its icon, in one slot across its faces (the middle one keeps the word Publish, dimmed), the top bar's groups apart; Export is not in the bar but in the More menu, after Import; \"Your page is live\" is within the screen, nothing off its sides, at 375 by 812 all of it on the screen, and at 375 by 667, where it is taller than the screen, it scrolls, all of it reached by touch and by the keyboard, Done and View page included",
+    check("on a phone Publish keeps its word, without its icon, in one slot across its faces (the middle one keeps the word Publish, dimmed), the top bar's groups 8 px apart or more in each and every control its own under a press, at 375, 360, 344 and 320 px; Export is not in the bar but in the More menu, after Import; \"Your page is live\" is within the screen, nothing off its sides, at 375 by 812 all of it on the screen, and at 375 by 667, where it is taller than the screen, it scrolls, all of it reached by touch and by the keyboard, Done and View page included",
       phoneButton?.words === BUTTON.published && !phoneButton.icon && phonePublish?.words === BUTTON.publish && !phonePublish.icon && phonePublishing?.words === BUTTON.publish && phonePublishing.dimmed
-      && phoneButton.box === phonePublish.box && phonePublish.box === phonePublishing.box && phoneTop.apart && phoneTop.over <= 0 && phoneTopPublishing.apart
+      && phoneButton.box === phonePublish.box && phonePublish.box === phonePublishing.box && [phoneTop, phoneTopPublish, phoneTopPublishing].every((bars) => Object.values(bars).every(fitsPhone))
       && !phoneBar.exportShown && phoneBar.over <= 0 && phoneItems.indexOf("menu-export") === phoneItems.indexOf("menu-import") + 1 && !!phoneLive?.inside
       && !!short?.inside && short.scrolls && short.overflow === "auto" && short.top === 0 && !footFirst.every(Boolean) && byTouch.every(Boolean)
       && JSON.stringify(byKeys) === JSON.stringify([["live-address", true], ["live-copy", true], ["live-done", true], ["live-view", true]]),
-      { phoneButton, phonePublish, phonePublishing, phoneTop, phoneBar, phoneItems, inside: phoneLive?.inside, short, footFirst, byTouch, byKeys });
+      { phoneButton, phonePublish, phonePublishing, phoneTop, phoneTopPublish, phoneTopPublishing, phoneBar, phoneItems, inside: phoneLive?.inside, short, footFirst, byTouch, byKeys });
     await pia.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 
     // ── a request that tries to turn the badge off ────────────────────────────────────────

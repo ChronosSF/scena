@@ -6,14 +6,14 @@
 // for time.
 //
 // What is checked, in order: the way to the page in the studio's top bar, at 1440 px with its word,
-// at 1024 px its icon alone, and below that in More; the page of an account whose page is not
-// published; the Free account's page while the SQL API does not answer (the warning line, the days
-// the database holds), then as it is: "the numbers match the rollup" (each day before the seam as the
-// job counted it, today's from the SQL API, a point of a day already counted not counted twice), the
-// range held to seven days whatever the address asks, the locks, the "With Pro" line, no Pro list and
-// none asked of the SQL API; the days as a table and back, with JavaScript and without; the readout
-// by the pointer and by the keyboard; a Pro account's page at 7 and 30 days, its three lists, and
-// the readout up at 30 days when Back brings 7 days; no view yet; signed out; at 375 px, at 200% zoom, in dark, with reduced motion and in forced colours; and
+// at 1024 px its icon alone, and below that in More, and below 372 px the way to the account page there
+// too, followed by the keyboard; the page of an account whose page is not published; the Free account's
+// page while the SQL API does not answer (the warning line, the days the database holds), then as it
+// is: "the numbers match the rollup" (each day before the seam as the job counted it, today's
+// from the SQL API, a point of a day already counted not counted twice), the range held to seven days
+// whatever the address asks, the locks, the "With Pro" line, no Pro list and none asked of the SQL API;
+// the days as a table and back, with JavaScript and without; the readout by the pointer
+// and by the keyboard; a Pro account's page at 7 and 30 days, its three lists, and the readout up at 30 days when Back brings 7 days; no view yet; signed out; at 375 px, at 200% zoom, in dark, with reduced motion and in forced colours; and
 // no error logged.
 
 import { writeFileSync } from "node:fs";
@@ -22,9 +22,10 @@ import { publicUrl } from "@scena/scene";
 import { dayAfter, daysOf } from "../apps/web/stats/analytics.ts";
 import { PLAN } from "../apps/web/billing/messages.ts";
 import { STATS, n, readoutDay, readoutSaid, tableDay } from "../apps/web/stats/messages.ts";
+import { ACCOUNT } from "../apps/web/account/messages.ts";
 import { axeLooks, keys, type AxeFinding } from "./a11y.ts";
 import type { accountPeople } from "./autosave-checks.ts";
-import { settled } from "./checks.ts";
+import { TOP_BAR, settled, type TopBar } from "./checks.ts";
 import type { Point, StandIns } from "./outside.ts";
 
 type People = ReturnType<typeof accountPeople>;
@@ -82,12 +83,11 @@ const SEEN_NOW = `(() => { const q = (s) => document.querySelector(s), t = (s) =
     back: t("main > div:last-child a"),
     inside: document.documentElement.scrollWidth <= innerWidth && [...main.querySelectorAll("*")].every((e) => { const b = e.getBoundingClientRect(); return b.width === 0 || (b.left >= -0.5 && b.right <= innerWidth + 0.5); }) }; })()`;
 
-/** The Stats link in the top bar, and More's items, as a person sees them. */
+/** The Stats link in the top bar, as a person sees it, and whether the account page's is there; and More's items. */
+interface StatsBar extends TopBar { shown: boolean; person: boolean; icon: boolean; words: string; name: string; href: string }
 const BAR_NOW = `(() => { const s = document.querySelector('[data-ui="stats-link"]'), shown = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).display !== "none";
-  const boxes = (sel) => [...document.querySelector(sel).children].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 1);
-  const left = (b) => Math.min(...b.map((r) => r.left)), right = (b) => Math.max(...b.map((r) => r.right));
-  return { shown: shown(s), icon: shown(s && s.querySelector("svg")), words: shown(s && s.querySelector("span")) ? s.querySelector("span").textContent : "", name: s ? s.getAttribute("aria-label") : "", href: s ? s.getAttribute("href") : "",
-    apart: left(boxes(".bar-center")) - right(boxes(".bar-start")) >= 0 && left(boxes(".bar-end")) - right(boxes(".bar-center")) >= 0, over: document.documentElement.scrollWidth - innerWidth }; })()`;
+  return { ...${TOP_BAR}, shown: shown(s), person: shown(document.querySelector('[data-ui="account-link"]')), icon: shown(s && s.querySelector("svg")), words: shown(s && s.querySelector("span")) ? s.querySelector("span").textContent : "", name: s ? s.getAttribute("aria-label") : "", href: s ? s.getAttribute("href") : "" }; })()`;
+const MORE_NOW = `[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((i) => i.dataset.ui + " " + i.textContent)`;
 
 export async function statsChecks({ origin, check, out, h, stand, countDay, free, day, quiet, publishPro }: StatsRun): Promise<void> {
   const seen = (p: Person) => p.page.eval<Seen | null>(SEEN_NOW);
@@ -119,33 +119,53 @@ export async function statsChecks({ origin, check, out, h, stand, countDay, free
   const proHandle = `st-pro-${Date.now().toString(36)}`;
   let bar: Record<string, unknown> = {}, notPublished: { seen: Seen | null; asked: number } | null = null;
   const pro = await publishPro(proHandle, async (p) => {
-    const widths: Record<number, any> = {};
-    for (const width of [1440, 1024, 375]) {
-      await p.page.send("Emulation.setDeviceMetricsOverride", { width, height: width === 375 ? 812 : 900, deviceScaleFactor: width === 375 ? 2 : 1, mobile: width === 375 });
-      widths[width] = await settled(() => p.page.eval<any>(BAR_NOW), (now, before) => JSON.stringify(now) === JSON.stringify(before), 3000);
+    const widths: Record<number, StatsBar> = {}, more: Record<number, string[]> = {};
+    const reached = (path: string) => settled(() => p.page.eval<string>(`location.pathname`).catch(() => ""), (at) => at === path, 10_000);
+    const onMore = () => settled(() => p.page.eval<string[]>(MORE_NOW), (items) => items.length > 0);
+    // where the bar has no room for one of the two, More has it: on each side of the two widths, and on the phones between them
+    for (const width of [1440, 1024, 1023, 375, 372, 371, 360]) {
+      await p.page.send("Emulation.setDeviceMetricsOverride", { width, height: width < 900 ? 812 : 900, deviceScaleFactor: 1, mobile: width < 900 });
+      widths[width] = await settled(() => p.page.eval<StatsBar>(BAR_NOW), (now, before) => JSON.stringify(now) === JSON.stringify(before), 3000);
+      await p.keys.clickOn('[data-ui="more"]');
+      more[width] = await onMore();
+      await p.keys.keyWith("Escape", "Escape", 0, 27);
+      await settled(() => p.page.eval<boolean>(`!document.querySelector('[role="menu"]')`), (gone) => gone, 3000);
     }
-    // where the bar has no room, More has it
+    // the account page by the keyboard alone, from More, which has the focus back as its menu closes; then the stats page, by a press
+    await p.keys.pressEnter();
+    await onMore();
+    const focusOn = () => p.page.eval<string>(`document.activeElement?.dataset.ui || ""`);
+    for (let i = 0; i < more[360]!.length && (await focusOn()) !== "menu-account"; i++) await p.keys.keyWith("ArrowDown", "ArrowDown", 0, 40);
+    const byKeys = await focusOn();
+    await p.keys.pressEnter();
+    const viaKeys = await reached("/account");
+    await p.page.goto(`${origin}/studio`);
+    await h.studioReady(p);
     await p.keys.clickOn('[data-ui="more"]');
-    const more = await settled(() => p.page.eval<string[]>(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((i) => i.dataset.ui + " " + i.textContent)`), (items) => items.length > 0);
+    await onMore();
     await p.keys.clickOn('[role="menu"] [data-ui="menu-stats"]');
-    const viaMore = await settled(() => p.page.eval<string>(`location.pathname`).catch(() => ""), (path) => path === "/stats", 10_000);
+    const viaMore = await reached("/stats");
     await p.page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     const asked = stand.seen.length;
     const s = await settled(() => seen(p), (x) => !!x?.notPublished, 10_000);
     notPublished = { seen: s, asked: queriesSince(asked).length };
-    bar = { widths, more, viaMore };
+    bar = { widths, more, byKeys, viaKeys, viaMore };
     await p.page.goto(`${origin}/studio`);
     await h.studioReady(p);
     await p.keys.clickOn('[data-ui="stats-link"]');
-    bar.viaBar = await settled(() => p.page.eval<string>(`location.pathname`).catch(() => ""), (path) => path === "/stats", 10_000);
+    bar.viaBar = await reached("/stats");
     await p.page.goto(`${origin}/studio`);
     await h.studioReady(p);
   });
-  const w = bar.widths as Record<number, { shown: boolean; icon: boolean; words: string; name: string; href: string; apart: boolean; over: number }>;
+  const w = bar.widths as Record<number, StatsBar>, inMore = bar.more as Record<number, string[]>, all = [1440, 1024, 1023, 375, 372, 371, 360];
+  const statsItem = `menu-stats ${STATS.bar}`, accountItem = `menu-account ${ACCOUNT.title}`;
   check("the studio's top bar, signed in: \"Stats\" with its icon and its word at 1440 px, its icon alone at 1024 px, named \"Stats\" at both, leading to /stats; below 1024 px, where the bar has no room for it, an item of More that leads there; the bar's groups apart at each",
-    w[1440]!.shown && w[1440]!.icon && w[1440]!.words === STATS.bar && w[1024]!.shown && w[1024]!.icon && w[1024]!.words === "" && !w[375]!.shown
-    && [1440, 1024].every((x) => w[x]!.name === STATS.bar && w[x]!.href === "/stats") && [1440, 1024, 375].every((x) => w[x]!.apart && w[x]!.over <= 0)
-    && (bar.more as string[]).includes(`menu-stats ${STATS.bar}`) && bar.viaMore === "/stats" && bar.viaBar === "/stats", bar);
+    w[1440]!.shown && w[1440]!.icon && w[1440]!.words === STATS.bar && w[1024]!.shown && w[1024]!.icon && w[1024]!.words === ""
+    && [1440, 1024].every((x) => w[x]!.name === STATS.bar && w[x]!.href === "/stats") && all.every((x) => w[x]!.apart && w[x]!.over <= 0)
+    && all.every((x) => w[x]!.shown === x >= 1024 && inMore[x]!.includes(statsItem) === x < 1024) && bar.viaMore === "/stats" && bar.viaBar === "/stats", bar);
+  check("the way to the account page, the person icon in the bar down to 372 px, is \"Your account\" in More on a narrower phone and nowhere wider, right after Stats: reached by the arrow keys and followed with Enter",
+    all.every((x) => w[x]!.person === x >= 372 && inMore[x]!.includes(accountItem) === x < 372) && [371, 360].every((x) => inMore[x]!.indexOf(accountItem) === inMore[x]!.indexOf(statsItem) + 1)
+    && bar.byKeys === "menu-account" && bar.viaKeys === "/account", { more: inMore[360], byKeys: bar.byKeys, viaKeys: bar.viaKeys });
   const np = notPublished as { seen: Seen | null; asked: number } | null;
   check("an account whose page is not published: \"Stats\", \"Your page is not published yet. Once it is, its views and clicks show here.\" and \"Open the studio\" (primary, to the studio); the way back; nothing asked of the SQL API",
     np?.seen?.title === STATS.title && np.seen.notPublished === STATS.notPublished && np.seen.studio === "/studio" && np.seen.back.includes(STATS.back) && np.seen.facts.length === 0 && np.asked === 0, np);

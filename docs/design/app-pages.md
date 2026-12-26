@@ -429,7 +429,8 @@ section under a hairline (`.section`) with its heading (`.heading`), a page's ad
   place, as "Sign in"'s words give way to it. "Sign out" stays beside it, its words giving way to its
   icon in Preview up to 1280 px; on a phone the bar has room for one of the two, and Sign out gives
   way to the person icon, the account page having it: the founder's choice on 8 December 2026
-  ("Account icon").
+  ("Account icon"). Below 372 px the person icon is an item of More, "Your account", after Stats
+  (sheet AL, approved by the founder on 26 December 2026).
 
   <img src="studio-account-link.png" alt="The studio's top bar with the address as the link to the account page" width="420">
 

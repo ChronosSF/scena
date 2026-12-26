@@ -168,6 +168,23 @@ export const hide = (page: Page, hidden: boolean) =>
 /** A PNG's size from its header ("1200x630"), or "" for anything that is not a PNG: a link preview image's, a published page's and the landing page's. */
 export const pngSize = (b: Buffer): string => (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) && b.toString("latin1", 12, 16) === "IHDR" ? `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}` : "");
 
+/**
+ * The studio's top bar: the room before and after Edit and Preview, between what is seen of its three
+ * groups, in px; whether they keep apart; how far the page runs off its side; and each control in it
+ * whose middle, pressed, would reach something else, with what that is.
+ */
+export interface TopBar { start: number; end: number; apart: boolean; over: number; covered: string[] }
+export const TOP_BAR = `(() => { const boxes = (s) => [...document.querySelector(s).children].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 1);
+  const a = boxes(".bar-start"), c = boxes(".bar-center"), e = boxes(".bar-end"), l = (b) => Math.min(...b.map((r) => r.left)), r = (b) => Math.max(...b.map((r) => r.right)), t = (v) => Math.round(v * 10) / 10;
+  const name = (x) => (x ? x.dataset.ui || x.getAttribute("aria-label") || (x.dataset.save ? "the save indicator" : x.tagName.toLowerCase() + "." + x.getAttribute("class")) : "nothing");
+  const over = (x) => { const b = x.getBoundingClientRect(), h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return b.width <= 1 || x.contains(h) ? [] : [name(x) + " by " + name(h && (h.closest("[data-ui], [data-save]") || h))]; };
+  return { start: t(l(c) - r(a)), end: t(l(e) - r(c)), apart: l(c) >= r(a) && l(e) >= r(c), over: document.documentElement.scrollWidth - innerWidth,
+    covered: [...document.querySelectorAll(".bar :is(a, button, input, [data-save])")].flatMap(over) }; })()`;
+/** The phones the bar is held at (sheet AL): an ordinary one, many Android phones, the narrowest with the product mark, and the narrowest there are. */
+export const PHONES = [375, 360, 344, 320];
+/** Whether the bar is as a phone's should be: its groups 8 px apart or more, the bar's own gap, nothing off the side, and each control its own under a press. */
+export const fitsPhone = (b: TopBar) => b.start >= 8 && b.end >= 8 && b.over <= 0 && b.covered.length === 0;
+
 /** Whether a face the browser names is the family's own, or one of its instances. */
 export const isFace = (name: string, family: string) => name === family || name.startsWith(`${family} `);
 

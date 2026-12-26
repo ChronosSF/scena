@@ -25,6 +25,7 @@
 //   `from`, `to` (one address), `reply_to`, `subject` and `text`, each checked, and no HTML; and,
 //   when an email has any, `headers`, an object of names and values (item 25's reminders, read on 17
 //   December 2026); what it was sent goes into `mail`, and it answers with the email's id.
+//   GET /mail, no service's, shows a person that mail as plain text.
 // - Cloudflare's Analytics Engine SQL API, for the nightly rollup (apps/web/stats/rollup.ts), the
 //   stats page (apps/web/stats/read.ts) and /admin's speed for visitors (apps/web/stats/speed.ts): a
 //   POST to the account's analytics_engine/sql with its own token as a bearer token and the query as
@@ -804,6 +805,12 @@ function stripeStandIn(made: (bytes: number) => string, origin: () => string, ap
   return { here, byEvery, page, answerApi };
 }
 
+/** Where the stand-ins' server shows the mail it took, to a person with a browser (pnpm dev:stand-ins). */
+export const MAIL_PATH = "/mail";
+/** The mail, the newest first: each one's to, subject, own headers when it has any, and text, as the app sent them. */
+const mailRead = (mail: readonly Mail[]) => mail.length === 0 ? "No mail yet. Reload this page after the app has sent some.\n"
+  : mail.map((m) => [`To: ${m.to}`, `Subject: ${m.subject}`, ...Object.entries(m.headers ?? {}).map(([name, value]) => `${name}: ${value}`), "", m.text, ""].join("\n")).reverse().join(`\n${"-".repeat(72)}\n\n`);
+
 /** Cloudflare's envelope, as its API answers: success and the result, or the errors, each a code and words of the stand-in's own. */
 type CloudflareAnswer = { status: number; value: unknown };
 const cloudflareError = (status: number, code: number, message: string): CloudflareAnswer => ({ status, value: { success: false, errors: [{ code, message }], messages: [], result: null } });
@@ -878,7 +885,8 @@ function domainsStandIn(own: string) {
   return { here, api };
 }
 
-export async function startOutside(store: Store, app?: string): Promise<StandIns> {
+/** Starts them on `port`, or on one the system chooses; `app` is the app's origin, which Stripe's stand-in sends a browser and its events to. */
+export async function startOutside(store: Store, app?: string, port = 0): Promise<StandIns> {
   const made = (bytes: number) => randomBytes(bytes).toString("hex");
   const secrets = {
     account: made(16), bucket: "scena-files", keyId: made(16), secret: made(32), namespace: made(16), token: made(20), webRiskKey: `AIza${made(16)}`, resendKey: `re_${made(16)}`, analyticsToken: made(20),
@@ -900,6 +908,11 @@ export async function startOutside(store: Store, app?: string): Promise<StandIns
 
   async function answer(req: IncomingMessage, res: ServerResponse, body: Buffer) {
     const url = new URL(req.url ?? "/", "http://stand-in");
+    // a person's, not a service's: the mail read by hand, as plain text, which it is
+    if (req.method === "GET" && url.pathname === MAIL_PATH) {
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" }).end(mailRead(mail));
+      return;
+    }
     const service = url.pathname.startsWith("/r2/") ? "r2" : url.pathname.endsWith("/analytics_engine/sql") ? "analytics" : url.pathname.startsWith("/client/v4/zones/") ? "domains" : url.pathname.startsWith("/client/v4/") ? "kv"
       : url.pathname === "/v1/uris:search" ? "web-risk" : url.pathname === "/emails" ? "email" : url.pathname.startsWith("/stripe/") ? "stripe" : null;
     if (!service) return json(res, 404, { error: "no such service here" });
@@ -1037,7 +1050,7 @@ export async function startOutside(store: Store, app?: string): Promise<StandIns
     return json(res, 200, on && types.includes(on) ? { threat: { threatTypes: [on], expireTime: new Date(Date.now() + 300_000).toISOString() } } : {});
   }
 
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  await new Promise<void>((done, fail) => { server.once("error", fail).listen(port, "127.0.0.1", done); });
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     origin,

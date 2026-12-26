@@ -12,6 +12,7 @@
     "gen": "pnpm --filter @scena/renderer gen",
     "dev": "pnpm gen && pnpm --filter @scena/studio-app dev",
     "dev:web": "pnpm gen && pnpm --filter @scena/web dev",
+    "dev:stand-ins": "pnpm gen && node tools/stand-ins.ts",
     "build": "pnpm build:studio && pnpm build:web",
     "build:studio": "pnpm gen && pnpm --filter @scena/studio-app build",
     "build:web": "pnpm gen && pnpm --filter @scena/web build",

@@ -44,7 +44,7 @@ export interface PublishRun {
   stack: Stack;
   check: (label: string, ok: boolean, detail?: unknown) => void;
   out: string;
-  /** The pipeline's storage and pointers, as the server has them: the local edge's stand-ins (tools/pipeline-checks.ts, startPublishing). */
+  /** The pipeline's storage and pointers, as the server has them: the local edge's stand-ins (tools/stand-ins.ts, startPublishing). */
   outside: Outside;
 }
 

@@ -7,7 +7,7 @@
 // there is answered with the Worker's own answer, headers and all; nothing goes to the network.
 // The people are tools/autosave-checks.ts's (accountPeople), each in a browser of their own.
 // Checks wait for what they are about to assert, never for a time; a republish and an unpublish
-// are watched at the address for as long as the isolate keeps a pointer (POINTER_KEPT, below), which
+// are watched at the address for as long as the isolate keeps a pointer (POINTER_KEPT, tools/stand-ins.ts), which
 // is what they are checked against.
 //
 // What is checked, in order: the typefaces' files put into R2 by the production tool, and not
@@ -40,7 +40,6 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
 import { join } from "node:path";
 import { followAddress, followPlan, getPageByUser, publishPage, publishVersionBefore, saveDraft, subscriptionOf, takePublishTurn, unpublishPage, PUBLISH_LIMIT } from "@scena/db";
 import { planOf } from "../apps/web/account/plan.ts";
@@ -48,7 +47,6 @@ import { cardAlt, esc, renderPage, resolvePalette, RUNTIME_SHA256 } from "@scena
 import { ADDRESS_PREFIX } from "@scena/scene";
 import { DESK_SCENE } from "@scena/scenes";
 import { notPlaced } from "@scena/scenes/testing";
-import { startEdge, type LocalWorker } from "../apps/edge/local.ts";
 import { CARD_HEADERS, FONT_FILES, SCRIPT_SHA256, cardKey, cardPath, handleKey, pageKey } from "../apps/edge/src/contract.ts";
 import { pageHeaders } from "../apps/edge/src/worker.ts";
 import { VISITOR_KEY } from "../apps/web/activation/visitor.ts";
@@ -57,70 +55,18 @@ import { NOTICES } from "../apps/web/drafts/messages.ts";
 import { liveCardPath } from "../apps/web/publishing/answer.ts";
 import { drawCard } from "../apps/web/publishing/card.ts";
 import { publishedPage, publishFor, versionBeforeFor, type PublishingQueries } from "../apps/web/publishing/decide.ts";
-import { readPublishConfig } from "../apps/web/publishing/config.ts";
 import { BUTTON, LIVE, MENU, STOPPED, said } from "../apps/web/publishing/messages.ts";
-import { outsideOf, type Outside } from "../apps/web/publishing/outside.ts";
 import { asPublished } from "../apps/web/publishing/rules.ts";
 import { repoRoot, sleep, type Browser, type Page } from "./cdp.ts";
 import { FIELD } from "./address-checks.ts";
 import { accountPeople, type Stored } from "./autosave-checks.ts";
 import { answerHere, CLIPBOARD_HERE, dataBlock, facesOf, idsIn, input, isFace, originOf, pngSize, settled } from "./checks.ts";
-import { startOutside, workerStore, type StandIns } from "./outside.ts";
 import type { Stack } from "./stack.ts";
+import { POINTER_KEPT, PUBLIC_HOST, type Answer, type PublishingHere } from "./stand-ins.ts";
 import { FONTS_DIR } from "./typefaces.ts";
-import { uploadFonts } from "./upload-fonts.ts";
 
-/** The public host, as the studio writes its addresses (ADDRESS_PREFIX): the local Worker is given it, and Chrome is answered there. */
-const PUBLIC_HOST = new URL(publicUrl("x")).host;
-/**
- * How long the local Worker keeps a pointer in these checks, in milliseconds: the minute it ships with
- * made short, by the one setting that can (SHORTER_POINTER_MS, apps/edge/src/worker.ts), so that the
- * checks that wait for a new answer at an address wait seconds. That it is a minute as shipped, not a
- * moment less, is pnpm verify:edge's to see, and apps/edge/test/worker.test.ts's.
- */
-const POINTER_KEPT = 2000;
 /** How long a watch asks before it gives up on the new answer: that, and half a minute for a slow machine. */
 const WATCHED = POINTER_KEPT + 30_000;
-
-export interface Answer { status: number; headers: Record<string, string>; body: Buffer }
-
-/** The edge as the checks have it: the Worker in workerd, the stand-ins writing into its KV and R2, and the pipeline's configuration for them. */
-export interface PublishingHere {
-  env: Record<string, string>;
-  stand: StandIns;
-  edge: LocalWorker;
-  outside: Outside;
-  /** The production tool's two runs, the second over what the first put. */
-  fonts: { written: string[]; there: string[] }[];
-  /** What the Worker asked of anything but its bindings. */
-  outbound: string[];
-  /** A request of the Worker, as curl sends one, to the public host by default, with the headers and the body given and nothing else. */
-  ask(path: string, options?: { method?: string; host?: string; headers?: Record<string, string>; body?: string }): Promise<Answer>;
-  close(): Promise<void>;
-}
-
-/** Starts the Worker (its landing page at `app`), the stand-ins, and puts the typefaces' files into its R2 by the production tool, twice. */
-export async function startPublishing(app: string): Promise<PublishingHere> {
-  const outbound: string[] = [];
-  const edge = await startEdge({ PUBLIC_HOST, APP_ORIGIN: app, SHORTER_POINTER_MS: String(POINTER_KEPT) }, (u) => outbound.push(u));
-  // the app's origin too: where the stand-in for Stripe sends a browser back to
-  const stand = await startOutside(workerStore(edge.bindings), app);
-  const setup = readPublishConfig(stand.env);
-  if (!setup?.ok) throw new Error("the stand-ins' configuration is not one");
-  const outside = outsideOf(setup.config);
-  const fonts = [await uploadFonts(outside), await uploadFonts(outside)];
-  const port = Number(new URL(edge.origin).port);
-  const ask: PublishingHere["ask"] = (path, { method = "GET", host = PUBLIC_HOST, headers = {}, body } = {}) => new Promise<Answer>((done, fail) => {
-    const req = request({ host: "127.0.0.1", port, path, method, headers: { ...headers, host } }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on("data", (c: Buffer) => chunks.push(c));
-      res.on("end", () => done({ status: res.statusCode!, headers: Object.fromEntries(Object.entries(res.headers).map(([k, v]) => [k, String(v)])), body: Buffer.concat(chunks) }));
-    });
-    req.on("error", fail);
-    req.end(body);
-  });
-  return { env: stand.env, stand, edge, outside, fonts, outbound, ask, close: async () => { await stand.close(); await edge.close(); } };
-}
 
 export interface PipelineRun {
   chrome: Browser;

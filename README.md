@@ -77,7 +77,8 @@ tracked as [milestones and issues on GitHub](https://github.com/ChronosSF/scena/
   has no pointer). It reaches R2, KV and Google by the
   production code up to the wire; with no Cloudflare account and no Google key, the checks put
   local stand-ins at the other end, and the Worker above serves what they were sent. Without its
-  configuration (`.env.example`) a server publishes nothing, and says so.
+  configuration (`.env.example`) a server publishes nothing, and says so; `pnpm dev:stand-ins` lends
+  `pnpm dev:web` one, with the same stand-ins and Worker (below).
 - Vitest for tests, `tsc` 7 for type checks, headless Chrome over CDP for end-to-end checks, and
   Lighthouse's Node module for the performance budget (`pnpm budget`, under "Numbers" below).
 
@@ -99,11 +100,12 @@ Needs Node 24 or later and pnpm 10 (`corepack enable` gets the pinned pnpm).
 pnpm install
 pnpm dev          # the studio with hot reload at http://localhost:5173 (and /demo-desk.html)
 pnpm dev:web      # the web app with hot reload at http://localhost:3100 (the studio is at /studio)
+pnpm dev:stand-ins # beside it, what publishing, the emails and Pro need, on this machine (below)
 pnpm build        # both apps: pnpm build:studio, then pnpm build:web
 pnpm build:studio # apps/studio/dist/index.html (the studio), dist/demo-desk.html and dist/demo-frames.html, all self-contained
 pnpm build:web    # the web app's production build, in apps/web/.next
 pnpm preview      # serve the single-file build at http://localhost:4173
-pnpm test         # the tests: renderer snapshots and parity, scene model, lint and safety checks, the list of ready-made scenes, studio editing operations, the scene picker, the links-only mode, the check on messages from the preview, saved work, file sniffing, both apps' policies, the web app's stylesheets holding the theme's tokens alone, frames, board and lettering, sign-in's rules (the way back, the session cookie, the configuration, what a person is told, the profile, the renewal of a session, what a browser is given, the local stack's settings), saving the draft to the account (what the server decides, which draft opens, the autosave in the browser, the studio's part of it), the page's address (the server actions, the picker's questions, the studio's row), the edge Worker (its answers, headers, caches and two pages, against stand-ins for KV, R2 and the edge cache), and the database package (55 of them need a database, below; without one, 534 run and those 55 are skipped)
+pnpm test         # the tests: renderer snapshots and parity, scene model, lint and safety checks, the list of ready-made scenes, studio editing operations, the scene picker, the links-only mode, the check on messages from the preview, saved work, file sniffing, both apps' policies, the web app's stylesheets holding the theme's tokens alone, frames, board and lettering, sign-in's rules (the way back, the session cookie, the configuration, what a person is told, the profile, the renewal of a session, what a browser is given, the local stack's settings), saving the draft to the account (what the server decides, which draft opens, the autosave in the browser, the studio's part of it), the page's address (the server actions, the picker's questions, the studio's row), the edge Worker (its answers, headers, caches and two pages, against stand-ins for KV, R2 and the edge cache), and the database package (some of them need a database, below; without one, those are skipped)
 pnpm typecheck    # every package, both apps, the page runtime, the scripts and the tools
 pnpm check        # typecheck + db:check + test + build
 
@@ -124,10 +126,10 @@ docker compose down -v        # remove it and its data, for a clean start
 
 Everything reads the database's address from `DATABASE_URL`; `.env.example` has the local one.
 Set it in your shell (`export DATABASE_URL=…`, or `$env:DATABASE_URL = "…"` in PowerShell). With
-it set, `pnpm test` and `pnpm check` also run the 55 database tests, each run in a database of
+it set, `pnpm test` and `pnpm check` also run the database tests, each run in a database of
 its own that it makes, migrates and removes, so the tests neither read nor leave anything in
 yours. A run that is cut short leaves its database behind; the next run removes it once it is
-an hour old. Without `DATABASE_URL`, Vitest reports those 55 as skipped. CI runs them against a
+an hour old. Without `DATABASE_URL`, Vitest reports those tests as skipped. CI runs them against a
 Postgres 17 service.
 
 ```sh
@@ -181,6 +183,59 @@ Google sign-in is off unless switched on in both places: the app with `SCENA_GOO
 and the stack by starting it with `SUPABASE_AUTH_EXTERNAL_GOOGLE_ENABLED=true` and the client id
 and secret from Google's console in `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID` and
 `SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET`. No Google credentials exist for this project yet.
+
+### Publishing, the emails and Pro by hand
+
+With the stack alone, `pnpm dev:web` says that publishing is not set up, and sends no email. What
+those need is Cloudflare, Google, Resend and Stripe, which exist here only as the checks' stand-ins
+(`tools/outside.ts`), with the edge Worker run in workerd. With the stack up and its variables written
+(above), one command starts them all and keeps them up
+([ADR 0030](docs/adr/0030-stand-ins-by-hand.md)):
+
+```sh
+pnpm dev:stand-ins          # until Ctrl+C; pnpm dev:web in another terminal, started before or after it
+```
+
+| Open | For |
+|---|---|
+| http://localhost:3100/studio | the app: sign in, choose a ready-made scene, give its links addresses, Publish |
+| `http://127.0.0.1:3101/<address>` | the page you published, served by the Worker. The app's own words and links say `scena.example/<address>`, the placeholder host, which opens nowhere: put what follows its `/` here |
+| http://127.0.0.1:3102/mail | the emails the app sent, the newest first, as text; reload it for more. Sign-in's own are Supabase's, in the stack's mail catcher (http://127.0.0.1:54424) |
+
+It gives `pnpm dev:web` its variables in a block of their own at the end of `apps/web/.env.local`, which
+Next.js reads again by itself, and takes the block out as it stops: publishing is then not set up again.
+The rest of the file stays as it is, to the byte. The values are made up at each start, and the
+stand-ins ask nothing of any other machine. It does not start with `NODE_ENV=production`, on a port that
+is taken, or where one of its variables has a value of yours, in the shell or in a `.env` file of
+`apps/web`: it says which, and changes nothing. **Killed with `kill -9`**, or by a power cut, it cannot
+take the block out, and a publish then says that the links could not be checked: start it again, which
+replaces the block, and stop it. A `kill -9` also leaves the Worker's two `workerd` processes running,
+which hold nothing you need: with no checks running, `pgrep -af "$PWD/node_modules.*workerd"` at the
+repository's root lists them, and `kill` with their two numbers stops them.
+
+What works by hand while it runs:
+
+- **Publishing**, and what follows it: a republish (the Worker has it within two seconds, where the
+  deployed one takes up to a minute; reload the page, which a browser keeps for a minute too),
+  unpublish, a change of address, the page's link preview image.
+- **The emails**: the welcome, "Your page is live", a report of a page
+  (`http://localhost:3100/report/<address>`), a page taken down from `/admin`, a deleted account.
+- **Deleting an account** whose page was published, with its files.
+- **Pro**: "Continue to payment" and "Billing and cancelling" lead to plain pages of the stand-in's, with
+  buttons and no card, and what is pressed there reaches the app as Stripe's events would.
+- **A domain, as far as "Waiting for the record"**: nothing here plays the DNS. The checks go further
+  (`pnpm verify:web domains`).
+- **The nightly job**, with the secret it was given:
+
+  ```sh
+  curl -H "Authorization: Bearer $(sed -n 's/^CRON_SECRET=//p' apps/web/.env.local)" http://localhost:3100/nightly
+  ```
+
+What does not: every link is found safe; visits are taken by the Worker and counted nowhere, so
+`/stats` stays at none; a renewal of Pro never comes. And what the stand-ins hold is in memory, while
+the app's database stays: after a restart a page the app calls published is "No page here" until
+something in it is changed and published again, and Pro bought before has no billing page. Deleting
+the account clears both.
 
 Other tools, all optional:
 
@@ -249,7 +304,7 @@ fonts/         the six curated typefaces as woff2 (Latin, Latin Extended, and Cy
                and Inter, the studio's own; their OFL licences, and README.md, where each came from
 tools/         lint CLI, fixture generator, parity and headless-Chrome checks (side-by-side.ts runs
                their groups), the stack's commands, the stand-ins for R2, KV and Web Risk
-               (outside.ts), and fonts:upload
+               (outside.ts; stand-ins.ts starts them, for the checks and for dev:web), and fonts:upload
 docs/          development plan, architecture decisions, and design/ (the design system: the studio
                and the web app's own pages)
 compose.yaml   the local database for the database package's tests (Postgres 17 in Docker)

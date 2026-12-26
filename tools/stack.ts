@@ -76,14 +76,20 @@ export function stackStatus(): { stack: Stack } | { why: string } {
   return { stack: { apiUrl: s.API_URL, publishableKey: key, secretKey: secret, dbUrl: s.DB_URL, mailUrl: s.MAILPIT_URL || s.INBUCKET_URL || "" } };
 }
 
-/** The web app's variables for this stack, and the port it runs on in `pnpm dev:web`. */
-export const appEnv = (stack: Stack, site = "http://localhost:3100"): Record<string, string> => ({
+/** Where `pnpm dev:web` serves the web app. */
+export const DEV_WEB = "http://localhost:3100";
+
+/** The web app's variables for this stack, served at `site`. */
+export const appEnv = (stack: Stack, site = DEV_WEB): Record<string, string> => ({
   SUPABASE_URL: stack.apiUrl,
   SUPABASE_PUBLISHABLE_KEY: stack.publishableKey,
   SUPABASE_SECRET_KEY: stack.secretKey,
   DATABASE_URL: stack.dbUrl,
   SCENA_SITE_URL: site,
 });
+
+/** The file Next.js reads for the web app (pnpm dev:web); git ignores it. tools/stand-ins.ts has a block of its own in it, which this script leaves as it is. */
+export const ENV_FILE = join(repoRoot, "apps", "web", ".env.local");
 
 const ENV_FILE_NOTE = [
   "# The local Supabase stack, for pnpm dev:web: written by `pnpm stack:env --write`, ignored by git.",
@@ -140,9 +146,7 @@ async function main(command: string | undefined, flags: string[]): Promise<void>
     if ("why" in found) fail(found.why);
     const vars = appEnv(found.stack);
     if (flags.includes("--write")) {
-      // the file Next.js reads for the web app (pnpm dev:web); git ignores it
-      const file = join(repoRoot, "apps", "web", ".env.local");
-      writeFileSync(file, envFileWith(existsSync(file) ? readFileSync(file, "utf8") : "", vars));
+      writeFileSync(ENV_FILE, envFileWith(existsSync(ENV_FILE) ? readFileSync(ENV_FILE, "utf8") : "", vars));
       console.log(`stack: wrote ${Object.keys(vars).join(", ")} to apps/web/.env.local, and left its other lines as they were`);
       return;
     }

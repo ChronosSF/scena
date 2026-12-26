@@ -4,12 +4,17 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { BILLING_VARIABLES } from "../apps/web/billing/config.ts";
 import { repoRoot, sleep } from "./cdp.ts";
 
 const web = join(repoRoot, "apps", "web");
 
-/** The environment of a server with no sign-in: whatever the shell has set is replaced, so that nothing is half set up. */
-export const NO_SIGN_IN: Record<string, string> = { SUPABASE_URL: "", SUPABASE_PUBLISHABLE_KEY: "", SUPABASE_SECRET_KEY: "", SCENA_SITE_URL: "", SCENA_GOOGLE_SIGN_IN: "" };
+/**
+ * The environment of a server with no sign-in: whatever the shell or apps/web/.env.local has set is
+ * replaced, so that nothing is half set up, billing among it, which pnpm dev:stand-ins puts in that
+ * file while it runs and every page's policy says.
+ */
+export const NO_SIGN_IN: Record<string, string> = Object.fromEntries(["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY", "SCENA_SITE_URL", "SCENA_GOOGLE_SIGN_IN", ...BILLING_VARIABLES].map((name) => [name, ""]));
 
 export interface WebServer {
   origin: string;

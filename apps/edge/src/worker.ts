@@ -31,7 +31,7 @@ export interface Env {
   /** The web app's origin, where the landing page is: https://app.scena.example */
   APP_ORIGIN: string;
   /**
-   * For the checks that wait for a pointer to be read again (tools/pipeline-checks.ts): how long the
+   * For whoever waits for a pointer to be read again on this machine (tools/stand-ins.ts): how long the
    * isolate keeps one, in milliseconds, when that is less than POINTER_MS. Nothing makes it more, and
    * wrangler.jsonc does not name it: a deployed Worker keeps a pointer for the minute.
    */

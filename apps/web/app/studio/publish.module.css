@@ -13,7 +13,10 @@
   .revert :global(.show-narrow) { display: inline !important; }
 }
 
-/* the button's faces are _ui/controls.module.css's, which "Copy" shares */
+/* the button's faces are _ui/controls.module.css's, which "Copy" shares; from 900 px the widest,
+   "Publishing…", has the room it takes in Inter from the start, as two of the studio's own words in the
+   bar have (studio.css, .brand) */
+@media (min-width: 900px) { .publish > span { min-width: 98.5px; } }
 .publish[aria-disabled="true"], .publish[aria-disabled="true"]:hover { opacity: var(--ui-off); cursor: default; }
 
 /* "Your page is live": the address with Copy beside it (_ui/controls.module.css, .beside), then the link as a message shows it and the two steps for a bio, each under a hairline */

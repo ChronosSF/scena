@@ -7,8 +7,8 @@
 // What is checked, in order: a person with a page published at an address, which then moved,
 // leaving the old one held, and a file under the page no row names; the studio's top bar (the
 // address a link to the account page, "Your account" and the address to a screen reader, the person icon in its
-// place where the bar is narrow), followed; the
-// account page at 1440 and 375 px, light and dark, its words to the letter of sheet U and its look
+// place where the bar is narrow, and neither on the narrowest phones), followed, and the bar still as
+// Inter arrives; the account page at 1440 and 375 px, light and dark, its words to the letter of sheet U and its look
 // (/admin's sections, the theme's buttons), nothing off the side; Copy beside the address (sheet AH,
 // item 24), pressed, and pressed with the clipboard refused; "Download my data", the file saved
 // by its name and holding what the database keeps of the account; "Delete my account…", the section
@@ -40,6 +40,7 @@ import type { Page } from "./cdp.ts";
 import { FIELD } from "./address-checks.ts";
 import { accountPeople } from "./autosave-checks.ts";
 import { CLIPBOARD_HERE, settled } from "./checks.ts";
+import { barStaysChecks } from "./theme-face-checks.ts";
 import { LEGAL_LINKS_NOW, footerAsDrawn, type LegalLinks } from "./legal-checks.ts";
 import { publishingPeople, type PipelineRun } from "./pipeline-checks.ts";
 
@@ -127,7 +128,7 @@ const DELETED_NOW = `(() => { const main = document.querySelector("main"), card 
 /** The account's place in the studio's top bar (sheet W): the link to the account page, what it shows and says, and Sign out. */
 const SLOT_NOW = `(() => { const a = document.querySelector('[data-ui="account-link"]'); if (!a) return null; const who = a.querySelector("span"), icon = a.querySelector("svg"), r = a.getBoundingClientRect();
   return { href: a.getAttribute("href"), label: a.getAttribute("aria-label"), title: a.getAttribute("title"), words: getComputedStyle(who).display !== "none" ? who.textContent : "",
-    underline: getComputedStyle(who).textDecorationLine.includes("underline"), icon: getComputedStyle(icon).display !== "none", square: Math.abs(r.width - r.height) <= 1,
+    underline: getComputedStyle(who).textDecorationLine.includes("underline"), icon: getComputedStyle(icon).display !== "none", square: Math.abs(r.width - r.height) <= 1, shown: r.width > 0,
     heard: (document.querySelector('[data-ui="account"] .sr-only') || {}).textContent || "",
     signOut: (() => { const b = document.querySelector('[data-ui="account"] [data-ui="sign-out"]'); return !!b && getComputedStyle(b).display !== "none"; })(),
     over: document.documentElement.scrollWidth - innerWidth }; })()`;
@@ -189,25 +190,29 @@ export async function accountChecks({ chrome, origin, stack, check, out, here }:
   // ── the studio's top bar (sheet W) ───────────────────────────────────────────────────────
   await pia.page.goto(`${origin}/studio`);
   await h.studioReady(pia);
-  const slot = (p: Person) => p.page.eval<{ href: string; label: string; title: string; words: string; underline: boolean; icon: boolean; square: boolean; heard: string; signOut: boolean; over: number } | null>(SLOT_NOW);
+  const slot = (p: Person) => p.page.eval<{ href: string; label: string; title: string; words: string; underline: boolean; icon: boolean; square: boolean; shown: boolean; heard: string; signOut: boolean; over: number } | null>(SLOT_NOW);
   const wideBar = await slot(pia);
   await shot(pia, "account-bar-1440.png");
   await at(pia, 1280, "light");
   const midBar = await settled(() => slot(pia), (s) => !!s && s.icon, 3000);
   await at(pia, 375, "light");
   const phoneBar = await settled(() => slot(pia), (s) => !!s && s.icon, 3000);
+  await at(pia, 360, "light");
+  const smallBar = await settled(() => slot(pia), (s) => !!s && !s.shown, 3000);
   await at(pia, 1440, "light");
   // the link's name holds the address it shows (WCAG 2.5.3, label in name), at every width
   const named = `Your account, ${piaAddress}`;
-  check("the studio's top bar: the address is the link to the account page, underlined, \"Your account\" and the address to a screen reader, who is signed in heard too, Sign out beside it; where the bar is narrower, the person icon in its place; on a phone the person icon alone, Sign out on its page",
+  check("the studio's top bar: the address is the link to the account page, underlined, \"Your account\" and the address to a screen reader, who is signed in heard too, Sign out beside it; where the bar is narrower, the person icon in its place; on a phone the person icon alone, Sign out on its page; at 360 px neither, who is signed in still heard",
     !!wideBar && wideBar.href === "/account" && wideBar.label === named && wideBar.title === "Your account" && wideBar.words === piaAddress && wideBar.underline && !wideBar.icon
     && wideBar.heard === `Signed in as ${piaAddress}` && wideBar.signOut && wideBar.over <= 0 && !!midBar?.signOut && phoneBar?.signOut === false
-    && [midBar, phoneBar].every((b) => !!b && b.words === "" && b.icon && b.square && b.label === named && b.heard === `Signed in as ${piaAddress}` && b.over <= 0), { wideBar, midBar, phoneBar });
+    && [midBar, phoneBar].every((b) => !!b && b.words === "" && b.icon && b.square && b.label === named && b.shown && b.heard === `Signed in as ${piaAddress}` && b.over <= 0)
+    && !!smallBar && !smallBar.shown && !smallBar.signOut && smallBar.heard === `Signed in as ${piaAddress}` && smallBar.over <= 0, { wideBar, midBar, phoneBar, smallBar });
   await settled(() => slot(pia), (s) => !!s && !s.icon, 3000);
   await pia.page.eval(`window.__sameDocument = true`);
   await pia.keys.clickOn('[data-ui="account-link"]');
   const reached = await settled(() => seen(pia), (s) => !!s, 10_000);
   check("followed from the studio, the account page opens in the same document", !!reached && (await where(pia)) === "/account" && (await pia.page.eval<boolean>(`window.__sameDocument === true`)), await where(pia));
+  await barStaysChecks({ chrome, origin, check, someone: pia.context });
 
   // ── the account page, as it opens (sheet U), at 1440 and 375 px, light and dark ───────────
   const [published] = await sql<{ at: string }[]>`select r.published_at::text as at from pages p join page_revisions r on r.id = p.published_revision_id where p.id = ${page.id}`;

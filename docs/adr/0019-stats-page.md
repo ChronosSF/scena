@@ -245,7 +245,11 @@ founder was shown, below):
   longest words, ran the groups together by 42 px at 1280 px and 27 px at 1440 px). The widths are
   the studio's (`studio.css`, `account-ample`), as the account slot's are; nothing else in the bar
   moved, at any width. These two differences from sheet AB (More below 1024 px, the icon alone in
-  Preview) were approved by the founder on 11 December 2026 ("Approve").
+  Preview) were approved by the founder on 11 December 2026 ("Approve"). Since issue 118 the person
+  icon gives way the same way below 372 px (`account-phone`; sheet AL, approved by the founder on 26
+  December 2026): `IN_MORE` (`AccountSlot.tsx`) names each link that does, once for the bar and for
+  More, with its class and its width. The width is written twice, in `studio.css` for the bar and there
+  for More; the checks open More on each side of both widths.
 - **The pieces `/admin` and this page share have one home**, the shell (`app/_ui/shell.module.css`,
   `Shell.tsx`): a section's head and tally, the rows of counts (`CountRows`), the facts (`Fact`), and
   since item 19b the days as a table (`.days`), which `/admin`'s weeks of speed draw too

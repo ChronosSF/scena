@@ -174,6 +174,49 @@ the preview only, never to the export.
     also holds the version the person did not keep when asked which to keep (see "Trying the
     studio first" below), and its first sentence then says which one it is; the question has
     told them, so it does not open by itself then.
+
+  **What gives way, and at which width** (`studio.css`; the narrowest phones are sheet AL, approved
+  by the founder on 26 December 2026). Nothing is made smaller and nothing changes places: what the
+  bar has no room for leaves it, and a control that leaves it for the More menu has the same icon and
+  words there.
+
+  | Below | What gives way |
+  |---|---|
+  | 1400 px | the account's address, to the person icon |
+  | 1280 px, in Preview alone | the words of Sign in, Sign out and, with Publish in the bar, Export, to their icons (Stats has its word in Edit alone) |
+  | 1180 px | the words of Stats, Sign in, Sign out and the save indicator, to their icons; in Preview Import's |
+  | 1024 px | Stats, to More |
+  | 900 px | "Studio", the scene's name and Import; the other words but Publish's, to their icons; Sign out, which the account page has; with Publish in the bar, Export, to More, and the budget's dot |
+  | 372 px | the person icon, to More, as "Your account", right after Stats |
+  | 344 px | the product mark, a picture and no control |
+
+  The groups are then 8 px apart or more, the bar's own gap on a phone, down to 312 px signed in with
+  Publish and to 298 px signed out, in Edit and in Preview (measured signed in: 9.9 px on each side of
+  Edit and Preview at 375 px, 18.4 at 360, 10.4 at 344, 12.4 at 320; signed out 32.5, 25, 17 and 19).
+  The checks hold it at those four widths, with a press on the middle of every control.
+
+  **As Inter arrives nothing in the bar moves by more than 3 px** (sheet AL). The scene's name field
+  has a width in px, by the length of the name (134 px for "My drawings"), and the account's address a
+  cap in px (151), each what it was in Inter by the typeface's own letters, so that both have it from
+  the start. "Studio", "Preview" and Publish have from the start the room they take in Inter: most words
+  are up to 2 px wider in Inter than in the fallback face, and across the bar that adds up, to 6.6 px at
+  Edit and Preview without these three. Once Inter is there the bar is drawn as it was.
+
+  **Four differences from sheet AL**, each approved by the founder as built on 26 December 2026:
+
+  - the three reserved widths, "Studio", "Preview" and Publish's: with the name field and the address
+    alone, which are all the sheet has, a signed-in person's bar still moved by 6.6 px;
+  - the name field's width follows the length of the name, where the sheet has 134 px for any name,
+    which would have cut the longer ones;
+  - at 375 px 9.9 px on each side of Edit and Preview, where the sheet has 12: the 4 px the hidden Sign
+    out left are shared between the two sides;
+  - below 372 px 2 px more on each side than the sheet has, and 312 px the narrowest width with 8 px
+    between the groups, where it has 316: the emptied account slot leaves no gap either.
+
+  The most anything moves is 2.8 px of the 3, signed in on the desk from 1280 px, measured with DejaVu
+  Sans standing in for Verdana ([ADR 0029](../adr/0029-checks-side-by-side.md), Decision 4). Two more
+  reserved widths, "/" and "Sign out", would have made it 2.3 px; the founder was offered them the same
+  day and declined.
 - **Layers.** Upload, a Samples menu with thumbnails of Pia's sketches, and a dashed drop target.
   Under them, "Paint in three colours" shows the three sentinel swatches as a compact row; it
   opens a popover that maps each swatch to the palette colour it becomes.
@@ -689,7 +732,8 @@ the preview only, never to the export.
 
   Picking a drawing on the canvas switches to its settings; picking it in the list stays in the
   list. Fit is width-only and the page scrolls. Labels in the bar collapse to icons, which keep
-  their accessible names. There is no horizontal scrolling at 375 px.
+  their accessible names; what leaves the bar on the narrowest phones is under "Top bar", above.
+  There is no horizontal scrolling down to 320 px.
 
   In Preview there are no tabs. The page is pinned on top, at the screen's own width with no
   device around it, in a pane 40% of the height, and the inspector scrolls under it. The page

@@ -373,6 +373,11 @@ with the two pages as built; the words for the hosts (the last row) came after, 
   way to the person icon altogether** (the studio's `hide-narrow`; they ran together by 20 px), the
   account page being where it is then, one press away. The founder chose this on 8 December 2026
   ("Account icon"): the person icon stays in the phone's bar, and Sign out is on the account page.
+  Since issue 118 (sheet AL, approved by the founder on 26 December 2026) the person icon too leaves
+  the bar below 372 px, where More has it, "Your account" (`ACCOUNT.title`, the link's own name), right
+  after Stats and by the same way ([ADR 0019](0019-stats-page.md), Decision 11); and the slot and Sign
+  out's form have no box of their own (`display: contents`), so that a control that has given way
+  leaves no gap: the hidden Sign out's was 4 px of a phone's bar.
 
 ## Decision 11: the export, and what it leaves out
 

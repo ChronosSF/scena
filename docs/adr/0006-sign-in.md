@@ -267,8 +267,8 @@ are in the studio's stylesheet with the bar's own, not in the web app: the slot 
 address `account-wide` and its words `account-words`, and `studio.css` says where each is
 shown. A control added to the bar changes the numbers in the file that adds it. (Since item 12b
 the address is the link to the account page, its person icon in its place below 1400 px; Sign
-out's words give way in Preview up to 1280 px, and on a phone Sign out gives way to the person
-icon: [ADR 0017](0017-legal-and-privacy.md), Decision 10.) The studio's
+out's words give way in Preview up to 1280 px, on a phone Sign out gives way to the person icon, and
+below 372 px that one to More: [ADR 0017](0017-legal-and-privacy.md), Decision 10.) The studio's
 bar also gained one rule for a slot of any
 width: its right-hand side is never narrower than what is in it, so the centre moves left
 instead of being run over. Without a slot the right-hand side fits in its half, and the

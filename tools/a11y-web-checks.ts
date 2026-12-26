@@ -120,10 +120,10 @@ export async function a11yWebChecks({ chrome, origin, stack, check, here }: Pipe
   for (let i = 0; i < 6; i++) { await k.press("Tab"); inLive.push(await p.page.eval<boolean>(`!!document.activeElement.closest("dialog[open]") || document.activeElement === document.body`)); }
   await k.press("Escape");
   const afterLive = await settled(() => k.focused(), (f) => f.ui === "publish", 3000);
-  // More, now with the app's own items (the page is published): every item can be pressed, at 1440 and
-  // 375 px, the menu opened at each (a list stays where it was put when the screen changes under it)
+  // More, now with the app's own items (the page is published): every item can be pressed, at 1440, 375
+  // and 360 px, where it has the most, the menu opened at each (a list stays where it was put when the screen changes under it)
   const unpressable: string[] = [];
-  for (const l of [LOOKS[0], LOOKS[2]]) {
+  for (const l of [LOOKS[0], LOOKS[2], { ...LOOKS[2], width: 360 }]) {
     await look(p.page, l);
     await settled(() => p.page.eval<number>(`document.documentElement.scrollWidth`), (now, before) => now === before, 3000);
     await openMore();
@@ -133,7 +133,7 @@ export async function a11yWebChecks({ chrome, origin, stack, check, here }: Pipe
     await settled(() => p.page.eval<boolean>(`!document.querySelector('[role="menu"]')`), (shut) => shut, 3000);
   }
   await look(p.page, LOOKS[0]);
-  check("the studio in the web app by the keyboard alone: every control named and showing the focus; Publish with Enter opens the address picker, the focus in it; the address typed, said to be free (a polite live region), taken with Enter; the dialog the publish ends in takes the focus on its heading and keeps it; Escape closes it and gives it back to Publish; More's every item, the app's own among them, can be pressed at 1440 and 375 px",
+  check("the studio in the web app by the keyboard alone: every control named and showing the focus; Publish with Enter opens the address picker, the focus in it; the address typed, said to be free (a polite live region), taken with Enter; the dialog the publish ends in takes the focus on its heading and keeps it; Escape closes it and gives it back to Publish; More's every item, the app's own among them, can be pressed at 1440, 375 and 360 px",
     unclear(studioWalk).length === 0 && studioWalk.length > 15 && publish.ui === "publish" && picker.tag !== "body" && free === "free" && pickerSaid?.props.live === "polite"
     && !!live && live.heading && inLive.every(Boolean) && afterLive.ui === "publish" && unpressable.length === 0,
     { walk: studioWalk.length, unclear: unclear(studioWalk), picker: picker.ui || picker.tag, free, pickerSaid: pickerSaid?.props, live: live?.kind, inLive, back: afterLive.ui, unpressable });

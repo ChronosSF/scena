@@ -19,8 +19,9 @@ import { firstDesk, smallDesk } from "@scena/scenes/testing";
 import { FIRST_FACES_HREF, MORE_FACES_HREF } from "@scena/studio/fonts";
 import { LOOKS, UNPRESSABLE, axOf, axe, axeLooks, keys, look, unclear, type AxeFinding } from "./a11y.ts";
 import { fixture, launch, sleep } from "./cdp.ts";
-import { BUDGET, dataBlock, deskWithBoard, drawingInFrame, emptyWorkspace, input, settled } from "./checks.ts";
+import { BUDGET, PHONES, TOP_BAR, dataBlock, deskWithBoard, drawingInFrame, emptyWorkspace, fitsPhone, input, settled, type TopBar } from "./checks.ts";
 import { givenAddress, sideBySide } from "./side-by-side.ts";
+import { TWO_FRAMES } from "./typeface-checks.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "tools", "out");
@@ -108,6 +109,13 @@ check("studio boots", await page.eval(`!!window.sceneStudio && !!document.queryS
 const faces = await page.eval<{ first: (string | null)[]; more: string | null }>(`({ first: [...document.head.querySelectorAll('link[rel="stylesheet"]:not([id])')].map((l) => l.getAttribute("href")),
   more: document.getElementById("more-faces") && document.getElementById("more-faces").getAttribute("href") })`);
 check("the document links the typefaces the studio names", faces.first.includes(FIRST_FACES_HREF) && faces.more === MORE_FACES_HREF, { first: faces.first.length, more: !!faces.more });
+
+// The scene's name in the bar: as wide as the name is long, in px and not by the typeface, so that
+// nothing beside it moves as Inter arrives (sheet AL).
+const nameWide = (name: string, face = "") => page.call<number>(`async (name, face) => { const e = document.querySelector(".name-input"); e.style.fontFamily = face;
+  sceneStudio.store.change(({ scene }) => { scene.name = name; }, { noHistory: true }); await (${TWO_FRAMES})(); return Math.round(e.getBoundingClientRect().width); }`, name, face);
+const nameWidths = [await nameWide("Nib"), await nameWide("A drawing of a very long name"), await nameWide("My drawings", "monospace"), await nameWide("My drawings")];
+check("the scene's name in the top bar is 134 px wide for \"My drawings\", whatever the typeface, narrower for a shorter name and 185 px at the most", nameWidths.join() === "78,185,134,134", nameWidths);
 
 // samples
 check("empty state offers upload and samples", await page.eval(`!!document.querySelector('[data-ui="empty"]')`));
@@ -535,6 +543,15 @@ const tabbed = await page.eval<any>(`({ layers: document.getElementById("panel-l
 check("phone tabs switch between Layers and the inspector", tabbed.layers === true && tabbed.inspector === false && tabbed.selected === "true", tabbed);
 await clickOn("#tab-layers");
 writeFileSync(join(out, "studio-375.png"), await page.screenshot());
+// the top bar on narrower phones too: the product mark, a picture, gives way below 344 px
+const phoneBars: Record<number, TopBar & { mark: boolean }> = {};
+for (const width of [...PHONES, 343]) {
+  await page.send("Emulation.setDeviceMetricsOverride", { width, height: 812, deviceScaleFactor: 2, mobile: true });
+  phoneBars[width] = await settled(() => page.eval<(typeof phoneBars)[number]>(`({ ...${TOP_BAR}, mark: document.querySelector(".brand-mark").getClientRects().length > 0 })`), (now, before) => JSON.stringify(now) === JSON.stringify(before), 3000);
+}
+check("the top bar at 375, 360, 344 and 320 px: its groups 8 px apart or more, nothing off the side, every control its own under a press; the product mark there down to 344 px and gone at 343",
+  Object.entries(phoneBars).every(([width, b]) => fitsPhone(b) && b.mark === Number(width) >= 344), phoneBars);
+await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
 
 const errors = page.logs.filter((l, i) => /^(error|exception|console\.error)/i.test(l) && !/fonts\.g/.test(l)
   && !(i >= hostileFrom && i < hostileTo && HANDLER_REFUSED.test(l)));

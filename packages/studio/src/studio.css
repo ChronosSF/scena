@@ -59,9 +59,17 @@ kbd { font: 500 var(--ui-xs) / 1 var(--ui-font); color: inherit; opacity: 0.7; m
 .bar-center { display: flex; align-items: center; gap: var(--ui-2); }
 .brand { display: flex; align-items: center; gap: var(--ui-2); padding-right: var(--ui-1); font-weight: 600; white-space: nowrap; }
 .brand-mark { width: 20px; height: 20px; flex: none; }
+/* Most of the bar's words are up to 2 px wider in Inter than in the face shown until it arrives, and
+   across the bar they add up. These two, and the web app's Publish (publish.module.css), have from the
+   start the room they take in Inter, so that nothing moves by more than 3 px as it does (sheet AL). */
+.brand > span { min-width: 40.4px; }
+[data-ui="view-preview"] > .hide-narrow { min-width: 45.6px; }
 .crumb-sep { color: var(--ui-text-3); }
+/* as wide as its name is long, in px and not by the typeface's letters (the size attribute, ch), so that
+   Undo and Redo stay where they are as Inter arrives: what the size attribute made it in Inter, 134 px
+   for "My drawings", up to 22 of Inter's zeros (sheet AL) */
 .name-input {
-  min-width: 4ch; max-width: 22ch; height: var(--ui-h-control); padding: 0 var(--ui-2);
+  width: calc(46px + 8px * var(--letters)); min-width: 4ch; max-width: 184.6px; height: var(--ui-h-control); padding: 0 var(--ui-2);
   border: 1px solid transparent; border-radius: var(--ui-r); background: transparent;
   font-weight: 500; color: var(--ui-text-2); text-overflow: ellipsis;
 }
@@ -595,6 +603,13 @@ dialog.picker[open] { display: flex; flex-direction: column; }
 @media (max-width: 1023.98px) { .bar .account-ample { display: none; } }
 .app[data-view="preview"] .bar .account-ample .account-words { display: none; }
 .app[data-view="preview"] .bar .account-ample { width: var(--ui-h-control); padding: 0; }
+/* The narrowest phones (sheet AL): measured with a signed-in person's bar, Publish in it, its groups are
+   8 px apart, the bar's own gap, down to 372 px. Below that a control of the host's that is
+   .account-phone (the web app's person icon) is not in the bar, and the host offers it in More, as it
+   does .account-ample; and below 344 px the product mark goes, a picture and no control. The rest keep
+   their sizes, 8 px apart down to 312 px, and to 298 px with nobody signed in. */
+@media (max-width: 371.98px) { .bar .account-phone { display: none; } }
+@media (max-width: 343.98px) { .bar .brand { display: none; } }
 /* The save indicator's words, when a host gives them (StudioProps.saving), give way to their
    icon on the same widths as the host's words do; the tooltip and a screen reader still have
    the whole sentence. */

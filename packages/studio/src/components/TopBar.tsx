@@ -1,5 +1,5 @@
 import { BookOpen, Check, CloudCheck, CloudUpload, Download, Ellipsis, FileWarning, Import, LayoutTemplate, Monitor, Moon, PencilRuler, Play, Redo2, RotateCcw, Smartphone, Sun, SunMoon, TriangleAlert, Undo2 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { ThemeMode } from "@scena/scene";
 import type { SaveWords, StudioMenuItem } from "../host.ts";
 import { store, useStudio, type StudioState } from "../store.ts";
@@ -37,7 +37,8 @@ export function BrandMark() {
 
 /**
  * The scene name, edited in place. The format needs a name, so an emptied field keeps the
- * last name in the document and puts it back on blur.
+ * last name in the document and puts it back on blur. In the bar it is as wide as its name is long
+ * (studio.css, .name-input).
  */
 export function SceneNameInput({ className, id }: { className: string; id?: string }) {
   const { scene } = useStudio();
@@ -46,7 +47,7 @@ export function SceneNameInput({ className, id }: { className: string; id?: stri
   useEffect(() => { if (!editing) setDraft(scene.name); }, [scene.name, editing]);
   return (
     <input className={className} id={id} aria-label={id ? undefined : "Scene name"} value={draft} maxLength={60}
-      size={Math.max(4, Math.min(22, draft.length))}
+      style={{ "--letters": Math.max(4, draft.length) } as CSSProperties}
       onFocus={() => setEditing(true)}
       onBlur={() => { setEditing(false); setDraft(scene.name); }}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur(); }}

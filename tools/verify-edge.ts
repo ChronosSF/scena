@@ -471,6 +471,8 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
   // dropped as a bot's: docs/adr/0020-speed-for-visitors.md; pnpm verify:runtime sees that case.)
   for (const hidden of [true, false]) await hide(visitor.page, hidden);
   const timedHere = await settled(() => Promise.resolve(pointsLogged(edge.logs().slice(beaconsFrom), "doubles")), (l) => l.length > 0, 10_000);
+  // and answered before the page is left: the Worker logs the point before its answer is here, and a page that has gone hears of none
+  await settled(() => Promise.resolve([...visitor.timesAnswers]), (a) => a.length > 0, 10_000);
   const to = await visitor.page.call<{ at: [number, number]; href: string }>(`() => { const b = document.getElementById("tbtn"); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return { at: [r.x + r.width / 2, r.y + r.height / 2], href: b.href }; }`);
   await visitor.page.click(to.at[0], to.at[1]);
   const arrived = await settled(() => visitor.page.call<string>(`() => location.href`).catch(() => ""), (u) => u === to.href, 10_000);

@@ -362,7 +362,7 @@ function account(start: Partial<Page> = {}) {
   const alone = <T>(fn: () => Promise<T>): Promise<T> => { const run = lock.then(fn); lock = run.then(() => {}, () => {}); return run; };
   const publication = () => {
     const i = revisions.findIndex((r) => r.id === page.publishedRevisionId), live = revisions[i];
-    return { status: page.status, live: live ? { id: live.id, number: live.number, work: live.number, sceneId: "desk", sceneVersion: "1.0.0", document: live.document, publishedAt: live.at, publishedBy: USER, htmlSha256: live.htmlSha256 } : null,
+    return { status: page.status, live: live ? { id: live.id, number: live.number, work: live.number, sceneId: "desk", sceneVersion: "1.0.0", document: live.document, publishedAt: live.at, publishedBy: USER, htmlSha256: live.htmlSha256, card: live.id } : null,
       before: i > 0 ? { id: revisions[i - 1]!.id, number: revisions[i - 1]!.number, publishedAt: revisions[i - 1]!.at } : null, takenDown: null, domain: null };
   };
   const ok = (changed: boolean) => ({ ok: true as const, changed, publication: publication() });
@@ -778,7 +778,7 @@ describe("the picture in \"Your page is live\" and its three lines (item 24, she
     // nobody signed in, or nobody Supabase Auth can say: the database and R2 not asked at all
     let read = 0;
     for (const reason of ["signed-out", "unavailable"] as const) {
-      expect(await liveCardFor({ who: async () => ({ ok: false, reason }), pageOf: async () => { read++; return null; }, outside }, live!.id)).toBeNull();
+      expect(await liveCardFor({ who: async () => ({ ok: false, reason }), pageOf: async () => { read++; return null; }, published: async () => { read++; return { status: "draft" }; }, outside }, live!.id)).toBeNull();
     }
     expect([read, stand.seen.length]).toEqual([0, seen]);
     // no page, publishing not set up on this server

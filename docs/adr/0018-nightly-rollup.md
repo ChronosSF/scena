@@ -57,7 +57,9 @@ often (hourly, on Pro). *Since item 21* the links' share is first Pro's ends tha
 a few pages a night, each asking Stripe once (a GET of its subscription, Stripe's few seconds at
 most) before its render, which leaves the 120 s kept here as they were. The SQL API is given 10 s a query (`WAIT_MS.analytics`), two queries a batch,
 inside the 30 s left after the last start. `nightly()` is handed its mark by the route as the
-deletions and the counts are, and the take-downs' queries have no clock of their own. **Its answer**
+deletions and the counts are, and the take-downs' queries have no clock of their own. *Since issue
+121* the live pages to render again come last of all, with what time every other part leaves
+([ADR 0014](0014-publish-pipeline.md)). **Its answer**
 gains `counts: { days, waiting }` and its log line "days counted …, still waiting …"; no page, link,
 address or account in either. A server with no counting set up runs the other parts, says so in the
 log and answers 503, as one with no publishing does; a counts' part that stops answers 500, after the

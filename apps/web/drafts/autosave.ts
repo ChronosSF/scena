@@ -908,7 +908,8 @@ export class AccountAutosave {
    * the studio sets aside with its own mechanism, kept until discarded (StudioControl.replace), and
    * the autosave sends it as it sends any work. `seen` is the live revision the person was shown.
    * The server is asked first what is live now, after a save on its way: the work goes back only to
-   * the revision the person was shown, never to an older one this tab last heard of, nor over work
+   * the revision the person was shown, or to the same work as that by another (the app rendered it
+   * again since: publishing/again.ts), never to an older one this tab last heard of, nor over work
    * that is that revision already. Nothing is set aside over a copy already kept (the studio
    * refuses: it keeps one). The work keeps its own badge: the live page's is the plan's, put there
    * as it was published (workOf), and no part of the work, nor of the file Export makes of it. The
@@ -917,6 +918,7 @@ export class AccountAutosave {
   revert = async (seen: string): Promise<Reverted> => {
     if (!this.studio) return "unavailable";
     await this.sending;
+    const shown = this.published?.status === "published" && this.published.revision === seen ? this.publishedWork : null;
     let answer: RevisionAnswer;
     try { answer = await this.browser.revision(); } catch { return "unavailable"; }
     if (!answer.ok) {
@@ -928,7 +930,7 @@ export class AccountAutosave {
     if (!this.busy()) this.news(answer);
     const live = this.published;
     if (live?.status !== "published") return "not-published";
-    if (live.revision !== seen) return "moved";
+    if (live.revision !== seen && (shown === null || this.publishedWork !== shown)) return "moved";
     if (this.openWork === this.publishedWork) return "same";
     const ready = shipped.get(live.page.scene.id);
     if (!ready || validatePage(live.page, ready).length) return "unopenable";

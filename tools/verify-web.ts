@@ -14,7 +14,8 @@
 // account (tools/autosave-checks.ts), their page's address (tools/address-checks.ts), trying
 // the studio before signing up, with the activation funnel (tools/try-checks.ts), what follows
 // from their page being published (tools/publish-checks.ts), work saved on an earlier version of a
-// ready-made scene and a page published on it (tools/scene-version-checks.ts), and publishing it from the editor,
+// ready-made scene and a page published on it (tools/scene-version-checks.ts), a live page rendered again when
+// the renderer has changed (tools/again-checks.ts), and publishing it from the editor,
 // to the edge Worker run locally with stand-ins for R2, KV and Web Risk
 // (tools/pipeline-checks.ts); a page taken down for abuse, by the nightly job and by the admin,
 // with a stand-in for Resend, and the job's counts of a day, with a stand-in for Analytics Engine's
@@ -53,6 +54,7 @@ import { drawingInFrame, facesOf, input, isFace, originOf, settled } from "./che
 import { a11yWebChecks } from "./a11y-web-checks.ts";
 import { accountChecks } from "./account-checks.ts";
 import { addressChecks } from "./address-checks.ts";
+import { againChecks } from "./again-checks.ts";
 import { autosaveChecks } from "./autosave-checks.ts";
 import { landingChecks } from "./landing-checks.ts";
 import { legalChecks } from "./legal-checks.ts";
@@ -101,7 +103,7 @@ const SIGNED_IN: Record<string, { run: (r: Run) => Promise<void>; publishing?: t
   pro: { run: proChecks, publishing: true },
   gate: { run: gateChecks, publishing: true },
   emails: { run: onboardChecks, publishing: true },
-  versions: { run: sceneVersionChecks, publishing: true },
+  versions: { run: async (r) => { await againChecks(r); await sceneVersionChecks(r); }, publishing: true },
   a11y: { run: a11yWebChecks, publishing: true },
   account: { run: accountChecks, publishing: true, stackDatabase: true },
 };

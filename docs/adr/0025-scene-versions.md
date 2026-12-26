@@ -89,7 +89,13 @@ The cat's name is the rule's first use: words for a screen reader, a patch, 1.0.
 - **A published page is a file at the edge: it keeps the scene it was rendered with until it is
   published again.** Every page published before this change keeps the cat's old name; "Publish the
   version before" points the address back at a revision's file as it was rendered. Nothing publishes live
-  pages again after a scene changes (issue 121).
+  pages again after a scene changes (issue 121). **Superseded by the founder's decision of 26 December 2026**
+  ("every night as built", issue 121), told that it ends what this says: the nightly job renders again
+  every live page this server would render otherwise ([ADR 0014](0014-publish-pipeline.md), "What issue 121 adds"), so a patch or a minor reaches live pages
+  within a day, as it reaches drafts, with no word to their owners; the version a revision records stays its
+  document's. So the change that ships a minor whose addition shows on pages that have not filled it in
+  (Decision 1) says what live pages show, not drafts alone; and a major's move has to cover them before it
+  ships, since they are rendered through `sceneOf`, one of the three places named there.
 
 ## Decision 3: an earlier version told from a changed copy, by its content
 
@@ -180,7 +186,8 @@ rendered on the scene as it ships, and only a change of the person's offers Publ
   cat" (was "The cat the cat: The cat"). With a link titled "Newsletter" and no plain-list wording: "Cat:
   Newsletter" (was "Newsletter the cat: Newsletter"). Spoken on a published page, and on the studio's
   canvas and in its Preview.
-- Pages published before this change keep the old name until they are published again.
+- Pages published before this change keep the old name until they are published again (*superseded by
+  the founder's decision of 26 December 2026*, issue 121: until the nightly job renders them again).
 - No word, screen or dialog is added or changed. A person with work saved on 1.0.0 sees after the
   change what they saw before it ("Saved", Publish), where without this item they would have seen
   "Saved in this browser" and the strip for drawings of one's own.

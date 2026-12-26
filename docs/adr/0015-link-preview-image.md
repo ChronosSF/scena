@@ -191,7 +191,9 @@ to the letter (`/pia/<uuid>.png`, lowercase) is an image; anything else is what 
 pointer, kept a minute like a page's, must be a published page's; then the object is
 `cardKey(pointer.pageId, revisionId)`: that page's own image of that revision, the live one or one
 before (a preview made from last month's tags still finds its image while the page is published),
-and nothing of another page's, whatever revision is asked. Unpublished, an address released with
+and nothing of another page's, whatever revision is asked. *Since issue 121* a page rendered again at its
+address goes on naming the image it had while that image comes out the same (`page_revisions.card`;
+[ADR 0014](0014-publish-pipeline.md), "What issue 121 adds"). Unpublished, an address released with
 nothing at it, no pointer: a plain 404, within the isolate's minute of the pointer's change. Served
 through the edge cache, keyed by the object, with `CARD_HEADERS`: `image/png`, `nosniff`, a year,
 immutable. On a custom hostname, which has its page at "/" alone, there is no image.
@@ -418,8 +420,9 @@ policy does not change (`img-src 'self' data: blob:`, held by `test/csp.test.ts`
 - **The route.** `GET /studio/card/<revision>` (`app/studio/card/[revision]/route.ts`; its address
   `liveCardPath`, `publishing/answer.ts`), deciding in `liveCardFor` (`publishing/decide.ts`). Who
   is asking comes from the session, first; then the address's part is held to an id's shape
-  (`isId`) and compared, by equality, with the live revision's id of the session's own page; the
-  key is `cardKey(page.id, publishedRevisionId)`, the database's own ids, never what the address
+  (`isId`) and compared, by equality, with the live revision's id of the session's own page (*since
+  issue 121*, the id of the revision whose image it names, `Published.card`, its own but for a page
+  rendered again); the key is made of the database's own ids, never of what the address
   carried. It answers the bytes with `CARD_HEADERS`' type and `nosniff`, and `Cache-Control:
   private, max-age=3600` (`LIVE_CARD_HEADERS`): this browser keeps it, never a shared cache.
   Everything else is the app's ordinary "nothing here" (`notFound()`, an empty 404), the same for

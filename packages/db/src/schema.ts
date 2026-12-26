@@ -1,7 +1,8 @@
 // The database schema: the four tables of the plan's data model that milestone M1 needs
 // (docs/development-plan.md §5), the activation steps Gate 1 is measured by (§9.2), a page's
 // published revisions (docs/adr/0011-page-revisions.md), an account's recent publishes for the
-// rate limit (docs/adr/0014-publish-pipeline.md), the reports of published pages
+// rate limit and the files to remove of pages rendered again (docs/adr/0014-publish-pipeline.md), the
+// reports of published pages
 // (docs/adr/0016-abuse-controls.md), the addresses a deleted account's page held
 // (docs/adr/0017-legal-and-privacy.md), each day's counts of a page
 // (docs/adr/0018-nightly-rollup.md), an account's subscription at Stripe
@@ -188,8 +189,14 @@ export const pageRevisions = pgTable("page_revisions", {
   // address, as bytes. Every row written since the pipeline has it (the check below); the column
   // is nullable only for rows a development machine wrote before, which the check leaves as they
   // are (migrations/0010), since no row can be filled in later. Production has none of those.
+  // It is also what says whether the live page is the one the app would make of the row today
+  // (apps/web/publishing/again.ts): the renderer is a pure function of what the row keeps.
   htmlSha256: text("html_sha256"),
-}, (t) => [
+  // The revision whose link preview image this one's page names, when it is not its own: a page
+  // rendered again whose image came out the same keeps the one it had, at the address it had. Null,
+  // its own, for every publish. docs/adr/0015-link-preview-image.md
+  card: uuid("card"),
+}, (t): PgTableExtraConfigValue[] => [
   // the order of a page's revisions, and the lookup of the one before
   unique("page_revisions_page_number").on(t.pageId, t.number),
   // what pages_published_revision_fk points at
@@ -198,7 +205,21 @@ export const pageRevisions = pgTable("page_revisions", {
   check("page_revisions_html_rule", sql`${t.htmlSha256} is not null and ${t.htmlSha256} ~ '^[0-9a-f]{64}$'`),
   // a work is a publish of this revision's or of an earlier one's
   check("page_revisions_work_rule", sql`${t.work} is not null and ${t.work} between 1 and ${t.number}`),
+  // an image of this page's own, as pages_published_revision_fk holds the live revision to be
+  foreignKey({ name: "page_revisions_card_fk", columns: [t.pageId, t.card], foreignColumns: [t.pageId, t.id] }),
 ]).enableRLS();
+
+/**
+ * The revisions whose page's file is to be removed from storage: each was live, and the same work was
+ * rendered again at the same address in its place (revisions.ts, showWork), so that nothing points at
+ * it again. Written with the revision that took its place, and gone once the file is: the nightly
+ * job removes it (apps/web/publishing/again.ts), and not before the edge has let go of the pointer it
+ * was served by (REPLACED_KEPT_MINUTES). docs/adr/0014-publish-pipeline.md
+ */
+export const replacedFiles = pgTable("replaced_files", {
+  revisionId: uuid("revision_id").primaryKey().references(() => pageRevisions.id, { onDelete: "cascade" }),
+  replacedAt: at("replaced_at").notNull().defaultNow(),
+}).enableRLS();
 
 /**
  * The publishes an account has set going lately, one row each, for the rate limit (limits.ts):

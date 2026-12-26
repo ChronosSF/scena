@@ -15,7 +15,9 @@
 // and the transaction then writes what it made (Rendered), or answers what has to be rendered
 // (`render`) and writes nothing. Such a revision is the same work as the one it was rendered from
 // (`work`), so it is never a step of "the version before". So is the live work rendered again with
-// the badge once its account's Pro has ended (followPlan, docs/adr/0022-webhooks.md).
+// the badge once its account's Pro has ended (followPlan, docs/adr/0022-webhooks.md), and rendered
+// again as it is once the app would render it otherwise than it did (followRenderer). The three are
+// one operation (followLive), asked for another reason.
 //
 // Like the other writes, each takes the signed-in person's id as well as the page's, and touches
 // the page only when it is theirs. Each also tells the edge what the page's address shows now,
@@ -27,7 +29,7 @@
 // they lock the page whoever it belongs to. docs/adr/0016-abuse-controls.md
 // docs/adr/0011-page-revisions.md, docs/adr/0014-publish-pipeline.md
 
-import { and, desc, eq, gt, isNotNull, lt, max, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, lt, max, sql } from "drizzle-orm";
 import { migrate, type PageDocument } from "@scena/scene";
 import { writeAudit } from "./audit.ts";
 import type { Database } from "./client.ts";
@@ -36,7 +38,7 @@ import { withHandle, type CheckedDraft } from "./draft.ts";
 import { notFound, takenDownOf, TAKE_DOWN_REASONS, type ListedLink, type Page, type PageStatus, type TakeDownReason, type TakenDown, type TellEdge } from "./pages.ts";
 import { closeReports } from "./reports.ts";
 import { isUuid, refuse, type Refusal, type Result } from "./result.ts";
-import { domains, pageRevisions, pages, subscriptions } from "./schema.ts";
+import { domains, pageRevisions, pages, replacedFiles, subscriptions } from "./schema.ts";
 
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type Reader = Pick<Database, "select">;
@@ -59,6 +61,8 @@ export interface Revision {
   publishedBy: string;
   /** The SHA-256, in hex, of the page as it was uploaded; null only for a revision a development machine wrote before the pipeline. */
   htmlSha256: string | null;
+  /** The revision whose link preview image its page names: its own id, but for a page rendered again whose image came out the same (schema.ts). */
+  card: string;
 }
 
 /**
@@ -69,12 +73,14 @@ export interface Revision {
 export interface Made {
   id: string;
   htmlSha256: string;
+  /** The revision whose link preview image the page names, when it is not this one's own (Revision.card). */
+  card?: string;
 }
 
 /**
  * A revision made ready from another of the page's (`of`), rendered again at the page's address
  * `handle` as the account publishes it there, with the badge `badge`, and uploaded already: what
- * followAddress and publishVersionBefore write when the database asked for it (`render`).
+ * followLive and publishVersionBefore write when the database asked for it (`render`).
  */
 export interface Rendered extends Made {
   of: string;
@@ -111,7 +117,7 @@ export interface Publication {
 
 /**
  * The answer of each operation: whether it changed anything, and what is published now. `render`,
- * when followAddress or publishVersionBefore found nothing at the page's address to point at and
+ * when followLive or publishVersionBefore found nothing at the page's address to point at and
  * was given nothing made: that revision has to be rendered at `handle` first; nothing was changed.
  */
 export type Published = Result<{ changed: boolean; publication: Publication; render?: { revision: Revision; handle: string } }>;
@@ -135,7 +141,8 @@ function takeDownProblem(down: TakeDown): string | null {
 /** What publishPage answers a request whose draft revision is not one (a whole number from 1), before anything is asked: the pipeline answers it the same, before it asks anything outside. */
 export const notARevision = (revision: unknown): Refusal | null => (Number.isSafeInteger(revision) && (revision as number) >= 1 ? null : refuse("invalid", REVISION));
 const SHA256_HEX = /^[0-9a-f]{64}$/;
-const isMade = (made: unknown): made is Made => isUuid((made as Made | null)?.id) && SHA256_HEX.test(String((made as Made | null)?.htmlSha256));
+const isMade = (made: unknown): made is Made =>
+  isUuid((made as Made | null)?.id) && SHA256_HEX.test(String((made as Made | null)?.htmlSha256)) && ((made as Made).card === undefined || isUuid((made as Made).card));
 const isRendered = (made: unknown): made is Rendered =>
   isMade(made) && isUuid((made as Rendered).of) && typeof (made as Rendered).handle === "string" && typeof (made as Rendered).badge === "boolean";
 
@@ -148,12 +155,12 @@ const handleOf = sql<string>`${pageRevisions.document}->>'handle'`;
 // A stored document is brought up to the current schema as it is read, as a draft is (pages.ts).
 const toRevision = (row: typeof pageRevisions.$inferSelect): Revision => ({
   id: row.id, number: row.number, work: row.work ?? row.number, sceneId: row.sceneId, sceneVersion: row.sceneVersion,
-  document: migrate(row.document, "page"), publishedAt: row.publishedAt, publishedBy: row.publishedBy, htmlSha256: row.htmlSha256,
+  document: migrate(row.document, "page"), publishedAt: row.publishedAt, publishedBy: row.publishedBy, htmlSha256: row.htmlSha256, card: row.card ?? row.id,
 });
 
 /**
- * The person's page's row, locked until the transaction ends, with its live revision's work and
- * address. `userId` null: the page whoever it belongs to, for a take-down, which is not its owner's.
+ * The person's page's row, locked until the transaction ends, with its live revision's work,
+ * address and badge. `userId` null: the page whoever it belongs to, for a take-down, which is not its owner's.
  */
 async function lockPage(tx: Tx, input: { pageId: string; userId: string | null }) {
   const [locked] = await tx.select({ id: pages.id }).from(pages).where(and(eq(pages.id, input.pageId), input.userId === null ? undefined : eq(pages.userId, input.userId))).for("update");
@@ -163,13 +170,19 @@ async function lockPage(tx: Tx, input: { pageId: string; userId: string | null }
   const [row] = await tx.select({
     id: pages.id, userId: pages.userId, handle: pages.handle, previousHandle: pages.previousHandle, handleChangedAt: pages.handleChangedAt, domain: pages.domain,
     draft: pages.draft, draftRevision: pages.draftRevision, status: pages.status, publishedRevisionId: pages.publishedRevisionId, takenDown: pages.takenDown,
-    liveWork: workNumber, liveHandle: handleOf,
+    liveWork: workNumber, liveHandle: handleOf, liveBadge: sql<string | null>`${pageRevisions.document}->>'badge'`,
   }).from(pages)
     .leftJoin(pageRevisions, eq(pageRevisions.id, pages.publishedRevisionId))
     .where(eq(pages.id, locked.id));
   return { ...row!, takenDown: takenDownOf(row!.takenDown) };
 }
 type Locked = NonNullable<Awaited<ReturnType<typeof lockPage>>>;
+
+/** The work of the page's revision `id`, or null for no revision of its own. */
+async function workOf(db: Reader, pageId: string, id: string): Promise<number | null> {
+  const [row] = await db.select({ work: workNumber }).from(pageRevisions).where(and(eq(pageRevisions.id, id), eq(pageRevisions.pageId, pageId)));
+  return row?.work ?? null;
+}
 
 /**
  * The work the person published before `work`, or null. Never one published up to the page's last
@@ -239,20 +252,24 @@ const answerOf = (tx: Tx, page: Locked, userId: string, changed: boolean, to = p
  * Writes a revision of the page whose row the transaction has locked, numbered one on from its
  * last, and points the page at it: the one write of a revision, for a publish and for a revision
  * rendered again. `work` is the person's publish whose work it is, and `publishedAt` when they
- * published it; left out, it is a publish of its own, now.
+ * published it; left out, it is a publish of its own, now. `unchanged`: nothing of the page changes by
+ * it, so updated_at, which the studio says a page was last saved by, stays as it was.
  */
-async function writeRevision(tx: Tx, page: { id: string }, r: { made: Made; document: CheckedDraft; userId: string; work?: number; publishedAt?: Date }) {
+async function writeRevision(tx: Tx, page: { id: string }, r: { made: Made; document: CheckedDraft; userId: string; work?: number; publishedAt?: Date; unchanged?: boolean }) {
   // the row is locked, so no other write of this page can take this number
   const [last] = await tx.select({ number: max(pageRevisions.number) }).from(pageRevisions).where(eq(pageRevisions.pageId, page.id));
   const number = (last?.number ?? 0) + 1;
   const [written] = await tx.insert(pageRevisions).values({
     id: r.made.id, pageId: page.id, number, work: r.work ?? number, sceneId: r.document.scene.id, sceneVersion: r.document.scene.version, document: r.document,
-    publishedBy: r.userId, htmlSha256: r.made.htmlSha256, ...(r.publishedAt ? { publishedAt: r.publishedAt } : {}),
+    publishedBy: r.userId, htmlSha256: r.made.htmlSha256, card: r.made.card, ...(r.publishedAt ? { publishedAt: r.publishedAt } : {}),
   }).returning({ id: pageRevisions.id, number: pageRevisions.number });
   // live again: a take-down by the nightly check is over (a held page never gets this far)
-  await tx.update(pages).set({ publishedRevisionId: written!.id, status: "published", takenDown: null }).where(eq(pages.id, page.id));
+  await tx.update(pages).set({ publishedRevisionId: written!.id, status: "published", takenDown: null, ...(r.unchanged ? { updatedAt: sql`${pages.updatedAt}` } : {}) }).where(eq(pages.id, page.id));
   return written!;
 }
+
+/** What the live page follows by being rendered again with nobody publishing it, as the audit entry says it (followLive). */
+type Follows = "page.follow-address" | "page.follow-plan" | "page.follow-renderer";
 
 /**
  * Has the page whose row the transaction has locked show `work` at its address, and answers as
@@ -263,9 +280,20 @@ async function writeRevision(tx: Tx, page: { id: string }, r: { made: Made; docu
  * there and none made, the revision to render (`render`), and nothing changes. `moved` when what
  * was made does not fit the page any more: another claim, publish or step got in between, and
  * takes care of itself.
+ *
+ * To follow the renderer, what is there is what has to be rendered again: the live revision itself,
+ * and no other. Its entry is nobody's, as the nightly check's are, and the page is not stamped: the
+ * person did nothing, and nothing of their page changed.
+ *
+ * The revision rendered again at the address it was at already is never pointed at any more: the one
+ * written is the same work there, with the badge if either has it, and newer (ofWork). Its page's file
+ * is noted to be removed (replaced_files). One rendered for another address stays, for a page that
+ * goes back there.
  */
-async function showWork(tx: Tx, page: Locked, work: number, made: Rendered | null, userId: string, action: "page.follow-address" | "page.publish-before" | "page.follow-plan", tell?: TellEdge, badge?: true): Promise<Published> {
-  const shown = await ofWork(tx, page.id, work, page.handle, badge);
+async function showWork(tx: Tx, page: Locked, work: number, made: Rendered | null, userId: string, action: Follows | "page.publish-before", tell?: TellEdge, badge?: true): Promise<Published> {
+  const renderer = action === "page.follow-renderer";
+  const [live] = renderer ? await tx.select().from(pageRevisions).where(eq(pageRevisions.id, page.publishedRevisionId!)) : [];
+  const shown = live ? { revision: toRevision(live), here: false } : await ofWork(tx, page.id, work, page.handle, badge);
   if (shown && !shown.here && !made) return { ...(await answerOf(tx, page, userId, false)), render: { revision: shown.revision, handle: page.handle! } };
   let to: string;
   if (shown?.here) {
@@ -273,13 +301,14 @@ async function showWork(tx: Tx, page: Locked, work: number, made: Rendered | nul
     if (to !== page.publishedRevisionId) await tx.update(pages).set({ publishedRevisionId: to, status: "published" }).where(eq(pages.id, page.id));
   } else {
     const [of] = shown && made && made.handle === page.handle ? await tx.select().from(pageRevisions).where(and(eq(pageRevisions.id, made.of), eq(pageRevisions.pageId, page.id))) : [];
-    if (!of || !made || (of.work ?? of.number) !== work) return refuse("moved", MOVED);
+    if (!of || !made || (of.work ?? of.number) !== work || (live && of.id !== live.id)) return refuse("moved", MOVED);
     if (badge && !made.badge) return refuse("invalid", "made: the page must carry the badge on its account's plan, and this was rendered without it; nothing was changed");
     // The revision it renders was checked when it was written, and only its address and badge change.
     const document = { ...withHandle(migrate(of.document, "page") as CheckedDraft, page.handle!), badge: made.badge } as CheckedDraft;
-    to = (await writeRevision(tx, page, { made, document, userId, work, publishedAt: of.publishedAt })).id;
+    to = (await writeRevision(tx, page, { made, document, userId, work, publishedAt: of.publishedAt, unchanged: renderer })).id;
+    if (of.document.handle === page.handle) await tx.insert(replacedFiles).values({ revisionId: of.id }).onConflictDoNothing();
   }
-  await writeAudit(tx, { userId, action, target: `page:${page.id}`, meta: { from: page.publishedRevisionId, to } });
+  await writeAudit(tx, { userId: renderer ? null : userId, action, target: `page:${page.id}`, meta: { from: page.publishedRevisionId, to } });
   await tell?.({ ...page, publishedRevisionId: to, status: "published" });
   return answerOf(tx, page, userId, true, to);
 }
@@ -380,56 +409,109 @@ export async function unpublishPage(db: Database, input: { pageId: string; userI
   });
 }
 
+/** Whose page follows, and what was made of it (Rendered), or null to be told what to render. */
+interface Follow { pageId: string; userId: string; made: Rendered | null }
+
 /**
- * After a change of address (pages.ts, changeHandle): makes the page that is live live at its new
- * address, from the live work. A revision of that work already at the address (the page went back
- * to one it held) is pointed at as it is; otherwise, with nothing made, the answer says which
- * revision to render there (`render`) and nothing changes, and with the revision made from it
- * (Rendered, rendered at the page's address as it is now, from a revision of the live work), that
- * is written and pointed at, as the same work. Nothing live, or live at its address already: no
- * change, the edge told again. When the page is not as the render assumed (another revision live,
- * or another address), `moved`, and nothing is written: whatever got in between takes care of it.
- * The audit entry is `page.follow-address`: the person changed the address and published nothing.
- * The draft is not touched. `badge`: the account is on Free, and a revision is pointed at only with
- * the badge (ofWork); one rendered for it carries it.
+ * The page that is live, rendered again with nobody publishing it: the one operation, for each reason
+ * there is (followAddress, followPlan, followRenderer; what each differs by is theirs to say). The page
+ * locked; nothing live, or `settled`, live as the reason has it already, is no change. Otherwise the
+ * live work is shown at the page's address (showWork): with nothing made, the answer says which
+ * revision to render (`render`) and nothing changes; with it made (Rendered), it is written as the
+ * same work, published when the work was, so that it is no step of "the version before", and pointed
+ * at. When the page is not as the render assumed, `moved`, and nothing is written: whatever got in
+ * between takes care of it. The draft is not touched. `mends`: the edge is told what the page shows
+ * when nothing changes, too.
  */
-export async function followAddress(db: Database, input: { pageId: string; userId: string; made: Rendered | null; badge?: true }, tell?: TellEdge): Promise<Published> {
+async function followLive(db: Database, input: Follow, action: Follows, settled: (page: Locked) => boolean, tell?: TellEdge, { badge, mends = false }: { badge?: true; mends?: boolean } = {}): Promise<Published> {
   if (input.made !== null && !isRendered(input.made)) return refuse("invalid", RENDERED);
   if (!isUuid(input.pageId) || !isUuid(input.userId)) return notFound();
   return db.transaction(async (tx): Promise<Published> => {
     const page = await lockPage(tx, input);
     if (!page) return notFound();
-    if (page.publishedRevisionId === null || page.liveHandle === page.handle) {
-      await tell?.(page);
+    if (page.publishedRevisionId === null || settled(page)) {
+      if (mends) await tell?.(page);
       return answerOf(tx, page, input.userId, false);
     }
-    return showWork(tx, page, page.liveWork!, input.made, input.userId, "page.follow-address", tell, input.badge);
+    return showWork(tx, page, page.liveWork!, input.made, input.userId, action, tell, badge);
   });
 }
 
 /**
+ * After a change of address (pages.ts, changeHandle): makes the page that is live live at its new
+ * address, from the live work (followLive). A revision of that work already at the address (the page
+ * went back to one it held) is pointed at as it is. Nothing live, or live at its address already: no
+ * change, the edge told again, as every operation of the person's tells it. The audit entry is
+ * `page.follow-address`: the person changed the address and published nothing. `badge`: the account
+ * is on Free, and a revision is pointed at only with the badge (ofWork); one rendered for it carries it.
+ */
+export const followAddress = (db: Database, input: Follow & { badge?: true }, tell?: TellEdge): Promise<Published> =>
+  followLive(db, input, "page.follow-address", (page) => page.liveHandle === page.handle, tell, { badge: input.badge, mends: true });
+
+/**
  * When the account's Pro has ended (docs/adr/0022-webhooks.md, Decision 12): the page that is live
- * without the badge (the owner switched "Made with Scena" off while on Pro) is made live with it,
- * the same work at its address with the badge alone changed, as a change of address renders the live
- * work there: a revision of that work with the badge at the address is pointed at; otherwise, with
- * nothing made, the answer says which revision to render (`render`), and with it made (Rendered, the
- * badge on) it is written as the same work, so that it is no step of "the version before" and the
- * owner's draft, and whether it has moved on from what is published, are as they were. Nothing live,
- * or live with the badge: no change, and nothing told to the edge, so that asking it after every
+ * without the badge (the owner switched "Made with Scena" off while on Pro) is made live with it
+ * (followLive), the same work at its address with the badge alone changed: a revision of that work with
+ * the badge at the address is pointed at; otherwise it is rendered with it. The owner's draft, and
+ * whether it has moved on from what is published, are as they were. Nothing live, or live with the
+ * badge: no change, and nothing told to the edge, so that asking it after every
  * event of Stripe's that leaves an account Free costs a read. The audit entry is `page.follow-plan`,
  * from the revision live before to the one live now. Which plan the account is on is the web app's to
  * say (apps/web/publishing/decide.ts, followPlanFor): this asks nothing of it.
  */
-export async function followPlan(db: Database, input: { pageId: string; userId: string; made: Rendered | null }, tell?: TellEdge): Promise<Published> {
-  if (input.made !== null && !isRendered(input.made)) return refuse("invalid", RENDERED);
-  if (!isUuid(input.pageId) || !isUuid(input.userId)) return notFound();
-  return db.transaction(async (tx): Promise<Published> => {
-    const page = await lockPage(tx, input);
-    if (!page) return notFound();
-    const [live] = page.publishedRevisionId === null ? [] : await tx.select({ badge: sql<string | null>`${pageRevisions.document}->>'badge'` }).from(pageRevisions).where(eq(pageRevisions.id, page.publishedRevisionId));
-    if (!live || live.badge === "true") return answerOf(tx, page, input.userId, false);
-    return showWork(tx, page, page.liveWork!, input.made, input.userId, "page.follow-plan", tell, true);
-  });
+export const followPlan = (db: Database, input: Follow, tell?: TellEdge): Promise<Published> =>
+  followLive(db, input, "page.follow-plan", (page) => page.liveBadge === "true", tell, { badge: true });
+
+/**
+ * When the app would render the live page otherwise than it did (its foot, its runtime, its scene:
+ * apps/web/publishing/again.ts, which finds that out): the live revision `of` is rendered again, its
+ * document as it is (followLive), its badge and address included, which are the two others' to change.
+ * Another revision live by then (its owner published, or went back to another version), or none: no
+ * change, and nothing told to the edge. So a person's own publish always wins: one that commits first
+ * leaves this nothing to do, and one that comes after it is written over it, as over any live revision.
+ * The audit entry is `page.follow-renderer`, by nobody. docs/adr/0014-publish-pipeline.md
+ */
+export const followRenderer = (db: Database, input: Follow & { of: string }, tell?: TellEdge): Promise<Published> =>
+  followLive(db, input, "page.follow-renderer", (page) => page.publishedRevisionId !== input.of, tell);
+
+/**
+ * How long after a page was rendered again the file it replaced is kept: a visitor may be served by the
+ * pointer to it for the minute an isolate keeps one, and before that for the minute or more that KV
+ * takes to have a change everywhere, and would find "Nothing here yet" with the file gone.
+ */
+export const REPLACED_KEPT_MINUTES = 10;
+
+/** The revisions whose page's file can be removed now (showWork), with their pages, the longest replaced first. */
+export async function filesToRemove(db: Reader): Promise<{ pageId: string; revisionId: string }[]> {
+  return db.select({ pageId: pageRevisions.pageId, revisionId: replacedFiles.revisionId }).from(replacedFiles)
+    .innerJoin(pageRevisions, eq(pageRevisions.id, replacedFiles.revisionId))
+    .where(sql`${replacedFiles.replacedAt} < now() - make_interval(mins => ${REPLACED_KEPT_MINUTES}::int)`).orderBy(replacedFiles.replacedAt, replacedFiles.revisionId);
+}
+
+/** The file of `revisionId`'s page is gone from storage (filesToRemove): there is nothing left of it to remove. */
+export async function noteFileRemoved(db: Database, revisionId: string): Promise<void> {
+  await db.delete(replacedFiles).where(eq(replacedFiles.revisionId, revisionId));
+}
+
+/** A live page's revision, with whose page it is (liveRevisions). */
+export interface LiveRevision { pageId: string; userId: string; live: Revision }
+
+/** Every live page's id, in their order. */
+export async function livePages(db: Reader): Promise<string[]> {
+  return (await db.select({ id: pages.id }).from(pages).where(isNotNull(pages.publishedRevisionId)).orderBy(pages.id)).map((p) => p.id);
+}
+
+/**
+ * The live revision of each of these pages that is live at its address now, with its page and its
+ * owner, in their order. A page live at another address than its own is not among them: it is
+ * followAddress's to render (pagesAstray).
+ */
+export async function liveRevisions(db: Reader, pageIds: string[]): Promise<LiveRevision[]> {
+  if (pageIds.length === 0) return [];
+  const rows = await db.select({ pageId: pages.id, userId: pages.userId, live: pageRevisions }).from(pages)
+    .innerJoin(pageRevisions, eq(pageRevisions.id, pages.publishedRevisionId))
+    .where(and(inArray(pages.id, pageIds), sql`${handleOf} = ${pages.handle}::text`)).orderBy(pages.id);
+  return rows.map((r) => ({ ...r, live: toRevision(r.live) }));
 }
 
 /**
@@ -457,7 +539,8 @@ export async function pagesWithoutBadge(db: Reader): Promise<{ id: string; userI
  * `from` is the revision the person saw live: when
  * another is live (published, taken down or pointed back from another tab or device), nothing
  * changes and the answer is `moved`, since "the version before" would be another version than
- * the one they were shown. When the page already shows the version before `from`, the same request
+ * the one they were shown. One of the same work is the version they saw, rendered again since with
+ * nobody publishing it (followLive), and what is before it is the same. When the page already shows the version before `from`, the same request
  * made twice, it changes nothing. Asked again once that is live, it goes one
  * further back; with nothing before the live one, `no-earlier`. A page that is not published has
  * no version before. What was made for an address the page has left since: `moved`, nothing
@@ -475,11 +558,13 @@ export async function publishVersionBefore(db: Database, input: { pageId: string
     if (!page) return notFound();
     if (page.publishedRevisionId !== input.from) {
       // the request made twice: the page shows the version before `from` already
-      const [asked] = await tx.select({ work: workNumber }).from(pageRevisions).where(and(eq(pageRevisions.id, input.from), eq(pageRevisions.pageId, page.id)));
-      const before = asked && page.publishedRevisionId !== null ? await workBefore(tx, page.id, asked.work) : null;
-      if (before === null || page.liveWork !== before) return refuse("moved", "from: another revision is live now, or none; nothing was changed");
-      await tell?.(page);
-      return answerOf(tx, page, input.userId, false);
+      const asked = page.publishedRevisionId === null ? null : await workOf(tx, page.id, input.from);
+      if (asked === null || asked !== page.liveWork) {
+        const before = asked === null ? null : await workBefore(tx, page.id, asked);
+        if (before === null || page.liveWork !== before) return refuse("moved", "from: another revision is live now, or none; nothing was changed");
+        await tell?.(page);
+        return answerOf(tx, page, input.userId, false);
+      }
     }
     const work = await workBefore(tx, page.id, page.liveWork!);
     if (work === null) return refuse("no-earlier", "from: no revision was published before this one");
@@ -495,8 +580,9 @@ export async function publishVersionBefore(db: Database, input: { pageId: string
  * inside the transaction, whether this changed it or not (TellEdge).
  *
  * - **By the nightly check** (`revision`, the one whose links Web Risk listed): only while that
- *   revision is live. Another one live by then (its owner published in between, and that publish
- *   asked about its links), or none, and nothing changes.
+ *   revision is live, or one of the same work, the same links rendered again since with nobody
+ *   publishing them (followLive). Another one live by then (its owner published in between, and that
+ *   publish asked about its links), or none, and nothing changes.
  * - **By the admin**: whatever the page is, live or not (its owner may have unpublished it a moment
  *   ago), since what matters is the hold: no publish goes through until allowPublishing. A page held
  *   already changes nothing; one the check took down is held from now on, for the admin's reason.
@@ -520,7 +606,7 @@ export async function takePageDown(db: Database, input: { pageId: string } & Tak
     const page = await lockPage(tx, { pageId: input.pageId, userId: null });
     if (!page) return notFound();
     const live = page.publishedRevisionId;
-    if (input.by === "check" ? live !== input.revision : page.takenDown?.by === "admin") {
+    if (input.by === "check" ? live === null || page.liveWork !== await workOf(tx, page.id, input.revision) : page.takenDown?.by === "admin") {
       await tell?.(page);
       return answerOf(tx, page, page.userId, false);
     }

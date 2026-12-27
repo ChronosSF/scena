@@ -17,6 +17,8 @@
 //   sniffed), or 404 with NoSuchKey.
 // - Cloudflare's REST API, Write key-value pair and Delete key-value pair: the bearer token, the
 //   account and the namespace are checked, and the value goes into `store.pointers`, or out of it.
+//   Asked to (`fail`), it holds to KV's one write a second for a key, or is held back whole as the
+//   API is past its limit for an account, each a 429 (Cloudflare's pages, read on 27 December 2026).
 // - Web Risk's Lookup API, uris.search: a GET with no body, the key in its header, one address
 //   and the threat types in the query, each checked; an address in `unsafe` is answered with the
 //   list it is on, when that list was asked about, and anything else with {}, as the API answers
@@ -91,7 +93,7 @@
 // publishes is then served by the Worker at its address; or maps of a test's own (memoryStore).
 // Each request is kept in `seen`, as the wire carried it, and `fail` makes a service fail as a
 // check asks: a status in place of its answer, the answer withheld until `close`, or (for KV)
-// the write done and then a 500, as a request whose answer was lost.
+// the write done and then a 500, as a request whose answer was lost, and its two limits.
 
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -142,8 +144,10 @@ export function memoryStore() {
   return { store, files, pointers };
 }
 
-/** How a service fails, when a check asks it to: a status in place of its answer, no answer until the server closes, or (KV) the write done and then a 500. */
+/** How a service fails, when a check asks it to: a status in place of its answer, no answer until the server closes, or (KV, KvFailing) the write done and then a 500. */
 export type Failing = number | "hang" | "after";
+/** KV's two limits besides: a key written, or deleted, within the last second refused, as KV refuses a second write; or every request refused with the seconds that are left, as the API holds back an account past 1,200 in five minutes. */
+export type KvFailing = Failing | "a-second" | "held-back";
 /** A request as it came (Stripe's and the domains' without their Authorization header: the key and the token are kept nowhere here). */
 export interface Seen { service: "r2" | "kv" | "web-risk" | "email" | "analytics" | "stripe" | "domains"; method: string; path: string; query: string; headers: Record<string, string>; body: string }
 
@@ -221,7 +225,7 @@ export interface StandIns {
   env: Record<string, string>;
   /** The addresses Web Risk lists, each with the list it is on (a ThreatType). */
   unsafe: Map<string, string>;
-  fail: { r2?: Failing; kv?: Failing; webRisk?: Failing; email?: Failing; analytics?: Failing; stripe?: Failing; domains?: Failing };
+  fail: { r2?: Failing; kv?: KvFailing; webRisk?: Failing; email?: Failing; analytics?: Failing; stripe?: Failing; domains?: Failing };
   stripe: StripeHere;
   domains: DomainsHere;
   seen: Seen[];
@@ -894,6 +898,8 @@ export async function startOutside(store: Store, app?: string, port = 0): Promis
   };
   const unsafe = new Map<string, string>(), seen: Seen[] = [], fail: StandIns["fail"] = {}, mail: Mail[] = [], points: Point[] = [], speed: Timing[] = [];
   const hanging = new Set<ServerResponse>();
+  /** When each key of KV was last written or deleted, on this process's clock. */
+  const taken = new Map<string, number>();
   let origin = "";
   const stripe = stripeStandIn(made, () => origin, app, secrets.stripeSigning);
   const domains = domainsStandIn(new URL(publicUrl("x")).hostname);
@@ -1027,6 +1033,11 @@ export async function startOutside(store: Store, app?: string, port = 0): Promis
       if (req.headers.authorization !== `Bearer ${secrets.token}`) return json(res, 403, { success: false, errors: [{ code: 10000, message: "Authentication error" }] });
       if (m[1] !== secrets.account || m[2] !== secrets.namespace) return json(res, 404, { success: false, errors: [{ code: 10013, message: "namespace not found" }] });
       const key = decodeURIComponent(m[3]!);
+      // the pages give the refusal its status and the binding's words for it, and say nothing of its body
+      const tooMany = { success: false, errors: [{ code: 10429, message: "Too Many Requests" }], messages: [], result: null };
+      if (failing === "held-back") { res.setHeader("Retry-After", "290"); return json(res, 429, tooMany); }
+      if (failing === "a-second" && performance.now() - (taken.get(key) ?? -Infinity) < 1000) return json(res, 429, tooMany);
+      taken.set(key, performance.now());
       // a key that is not there is deleted all the same, as the Worker binding's delete does (the API's page does not say)
       await (req.method === "PUT" ? store.pointers.put(key, body.toString("utf8")) : store.pointers.delete(key));
       if (failing === "after") return json(res, 500, { success: false, errors: [{ code: 10001 }] });

@@ -3,7 +3,9 @@
 // isolate keeps for a minute; a published pointer names a page in R2, which the edge cache keeps
 // as long as it likes, since a revision never changes. The typefaces' files come the same way, and
 // so does a page's link preview image, under the page's address and only while it shows the page
-// or sends it on.
+// or sends it on. A browser that has the very file its address leads to is told so, with no body.
+// When KV cannot be read, an address is answered by the pointer the isolate read last, for a while;
+// with none, or when R2 cannot be read, by a 503 of the Worker's own; and the log says so.
 // Every answer is made here, with headers from this file and the contract alone: nothing read
 // from storage reaches a header but a checked hash, nothing in a header comes from the request
 // unchecked, and no answer sets a cookie. Nothing is asked of anything but the bindings, so the
@@ -59,6 +61,15 @@ export const POINTERS_KEPT = 1000;
 const PAGE_CACHE = "public, max-age=60, stale-while-revalidate=600";
 /** The Worker's own answers, its two pages among them. */
 const OWN_CACHE = "public, max-age=300";
+/**
+ * How long after it was read a pointer is still gone by when KV cannot be read again, its minute among
+ * them: as long as a browser may show a page it has kept (PAGE_CACHE, a minute and ten more). What is
+ * answered by it past its minute is for a browser to ask about before it shows it again (ASK_FIRST), so
+ * that a page taken down is on nobody's screen later than it could be with KV answering
+ * (docs/adr/0013-edge-worker.md, "What issue 117 adds").
+ */
+export const POINTER_LAST_MS = 660_000;
+const ASK_FIRST = "no-cache";
 
 // A base64 SHA-256: the only thing read from storage that is written into a header.
 const SHA256 = /^[A-Za-z0-9+/]{43}=$/;
@@ -81,6 +92,28 @@ export function pageHeaders(scriptSha256: string | null): Record<string, string>
 
 const plain = (status: number, text: string, more: Record<string, string> = {}) =>
   new Response(text, { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": OWN_CACHE, "X-Content-Type-Options": "nosniff", ...more } });
+
+/**
+ * The tag an object is served with (ETag): its key, since what is under a key never changes, so that
+ * nothing is hashed or kept for it, and it is one for every visitor. A weak one: Cloudflare may
+ * compress a page on its way, and would then make a strong tag weak, or take it off.
+ */
+const tagOf = (key: string): string => `W/"${key}"`;
+/** Whether the asker has what `tag` names already, by its If-None-Match: a list of tags, weak or strong alike, or "*", whatever there is. */
+const hasIt = (request: Request, tag: string | null): boolean =>
+  tag !== null && (request.headers.get("if-none-match") ?? "").split(",").map((t) => t.trim()).some((t) => t === "*" || t.replace(/^W\//, "") === tag.slice(2));
+
+/** KV or R2 could not be read, and there is nothing to answer with in its place: a 503 (handle), once the log has it (unread). */
+class Unread extends Error {}
+/**
+ * A read of KV or R2 that failed, in the Worker's log: one line, as a data point's is, of the key asked
+ * for (an address's or a file's, nothing of the visitor's), what the failure said, and how old, in
+ * seconds, the pointer gone by in its place is: null for none, and a 503.
+ */
+function unread(key: string, e: unknown, instead: number | null = null): Unread {
+  console.error(JSON.stringify({ unread: key, why: e instanceof Error ? e.message : String(e), instead }));
+  return new Unread(key);
+}
 
 const redirect = (status: 301 | 302, location: string, cache: string) =>
   new Response(null, { status, headers: { Location: location, "Cache-Control": cache } });
@@ -244,24 +277,34 @@ const left = (env: Env, pointer: { movedTo: string; until: string }, onPublicHos
 export function makeHandler() {
   const kept = new Map<string, { at: number; pointer: Pointer | null }>();
 
-  async function pointerAt(env: Env, key: string): Promise<Pointer | null> {
+  /** An address's pointer; `late`, when KV could not be read and it is the last one read, past its minute (POINTER_LAST_MS). */
+  async function pointerAt(env: Env, key: string): Promise<{ pointer: Pointer | null; late?: true }> {
     const now = Date.now(), had = kept.get(key);
-    if (had && now - had.at < keptFor(env)) return had.pointer;
-    const pointer = readPointer(await env.POINTERS.get(key, "json"));
+    if (had && now - had.at < keptFor(env)) return { pointer: had.pointer };
+    let pointer: Pointer | null;
+    try {
+      pointer = readPointer(await env.POINTERS.get(key, "json"));
+    } catch (e) {
+      if (!had || now - had.at >= POINTER_LAST_MS) throw unread(key, e);
+      unread(key, e, Math.floor((now - had.at) / 1000));
+      return { pointer: had.pointer, late: true };
+    }
     kept.delete(key); // to the end of the order, as the newest
     kept.set(key, { at: now, pointer });
     if (kept.size > POINTERS_KEPT) kept.delete(kept.keys().next().value!);
-    return pointer;
+    return { pointer };
   }
 
   // An object, from the edge cache or else from R2 into it, keyed by the object and not by the
   // address asked for, so every address that leads to it shares one copy. What the cache keeps is
-  // the object's body, an immutable lifetime and its script's hash; never a visitor's headers.
+  // the object's body, an immutable lifetime and its script's hash; never a visitor's headers. The
+  // cache is what there is of a body when R2 cannot be read, and it is asked first; the isolate keeps none.
   async function stored(env: Env, cache: EdgeCache, ctx: Waits, key: string): Promise<Response | null> {
     const id = new Request(`https://${env.PUBLIC_HOST}/${key}`);
     const hit = await cache.match(id);
     if (hit) return hit;
-    const object = await env.FILES.get(key);
+    let object: Awaited<ReturnType<Env["FILES"]["get"]>>;
+    try { object = await env.FILES.get(key); } catch (e) { throw unread(key, e); }
     if (!object) return null;
     const hash = object.customMetadata?.[SCRIPT_SHA256];
     const fresh = new Response(object.body, { headers: { "Cache-Control": OBJECT_CACHE, ...(hash !== undefined && SHA256.test(hash) ? { [SCRIPT_SHA256]: hash } : {}) } });
@@ -269,15 +312,22 @@ export function makeHandler() {
     return fresh;
   }
 
-  async function byPointer(env: Env, cache: EdgeCache, ctx: Waits, key: string, onPublicHost: boolean): Promise<Response> {
-    const pointer = await pointerAt(env, key);
+  // What an address's pointer leads to, as `lead` answers it: by a pointer past its minute, one a
+  // browser asks about before it shows it again, unless nothing may keep it at all (a redirect).
+  async function byPointer(env: Env, key: string, lead: (pointer: Pointer | null) => Response | Promise<Response>): Promise<Response> {
+    const { pointer, late } = await pointerAt(env, key), answer = await lead(pointer);
+    if (late && answer.headers.get("Cache-Control") !== "no-store") answer.headers.set("Cache-Control", ASK_FIRST);
+    return answer;
+  }
+
+  async function page(env: Env, cache: EdgeCache, ctx: Waits, pointer: Pointer | null, onPublicHost: boolean): Promise<Response> {
     if (!pointer) return notice(env, "no-page");
     if ("movedTo" in pointer) return left(env, pointer, onPublicHost, `/${pointer.movedTo}`);
     if (pointer.revisionId === null) return notice(env, "not-published");
-    const page = await stored(env, cache, ctx, pageKey(pointer.pageId, pointer.revisionId));
+    const key = pageKey(pointer.pageId, pointer.revisionId), html = await stored(env, cache, ctx, key);
     // a pointer to a page R2 does not have: ours to mend, so not kept anywhere meanwhile
-    if (!page) return notice(env, "not-published", 503, "no-store");
-    return new Response(page.body, { headers: { ...pageHeaders(page.headers.get(SCRIPT_SHA256)), "Cache-Control": PAGE_CACHE } });
+    if (!html) return notice(env, "not-published", 503, "no-store");
+    return new Response(html.body, { headers: { ...pageHeaders(html.headers.get(SCRIPT_SHA256)), "Cache-Control": PAGE_CACHE, ETag: tagOf(key) } });
   }
 
   // A page's link preview image, served while its address shows the page: the handle's pointer is
@@ -286,12 +336,16 @@ export function makeHandler() {
   // image at its new one, as the page is sent on (the live page's tags still name the image at the
   // address it was published at). Its key is the pointer's page with the revision the path names:
   // that page's own image of a revision, the live one or one before, or nothing.
-  async function card(env: Env, cache: EdgeCache, ctx: Waits, at: { handle: string; revisionId: string }): Promise<Response> {
-    const pointer = await pointerAt(env, handleKey(at.handle));
-    if (pointer && "movedTo" in pointer) return left(env, pointer, true, cardPath(pointer.movedTo, at.revisionId));
+  async function card(env: Env, cache: EdgeCache, ctx: Waits, pointer: Pointer | null, revisionId: string): Promise<Response> {
+    if (pointer && "movedTo" in pointer) return left(env, pointer, true, cardPath(pointer.movedTo, revisionId));
     if (!pointer || pointer.revisionId === null) return plain(404, "Not found");
-    const image = await stored(env, cache, ctx, cardKey(pointer.pageId, at.revisionId));
-    return image ? new Response(image.body, { headers: CARD_HEADERS }) : plain(404, "Not found");
+    return file(env, cache, ctx, cardKey(pointer.pageId, revisionId), CARD_HEADERS);
+  }
+
+  /** A file of R2's as it is, with `headers` and its tag, or a plain 404 when there is none. */
+  async function file(env: Env, cache: EdgeCache, ctx: Waits, key: string, headers: Record<string, string>): Promise<Response> {
+    const object = await stored(env, cache, ctx, key);
+    return object ? new Response(object.body, { headers: { ...headers, ETag: tagOf(key) } }) : plain(404, "Not found");
   }
 
   async function route(request: Request, env: Env, cache: EdgeCache, ctx: Waits): Promise<Response> {
@@ -299,12 +353,11 @@ export function makeHandler() {
     // the typefaces' files, on every host: a page asks its own origin for them
     if (path.startsWith("/fonts/")) {
       const name = path.slice("/fonts/".length);
-      const file = FONT_FILES.has(name) ? await stored(env, cache, ctx, fontKey(name)) : null;
-      return file ? new Response(file.body, { headers: FONT_HEADERS }) : plain(404, "Not found");
+      return FONT_FILES.has(name) ? file(env, cache, ctx, fontKey(name), FONT_HEADERS) : plain(404, "Not found");
     }
     if (url.hostname !== env.PUBLIC_HOST) {
       // a custom hostname has its page at "/" and nothing else
-      return path === "/" ? byPointer(env, cache, ctx, hostKey(url.hostname), false) : notice(env, "no-page");
+      return path === "/" ? byPointer(env, hostKey(url.hostname), (pointer) => page(env, cache, ctx, pointer, false)) : notice(env, "no-page");
     }
     if (path === "/") {
       // the public host's own "/" is the landing page, in the app; the badge's ?from= goes with it when it is a handle
@@ -324,14 +377,14 @@ export function makeHandler() {
     if (path === "/privacy") return redirect(302, `${appOrigin(env)}/privacy`, OWN_CACHE);
     // a handle's link preview image: exactly a handle and a revision's id, or nothing of the kind
     const image = cardOf(path);
-    if (image) return card(env, cache, ctx, image);
+    if (image) return byPointer(env, handleKey(image.handle), (pointer) => card(env, cache, ctx, pointer, image.revisionId));
     // one segment, perhaps with a slash after it; anything deeper, or not a handle in any case, asks nothing of KV
     const asked = /^\/([^/]+)\/?$/.exec(path)?.[1];
     const handle = asked?.toLowerCase();
     if (!handle || !isHandle(handle)) return notice(env, "no-page");
     // a handle is lowercase, and has no slash after it: /Pia and /pia/ are /pia, built from the checked handle
     if (handle !== asked || path.endsWith("/")) return redirect(301, `/${handle}`, OWN_CACHE);
-    return byPointer(env, cache, ctx, handleKey(handle), true);
+    return byPointer(env, handleKey(handle), (pointer) => page(env, cache, ctx, pointer, true));
   }
 
   return async function handle(request: Request, env: Env, ctx: Waits, cache: EdgeCache): Promise<Response> {
@@ -342,9 +395,17 @@ export function makeHandler() {
       if (kind) return beacon(request, env, kind);
     }
     if (request.method !== "GET" && request.method !== "HEAD") return plain(405, "Method not allowed", { Allow: "GET, HEAD" });
-    const answer = await route(request, env, cache, ctx);
-    if (request.method === "GET") return answer;
+    const answer = await route(request, env, cache, ctx).catch((e: unknown) => {
+      // storage could not be read, and nothing stands in for it: "Nothing here yet", as for a page whose file is not there
+      if (e instanceof Unread) return notice(env, "not-published", 503, "no-store");
+      throw e;
+    });
+    // What the asker has already, 304: asked once the address has led to it, so that only what is there
+    // now is ever said to be; with the headers of the 200, but for the type, which is of a body
+    const had = hasIt(request, answer.headers.get("ETag"));
+    if (request.method === "GET" && !had) return answer;
     await answer.body?.cancel();
-    return new Response(null, { status: answer.status, headers: answer.headers });
+    if (had) answer.headers.delete("Content-Type");
+    return new Response(null, { status: had ? 304 : answer.status, headers: answer.headers });
   };
 }

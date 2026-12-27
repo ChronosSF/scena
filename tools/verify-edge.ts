@@ -10,7 +10,10 @@
 // page names: the same file, its addresses the public host's, item 22), the
 // address a page left, a page not published, a republish within the minute and not before the
 // pointer changes, a page served twice from one read of R2, a HEAD, the fonts, a page's link
-// preview image beside it, and the isolate's memory of pointers staying bounded. A page's two
+// preview image beside it, and the isolate's memory of pointers staying bounded. What the asker has
+// already is a 304 with no body, and never where the address holds something else by now; a read of KV
+// or R2 that fails is answered by the pointer read last, or by the Worker's own 503, and is in its log;
+// and what Chrome asks for on a first visit, and on coming back, as the wire has it. A page's two
 // beacons (plan §6.4), as curl sends them and as Chrome does under the page's policies, each
 // answered 204: a browser's written as one data point of its checked values and its country, which
 // the check sees in the Worker's log, where the Worker logs each point it writes, since the local
@@ -21,8 +24,9 @@
 //   pnpm verify:edge
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { RUNTIME_JS, RUNTIME_SHA256 } from "@scena/renderer";
 import { DEFAULT_TYPEFACE, TYPEFACES, fontFile, publicUrl } from "@scena/scene";
@@ -30,7 +34,7 @@ import { BEACON_BYTES, CLICK_PATH, TIMES_PATH, VIEW_PATH } from "@scena/scene/be
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
 import { CARD_HEADERS, FONT_FILES, FONT_HEADERS, SCRIPT_SHA256, cardKey, cardPath, fontKey, handleKey, hostKey, pageKey, type Pointer } from "../apps/edge/src/contract.ts";
 import { POINTERS_KEPT } from "../apps/edge/src/worker.ts";
-import { startAsker, startEdge, type LocalWorker } from "../apps/edge/local.ts";
+import { startAsker, startEdge, startEdgeWithoutFiles, type LocalWorker } from "../apps/edge/local.ts";
 import { drawCard } from "../apps/web/publishing/card.ts";
 import { renderPublished } from "../apps/web/publishing/decide.ts";
 import { asPublished } from "../apps/web/publishing/rules.ts";
@@ -46,8 +50,14 @@ const { check, failed } = checks();
 
 /** The app's origin, pointed at nothing: .invalid never resolves. */
 const APP = "https://app.scena.invalid";
+/** How a page says it has no icon, as the renderer writes it. */
+const NO_ICON = `<link rel="icon" href="data:,">\n`;
 /** How long the isolate keeps a pointer, as the issue says it: the check's own number, not the Worker's. */
 const MINUTE = 60_000;
+/** The tag an object of R2's is served with: its key, weak. */
+const tagOf = (key: string) => `W/"${key}"`;
+/** What a Worker logged of the reads of KV and R2 that failed, a line of JSON each. */
+const unreadOf = (worker: LocalWorker) => worker.logs().filter((l) => l.level === "error").flatMap((l) => { try { const line = JSON.parse(l.message); return typeof line.unread === "string" ? [line as { unread: string; why: string; instead: number | null }] : []; } catch { return []; } });
 
 // ── the control: a Worker that asks the network is seen doing it ──────────────────────────
 const asked: string[] = [];
@@ -59,8 +69,26 @@ try {
 }
 check("the control: a Worker run here that asks the network for an address is seen asking it, and refused", asked.join() === `${APP}/ping`, asked);
 
-// ── the edge, its public host "localhost", a custom hostname "127.0.0.1" ─────────────────────
+// ── a Worker that cannot read R2: its own page, and its log ───────────────────────────────
 const outbound: string[] = [];
+const noFiles = await startEdgeWithoutFiles({ PUBLIC_HOST: "127.0.0.1", APP_ORIGIN: APP }, (u) => outbound.push(u));
+try {
+  const at = { pageId: randomUUID(), revisionId: randomUUID() }, font = [...FONT_FILES][0]!;
+  await noFiles.bindings.POINTERS.put(handleKey("pia"), JSON.stringify(at));
+  const answers = await Promise.all(["/pia", cardPath("pia", at.revisionId), `/fonts/${font}`].map(async (path) => {
+    const r = await fetch(`${noFiles.origin}${path}`);
+    return { path, status: r.status, cache: r.headers.get("cache-control"), policy: r.headers.get("content-security-policy") ?? "", tag: r.headers.get("etag"), html: await r.text() };
+  }));
+  const unread = await settled(() => Promise.resolve(unreadOf(noFiles)), (l) => l.length >= 3, 5000), other = noFiles.logs().filter((l) => l.level === "error").length - unread.length;
+  check("R2 that cannot be read, for a page, its image or a typeface's file the edge cache does not have: the Worker's own page, a 503 kept by nothing, and a line of its log for each, naming the file; nothing uncaught",
+    answers.every((a) => a.status === 503 && a.cache === "no-store" && a.policy.includes("script-src 'none'") && a.tag === null && a.html.includes(`<h1 class="name">Nothing here yet</h1>`))
+    && unread.map((l) => l.unread).sort().join() === [pageKey(at.pageId, at.revisionId), cardKey(at.pageId, at.revisionId), fontKey(font)].sort().join() && unread.every((l) => l.why !== "" && l.instead === null) && other === 0,
+    { answers: answers.map(({ path, status, cache }) => ({ path, status, cache })), unread, other });
+} finally {
+  await noFiles.close();
+}
+
+// ── the edge, its public host "localhost", a custom hostname "127.0.0.1" ─────────────────────
 const edge: LocalWorker = await startEdge({ PUBLIC_HOST: "localhost", APP_ORIGIN: APP }, (u) => outbound.push(u));
 const port = new URL(edge.origin).port;
 const PUBLIC = `http://localhost:${port}`, CUSTOM = `http://127.0.0.1:${port}`;
@@ -85,6 +113,25 @@ const pointLines = (from: number) => pointsLogged(edge.logs().slice(from));
 const pointLine = (page: string, kind: string, slot: string, referrer: string, device: string, country: string) => JSON.stringify({ indexes: [page], blobs: [page, kind, slot, referrer, device, country] });
 /** An answer's own headers: without those that only carry it (length, chunks, the connection, the date). */
 const own = (a: Answer) => Object.fromEntries(Object.entries(a.headers).filter(([k]) => !/^(content-length|transfer-encoding|connection|keep-alive|date)$/.test(k)));
+/**
+ * What a browser asks the Worker for, as the wire has it: a server of its own origin in front of it that
+ * hands on each request and its answer as they come, and keeps the path, the tag the browser says it has,
+ * and the answer's status and the bytes of its body. Chrome's protocol does not tell of its ask for an icon.
+ */
+async function onTheWire() {
+  const seen: { path: string; had: string | null; status: number; bytes: number }[] = [];
+  const server = createServer((req, res) => {
+    req.pipe(request({ host: "127.0.0.1", port, path: req.url, method: req.method, headers: req.headers }, async (answer) => {
+      res.writeHead(answer.statusCode!, answer.headers);
+      let bytes = 0;
+      for await (const chunk of answer) { bytes += (chunk as Buffer).length; res.write(chunk); }
+      res.end();
+      seen.push({ path: req.url!, had: req.headers["if-none-match"] ?? null, status: answer.statusCode!, bytes });
+    }).on("error", () => res.destroy()));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  return { origin: `http://localhost:${(server.address() as AddressInfo).port}`, seen, close: () => { server.close(); server.closeAllConnections(); } };
+}
 const sha256 = (b: Buffer | string, as: "hex" | "base64") => createHash("sha256").update(b).digest(as);
 
 try {
@@ -105,12 +152,16 @@ try {
   // the control: the same file, served with today's hash, as a Worker that named the renderer's would serve it
   const OLD_AS_TODAY = page(OLD.html, RUNTIME_SHA256);
   const CACHED = page(PIA.html.replace("<title>Pia Morandi</title>", "<title>Pia Morandi, once</title>"), RUNTIME_SHA256);
-  for (const p of [PIA, OLD, OLD_AS_TODAY, CACHED]) await upload(p);
+  // the control: the page saying nothing of an icon, and its own policy letting it have its host's, which it
+  // otherwise refuses it (Chrome holds an icon to img-src)
+  const SILENT = page(PIA.html.replace(NO_ICON, "").replace("img-src data:;", "img-src 'self' data:;"), RUNTIME_SHA256);
+  for (const p of [PIA, OLD, OLD_AS_TODAY, CACHED, SILENT]) await upload(p);
   const now = Date.now();
   await point(handleKey("pia"), published(PIA));
   await point(handleKey("old-runtime"), published(OLD));
   await point(handleKey("old-runtime-today"), published(OLD_AS_TODAY));
   await point(handleKey("cached"), published(CACHED));
+  await point(handleKey("silent"), published(SILENT));
   await point(handleKey("not-yet"), { pageId: randomUUID(), revisionId: null });
   await point(handleKey("broken"), { pageId: randomUUID(), revisionId: randomUUID() });
   await point(handleKey("pia-old"), { movedTo: "pia", until: new Date(now + 3_600_000).toISOString() });
@@ -125,10 +176,13 @@ try {
   });
   const same = (a: object, b: object) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
   const PAGE_CACHE = "public, max-age=60, stale-while-revalidate=600", OWN_CACHE = "public, max-age=300";
+  const piaKey = pageKey(PIA.id, PIA.rev);
+  /** An object's headers as the Worker sends them: `headers`, by their names in lowercase, and its tag. */
+  const tagged = (headers: Record<string, string>, key: string) => ({ ...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])), etag: tagOf(key) });
 
   const pia = await ask("/pia");
-  check("curl of a published handle returns the file, byte for byte, with the policy (its script by the page's hash), the frame, referrer and type headers, a minute's cache, and no cookie",
-    pia.status === 200 && pia.body.equals(Buffer.from(PIA.html)) && same(own(pia), pageHeaders(RUNTIME_SHA256, PAGE_CACHE)), { status: pia.status, headers: own(pia) });
+  check("curl of a published handle returns the file, byte for byte, with the policy (its script by the page's hash), the frame, referrer and type headers, a minute's cache, its tag, and no cookie",
+    pia.status === 200 && pia.body.equals(Buffer.from(PIA.html)) && same(own(pia), tagged(pageHeaders(RUNTIME_SHA256, PAGE_CACHE), piaKey)), { status: pia.status, headers: own(pia) });
   const head = await ask("/pia", { method: "HEAD" });
   check("a HEAD of it: the same status and headers, and no body", head.status === 200 && same(own(head), own(pia)) && head.body.length === 0, { status: head.status, bytes: head.body.length });
   const old = await ask("/old-runtime");
@@ -143,6 +197,10 @@ try {
   check("a page not published at the moment is \"Nothing here yet\", a 404 kept five minutes", notYet.status === 404 && same(own(notYet), pageHeaders(null, OWN_CACHE)) && notYet.body.toString().includes(`<h1 class="name">Nothing here yet</h1>`), { status: notYet.status });
   const broken = await ask("/broken");
   check("a pointer to a file R2 does not have: \"Nothing here yet\" as a 503, kept nowhere", broken.status === 503 && broken.headers["cache-control"] === "no-store" && broken.body.toString().includes("Nothing here yet"), { status: broken.status, cache: broken.headers["cache-control"] });
+
+  await edge.bindings.POINTERS.put(handleKey("unread"), "{");
+  const unread = await ask("/unread");
+  check("KV that cannot be read, for an address the isolate has no pointer for: the Worker's own page, a 503 kept by nothing", unread.status === 503 && same(own(unread), pageHeaders(null, "no-store")) && unread.body.equals(broken.body), { status: unread.status, headers: own(unread) });
 
   const custom = await ask("/", { host: `127.0.0.1:${port}` }), customElse = await ask("/pia", { host: `127.0.0.1:${port}` }), unknownHost = await ask("/", { host: `links.example.com:${port}` });
   check("a custom hostname serves its page at its own /, the same file with the same headers; nothing else there, and an unknown hostname is no page",
@@ -262,7 +320,7 @@ try {
   const refused = await Promise.all([...others, "shantell-sans-latin.woff2", "README.md"].map(async (name) => ({ name, r: await ask(`/fonts/${name}`) })));
   const onCustom = await ask(`/fonts/${[...FONT_FILES][0]}`, { host: `127.0.0.1:${port}` });
   check(`the ${FONT_FILES.size} typefaces' files from R2, their bytes as the table hashes them, with the headers the web app sends; on the custom hostname too; Inter's, though in R2, and any other name a plain 404`,
-    fonts.length === 16 && fonts.every(({ name, r }) => r.status === 200 && sha256(r.body, "hex") === tableHash(name) && same(own(r), Object.fromEntries(Object.entries(FONT_HEADERS).map(([k, v]) => [k.toLowerCase(), v]))))
+    fonts.length === 16 && fonts.every(({ name, r }) => r.status === 200 && sha256(r.body, "hex") === tableHash(name) && same(own(r), tagged(FONT_HEADERS, fontKey(name))))
     && onCustom.status === 200 && others.length > 0 && refused.every(({ r }) => r.status === 404 && r.headers["content-type"] === "text/plain; charset=utf-8"),
     { served: fonts.filter(({ r }) => r.status === 200).length, refused: refused.map(({ name, r }) => `${name} ${r.status}`) });
 
@@ -273,7 +331,7 @@ try {
   const notServed = { "not published": await ask(cardPath("not-yet", PIA.rev)), "an address left whose hold has ended": await ask(cardPath("pia-older", PIA.rev)), "no page": await ask(cardPath("nobody", PIA.rev)),
     "another revision": await ask(cardPath("pia", randomUUID())), "not to the letter": await ask(`/pia/${PIA.rev}.PNG`), "a custom hostname": await ask(cardPath("pia", PIA.rev), { host: `127.0.0.1:${port}` }) };
   check("a page's link preview image at its address, by its revision: the PNG R2 has, with image/png, nosniff and a year's cache, and no cookie; a HEAD the same with no body; nothing for a page not published, an address left whose hold has ended (what the page is there), no page, another revision, a path not to the letter, or on a custom hostname",
-    image.status === 200 && image.body.equals(png) && same(own(image), Object.fromEntries(Object.entries(CARD_HEADERS).map(([k, v]) => [k.toLowerCase(), v])))
+    image.status === 200 && image.body.equals(png) && same(own(image), tagged(CARD_HEADERS, cardKey(PIA.id, PIA.rev)))
     && imageHead.status === 200 && imageHead.body.length === 0 && same(own(imageHead), own(image)) && Object.values(notServed).every((r) => r.status === 404 && r.headers["content-type"] !== "image/png")
     && notServed["an address left whose hold has ended"].body.equals(expired.body),
     { status: image.status, headers: own(image), notServed: Object.fromEntries(Object.entries(notServed).map(([k, r]) => [k, `${r.status} ${r.headers["content-type"]}`])) });
@@ -281,6 +339,20 @@ try {
   check("at the address a page left, while the hold lasts, its link preview image is sent on to the same revision's at the page's address, as the page is, by a redirect nothing keeps; that is the PNG",
     leftImage.status === moved.status && same(own(leftImage), { location: cardPath("pia", PIA.rev), "cache-control": "no-store" }) && followed?.status === 200 && followed.body.equals(png),
     { status: leftImage.status, headers: own(leftImage), followed: followed?.status });
+
+  // ── what the asker has already (docs/adr/0013-edge-worker.md, "What issue 117 adds") ───────
+  const font = [...FONT_FILES][0]!, having = (key: string, more: { method?: string; host?: string } = {}) => ({ ...more, headers: { "if-none-match": tagOf(key) } });
+  const had = [
+    [await ask("/pia", having(piaKey)), pia], [await ask("/pia", having(piaKey, { method: "HEAD" })), pia], [await ask("/", having(piaKey, { host: `127.0.0.1:${port}` })), custom],
+    [await ask("/old-runtime", having(pageKey(OLD.id, OLD.rev))), old], [await ask(cardPath("pia", PIA.rev), having(cardKey(PIA.id, PIA.rev))), image], [await ask(`/fonts/${font}`, having(fontKey(font))), fonts[0]!.r],
+  ] as const;
+  check("a page, on its address and on its custom hostname, one with an older runtime, its image and a typeface's file, asked for by a browser that has them (If-None-Match, the tag each was served with): a 304 with no body, with every header of the 200 but the type, a body's: its cache, its tag and the page's own policy among them",
+    had.every(([now, whole]) => { const { "content-type": type, ...rest } = own(whole); return now.status === 304 && now.body.length === 0 && type !== undefined && same(own(now), rest); }), had.map(([now]) => ({ status: now.status, bytes: now.body.length, headers: own(now) })));
+  const elsewhere = Object.fromEntries(await Promise.all(Object.entries({ "/not-yet": notYet, "/pia-old": moved, "/pia-older": expired, "/nobody": nobody, "/broken": broken, "/unread": unread, "/old-runtime": old }).map(async ([path, plainly]) => {
+    const r = await ask(path, having(piaKey));
+    return [path, { status: r.status, same: r.status === plainly.status && r.body.equals(plainly.body) && same(own(r), own(plainly)) }] as const;
+  })));
+  check("the same tag at an address that holds something else (a page taken down, an address left during its hold and after it, no page, a file that is gone, KV unreadable, another page) changes nothing of its answer: never a 304", Object.values(elsewhere).every((r) => r.same), elsewhere);
 
   // What the page at a custom hostname names (item 22; docs/adr/0023-domains.md, Decision 11): the
   // same file as at its address, so every address in it is the public host's (its link preview's
@@ -326,9 +398,9 @@ try {
   await point(handleKey("republished"), published(A));
   /** How long a watch asks before it gives up on the new answer: the minute, and half a minute for a slow machine. */
   const WATCHED = MINUTE + 30_000;
-  const watch = async (path: string, change: () => Promise<void>, isNew: (a: Answer) => boolean) => {
+  const watch = async (path: string, change: () => Promise<void>, isNew: (a: Answer) => boolean, headers: Record<string, string> = {}) => {
     const asked = Date.now();
-    const once = async () => { const sent = Date.now() - asked, fresh = isNew(await ask(path)); return { sent, answered: Date.now() - asked, fresh }; };
+    const once = async () => { const sent = Date.now() - asked, a = await ask(path, { headers }); return { sent, answered: Date.now() - asked, fresh: isNew(a), status: a.status }; };
     const seen = [await once(), await once()];
     const changed = Date.now() - asked;
     await change();
@@ -338,29 +410,41 @@ try {
       await new Promise((r) => setTimeout(r, 250));
     }
     const first = seen.find((s) => s.fresh);
-    return { changed, switched: first?.answered ?? null, sent: first?.sent ?? null, beforeChange: !seen[0]!.fresh && !seen[1]!.fresh, asks: seen.length };
+    return { changed, switched: first?.answered ?? null, sent: first?.sent ?? null, beforeChange: !seen[0]!.fresh && !seen[1]!.fresh, asks: seen.length, statuses: [...new Set(seen.map((s) => s.status))].join() };
   };
   const republish = watch("/republished", () => point(handleKey("republished"), published(B)), (a) => a.body.toString() === B.html);
   const newcomerPage = page("<!DOCTYPE html><title>Newcomer</title>", RUNTIME_SHA256);
   await upload(newcomerPage);
   const newcomer = watch("/newcomer", () => point(handleKey("newcomer"), published(newcomerPage)), (a) => a.status === 200);
+  // taken down, and asked for by a browser that has it: told so until the minute is up, and then the page taken down, whole
+  const GOING = page("<!DOCTYPE html><title>Going</title>", RUNTIME_SHA256), KEPT = page("<!DOCTYPE html><title>Kept</title>", RUNTIME_SHA256);
+  await upload(GOING);
+  await point(handleKey("going"), published(GOING));
+  const going = watch("/going", () => point(handleKey("going"), { pageId: GOING.id, revisionId: null }), (a) => a.status === 404 && a.body.equals(notYet.body) && same(own(a), own(notYet)), { "if-none-match": tagOf(pageKey(GOING.id, GOING.rev)) });
+  // KV no longer to be read for an address the isolate has a pointer for: gone by past its minute, each answer to be asked about again
+  await upload(KEPT);
+  await point(handleKey("kept"), published(KEPT));
+  const kept = watch("/kept", () => edge.bindings.POINTERS.put(handleKey("kept"), "{"), (a) => a.status === 200 && a.body.toString() === KEPT.html && same(own(a), tagged(pageHeaders(RUNTIME_SHA256, "no-cache"), pageKey(KEPT.id, KEPT.rev))));
 
   // ── in Chrome ───────────────────────────────────────────────────────────────────────────
   await chromeChecks(PUBLIC, CUSTOM, piaIds);
 
-  for (const [what, w] of [["a republish", await republish], ["a page published at an address remembered as having none", await newcomer]] as const) {
+  for (const [what, w, statuses] of [["a republish", await republish, "200"], ["a page published at an address remembered as having none", await newcomer, "404,200"],
+    ["a page taken down, asked for by a browser that has it (304, then \"Nothing here yet\" whole)", await going, "304,404"], ["a page whose pointer KV can no longer give (the page all the same, by the pointer read last, for a browser to ask about before it shows it again)", await kept, "200"]] as const) {
     // The pointer was read at the first ask or after it, so no answer can be the new one until the
     // minute from that ask is up, however slow the machine: the first new answer arrives after it.
     // When it arrives after that depends on the machine, so the watch's own limit bounds it; a
     // pointer kept much longer than the minute leaves the watch without the new answer.
     check(`${what}: the old answer until the pointer changes and until the minute the isolate keeps it is up, not a moment sooner; then the new one (within ${WATCHED / 1000} s of the first ask)`,
-      w.beforeChange && w.switched !== null && w.switched > w.changed && w.switched >= MINUTE,
-      { pointerChangedAt: w.changed / 1000, newAnswered: w.switched === null ? null : w.switched / 1000, newAskSent: w.sent === null ? null : w.sent / 1000, asks: w.asks });
+      w.beforeChange && w.switched !== null && w.switched > w.changed && w.switched >= MINUTE && w.statuses === statuses,
+      { statuses: w.statuses, pointerChangedAt: w.changed / 1000, newAnswered: w.switched === null ? null : w.switched / 1000, newAskSent: w.sent === null ? null : w.sent / 1000, asks: w.asks });
   }
 
   // ── nothing but the bindings ────────────────────────────────────────────────────────────
-  const errors = edge.logs().filter((l) => l.level === "error");
-  check("pages keep serving with the app pointed at nothing (.invalid): the Worker asked nothing of the network in all of this, nor did Miniflare running it (no name but this machine's looked up), and it logged no error", outbound.length === 0 && errors.length === 0, { outbound, errors });
+  const errors = edge.logs().filter((l) => l.level === "error"), failed = unreadOf(edge);
+  check("each read of KV that failed is a line of the Worker's log: the address's key, what the failure said, and how old the pointer gone by in its place was, over the minute it is kept, or none",
+    ["h:kept", "h:unread"].every((key) => failed.some((l) => l.unread === key)) && failed.every((l) => l.why !== "" && (l.unread === "h:kept" ? l.instead !== null && l.instead >= MINUTE / 1000 : l.unread === "h:unread" && l.instead === null)), failed);
+  check("pages keep serving with the app pointed at nothing (.invalid): the Worker asked nothing of the network in all of this, nor did Miniflare running it (no name but this machine's looked up), and it logged no other error", outbound.length === 0 && errors.length === failed.length, { outbound, errors });
 } finally {
   await chrome.close();
   await edge.close();
@@ -455,6 +539,30 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
       && r.elsewhere.length === 0 && r.errors.length === 0 && r.cookies.length === 0, r);
     await o.close();
   }
+  // What Chrome asks the Worker for, on the wire (docs/adr/0013-edge-worker.md, "What issue 117 adds"): a
+  // first visit to a page, then to the control in a browser of its own, and origin, whose ask for an icon
+  // is waited for, so that the page's would have come by then; and the first page again
+  const wire = await onTheWire(), controlWire = await onTheWire();
+  try {
+    const visit = await open(`${wire.origin}/pia`);
+    await settled(() => Promise.resolve([...visit.viewAnswers]), (a) => a.length > 0, 10_000);
+    const silent = await open(`${controlWire.origin}/silent`);
+    const icons = await settled(() => Promise.resolve(controlWire.seen.filter((s) => s.path === "/favicon.ico")), (l) => l.length > 0, 15_000);
+    const askedFor = wire.seen.splice(0);
+    check("a first visit to a page in Chrome asks the Worker for the page, its typeface's file and its view's beacon, and for nothing else; the control, the same page saying nothing of an icon under a policy that would let it have one, asks for /favicon.ico as well",
+      askedFor.map((s) => s.path).sort().join() === ["/pia", `/fonts/${latin}`, VIEW_PATH].sort().join() && icons.length === 1 && icons[0]!.status === 404, { page: askedFor.map((s) => `${s.path} ${s.status} ${s.bytes} B`), control: controlWire.seen.map((s) => `${s.path} ${s.status} ${s.bytes} B`) });
+    await silent.close();
+    await visit.page.send("Page.reload");
+    await settled(() => Promise.resolve([...visit.viewAnswers]), (a) => a.length > 1, 10_000);
+    const back = wire.seen.filter((s) => s.path === "/pia"), again = await ran(visit.page);
+    check("the same visitor, asking for the page again: Chrome says which one it has, and is answered 304, not a byte of the page sent; it shows the one it has, its script running under the policy the 304 brought, no error",
+      back.length === 1 && back[0]!.had === tagOf(pageKey(pia.page, pia.revision)) && back[0]!.status === 304 && back[0]!.bytes === 0 && !!again.boil && again.meta && visit.errors().length === 0, { asked: wire.seen, ...again, errors: visit.errors() });
+    await visit.close();
+  } finally {
+    wire.close();
+    controlWire.close();
+  }
+
   // A published page's beacons (plan §6.4), as Chrome sends them under the header's policy and the
   // page's own with a visitor's user agent, and as the Worker writes them: a phone from another site,
   // its referrer given whole, a drawing tapped and its panel's button followed; then a custom

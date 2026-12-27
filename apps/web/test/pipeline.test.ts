@@ -45,6 +45,8 @@ afterEach(() => {
   stand.fail.r2 = stand.fail.kv = stand.fail.webRisk = undefined;
   stand.unsafe.clear();
 });
+/** What KV was sent from the `from`th request on: each its method and its key. */
+const toKv = (from: number) => stand.seen.slice(from).filter((s) => s.service === "kv").map((s) => `${s.method} ${decodeURIComponent(s.path.split("/").at(-1)!)}`);
 
 describe("the configuration (publishing/config.ts)", () => {
   const all = Object.fromEntries(PUBLISH_VARIABLES.map((n) => [n, n === "SCENA_R2_BUCKET" ? "scena-files" : `${n.toLowerCase().replace(/_/g, "")}`]));
@@ -169,6 +171,41 @@ describe("the wire (publishing/outside.ts), against stand-ins that answer as the
     expect(log).toEqual(["KV answered 403", "KV answered 500"]);
     expect(log.join(" ")).not.toContain(stand.env.SCENA_KV_API_TOKEN);
   });
+
+  test("KV's one write a second for a key: a write, or a deletion, of a key written within the last second is refused, and goes through at the one time more it is sent, over a second later; another key waits for nothing", async () => {
+    stand.fail.kv = "a-second";
+    const [key, other] = [`h:${randomUUID()}`, `h:${randomUUID()}`], down = { pageId: randomUUID(), revisionId: null }, live = { ...down, revisionId: randomUUID() };
+    const seen = stand.seen.length, timed = async (write: () => Promise<void>) => { const from = performance.now(); await write(); return performance.now() - from; };
+    const first = await timed(() => outside.point(key, live)), another = await timed(() => outside.point(other, live));
+    const again = await timed(() => outside.point(key, down));
+    expect(JSON.parse(mem.pointers.get(key)!)).toEqual(down);
+    const gone = await timed(() => outside.forget(key));
+    expect(mem.pointers.has(key)).toBe(false);
+    expect(toKv(seen)).toEqual([`PUT ${key}`, `PUT ${other}`, `PUT ${key}`, `PUT ${key}`, `DELETE ${key}`, `DELETE ${key}`]);
+    // the stand-in takes a second by its own clock, so a wait any shorter is refused again
+    expect([first < 1000, another < 1000, again > 1000 && again < 3000, gone > 1000 && gone < 3000], [first, another, again, gone].join()).toEqual([true, true, true, true]);
+  }, 15_000);
+
+  test("KV's refusal is tried again once, and no more; what is not that refusal, not at all: the account held back by the API, which says how long (Retry-After), and any other failure, each told as it was", async () => {
+    const down = { pageId: randomUUID(), revisionId: null };
+    for (const [failing, sent, says] of [[429, 2, "KV answered 429"], ["held-back", 1, "KV answered 429"], [500, 1, "KV answered 500"], [503, 1, "KV answered 503"], [403, 1, "KV answered 403"], ["after", 1, "KV answered 500"]] as const) {
+      stand.fail.kv = failing;
+      const seen = stand.seen.length;
+      await expect(outside.point("h:pia", down), String(failing)).rejects.toThrow(says);
+      expect(toKv(seen), String(failing)).toEqual(Array(sent).fill("PUT h:pia"));
+    }
+  }, 15_000);
+
+  test("the wait and the second time are inside the time KV is given for one write, so that what waits on it (the page's row) waits no longer than before: refused, and then not answered, it gives up when that is over", async () => {
+    stand.fail.kv = 429;
+    const seen = stand.seen.length, from = performance.now(), write = outside.point("h:pia", { pageId: randomUUID(), revisionId: null });
+    write.catch(() => {});
+    while (toKv(seen).length < 1) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 200));
+    stand.fail.kv = "hang";
+    await expect(write).rejects.toThrow("KV did not answer (TimeoutError)");
+    expect([toKv(seen).length, performance.now() - from < WAIT_MS.kv + 500]).toEqual([2, true]);
+  }, 15_000);
 
   test("Web Risk: one GET to uris.search for each address, with no body, the key in its header and, in the query, the three lists and the address alone; a listed address comes back with its list, the rest with nothing", async () => {
     stand.unsafe.set("https://cheap-prints.example/win", "SOCIAL_ENGINEERING");
@@ -638,6 +675,22 @@ describe("the publish pipeline (publishing/decide.ts), at each place it can stop
     expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: a.revisions[1]!.id });
   });
 
+  test("KV takes one write a second for a key: a page unpublished the moment it was published, and published again, each goes through, its pointer sent a second time; and a publish undone after KV took its pointer is mended, within that second too", async () => {
+    const log = quiet();
+    const a = account();
+    stand.fail.kv = "a-second";
+    const seen = stand.seen.length, writes = () => toKv(seen).length;
+    expect(await publishFor(a.q, sent(a))).toMatchObject({ ok: true, changed: true });
+    expect(writes()).toBe(1);
+    expect(await unpublishFor(a.q)).toMatchObject({ ok: true, changed: true });
+    expect([writes(), a.pointer()]).toEqual([3, { pageId: a.page.id, revisionId: null }]);
+    // the database fails once the edge was told: told again what it says, within the second, and so refused once
+    const lost: PublishingQueries["publish"] = async (input, tell) => { await tell({ ...a.page, publishedRevisionId: input.made!.id, status: "published" }); throw new Error("connection lost"); };
+    expect(await publishFor({ ...a.q, publish: lost }, sent(a))).toEqual({ ok: false, reason: "unavailable" });
+    expect(a.pointer()).toEqual({ pageId: a.page.id, revisionId: null });
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["publishing: the page could not be published: connection lost"]);
+  }, 20_000);
+
   test("the database fails after the pointer was told: the edge is told again what the database says, and a first publish's pointers are deleted", async () => {
     const log = quiet();
     const a = account({ previousHandle: "pia-left", handleChangedAt: new Date() });
@@ -1005,6 +1058,25 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     expect(mem.pointers.has(handleKey(after!.handle!))).toBe(false);
     log.mockRestore();
   });
+
+  test("KV holding to one write a second for a key: a change of address of a published page, whose addresses are told twice within it, by the claim and by the page rendered again there, is live at the new address all the same; the page's row is held the while, as across any write of KV's, and the person's own save waits its turn and is kept", async () => {
+    const handle = `pg-sec-${Date.now().toString(36)}`;
+    const pia = await someone(handle);
+    expect(await publishFor(pia.q, { revision: await pia.revision() })).toMatchObject({ ok: true, changed: true });
+    stand.fail.kv = "a-second";
+    // past the second of the publish's own write, so that what waits below is the render's
+    await new Promise((r) => setTimeout(r, 1000));
+    const seen = stand.seen.length, claimed = addressClaim(claimsOf(pia.userId), { address: `${handle}-m` });
+    // the claim told KV of the two addresses; a third write is the render's, inside its transaction, which has the page's row until KV has taken it
+    while (toKv(seen).length < 3) await new Promise((r) => setTimeout(r, 5));
+    const draft = clone((await getPageByUser(db, pia.userId))!.draft);
+    const saved = await saveDraft(db, { pageId: pia.pageId, userId: pia.userId, draft: { ...draft, profile: { ...draft.profile, bio: "Saved meanwhile." } } });
+    const now = (await getPageByUser(db, pia.userId))!;
+    expect([saved.ok, now.draft.profile.bio]).toEqual([true, "Saved meanwhile."]);
+    expect(await claimed).toMatchObject({ ok: true, address: `${handle}-m`, published: { status: "published" } });
+    expect(await liveHtml(pia.userId)).toContain(`<meta property="og:url" content="https://${ADDRESS_PREFIX}${handle}-m">`);
+    expect([JSON.parse(mem.pointers.get(handleKey(`${handle}-m`))!), JSON.parse(mem.pointers.get(handleKey(handle))!).movedTo]).toEqual([{ pageId: pia.pageId, revisionId: now.publishedRevisionId }, `${handle}-m`]);
+  }, 20_000);
 
   test("a page never published: its claim and its change of address ask nothing of KV, failing or not; its first publish points the address and the one it left; unpublish leaves the address with no revision", async () => {
     const handle = `pg-first-${Date.now().toString(36)}`;

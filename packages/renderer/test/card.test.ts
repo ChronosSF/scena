@@ -208,6 +208,7 @@ describe("the tags (renderPage's card)", () => {
 <meta property="og:image:alt" content="Pia Morandi, scena.example/pia. Illustrator in Turin. Picture books, plants, and one orange cat. With the page&#39;s drawing, Illustrator&#39;s desk.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image:alt" content="Pia Morandi, scena.example/pia. Illustrator in Turin. Picture books, plants, and one orange cat. With the page&#39;s drawing, Illustrator&#39;s desk.">
+<link rel="icon" href="data:,">
 <meta name="theme-color"`);
     // within the first few kilobytes, where a link preview's crawler reads (WhatsApp: the head within 300 KB)
     expect(html.indexOf("og:image")).toBeLessThan(2000);

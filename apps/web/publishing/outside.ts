@@ -19,6 +19,7 @@
 // token is ever in an address: each goes in a header (Web Risk's in x-goog-api-key, as Google's
 // page on using API keys asks, since a key in the query is exposed to URL scans).
 
+import { setTimeout as sleep } from "node:timers/promises";
 import { AwsClient } from "aws4fetch";
 import { OBJECT_CACHE, type Pointer } from "@scena/edge/contract";
 import type { CountingConfig, EmailConfig, PublishConfig } from "./config.ts";
@@ -32,6 +33,19 @@ import { oneLine } from "./messages.ts";
  * (domains/cloudflare.ts) likewise, which the account page reads as it renders a domain.
  */
 export const WAIT_MS = { r2: 5000, kv: 5000, webRisk: 4000, email: 5000, analytics: 10_000, stripe: 5000, cloudflare: 5000 } as const;
+
+/**
+ * KV takes one write a second for a key and refuses another with 429 (Cloudflare's page on writing
+ * pairs, read on 27 December 2026): how long a write so refused waits before it is sent once more, a
+ * little over that second, from the refusal, so that it is over whatever the wire took.
+ */
+const KV_AGAIN_MS = 1100;
+/**
+ * Whether an answer of KV's is that refusal, and not Cloudflare's API holding the whole account back,
+ * which is a 429 too, for up to five minutes, and says in Retry-After how many seconds are left: more than
+ * the wait. What the refusal's body says is not documented, so its status is what it is known by.
+ */
+const tooSoon = (res: Response): boolean => res.status === 429 && !(Number(res.headers.get("Retry-After")) * 1000 > KV_AGAIN_MS);
 
 /** One email, plain text, to one address; and, for the reminders alone (onboard/emails.ts), headers of their own: a mail app's own "Unsubscribe". */
 export interface Email {
@@ -69,7 +83,7 @@ export interface Outside {
   remove(key: string): Promise<void>;
   /** The keys of the first objects under `prefix` in R2, as many as one answer holds (a thousand), in the order of their keys; none when there are none. Throws when R2 does not answer with a listing. */
   list(prefix: string): Promise<string[]>;
-  /** Writes a pointer into KV under `key`. Throws when KV does not take it. */
+  /** Writes a pointer into KV under `key`, a second time when the key was written within the second. Throws when KV does not take it. */
   point(key: string, pointer: Pointer): Promise<void>;
   /** Deletes the pointer under `key` from KV, if there is one. Throws when KV does not do it. */
   forget(key: string): Promise<void>;
@@ -152,9 +166,16 @@ export function analyticsOf(config: CountingConfig): AskAnalytics {
 export function outsideOf(config: PublishConfig): Outside {
   // R2 asks for "auto" as the region; a 5xx is tried again twice, which If-None-Match keeps from writing twice
   const r2 = new AwsClient({ accessKeyId: config.r2.accessKeyId, secretAccessKey: config.r2.secretAccessKey, service: "s3", region: "auto", retries: 2 });
-  /** A request about one key of the namespace, which KV answers with `success`. */
+  /** A write or a deletion of one key of the namespace, which KV answers with `success`: sent once more when the key was written within the second (tooSoon), all in the time KV is given. */
   const kv = async (key: string, init: RequestInit) => {
-    const res = await asked("KV", () => fetch(`${config.kv.url}/${encodeURIComponent(key)}`, { ...init, signal: AbortSignal.timeout(WAIT_MS.kv) }));
+    const res = await asked("KV", async () => {
+      const signal = AbortSignal.timeout(WAIT_MS.kv), send = () => fetch(`${config.kv.url}/${encodeURIComponent(key)}`, { ...init, signal });
+      const first = await send();
+      if (!tooSoon(first)) return first;
+      await first.body?.cancel();
+      await sleep(KV_AGAIN_MS, undefined, { signal });
+      return send();
+    });
     const answer = (await res.json().catch(() => null)) as { success?: unknown } | null;
     if (!res.ok || answer?.success !== true) throw new Error(`KV answered ${res.status}`);
   };

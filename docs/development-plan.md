@@ -456,7 +456,8 @@ A published page is a file rendered once, so a change to the renderer's page or 
 GET https://scena.example/pia
   → KV get "h:pia" (cached in the isolate for 60 s)
   → R2 get "p/{pageId}/{revisionId}.html" via the Cache API (edge-cached, immutable)
-  → respond 200, Content-Type text/html, Cache-Control: public, max-age=60, stale-while-revalidate=600
+  → respond 200, Content-Type text/html, Cache-Control: public, max-age=60, stale-while-revalidate=600, ETag: the page's key
+  → or 304 with no body, to a browser that says it has that page (If-None-Match)
   → headers: CSP (script-src by hash, img-src self data:, connect-src self), X-Frame-Options, Referrer-Policy
 
 GET https://links.piamorandi.it/
@@ -468,6 +469,8 @@ unknown handle                         → 404 page in the same visual language,
 ```
 
 Pointer propagation through KV takes a few seconds; the 60-second in-isolate cache means a republish is visible worldwide within about a minute, which is acceptable and avoids purge logic.
+
+When KV cannot be read, an address is answered by the pointer the isolate read last, for up to eleven minutes from that read; with none, or when R2 cannot be read and the edge cache has no copy, by a page of the Worker's own, a 503 kept nowhere; and the Worker's log says so. A published page says that it has no icon, so no browser asks for `/favicon.ico`. A pointer's write that KV refuses for coming within a second of the last is sent once more before the person is told. Built in issue 117 ([ADR 0013](adr/0013-edge-worker.md) and [ADR 0014](adr/0014-publish-pipeline.md), "What issue 117 adds").
 
 ### 6.3 Why static files
 

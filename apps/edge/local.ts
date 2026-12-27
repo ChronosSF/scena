@@ -94,6 +94,13 @@ async function run(worker: Input, outbound: (asked: string) => void): Promise<Lo
 export const startEdge = (vars: { PUBLIC_HOST: string; APP_ORIGIN: string; SHORTER_POINTER_MS?: string }, outbound: (asked: string) => void) =>
   run({ configPath: join(here, "wrangler.jsonc"), vars }, outbound);
 
+/**
+ * The edge Worker with no bucket, so that every read of R2 fails: Miniflare's own cannot be asked to.
+ * (A read of KV fails here, as it stands, on a value that is not JSON.)
+ */
+export const startEdgeWithoutFiles = (vars: { PUBLIC_HOST: string; APP_ORIGIN: string }, outbound: (asked: string) => void) =>
+  run({ config: { name: "edge-without-files", main: join(here, "src", "index.ts"), compatibility_date: unstable_getDevCompatibilityDate(), send_metrics: false, vars, kv_namespaces: [{ binding: "POINTERS" }] } }, outbound);
+
 /** The control: a Worker that asks the network for `target` at each request (test/asks-the-network.ts). */
 export const startAsker = (target: string, outbound: (asked: string) => void) =>
   run({ config: { name: "asks-the-network", main: join(here, "test", "asks-the-network.ts"), compatibility_date: unstable_getDevCompatibilityDate(), send_metrics: false, vars: { TARGET: target } } }, outbound);

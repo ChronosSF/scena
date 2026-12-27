@@ -14,6 +14,8 @@
   which adds their route here: Decision 13; and item 16, which writes them to Analytics Engine:
   Decision 14; and item 19b, a load's two times, in a dataset of their own:
   [ADR 0020](0020-speed-for-visitors.md)), custom-domain provisioning, abuse controls, a real deploy.
+  Added by [issue 117](https://github.com/ChronosSF/scena/issues/117): what a browser has already is not
+  sent again, a read of KV or R2 that fails, and a page that says it has no icon ("What issue 117 adds").
 
 ## Context
 
@@ -96,7 +98,9 @@ kept for a minute from its read: an unknown address asked a thousand times is re
 thousand are kept, the one read longest ago goes, so the memory is bounded whatever addresses are
 asked. A republish (the pipeline writes the new file, then the pointer) shows at the first request
 a minute after the isolate's last read; until the pointer changes, the new file is never served.
-The redirect's end is read at each request, not when the pointer was kept (Decision 6).
+The redirect's end is read at each request, not when the pointer was kept (Decision 6). *Since issue
+117*, when KV cannot be read again the last pointer read is gone by for ten minutes more ("What issue 117
+adds").
 
 KV keeps its own copy at each location for its `cacheTtl`, 60 seconds unless asked otherwise (30
 at least), so the worst case from a pointer's write to a visitor is about two minutes, plus KV's
@@ -132,7 +136,8 @@ A page, the edge's two included, is sent with:
 - `Referrer-Policy: strict-origin-when-cross-origin`: a link followed from a page tells the
   destination the page's host (`scena.example`, or the custom domain), never the handle's path.
 - `X-Content-Type-Options: nosniff`, `Content-Type: text/html; charset=utf-8`, and
-  `Cache-Control: public, max-age=60, stale-while-revalidate=600` for a published page.
+  `Cache-Control: public, max-age=60, stale-while-revalidate=600` for a published page; and *since issue
+  117* its `ETag`, by which a browser that has it is told so with no body ("What issue 117 adds").
 
 The page's own `<meta>` policy stays in the file, and a browser applies both: the header allows
 everything the meta allows (the same hash, inline styles, fonts from `'self'`, `data:` images), so
@@ -452,6 +457,14 @@ the one place a request becomes a beacon, and the bot, the country and the devic
    key the Worker chooses; by page, a flood would block a page's real visitors with it, and by
    address, the Worker would have to read the address.
 
+10. **The page's tag kept on its way** (issue 117): Cloudflare's page on `ETag` (read on 27 December 2026)
+   says that a response's tag is lost where a feature of the zone rewrites the HTML, and names Email Address
+   Obfuscation and Automatic HTTPS Rewrites among them. The first is on for a new zone; its own page says it
+   leaves alone what a Worker adds. Turn both off for the zone all the same: a page's links may be email
+   addresses, and its policy would refuse the script that puts a rewritten one back. After the first deploy,
+   `curl -sD- -o /dev/null --compressed https://scena.example/<handle>` shows an `etag`, and the same with
+   `-H 'If-None-Match: <it>'` answers 304.
+
 ## Not built
 
 Reading the counts back, the dashboard (item 18; the beacons since item 15, Decision 13, Analytics
@@ -459,14 +472,114 @@ Engine, the bot list, the country and the device since item 16, Decision 14, and
 since item 17, [ADR 0018](0018-nightly-rollup.md)); a limit on how often beacons are taken, and a check that a beacon is a live page's (Decision
 14); the pipeline's
 writes (since built: ADR 0014); deleting a pointer whose hold has ended (it answers "No page here" and is harmless);
-revalidation by `ETag` (a browser fetches the page again after its minute); a favicon (each first
-visit to a page asks `/favicon.ico` of the Worker and is answered by "No page here": a page could
-declare none, which is the renderer's to change); serving a stale pointer when KV fails (the
-request fails instead); HSTS, which the zone's settings give.
+HSTS, which the zone's settings give. Revalidation by `ETag`, an answer when KV or R2 cannot be read, and a
+page that says it has no icon are built since issue 117 (below); a limit of the Worker's own on how long it
+waits for a read that neither answers nor fails is not.
+
+## What issue 117 adds: nothing sent twice, an answer when storage fails, and no icon
+
+[Issue 117](https://github.com/ChronosSF/scena/issues/117), 27 December 2026, briefed and reviewed by the
+founder's coordinator, with Claude as the implementer. No word a person reads is added. Its fourth part, a
+write to KV that is sent once more, is the pipeline's: [ADR 0014](0014-publish-pipeline.md), "What issue
+117 adds".
+
+### What a browser has already is not sent again
+
+A page, its link preview image and the typefaces' files are served with an `ETag`, and a `GET` or `HEAD`
+whose `If-None-Match` names it is answered 304, with no body. Before, a browser that came back after the
+page's minute was sent the whole page again, 8 to 14 KB of it compressed.
+
+- **The tag is the object's key**, `W/"p/<page>/<revision>.html"`. What is under a key never changes
+  (Decision 1), so the key names the bytes as well as their hash would; it is what the pointer says already, so
+  nothing is hashed, read or stored for it; and every page published before has one the moment the Worker
+  is deployed. *Not the page's `html_sha256`*: the Worker would have to be given it, in the object's metadata or
+  in the pointer, and the pages there now have it in neither. It says nothing a page does not say of itself
+  (both ids are in its beacons' data), and it is the same for every visitor, so it tells none from
+  another; what a browser sends back is compared and kept nowhere.
+- **Weak**, since Cloudflare compresses a page on its way for a browser that takes it, and says it then makes a
+  strong tag weak or takes it off. `If-None-Match` is compared the same way whichever a tag is, as the
+  rule for it asks (RFC 9110, 13.1.2); a list of tags and `*` are taken too.
+- **A 304 has every header the 200 would**, the page's own policy with its script's hash, the frame, referrer
+  and `nosniff` headers, the cache's and the tag, but for `Content-Type`, which is of a body and which the
+  rules ask not to send (RFC 9110, 15.4.5). For the hash the object is still looked up, in the edge cache or
+  R2: what a 304 saves is the sending.
+- **It is asked last.** The address is followed as for anyone, its pointer, then the object, and only an answer
+  that carries a tag, a 200 of one of the three, is compared. So an address that was taken down, left,
+  released, or published again since answers what it holds now, whatever the browser names: "Nothing here
+  yet", the redirect, "No page here", or the new page whole. None of those has a tag.
+
+### When KV or R2 cannot be read
+
+Before, the request ended in an uncaught error and Cloudflare's own page. Now:
+
+| What fails | What there is | The answer |
+|---|---|---|
+| KV, for an address | the pointer this isolate read last, under eleven minutes ago (`POINTER_LAST_MS`), a pointer to nothing among them | what that pointer leads to, with `Cache-Control: no-cache` in place of its own (but a redirect from an address left, which is `no-store` as ever and whose end is still to the millisecond) |
+| KV, for an address | nothing, or a pointer older than that | the Worker's own page, below |
+| R2, for a page, its image or a typeface's file | the edge cache's copy | that, as ever: the cache is asked first, so R2 is not |
+| R2 | nothing: the isolate keeps no body, and the page's version before is not what its owner shows now | the Worker's own page |
+
+- **KV is asked again at each request** while it fails, so its first answer is the end of it.
+- **The Worker's own page is the one it had for a fault of ours**, a pointer to a file that is not there
+  (Decision 7): "Nothing here yet", a 503, `no-store`. Its words are the founder's, approved for a page not
+  published; for a page that is published, and only cannot be read, "This page is not published at the
+  moment" is not so. A truer sentence is Vittoria's (founder) to choose, and is noted for her; none was made up.
+- **The log has a line for each**, in JSON as a data point's is, at the level of an error:
+  `{"unread":"h:pia","why":"KV GET failed: 500 Internal Server Error","instead":75}`: the key asked for, what the
+  failure said, and how old, in seconds, the pointer gone by in its place is, or `null` for none and a 503.
+  Nothing of the visitor is in it. It is seen, as every line of the Worker's, only while someone tails it.
+- A value in KV that is not JSON fails to be read, and is this case; one that is JSON and no pointer still points
+  nowhere. An error of the edge cache's own, or of a body that stops on its way, is not looked for.
+
+**How long a page taken down can still be served.** Counted from the moment KV has the take-down's
+pointer, and beside KV's own propagation, which is the same in both columns:
+
+| | KV answering | KV failing, for an isolate that had the page |
+|---|---|---|
+| Someone who asks is last given it | 2 minutes: KV's copy at the location, and the isolate's minute (Decision 3) | **12 minutes**: KV's copy, and eleven from the isolate's last read |
+| A browser last shows the copy it was given | 13 minutes: those 2, its own minute, and ten more while it asks again (Decision 5) | 13 minutes: what is given past the pointer's minute is `no-cache`, never shown again without asking |
+
+So the last moment at which anyone sees it is the one ADR 0013 already accepted, and **what is longer is how
+long someone new may still be sent it: twelve minutes and not two**, for as long as KV fails that isolate.
+Why it is let be: the two have to meet, a take-down whose pointer KV took (one it refuses is undone and
+tried again, [ADR 0016](0016-abuse-controls.md)) and, right after, reads that fail; and without it one failure of
+KV's takes down at once every page whose minute is up. Eleven, since a browser may show a page it keeps
+for as long; the number is `POINTER_LAST_MS` alone, and a smaller one narrows both. **Decided**: Vittoria
+(founder) was asked on 27 December 2026, told that a page taken down may then be sent for twelve minutes and
+not two while KV fails, and kept the eleven.
+
+### A page says it has no icon, and what it was already spared
+
+A published page has `<link rel="icon" href="data:,">` in its head: an icon at an address that holds
+nothing. A browser told of one does not look for `/favicon.ico`; that is the HTML standard's rule (it may, "in
+the absence of a link with the icon keyword"). An `href` left empty is not an address, and Chrome then asks
+all the same (tried). It is a publish's alone (`RenderOptions.card`, as "Report this page" is): an exported page is on
+its owner's site, which may have an icon; the studio's frames ask for none; and so `pnpm parity`, the
+renderer's four stored pages and the exports are byte for byte as they were.
+
+**This ADR said that most first visits asked `/favicon.ico` of the Worker. They did not, for a published
+page or for the edge's own two.** The page's own policy allows images from `data:` alone (`img-src data:`), and a
+browser holds the icon it looks for by itself to it. So the declaration spares the Worker no request in a
+browser tried here; it says outright what until now followed from the policy, for a client that
+holds no icon to one, and spares the page the refusal in the consoles that log it. Shown this, the founder's
+coordinator kept it on 27 December 2026, for Safari, which nobody here could try, and for such clients.
+
+| | A page with neither | With the policy alone, as before | With the declaration |
+|---|---|---|---|
+| Chrome 159, headless (tried) | asks | does not ask, and logs nothing | does not ask |
+| Firefox 162, headless (tried) | asks | does not ask | does not ask |
+| Safari (read in WebKit's source on 27 December 2026, not tried: there is none here) | asks (`DocumentLoader`, when none of the page's links is an icon) | refuses it by the policy (`IconLoader` asks for the policy's check) | does not ask: a `data:` address is taken for an icon's (`LinkIconCollector`) |
+
+- **What it weighs**: 32 bytes of a page of 27 KB, 11 of the 8.5 KB it is gzipped, against a budget of 60 KB.
+- **Every live page is one the app would now render otherwise**, so the nightly job renders each again, 300 a
+  run, as for any change of the renderer's page ([ADR 0014](0014-publish-pipeline.md), "What issue 121 adds").
+  Nothing is deployed, so today that is only a development machine's.
+- An iPhone asks for `/apple-touch-icon.png` when a page is put on its home screen, and a crawler may ask for
+  `/favicon.ico` whatever a page says: both are "No page here", as before.
 
 ## Checks
 
-- `pnpm test`: `apps/edge/test/worker.test.ts`, 43 tests of the handler against stand-ins for KV,
+- `pnpm test`: `apps/edge/test/worker.test.ts`, 57 tests of the handler against stand-ins for KV,
   R2 and the cache that count what is read and refuse what Cloudflare's cache refuses (a request
   other than `GET`, a partial answer, a cookie): each header, a page whose script is not today's,
   hashes that are not one, a `HEAD`, the cache keyed by the object and keeping a year, stored
@@ -489,7 +602,11 @@ request fails instead); HSTS, which the zone's settings give.
   codename is `ruby`, and Facebook's older form, among them; the agent's
   first 512 characters alone looked at; the country taken or not, case by case; a `cf` full of
   everything else, of which the country alone is asked for; and the answer the same when the write
-  never ends, throws, or has no binding, the point logged only when the binding took it.
+  never ends, throws, or has no binding, the point logged only when the binding took it; and since issue
+  117, what the asker has: a 304 for each kind of object, header by header, from a cold cache and a warm one,
+  the ways a tag is written, and an address that holds something else by now, six ways, never one; KV
+  failing: the last pointer read, whatever it was, to the millisecond of its eleven minutes, what a browser may
+  keep of it, and nothing to go by; R2 failing, with the edge cache's copy and without; and the log's line.
   `packages/renderer/test/render.test.ts`: `renderNotice` (escaping, the button's address, the
   typeface, the drawing as decoration, the face's size); a publish's ids, and no other render's.
 - `pnpm verify:edge` (`tools/verify-edge.ts`), in CI's headless job: the control; then the Worker
@@ -504,12 +621,18 @@ request fails instead); HSTS, which the zone's settings give.
   policies, a tap opening the panel, a `data:` image, the typeface from `/fonts/`, no other origin,
   no error, no cookie), the control of an older page sent with today's hash (its script refused),
   both of the edge's pages light and dark at 375 and 1280 px (pictures in `tools/out/edge-*.png`),
-  and the 404's layout shift with its typeface held back; the beacons (item 15), as curl sends them
+  and the 404's layout shift with its typeface held back; since issue 117, the 304s as curl asks for them, and the
+  same tag at seven addresses that hold something else; a page taken down that a browser has, a 304 until the
+  pointer's minute is up and not after; KV unreadable (a value that is not JSON), with a pointer and without;
+  a Worker with no bucket, for R2; its log's lines; and in Chrome, through a server that sees the wire, that a
+  first visit asks for the page, its typeface and its beacon alone, beside a page that does ask for an icon, and
+  that Chrome's own second ask is a 304 of no bytes, the page's script running after it; the beacons
+  (item 15), as curl sends them
   and as Chrome sends them from a published page under both policies, and what is not one written
   not at all; since item 16 each a data point, seen in the Worker's log: a view and a click with a
   country of their own (`MF-CF-Blob`) and Chrome's with Miniflare's, the country alone of what `cf`
   holds; the same view and click from curl itself and with no user agent, and the page in headless
-  Chrome as it is, written not at all; and no request of the Worker's own, and no error in its log.
+  Chrome as it is, written not at all; and no request of the Worker's own, and no other error in its log.
 
 ## Costs and risks
 
@@ -522,7 +645,8 @@ request fails instead); HSTS, which the zone's settings give.
   Cloudflare, and locally Miniflare keeps any key.
 - **The two pages are made per isolate** from the renderer: a change to the renderer's CSS changes
   them at the Worker's next deploy, not at a publish.
-- **`/favicon.ico` costs a Worker request** on most first visits (Not built).
+- ~~`/favicon.ico` costs a Worker request on most first visits.~~ It did not ("What issue 117 adds").
+- **While KV fails, a page taken down may be sent for twelve minutes and not two** ("What issue 117 adds").
 - **The bot list is short and takes an agent at its word** (Decision 14): a bot that says it is a
   browser is counted, and one in a browser's agent that the list does not name is too, until a word
   is added for it, which must be one no phone's name could hold.
@@ -534,5 +658,5 @@ request fails instead); HSTS, which the zone's settings give.
 
 ## Open questions
 
-- Whether a page should declare an icon (or none), sparing the favicon's request.
+- ~~Whether a page should declare an icon (or none), sparing the favicon's request.~~ None, since issue 117.
 - Whether `robots.txt` should name a sitemap of published pages.

@@ -13,7 +13,7 @@ import { BEACON_BYTES, CLICK_PATH, HOST_MAX, TIMES_PATH, VIEW_PATH, VIEWPORTS } 
 import { cardFace, cardFile } from "@scena/scene/card";
 import { BLOBS, CARD_HEADERS, DATASET, DOUBLES, FONT_FILES, FONT_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, SPEED_DATASET, TIME_MAX, blobColumn, cardKey, cardOf, cardPath, doubleColumn, fontKey, handleKey, hostKey, pageKey, readPointer } from "../src/contract.ts";
 import { noticePage } from "../src/pages.ts";
-import { POINTERS_KEPT, POINTER_MS, makeHandler, pageHeaders, type EdgeCache, type Env } from "../src/worker.ts";
+import { POINTERS_KEPT, POINTER_LAST_MS, POINTER_MS, makeHandler, pageHeaders, type EdgeCache, type Env } from "../src/worker.ts";
 
 const PAGE = "6f1d2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", REV1 = "11111111-2222-4333-8444-555555555555", REV2 = "99999999-8888-4777-8666-555555555555";
 /** The hash of a runtime other than today's: a page published with an older renderer. */
@@ -66,12 +66,14 @@ function edge(vars: Partial<Env> = {}) {
   return { ask, env, kv, r2, kept, put, reads, points, speed, point, publish };
 }
 
+/** The tag an object is served with: its key, weak. */
+const tag = (key: string) => `W/"${key}"`;
 const policyOf = (r: Response) => r.headers.get("content-security-policy") ?? "";
 
 afterEach(() => { vi.useRealTimers(); });
 
 describe("a published page", () => {
-  test("is the stored file, with the policy as a header, the frame, referrer and type headers, and a minute in the browser", async () => {
+  test("is the stored file, with the policy as a header, the frame, referrer and type headers, its tag, and a minute in the browser", async () => {
     const e = edge();
     e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV1 });
     e.publish(PAGE, REV1, "<!DOCTYPE html><p>Pia</p>");
@@ -85,6 +87,7 @@ describe("a published page", () => {
       "x-frame-options": "DENY",
       "referrer-policy": "strict-origin-when-cross-origin",
       "x-content-type-options": "nosniff",
+      etag: tag(pageKey(PAGE, REV1)),
     });
   });
 
@@ -163,13 +166,191 @@ describe("the edge cache", () => {
       e.kept.set(`https://scena.example/${key}`, new Response("stored", { headers: { "Set-Cookie": "session=1", "Access-Control-Allow-Credentials": "true", "Content-Type": "text/javascript", [SCRIPT_SHA256]: RUNTIME_SHA256 } }));
     }
     const page = await e.ask("/pia"), file = await e.ask(`/fonts/${font}`);
-    expect(Object.keys(Object.fromEntries(page.headers)).sort()).toEqual(["cache-control", "content-security-policy", "content-type", "referrer-policy", "x-content-type-options", "x-frame-options"]);
+    expect(Object.keys(Object.fromEntries(page.headers)).sort()).toEqual(["cache-control", "content-security-policy", "content-type", "etag", "referrer-policy", "x-content-type-options", "x-frame-options"]);
     expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(Object.fromEntries(file.headers)).toEqual(Object.fromEntries(new Headers(FONT_HEADERS)));
+    expect(Object.fromEntries(file.headers)).toEqual({ ...Object.fromEntries(new Headers(FONT_HEADERS)), etag: tag(fontKey(font)) });
     // and a copy whose hash is not one: the header allows no script, whatever the cache holds
     e.point(handleKey("other"), { pageId: PAGE, revisionId: REV2 });
     e.kept.set(`https://scena.example/${pageKey(PAGE, REV2)}`, new Response("stored", { headers: { [SCRIPT_SHA256]: `${RUNTIME_SHA256}' 'unsafe-inline` } }));
     expect(policyOf(await e.ask("/other"))).toBe(pageHeaders(null)["Content-Security-Policy"]);
+  });
+});
+
+describe("what the asker has already (ETag, If-None-Match)", () => {
+  const FONT = fontFile(TYPEFACES[0]!, TYPEFACES[0]!.files[0]!);
+  /** Pia's page at REV1, at her handle and her hostname, its image beside it, and a typeface's file. */
+  const published = () => {
+    const e = edge();
+    for (const key of [handleKey("pia"), hostKey("links.piamorandi.it")]) e.point(key, { pageId: PAGE, revisionId: REV1 });
+    e.publish(PAGE, REV1, "<p>Pia</p>", OLD_SHA256);
+    e.r2.set(cardKey(PAGE, REV1), { body: "PNG" });
+    e.r2.set(fontKey(FONT), { body: "font" });
+    return e;
+  };
+  const having = (key: string) => ({ headers: { "If-None-Match": tag(key) } });
+
+  test("a page, its image and a typeface's file that the asker has are a 304 with no body, a GET's and a HEAD's, on a custom hostname too, with every header of the 200 but the type, which is a body's: the page's own policy, its minute and its tag among them; from a cold edge cache, which it fills, and from a warm one", async () => {
+    for (const [path, key, host] of [["/pia", pageKey(PAGE, REV1)], ["/", pageKey(PAGE, REV1), "links.piamorandi.it"], [cardPath("pia", REV1), cardKey(PAGE, REV1)], [`/fonts/${FONT}`, fontKey(FONT)]] as const) {
+      const e = published();
+      for (const cache of ["cold", "warm"]) for (const method of ["GET", "HEAD"]) {
+        const had = await e.ask(path, { host, method, ...having(key) });
+        const { "content-type": type, ...rest } = Object.fromEntries((await e.ask(path, { host, method })).headers);
+        expect([had.status, Object.fromEntries(had.headers), await had.text()], `${path} ${method} ${cache}`).toEqual([304, rest, ""]);
+        expect([typeof type, rest.etag, typeof rest["cache-control"]], path).toEqual(["string", tag(key), "string"]);
+        if (key === pageKey(PAGE, REV1)) expect(policyOf(had)).toContain(`script-src 'sha256-${OLD_SHA256}';`);
+      }
+      // the 304 was the first to ask, and what it read filled the edge cache whole
+      expect(e.reads.r2, path).toEqual([key]);
+      expect(await (await e.ask(path, { host })).text(), path).toBe(e.r2.get(key)!.body);
+    }
+  });
+
+  test("a tag is taken as the rules write one: strong or weak, one of a list, or \"*\"; anything else, another version's, a part of it, or none, is the whole answer", async () => {
+    const e = published(), key = pageKey(PAGE, REV1);
+    for (const value of [tag(key), `"${key}"`, `"x", ${tag(key)}`, `W/"a",W/"${key}" , "b"`, "*"]) expect((await e.ask("/pia", { headers: { "If-None-Match": value } })).status, value).toBe(304);
+    for (const value of ["", tag(pageKey(PAGE, REV2)), key, `W/${key}`, `"${key}`, `w/"${key}"`, `"${key}x"`, `""`, "W/", ",", "**"]) {
+      const r = await e.ask("/pia", { headers: { "If-None-Match": value } });
+      expect([r.status, await r.text()], value).toEqual([200, "<p>Pia</p>"]);
+    }
+  });
+
+  test("an address that holds something else by now is never said to be what it was: a republish is the new page whole, and taken down, moved, released or with its file gone, it answers as it does to anyone, though the asker names the tag it was given there, or \"*\"", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-27T12:00:00Z") });
+    for (const [what, after, status] of [["a republish", { pageId: PAGE, revisionId: REV2 }, 200], ["taken down", { pageId: PAGE, revisionId: null }, 404], ["moved", { movedTo: "pia-new", until: "2027-01-01T00:00:00Z" }, 302],
+      ["a hold that has ended", { movedTo: "pia-new", until: "2026-12-27T12:00:30Z" }, 404], ["released", null, 404], ["its file gone", { pageId: PAGE, revisionId: "33333333-2222-4333-8444-555555555555" }, 503]] as const) {
+      const e = published();
+      e.publish(PAGE, REV2, "<p>Pia, again</p>");
+      for (const path of ["/pia", cardPath("pia", REV1)]) expect((await e.ask(path, having(path === "/pia" ? pageKey(PAGE, REV1) : cardKey(PAGE, REV1)))).status, what).toBe(304);
+      if (after) e.point(handleKey("pia"), after); else e.kv.delete(handleKey("pia"));
+      vi.advanceTimersByTime(POINTER_MS);
+      for (const value of [tag(pageKey(PAGE, REV1)), ...(status === 200 ? [] : ["*"])]) {
+        const r = await e.ask("/pia", { headers: { "If-None-Match": value } }), plainly = await e.ask("/pia");
+        expect([r.status, Object.fromEntries(r.headers), await r.text()], `${what}, ${value}`).toEqual([status, Object.fromEntries(plainly.headers), await plainly.text()]);
+        expect(r.headers.get("etag"), what).toBe(status === 200 ? tag(pageKey(PAGE, REV2)) : null);
+      }
+      // the image of the version before is there while its page is live, and goes, or is sent on, with it
+      if ("pageId" in (after ?? {}) && status !== 404) continue;
+      expect((await e.ask(cardPath("pia", REV1), having(cardKey(PAGE, REV1)))).status, what).toBe(status);
+    }
+  });
+});
+
+describe("when KV or R2 cannot be read", () => {
+  const start = new Date("2026-12-27T12:00:00Z");
+  const FAILED = "KV GET failed: 500 Internal Server Error";
+  const failing = async (): Promise<never> => { throw new Error(FAILED); };
+  /** What the Worker logs as errors, and nothing on any other level, while `fn` runs. */
+  async function logged(fn: () => Promise<void>): Promise<unknown[]> {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {}), log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try { await fn(); expect(log).not.toHaveBeenCalled(); return error.mock.calls.map((c) => JSON.parse(String(c[0]))); } finally { error.mockRestore(); log.mockRestore(); }
+  }
+  const unread = (key: string, instead: number | null, why = FAILED) => ({ unread: key, why, instead });
+  /** The Worker's own answer when it has nothing to go by. */
+  async function isOwn503(r: Response, what: string) {
+    expect([r.status, Object.fromEntries(r.headers), await r.text()], what).toEqual([503, { ...Object.fromEntries(new Headers(pageHeaders(null))), "cache-control": "no-store" }, noticePage("not-published", APP)]);
+  }
+
+  test("KV failing: an address is answered by the pointer the isolate read last, to be asked about again before it is shown again, for eleven minutes from that read and not a moment more; each time is said in the log, with the pointer's age; KV is asked again each time, and its next answer is gone by at once", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    const e = edge(), { get } = e.env.POINTERS;
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV1 });
+    e.publish(PAGE, REV1, "<p>Pia</p>");
+    const lines = await logged(async () => {
+      await e.ask("/pia");
+      e.env.POINTERS.get = failing;
+      vi.setSystemTime(start.getTime() + POINTER_MS - 1);
+      // within the minute KV is not asked, and nothing is said
+      expect((await e.ask("/pia")).headers.get("cache-control")).toBe("public, max-age=60, stale-while-revalidate=600");
+      for (const at of [POINTER_MS, 75_900, POINTER_LAST_MS - 1]) {
+        vi.setSystemTime(start.getTime() + at);
+        const r = await e.ask("/pia"), had = await e.ask("/pia", { headers: { "If-None-Match": tag(pageKey(PAGE, REV1)) } });
+        expect([r.status, r.headers.get("cache-control"), await r.text()], `${at}`).toEqual([200, "no-cache", "<p>Pia</p>"]);
+        expect([had.status, had.headers.get("cache-control")], `${at}`).toEqual([304, "no-cache"]);
+      }
+      vi.setSystemTime(start.getTime() + POINTER_LAST_MS);
+      await isOwn503(await e.ask("/pia"), "past eleven minutes");
+      // KV answers again: what it says now, as ever
+      e.env.POINTERS.get = get;
+      e.point(handleKey("pia"), { pageId: PAGE, revisionId: null });
+      const back = await e.ask("/pia");
+      expect([back.status, back.headers.get("cache-control")]).toEqual([404, "public, max-age=300"]);
+    });
+    expect(lines).toEqual([60, 60, 75, 75, 659, 659, null].map((s) => unread("h:pia", s)));
+    // the minute and the ten a browser may show a page it keeps
+    expect(POINTER_LAST_MS).toBe(11 * 60_000);
+  });
+
+  test("whatever the pointer read last was, it is gone by: nothing at the address, a page taken down, a hostname's page, an image, an address left, whose hold still ends to the millisecond, and whose redirect is still kept by nothing", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    const e = edge(), until = new Date(start.getTime() + 90_000);
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV1 });
+    e.point(hostKey("links.piamorandi.it"), { pageId: PAGE, revisionId: REV1 });
+    e.point(handleKey("down"), { pageId: PAGE, revisionId: null });
+    e.point(handleKey("pia-old"), { movedTo: "pia", until: until.toISOString() });
+    e.publish(PAGE, REV1, "<p>Pia</p>");
+    e.r2.set(cardKey(PAGE, REV1), { body: "PNG" });
+    const asked = [["/nobody"], ["/down"], ["/pia"], ["/", "links.piamorandi.it"], [cardPath("pia", REV1)], ["/pia-old"]] as const;
+    const answers = async () => Promise.all(asked.map(async ([path, host]) => { const r = await e.ask(path, { host }); return [r.status, r.headers.get("cache-control"), await r.text()]; }));
+    const before = await answers();
+    e.env.POINTERS.get = failing;
+    const lines = await logged(async () => {
+      vi.setSystemTime(until.getTime() - 1);
+      const late = await answers();
+      expect(late.map(([status, , body]) => [status, body])).toEqual(before.map(([status, , body]) => [status, body]));
+      expect(late.map(([status, cache]) => [status, cache])).toEqual([[404, "no-cache"], [404, "no-cache"], [200, "no-cache"], [200, "no-cache"], [200, "no-cache"], [302, "no-store"]]);
+      vi.setSystemTime(until);
+      expect((await e.ask("/pia-old")).status).toBe(404);
+    });
+    expect(lines).toHaveLength(asked.length + 1);
+  });
+
+  test("KV failing with no pointer read, or with one the isolate has let go: the Worker's own page, a 503 kept by nothing, at an address, a hostname and an image's, a GET's and a HEAD's; said in the log; nothing of the failure in the answer, and nothing remembered of it", async () => {
+    const e = edge(), { get } = e.env.POINTERS;
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV1 });
+    e.publish(PAGE, REV1, "<p>Pia</p>");
+    e.env.POINTERS.get = failing;
+    const lines = await logged(async () => {
+      await isOwn503(await e.ask("/pia"), "a handle");
+      await isOwn503(await e.ask("/", { host: "links.piamorandi.it" }), "a hostname");
+      await isOwn503(await e.ask(cardPath("pia", REV1)), "an image");
+      await isOwn503(await e.ask("/pia", { headers: { "If-None-Match": "*" } }), "with a tag");
+      const head = await e.ask("/pia", { method: "HEAD" });
+      expect([head.status, head.headers.get("cache-control"), await head.text()]).toEqual([503, "no-store", ""]);
+    });
+    expect(lines).toEqual(["h:pia", "d:links.piamorandi.it", "h:pia", "h:pia", "h:pia"].map((key) => unread(key, null)));
+    // KV answers again, and so does the address, at once
+    e.env.POINTERS.get = get;
+    expect((await e.ask("/pia")).status).toBe(200);
+  });
+
+  test("R2 failing: a page, an image and a typeface's file the edge cache has are served from it as ever, R2 not asked; one it does not have is the Worker's own 503, never another version of the page; said in the log", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    const e = edge(), font = fontFile(TYPEFACES[0]!, TYPEFACES[0]!.files[0]!);
+    e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV1 });
+    e.publish(PAGE, REV1, "<p>Pia</p>");
+    await e.ask("/pia");
+    const why = "get: We encountered an internal error. Please try again. (10001)";
+    e.env.FILES.get = async () => { throw new Error(why); };
+    const lines = await logged(async () => {
+      expect([(await e.ask("/pia")).status, await (await e.ask("/pia")).text()]).toEqual([200, "<p>Pia</p>"]);
+      await isOwn503(await e.ask(cardPath("pia", REV1)), "an image");
+      await isOwn503(await e.ask(`/fonts/${font}`), "a typeface's file");
+      // the page published again: its new file cannot be read, and the one before is not what its owner shows now
+      e.point(handleKey("pia"), { pageId: PAGE, revisionId: REV2 });
+      vi.advanceTimersByTime(POINTER_MS);
+      await isOwn503(await e.ask("/pia", { headers: { "If-None-Match": tag(pageKey(PAGE, REV1)) } }), "a republish");
+    });
+    expect(lines).toEqual([cardKey(PAGE, REV1), fontKey(font), pageKey(PAGE, REV2)].map((key) => unread(key, null, why)));
+    expect(e.put).toHaveLength(1);
+  });
+
+  test("a line of the log is one line whatever the failure says, and holds nothing of the visitor's: not their address, their user agent or their cookie, nor what they asked with", async () => {
+    const e = edge(), error = vi.spyOn(console, "error").mockImplementation(() => {});
+    e.env.POINTERS.get = async () => { throw new Error("KV GET failed:\n500"); };
+    await e.ask("/pia?from=203.0.113.7", { headers: { "CF-Connecting-IP": "203.0.113.7", "User-Agent": "Mozilla/5.0 (iPhone)", Cookie: "seen=1", "If-None-Match": '"seen"' } });
+    const lines = error.mock.calls.map((c) => c.map(String).join(" "));
+    error.mockRestore();
+    expect(lines).toEqual(['{"unread":"h:pia","why":"KV GET failed:\\n500","instead":null}']);
   });
 });
 
@@ -789,7 +970,7 @@ describe("/fonts/<name>", () => {
     for (const host of ["scena.example", "links.piamorandi.it"]) for (const name of faceFiles) {
       const r = await e.ask(`/fonts/${name}`, { host });
       expect(r.status).toBe(200);
-      expect(Object.fromEntries(r.headers)).toEqual({ "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable", "access-control-allow-origin": "*" });
+      expect(Object.fromEntries(r.headers)).toEqual({ "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable", "access-control-allow-origin": "*", etag: tag(fontKey(name)) });
       expect(await r.text()).toBe(`bytes of ${name}`);
     }
     expect(e.reads.r2).toEqual(faceFiles.map(fontKey));
@@ -825,7 +1006,7 @@ describe("a page's link preview image", () => {
     for (const rev of [REV2, REV1]) {
       const r = await e.ask(cardPath("pia", rev));
       expect(r.status).toBe(200);
-      expect(Object.fromEntries(r.headers)).toEqual({ "content-type": "image/png", "x-content-type-options": "nosniff", "cache-control": "public, max-age=31536000, immutable" });
+      expect(Object.fromEntries(r.headers)).toEqual({ "content-type": "image/png", "x-content-type-options": "nosniff", "cache-control": "public, max-age=31536000, immutable", etag: tag(cardKey(PAGE, rev)) });
       expect(new Uint8Array(await r.arrayBuffer())).toEqual(new Uint8Array([...PNG, rev.charCodeAt(0)]));
     }
     const head = await e.ask(cardPath("pia", REV2), { method: "HEAD" });

@@ -32,7 +32,7 @@
 // two tabs; another device, and a publish that changes nothing while another device has saved;
 // Back and Forward; a request that tries to turn the badge off; an address claimed and never published, which has no pointer and whose claim
 // asks nothing of KV; the version before and unpublish, each at the address; a change of address,
-// the old one leading to the new; the ids of its page and its live revision a page at its address
+// the old one leading to the new, and one while KV holds to its one write a second for a key; the ids of its page and its live revision a page at its address
 // carries for its beacons, after each of those; the More menu's View published page; the button's three faces
 // in one place, at laptop widths from 900 to 1366 px and at 1440; a phone; signed out and on
 // drawings of one's own, no Publish; no secret of the configuration in what a browser gets; and
@@ -1111,6 +1111,17 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     check("a page published through the app carries, for its beacons, the ids of its page and of its live revision, whichever way it came to be at its address: a first publish, a publish again, the version before pointed back, the render after a change of address, the version before rendered at the new address, and a revision pointed at again at an address the page holds",
       ways.every((w) => w.carries === w.live), Object.fromEntries(ways.map((w) => [w.way, w.carries === w.live ? "its own" : w])));
     console.log(`NOTE  a change of address of a published page, from the press to the address in the studio: ${renderedIn} ms with the page rendered again at it, ${pointedIn} ms back to one it holds, a pointer alone (local stand-ins)`);
+    // KV holding to its one write a second for a key (docs/adr/0014-publish-pipeline.md, "What issue 117
+    // adds"): a change of address tells it of both addresses twice within one, by the claim and by the page after it
+    const leeWas = await studioOf(lee);
+    here.stand.fail.kv = "a-second";
+    const kvFrom = here.stand.seen.length, limitedIn = await pick(lee, `${leeHandle}-m`);
+    here.stand.fail.kv = undefined;
+    const l4 = await stored(leeAddress), leeThere = await atAddress(`${leeHandle}-m`, (a) => a.status === 200), leeThen = await studioOf(lee);
+    const toKv = here.stand.seen.slice(kvFrom).filter((s) => s.service === "kv").map((s) => decodeURIComponent(s.path.split("/").at(-1)!));
+    check("a change of address while KV takes one write a second for a key: the new address, told again within the second, is refused and sent once more, so the person is told of nothing: the page is live there, the work's own revision, and the studio is as it was, but for the address",
+      l4.live === l2.live && leeThere.body.equals((await objectOf(pageKey(l2.id, l2.live!)))!) && toKv.filter((key) => key === handleKey(`${leeHandle}-m`)).length === 3
+      && leeThen.button === leeWas.button && !leeThen.dialog && !!leeThen.notice === !!leeWas.notice && leeThen.handle === `${leeHandle}-m`, { ms: limitedIn, toKv, live: [l2.live, l4.live], leeWas, leeThen });
     const down = await kimDown, imageDown = await kimImageDown;
     check("unpublish: the address says \"Nothing here yet\", within the time the isolate keeps a pointer, from the last read",
       down.status === 404 && down.body.includes("Nothing here yet") && down.at - unpublishedFrom <= WATCHED, { status: down.status, seconds: (down.at - unpublishedFrom) / 1000 });

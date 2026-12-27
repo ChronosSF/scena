@@ -106,7 +106,7 @@ again mends an edge that was not told.
 | The link preview image cannot be drawn (ADR 0015) | "That could not be done just now…" | what was there | draws it again; nothing was uploaded or written |
 | R2 fails (or does not answer within its 5 s), for the page, the image or both | "That could not be done just now…" | what was there | a new id, new objects; nothing was written, and the one of the two that went up is removed again (item 12b) |
 | The transaction refuses (the draft moved on in between), or throws (KV inside it, the database) | the `moved` sentence; "That could not be done just now…" | what was there | as above; the objects uploaded are removed again, unless the page, read again after a throw, shows them (a commit whose answer was lost) |
-| KV refuses inside the transaction | "That could not be done just now…" | what was there (the database wrote nothing; the edge is told again what it says) | goes through |
+| KV refuses inside the transaction (*since issue 117* a write refused for coming within a second of the key's last is sent once more first: "What issue 117 adds") | "That could not be done just now…" | what was there (the database wrote nothing; the edge is told again what it says) | goes through |
 | KV takes the pointer and its answer is lost (a timeout) | as above | the new page for a moment, then, once the edge is told again what the database says, what was there (for a first publish: no pointer, the one KV took deleted) | goes through |
 | The database fails after the pointer was told (the commit) | as above | what the database says, once the edge is told again (`told`: the page read afresh, its pointers written, a pointer it does not back deleted) | goes through |
 | The function is cut off between the KV write and the commit | the tab gets no answer: "There was no connection, so this may not have gone through…" | the new page, while the database says the old one | **publish**: the tab still says Publish (its work differs from what the database says is live), and the next publish writes a new revision and points at it. **Unpublish, the version before**: the tab may say Published while the address shows "Nothing here yet" or the version before, until the person does any of the three, or changes the address, each of which tells the edge what the database says. A first publish cut off there leaves the page at its address while the database says it was never published; only a publish mends that (the tab still says Publish), since nothing tells the edge of a page never published. The only place the studio and the address can disagree for longer than an operation; each outside call is given a few seconds (`WAIT_MS`) and the route 30 (`maxDuration`), so the limit cannot be what cuts it off. |
@@ -213,7 +213,8 @@ and section 47, "Web Risk", of Google Cloud's
   a key with no object, which is "none"; anything else throws. 5 s, the bytes included.
 - **KV, write key-value pair**, `PUT https://api.cloudflare.com/client/v4/accounts/<account>/storage/kv/namespaces/<namespace>/values/<url-encoded key>`,
   `Authorization: Bearer <token>`, the pointer's JSON as an `application/octet-stream` body, no
-  expiry; success is `{ "success": true }`. 5 s.
+  expiry; success is `{ "success": true }`. 5 s. *Since issue 117* a 429 for a second write of the key within a
+  second is sent once more, in the same 5 s ("What issue 117 adds"), a deletion's too.
 - **KV, delete key-value pair**, `DELETE` at the same address, `Authorization: Bearer <token>`,
   no body; success is `{ "success": true }`. 5 s. `told` sends it (Decision 3), and so does an
   account's deletion, for the page's pointers (ADR 0017, Decision 12), whose failure stops the
@@ -560,15 +561,16 @@ page with the page's address. Plans and billing do not exist (milestone M4): eve
 
 The plan's other rule, a palette kept for paid plans, and the badge's switch for Pro (billing,
 M4); the landing page (issue 48), and anything that shows the arrivals (M6);
-custom domains' pointers; removing an object no row names whose own removal failed, before its account is deleted; a live page's link preview image drawn again by itself (issue 121); retrying a KV write that hit the one-write-a-second limit of a key (it is a failure, and the
-person tries again).
+custom domains' pointers; removing an object no row names whose own removal failed, before its account is deleted; a live page's link preview image drawn again by itself (issue 121). A KV write that hits the one write a
+second of a key is tried again since issue 117 ("What issue 117 adds").
 
 ## Costs and risks
 
 - **The function cut off between the KV write and the commit** (Decision 2) leaves the edge ahead
   of the database until the page's next operation.
 - **Each publish holds the page's row for a KV write**, a few hundred milliseconds on the wire; the
-  person's own saves of that page wait that long.
+  person's own saves of that page wait that long, and a second and a bit longer when KV had the same address
+  written within the second before ("What issue 117 adds").
 - **The time.** Measured here with local stand-ins: about 0.3 s from the press to "Your page is
   live" before item 8, and the link preview image adds its drawing, about a tenth of a second
   (ADR 0015; `pnpm verify:web` prints the time a publish takes). Against Google and Cloudflare it
@@ -790,6 +792,56 @@ the files. One page's failure stops nothing.
 - **Past 300 live pages a change takes more than one night** unless someone asks by hand; past some
   thousands, KV's bulk write (many pointers in one request) is the first thing to build.
 
+## What issue 117 adds: a write KV refuses for coming too soon is sent once more
+
+[Issue 117](https://github.com/ChronosSF/scena/issues/117), 27 December 2026, briefed and reviewed by the
+founder's coordinator, with Claude as the implementer. The rest of it is the Worker's:
+[ADR 0013](0013-edge-worker.md), "What issue 117 adds". No word a person reads is added or changed.
+
+**KV takes one write a second for a key.** Cloudflare's pages, read on 27 December 2026
+([write key-value pairs](https://developers.cloudflare.com/kv/api/write-key-value-pairs/),
+[limits](https://developers.cloudflare.com/kv/platform/limits/), and the API reference of Decision 4): a
+second write of one key within the second is refused with a 429, which a Worker's binding throws as "KV PUT
+failed: 429 Too Many Requests", and the advice is to wait a second or more and try again. For the REST API,
+which the pipeline writes by, they give the limit and neither the refusal's code nor its words, so it is known by
+its status alone. Not said either: whether a deletion counts as a write. It is treated as one.
+
+**It would not have been rare.** The stand-in took every write, so nothing here showed it, but a change of
+address of a published page tells KV of its two addresses twice, by the claim and by the page rendered again
+there, a few tenths of a second apart here: on the wire the second telling could well be refused, and the page
+at its new address would be the one rendered for the old until the nightly job, the reason in a log. So could the
+mend after an operation that failed once KV had been told (`told`), which writes the same key at once, and two
+tabs within a second of each other.
+
+- **One helper, where every write and deletion of a pointer goes** (`kv`, in `publishing/outside.ts`): a publish,
+  an unpublish, the version before, a change of address, the renders that nobody asks for, a take-down, a domain
+  connected or let go, an account's deletion, and the mend.
+- **Once, 1.1 s after the refusal** (`KV_AGAIN_MS`): counted from the refusal, so that a second has passed
+  since whatever was written before it, however long the wire took. Refused again, it is a failure, told and
+  mended as ever.
+- **Only that refusal.** Cloudflare's API holds an account back with a 429 too, past 1,200 requests in five
+  minutes, for up to five minutes ("What issue 121 adds"); that one gives the seconds left in `Retry-After`,
+  and with more of them than the wait, it is not tried again. A failure of any other status, and no answer at
+  all, are told at once, as before.
+- **Inside the 5 s a write is given**, both times and the wait between, on one clock. So the longest a write of
+  KV's can take is what it was, and what waits on it waits no longer at the worst.
+
+**What is held across the wait** is what was held across the write already, and nothing more. The edge is told
+inside the operation's transaction, for the order of what it is told (Decision 1), so for that second and a
+bit: the page's row, which the person's own saves of that page wait on, and go through after; on a claim, the
+lock on that address, which anyone else claiming the same one waits on, and the account's own on its changes; on a
+domain's connect, the lock on its name; and one connection of the pool. Waiting outside would let go of the row
+between the change and its telling, which is what Decision 1 is against. An operation with three pointers to
+write (an address left and a domain) waits once in practice: by the time the first is taken, the others' second
+is over. The person sees "Publishing…" for a second longer.
+
+**Not known until there is an account**: the refusal's body, whether it has a `Retry-After`, and how long KV
+itself counts as a second. A refusal that came with a longer `Retry-After` would be told and not tried again, as before.
+
+**A published page's bytes change too**, by the Worker's part of the issue: it says that it has no icon. So every
+live page is one the app would now render otherwise, and the nightly job renders each again, 300 a run
+("What issue 121 adds"). Nothing is deployed, so there is none but on a development machine.
+
 ## Open questions
 
 - ~~Whether objects no row names should be removed, and when.~~ Settled by item 12b (round 1 of its
@@ -831,3 +883,10 @@ change held to what it was, its image kept or not, and each thing its owner can 
 `packages/db/test/db.test.ts` (the operation, the lock both ways, the step back and the take-down);
 `apps/web/test/takedown.test.ts` (the job's part, and `?render` alone); `drafts.test.ts` (Revert after a
 night); `pnpm verify:web`: `tools/again-checks.ts`, in the group `versions`.
+
+Issue 117: the stand-in for KV holds to one write a second for a key when a check asks it to (`"a-second"`), or
+is held back whole (`"held-back"`). `apps/web/test/pipeline.test.ts`: a write and a deletion sent once more, over a
+second later, and another key's not; each failure that is not sent again; the 5 s for both; a page unpublished the
+moment it was published, and the mend; and on Postgres a change of address, with the person's own save waiting
+its turn meanwhile. `pnpm verify:web`, in the group `pipeline`: a change of address from the studio, its new
+address refused and sent once more, the studio as it was.

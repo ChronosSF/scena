@@ -117,6 +117,9 @@ the caller emails only when it changed something.
   the read of a profile.
 - *Since item 11b*: **the admin's take-down closes the page's open reports** in its transaction
   (Decision 12); the check's leaves them.
+- *Since issue 117*, while KV cannot be read a page taken down may still be sent to someone who asks for twelve
+  minutes, and not two; the last moment a browser shows it is as it was ([ADR 0013](0013-edge-worker.md),
+  "What issue 117 adds").
 - **The owner's other operations**: unpublish changes nothing (the page is not live), "the version
   before" is not offered and is refused as `moved` (nothing live), a change of address goes through
   (the record stays), and `followAddress` has nothing to do.

@@ -59,9 +59,9 @@ export interface RenderOptions {
   /**
    * A publish only: the address of the page's link preview image (renderOg), which the publish
    * function made and uploaded beside the page. The page then names it, and itself, to link
-   * previews (cardTags), has a description when it has none of its own (PUBLISHED_DESCRIPTION),
-   * and has "Report this page" and "Privacy" in its foot, after the badge; every other render (the
-   * studio's Preview, the demo, an export) is as it was without it.
+   * previews (cardTags), says that it has no icon (NO_ICON), has a description when it has none of
+   * its own (PUBLISHED_DESCRIPTION), and has "Report this page" and "Privacy" in its foot, after the
+   * badge; every other render (the studio's Preview, the demo, an export) is as it was without it.
    */
   card?: string;
   /**
@@ -705,11 +705,21 @@ function cardTags(scene: SceneDocument, page: PageDocument, image: string): stri
 }
 
 /**
+ * A published page has no icon, and says so: a browser that is told of none looks for /favicon.ico at
+ * the page's host, where nothing is. (The page's own policy refuses it that already, in the browsers
+ * known; the page does not rest on that.) An address that holds nothing is an icon's all the same,
+ * where an empty href is none. Not in any other render: an exported page is on its owner's site, which
+ * may have an icon of its own. docs/adr/0013-edge-worker.md, "What issue 117 adds"
+ */
+const NO_ICON = `<link rel="icon" href="data:,">\n`;
+
+/**
  * The document around a page's body: its policy, which names `script` (a source, such as the
  * runtime's hash) for scripts, its title, its palette's colours for the browser, its typeface and
  * its CSS. `own` is the text the page shows, for the typeface's subsets; `tags`, what a publish
- * adds for link previews (cardTags); `beacons`, a publish's page, whose policy lets it send its
- * beacons to its own origin, where every other page may send nothing anywhere.
+ * adds, for link previews (cardTags) and that it has no icon (NO_ICON); `beacons`, a publish's page,
+ * whose policy lets it send its beacons to its own origin, where every other page may send nothing
+ * anywhere.
  */
 function documentOf(scene: SceneDocument, p: RenderedParts, d: { title: string; desc: string; script: string; own: string; fonts: string | undefined; tags?: string; beacons?: boolean }, body: string): string {
   // The face's files, where they are served from, and the only place fonts may come from. The
@@ -755,7 +765,7 @@ export function renderPage(scene: SceneDocument, page: PageDocument, opts: Rende
   // a publish's page always has a description; every other render keeps to the page's own
   const { title, description: desc } = pageWords(scene, page, opts.card !== undefined);
   const own = p.header + p.svg + p.panel + p.list + p.foot;
-  const tags = opts.card === undefined ? undefined : cardTags(scene, page, opts.card);
+  const tags = opts.card === undefined ? undefined : cardTags(scene, page, opts.card) + NO_ICON;
   const html = documentOf(scene, p, { title, desc, script: `'sha256-${RUNTIME_SHA256}'`, own, fonts: opts.fonts, tags, beacons: !!opts.ids }, `<main class="page">
 ${p.header}
 <figure class="desk">

@@ -94,8 +94,15 @@ export async function domainChecks({ chrome, origin, stack, check, out, here, se
     await p.keys.clickOn('[data-ui="domain-connect"]');
     return settled(() => seen(p), done, 15_000);
   };
+  /**
+   * Presses a control of the account page once it stands still (stillCenter, checks.ts), for a press that
+   * follows a change of the window (look). The page is looked at with reduced motion, where the theme gives
+   * every property a transition of 1 ms: grown from a phone's width, the card has the phone's padding until
+   * the next frame, and its controls then move 12 px left and 24 px down. A press in between lands beside.
+   */
+  const press = async (p: Person, selector: string) => { await p.keys.stillCenter(selector, 5000); await p.keys.clickOn(selector); };
   /** "Check now", pressed, once the tally says `tally`. */
-  const checkNow = async (p: Person, tally: string) => { await p.keys.clickOn('[data-ui="domain-check"]'); return settled(() => seen(p), (s) => s?.tally === tally, 15_000); };
+  const checkNow = async (p: Person, tally: string) => { await press(p, '[data-ui="domain-check"]'); return settled(() => seen(p), (s) => s?.tally === tally, 15_000); };
   /** Pays for Pro at the stand-in's payment page, from /pro: the events answered. */
   const pay = async (p: Person) => {
     await p.page.goto(`${origin}/pro`);
@@ -206,7 +213,7 @@ export async function domainChecks({ chrome, origin, stack, check, out, here, se
   await look(eve.page, LOOKS[0]);
   // Copy, for each row: the value in the clipboard, "Copied" in its place, and said
   await eve.page.eval(CLIPBOARD_HERE);
-  await eve.keys.clickOn('[data-ui="record-name-copy"]');
+  await press(eve, '[data-ui="record-name-copy"]');
   const nameCopied = await settled(() => eve.page.eval<{ clip: string; copied: boolean; said: string }>(`({ clip: window.__copied || "", copied: document.querySelector('[data-ui="record-name-copy"]').dataset.copied === "true", said: document.querySelector('[data-ui="record-name-copy-said"]').textContent })`), (c) => c.copied, 5000);
   await eve.keys.clickOn('[data-ui="record-target-copy"]');
   const targetCopied = await settled(() => eve.page.eval<{ clip: string; copied: boolean }>(`({ clip: window.__copied || "", copied: document.querySelector('[data-ui="record-target-copy"]').dataset.copied === "true" })`), (c) => c.copied && c.clip === target, 5000);
@@ -234,7 +241,7 @@ export async function domainChecks({ chrome, origin, stack, check, out, here, se
   await look(eve.page, LOOKS[0]);
   // Copy beside the live domain (sheet AH's note, item 24): the domain as a browser opens it, as "Your page" has it for the address
   const domainCopy = await eve.page.call<Beside | null>(BESIDE, "domain-copy"), pageCopy = await eve.page.call<Beside | null>(BESIDE, "page-copy");
-  const domainPressed = await pressCopyBeside(eve.page, eve.keys.clickOn, "domain-copy");
+  const domainPressed = await pressCopyBeside(eve.page, (selector) => press(eve, selector), "domain-copy");
   check("the live domain has the small Copy beside it, as the page's address has, each described to a screen reader by the address it copies: it puts https:// and the domain in the clipboard, says \"Copied\" in its place, its width kept, and to a screen reader; with the clipboard refused, the domain is selected",
     domainCopy?.place === "beside" && pageCopy?.place === "beside" && domainCopy.height === pageCopy.height && domainCopy.size === "13px" && domainCopy.icon === 14
     && domainCopy.described === name && pageCopy.described === at(handle)

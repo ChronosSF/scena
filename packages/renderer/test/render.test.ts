@@ -194,6 +194,14 @@ describe("desk + Pia", () => {
     expect(gzipSync(Buffer.from(renderPage(desk, { ...clone(pia), badge: true, handle: "pia" }, { fonts: "/fonts/", card }).html), { level: 9 }).length).toBeLessThanOrEqual(LIMITS.pageGzipBytes);
   });
 
+  test("a published page says it has no icon, once, in its head, by an address that holds nothing and that its own policy allows, so that no browser looks for one at /favicon.ico; no other render does, an export among them, whose site may have an icon", () => {
+    const NONE = '<link rel="icon" href="data:,">', published = renderPage(desk, pia, { fonts: "/fonts/", card: "https://scena.example/pia/00000000-0000-4000-8000-000000000000.png" }).html;
+    expect(published.split(NONE)).toHaveLength(2);
+    expect(published.indexOf(NONE)).toBeLessThan(published.indexOf("</head>"));
+    expect(published).toContain("; img-src data:; ");
+    for (const opts of [{}, { demo: true }, { fonts: "/fonts/" }, { fonts: "https://app.example/fonts/", demo: true, editorPreview: true }, { selected: "shop" }] as RenderOptions[]) expect(renderPage(desk, pia, opts).html, JSON.stringify(opts)).not.toMatch(/rel="[^"]*icon/);
+  });
+
   test("the public host is written once, in ADDRESS_PREFIX (@scena/scene): the renderer's source names it nowhere of its own", () => {
     const host = ADDRESS_PREFIX.slice(0, -1);
     const src = join(here, "..", "src");

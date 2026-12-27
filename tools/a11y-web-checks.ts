@@ -264,7 +264,7 @@ export async function a11yWebChecks({ chrome, origin, stack, check, here }: Pipe
     moving.reduced!.every((d) => d <= 1) && moving.motion!.some((d) => d > 50), moving);
 
   // Chrome logs the app's own "Page not found", asked for above, as an error; no other
-  const logged = h.errors().filter((l) => !/^error: Failed to load resource: the server responded with a status of 404 \(Not Found\)$/.test(l));
+  const logged = h.errors().filter((l) => !/^error: Failed to load resource: the server responded with a status of 404 \(Not Found\) /.test(l));
   check("no error logged by the accessibility pass's people", logged.length === 0, logged.join(" | ").slice(0, 600));
   await h.done();
 }

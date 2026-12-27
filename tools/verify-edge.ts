@@ -662,8 +662,8 @@ async function chromeChecks(PUBLIC: string, CUSTOM: string, pia: { page: string;
       const colours = dark ? DARK : LIGHT;
       const picture = join(out, `edge-${name}-${width}-${dark ? "dark" : "light"}.png`);
       writeFileSync(picture, await o.page.screenshot());
-      // Chrome logs the page's own 404 as an error: no others
-      const r = { ...look, faces: o.faces, fonts: o.fonts(), elsewhere: o.elsewhere(), errors: o.errors().filter((l) => !/^error: Failed to load resource: the server responded with a status of 404 \(Not Found\)$/.test(l)), cookies: await o.cookies() };
+      // Chrome logs the page's own 404, and its ask for /favicon.ico, as errors: no others
+      const r = { ...look, faces: o.faces, fonts: o.fonts(), elsewhere: o.elsewhere(), errors: o.errors().filter((l) => !/^error: Failed to load resource: the server responded with a status of 404 \(Not Found\) /.test(l)), cookies: await o.cookies() };
       check(`"${heading}" at ${width} px, ${dark ? "dark" : "light"}: the words, the button to the landing page and the foot line; the page's paper and ink and its lettering in its typeface from /fonts/; the cat 13rem wide; no sideways scroll, no other origin, no error, no cookie (${picture.slice(repoRoot.length + 1)})`,
         r.h1 === heading && r.href === `${APP}/` && r.foot === "Scena. An illustrated page for your links." && r.bg === colours.paper && r.ink === colours.line && r.button === colours.line
         && r.size === "41.6px" && r.drawing === 208 && !r.overflow && r.faces.some((n) => isFace(n, DEFAULT_TYPEFACE.family)) && r.fonts.join() === latin

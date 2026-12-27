@@ -18,7 +18,10 @@ export const rewrites = async () => ({
   // header off a request that arrives with it, is not in front of the typefaces' files or the icon.
   // The sources name no parameter, which would be in the page.
   beforeFiles: [{ source: "/(admin|nightly)", has: [{ type: "header", key: NOT_FOR_THEM, value: "1" }], destination: NOTHING }],
-  afterFiles: [],
+  // the app's icon, for who asks without a page's <link>, which names icon.svg: that file's own route
+  // answers, with its type and its caching. Next.js tries this before the fallback, which would send
+  // the address where nothing is.
+  afterFiles: [{ source: "/favicon.ico", destination: "/icon.svg" }],
   // and every address no route answers, the build's files apart: a request for a page's data (RSC) is
   // told in a header where it was rewritten to, so those not for whoever asks are told what these are
   fallback: [{ source: "/((?!_next/).*)", destination: NOTHING }],

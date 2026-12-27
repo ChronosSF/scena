@@ -66,4 +66,14 @@ describe("the proxy", () => {
       expect(runs(path), path).toBe(true);
     }
   });
+
+  test("leaves the icon alone at both its addresses, and the build's files and Next.js's own address for images", () => {
+    for (const path of ["/icon.svg", "/favicon.ico", "/_next/static/x.js", "/_next/static/chunks/a.b.js", "/_next/image"]) expect(runs(path), path).toBe(false);
+  });
+
+  test("runs in front of an address that only begins as one of those does: it is the app's 404 page, a document, which has to carry the policy", () => {
+    for (const path of ["/icon.svgx", "/icon.svg/foo", "/icon", "/favicon.icon", "/favicon.ico/x", "/_next/static", "/_next/staticx", "/_next/static.html", "/_next/image/x", "/_next/imagex", "/_next", "/_next/x"]) {
+      expect(runs(path), path).toBe(true);
+    }
+  });
 });

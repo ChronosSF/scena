@@ -68,12 +68,14 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything but the files under _next/static, the icon and the typefaces' files, which are not
-  // documents. A typeface's file is /fonts/ and one name after it, every such path the route
-  // answers itself (app/fonts/[file]/route.ts), with the file or a plain-text 404; a deeper one is
-  // the app's own 404 page, a document, and gets the policy. No request is let through on what
-  // its headers say it is: one that calls itself a prefetch is still answered with a document,
-  // and a document without the policy can be shown. The files left out never get a cookie: a
-  // renewal happens on a document, never on a file.
-  matcher: ["/((?!_next/static|_next/image|icon\\.svg|fonts/[^/]+$).*)"],
+  // Everything but what is never answered with a document: the paths under _next/static/, where
+  // Next.js itself answers with the file or a plain-text 404; its address for resized images; the
+  // icon, at /icon.svg and at /favicon.ico (nothing-here.ts); and the typefaces' files. A typeface's
+  // file is /fonts/ and one name after it, every such path the route answers itself
+  // (app/fonts/[file]/route.ts), with the file or a plain-text 404. Each is written to its end: an
+  // address that only begins as one of these does, or goes deeper, is the app's own 404 page, a
+  // document, and gets the policy. No request is let through on what its headers say it is: one that
+  // calls itself a prefetch is still answered with a document, and a document without the policy can
+  // be shown. The files left out never get a cookie: a renewal happens on a document, never on a file.
+  matcher: ["/((?!_next/static/|_next/image$|icon\\.svg$|favicon\\.ico$|fonts/[^/]+$).*)"],
 };

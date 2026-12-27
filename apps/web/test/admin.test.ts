@@ -59,8 +59,8 @@ describe("an address that is not for whoever asks (proxy.ts, nothing-here.ts)", 
   });
 
   test("the word leads where an address no route answers leads: one address, none of the app's, with nothing of the way there in it; the build's files stay as they are", async () => {
-    const { beforeFiles: [marked, ...others], afterFiles, fallback: [missing, ...more] } = await rewrites();
-    expect([others, afterFiles, more]).toEqual([[], [], []]);
+    const { beforeFiles: [marked, ...others], fallback: [missing, ...more] } = await rewrites();
+    expect([others, more]).toEqual([[], []]);
     expect(marked!.destination).toBe(missing!.destination);
     expect(existsSync(new URL(`../app${missing!.destination}`, import.meta.url))).toBe(false);
     expect(marked!.has).toEqual([{ type: "header", key: NOT_FOR_THEM, value: "1" }]);
@@ -70,6 +70,14 @@ describe("an address that is not for whoever asks (proxy.ts, nothing-here.ts)", 
     expect(["/admin", "/", "/a/b", "/_next/static/x.js"].map((p) => matches(missing!, p))).toEqual([true, true, true, false]);
     // the word counts at the two addresses it is for alone: the proxy is not in front of every file
     expect(["/admin", "/nightly", "/", "/studio", "/admin/x", "/icon.svg", "/fonts/x.woff2"].map((p) => matches(marked!, p))).toEqual([true, true, false, false, false, false, false]);
+  });
+
+  test("/favicon.ico is the app's icon, by its own route, whoever asks: one rewrite with no condition, before the one to where nothing is; the drawing is in one file", async () => {
+    const { beforeFiles, afterFiles } = await rewrites();
+    expect(afterFiles).toEqual([{ source: "/favicon.ico", destination: "/icon.svg" }]);
+    expect(beforeFiles.some(({ source }) => new RegExp(`^${source}$`).test("/favicon.ico"))).toBe(false);
+    // a favicon.ico in app/ would answer first, and Next.js would name it in every page beside icon.svg
+    expect(["icon.svg", "favicon.ico"].map((file) => existsSync(new URL(`../app/${file}`, import.meta.url)))).toEqual([true, false]);
   });
 });
 

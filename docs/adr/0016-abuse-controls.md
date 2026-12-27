@@ -596,6 +596,16 @@ for which Next.js 16 sends its error shell and has the browser draw the page.
 - **The nightly job's address goes the same way** (Decision 4). The proxy had sent others on from there
   by a rewrite of its own, which Next.js names in the response: `x-middleware-rewrite:
   /nightly/nothing-here`, on every answer. One way of hiding an address, and that header is gone.
+- **`/favicon.ico` is the app's icon** (asked for by the founder on 27 December 2026), by a third rewrite, tried
+  before the one to where nothing is: `/icon.svg`'s own route answers, so there is one drawing, with its type
+  (`image/svg+xml`) and its caching (asked about each time). It is for who asks without a page's `<link>`,
+  which still names `icon.svg`: a client that reads no page, and Chrome on a page whose head is empty as its
+  load ends. The proxy is not in front of it, as it is not of `/icon.svg`: whoever asks, and with whatever
+  header, the answer is the same. The proxy does run at an address that only begins as a file's does
+  (`/icon.svgx`, `/_next/staticx`), whose "Page not found" so carries the page policy, as it did not before.
+  On a page with no icon link, Chrome 159 and Firefox 162 ask for `/favicon.ico` and take the SVG for the
+  page's icon (tried, headless). Safari was not tried: it asks too (ADR 0013, "What issue 117 adds"), and says
+  it takes an SVG for an icon from version 26 on (WebKit's notes on Safari 26.0).
 
 What differs between two responses, whatever is at the two addresses, and so is left out when they are
 compared:
@@ -642,11 +652,12 @@ are still closed, by the page's own question and the job's, and can be told apar
 count of the whole, asked for more than there are, one question each with its limit, a list of none);
 `apps/web/test/admin.test.ts` (the proxy's word at /admin for each who asks and each method, at the
 job's address, and at no other, where no one is asked who they are; its header taken off a request that
-arrives with it; the two rewrites lead to one address no route answers; the address's numbers, and the
-address made from them); `apps/web/test/report.test.ts` (the new words; UTC on a server a day ahead of
-it). `pnpm verify:web` (`tools/admin-list-checks.ts`, in the group "takedown", where /admin's lists
-are): the responses compared whole, twelve ways of asking for each of three who are not the admin, and
-the job's address the same ways; the proxy's header sent with a request, changing nothing; twenty in
+arrives with it; the two rewrites lead to one address no route answers, and `/favicon.ico`'s to the icon; the
+address's numbers, and the address made from them); `apps/web/test/report.test.ts` (the new words; UTC on a
+server a day ahead of it). `pnpm verify:web` (`tools/admin-list-checks.ts`, in the group "takedown", where
+/admin's lists are): the responses compared whole, twelve ways of asking for each of three who are not the
+admin, and the job's address the same ways; the proxy's header sent with a request, changing nothing;
+`/favicon.ico` answered as `/icon.svg` is (`tools/takedown-checks.ts`); twenty in
 each list and no line; 48 and 53, the line at 1440 and 375 px, light and dark, axe; every clock time;
 the presses to the end, the rows staying where they are on the screen; Back, a reload, another range, a
 row's button; odd numbers; and 1,012 pages. `tools/sign-in-checks.ts`: /admin opening in the request

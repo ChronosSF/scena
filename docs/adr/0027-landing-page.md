@@ -268,7 +268,8 @@ page, `hasWork`, and no work of theirs set aside in this browser), and the host 
 with no page; then the word leaves the address (`history.replaceState`), so that a reload, or Back and
 Forward, open the studio as it is. It leaves once the route's head has come, which Next.js sends
 after the page: taken out at once, when the studio had been open earlier in the tab, Chrome asked
-for `/favicon.ico`, which the app does not have, and logged its 404 (seen in `verify:web`). Nobody
+for `/favicon.ico`, which the app did not have, and logged its 404 (seen in `verify:web`; since 27
+December 2026 it is answered with the app's icon, [ADR 0016](0016-abuse-controls.md), "The 404"). Nobody
 is asked to sign in first. Both links are `prefetch={false}`: the studio's route, and its code, are
 asked for only when it is opened. The standalone studio does not use the export, and its build is
 byte for byte what it was.

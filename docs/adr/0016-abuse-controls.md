@@ -601,9 +601,11 @@ for which Next.js 16 sends its error shell and has the browser draw the page.
   (`image/svg+xml`) and its caching (asked about each time). It is for who asks without a page's `<link>`,
   which still names `icon.svg`: a client that reads no page, and Chrome on a page whose head is empty as its
   load ends. The proxy is not in front of it, as it is not of `/icon.svg`: whoever asks, and with whatever
-  header, the answer is the same. On a page with no icon link, Chrome 159 and Firefox 162 ask for it and take
-  the SVG for the page's icon (tried, headless). Safari was not tried: it asks too (ADR 0013, "What issue 117
-  adds"), and says it takes an SVG for an icon from version 26 on (WebKit's notes on Safari 26.0).
+  header, the answer is the same. The proxy does run at an address that only begins as a file's does
+  (`/icon.svgx`, `/_next/staticx`), whose "Page not found" so carries the page policy, as it did not before.
+  On a page with no icon link, Chrome 159 and Firefox 162 ask for `/favicon.ico` and take the SVG for the
+  page's icon (tried, headless). Safari was not tried: it asks too (ADR 0013, "What issue 117 adds"), and says
+  it takes an SVG for an icon from version 26 on (WebKit's notes on Safari 26.0).
 
 What differs between two responses, whatever is at the two addresses, and so is left out when they are
 compared:

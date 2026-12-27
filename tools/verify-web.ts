@@ -297,14 +297,17 @@ const home = await get("/");
 check("the landing page answers under the same policy and links to the studio, asking for its scene picker",
   home.status === 200 && directive(home.policy, "default-src") === "default-src 'none'" && nonceOf(home.policy).length >= 22 && home.html.includes(`href="${START_PATH}"`), { status: home.status });
 // the app's own page for it (app/not-found.tsx), in the shell at the page scale, out of search
-// indexes; also for a path deeper than a typeface's file, which the route does not answer
-const missing = await Promise.all(["/no-such-page", "/fonts/a/b", "/fonts/a/b.woff2"].map(async (path) => {
+// indexes; also for a path deeper than a typeface's file, which the route does not answer, and for
+// one that only begins as the build's files' or Next.js's address for images does (proxy.ts)
+const missing = await Promise.all(["/no-such-page", "/fonts/a/b", "/fonts/a/b.woff2", "/_next/static", "/_next/staticx", "/_next/image/x"].map(async (path) => {
   const r = await get(path);
   return { path, status: r.status, policy: nonceOf(r.policy).length >= 22, shell: (/<main class="([^"]*)"/.exec(r.html)?.[1] ?? "").split(" ").includes("page-scale"),
     title: /<h1[^>]*>Page not found<\/h1>/.test(r.html), noindex: r.html.includes('<meta name="robots" content="noindex"/>') };
 }));
-check("a page that does not exist is a 404 under the policy too, on the app's own page in the shell, kept out of search indexes; below /fonts/ as well",
-  missing.every((m) => m.status === 404 && m.policy && m.shell && m.title && m.noindex), missing);
+// where the proxy does not run, a missing file of the build's is no document
+const noFile = await get("/_next/static/no-such.js");
+check("a page that does not exist is a 404 under the policy too, on the app's own page in the shell, kept out of search indexes; below /fonts/ and beside the build's files as well, and a missing file among those is no page",
+  missing.every((m) => m.status === 404 && m.policy && m.shell && m.title && m.noindex) && noFile.status === 404 && !/<html/i.test(noFile.html), { missing, noFile: { status: noFile.status, body: noFile.html.slice(0, 80) } });
 
 // ── the studio, in a browser ────────────────────────────────────────────────────────────
 const page = await chrome.newPage();

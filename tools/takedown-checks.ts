@@ -34,7 +34,7 @@
 // times, which are in their own dataset all the while the day is counted and the stats page read
 // (item 19b, tools/speed-checks.ts); /admin's two lists cut, and its answer to anyone but the admin
 // beside a missing address's (issue 116, tools/admin-list-checks.ts); /favicon.ico, answered with the
-// app's icon; and no error logged.
+// app's icon, and an address that only begins as the icon's does; and no error logged.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -742,7 +742,15 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
       return { status: r.status, type: r.headers.get("content-type"), caching: r.headers.get("cache-control"), policy: r.headers.get("content-security-policy"), body: Buffer.from(await r.arrayBuffer()).toString("latin1") };
     }));
     check("/favicon.ico answers with the app's own icon: 200, an SVG, and its type, its caching and its bytes are /icon.svg's, and no policy, as with a file",
-      ico!.status === 200 && ico!.type === "image/svg+xml" && ico!.body.startsWith("<svg ") && JSON.stringify(ico) === JSON.stringify(svg), { ico: { ...ico, body: ico!.body.slice(0, 80) }, svg: { ...svg, body: svg!.body.slice(0, 80) } });
+      ico!.status === 200 && ico!.type === "image/svg+xml" && ico!.policy === null && ico!.body.startsWith("<svg ") && JSON.stringify(ico) === JSON.stringify(svg), { ico: { ...ico, body: ico!.body.slice(0, 80) }, svg: { ...svg, body: svg!.body.slice(0, 80) } });
+
+    // an address that only begins as the icon's does has nothing at it: a document, so under the policy (proxy.ts)
+    const beside = await Promise.all(["/icon.svgx", "/icon.svg/foo", "/favicon.icon"].map(async (path) => {
+      const r = await fetch(origin + path, { redirect: "manual" });
+      return { path, status: r.status, policy: r.headers.get("content-security-policy")?.includes("default-src 'none'") ?? false, title: /<h1[^>]*>Page not found<\/h1>/.test(await r.text()) };
+    }));
+    check("an address that only begins as the icon's does is the app's \"Page not found\", under the page policy: /icon.svgx, /icon.svg/foo and /favicon.icon",
+      beside.every((b) => b.status === 404 && b.policy && b.title), beside);
 
     // What these checks ask for themselves: two report pages with no live page, and three buttons
     // pressed by someone who is not the admin, each a press the server knows no action for (409), as

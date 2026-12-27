@@ -1008,7 +1008,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await kim.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
     await settled(async () => (await stored(kimAddress)).status, (s) => s === "unpublished", 10_000);
     const unpublishedFrom = Date.now();
-    const kimDown = atAddress(kimHandle, (a) => a.status === 404).catch((): Answer => ({ status: 0, headers: {}, body: Buffer.alloc(0) }));
+    const kimDown = atAddress(kimHandle, (a) => a.status === 404).then((a) => ({ status: a.status, body: a.body.toString(), at: Date.now() }), () => ({ status: 0, body: "", at: Date.now() }));
     // the image goes with the page: asked until it answers no more, for as long as a pointer is kept and half a minute more
     const kimImageDown = settled(() => ask(kimImage!), (a) => a.status === 404, WATCHED).then((a) => ({ status: a.status, type: a.headers["content-type"], at: Date.now() }), () => ({ status: 0, type: "", at: Date.now() }));
     // a change of address, for a page whose addresses nobody has asked for yet
@@ -1113,7 +1113,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     console.log(`NOTE  a change of address of a published page, from the press to the address in the studio: ${renderedIn} ms with the page rendered again at it, ${pointedIn} ms back to one it holds, a pointer alone (local stand-ins)`);
     const down = await kimDown, imageDown = await kimImageDown;
     check("unpublish: the address says \"Nothing here yet\", within the time the isolate keeps a pointer, from the last read",
-      down.status === 404 && down.body.toString().includes("Nothing here yet") && Date.now() - unpublishedFrom <= WATCHED, { status: down.status, seconds: (Date.now() - unpublishedFrom) / 1000 });
+      down.status === 404 && down.body.includes("Nothing here yet") && down.at - unpublishedFrom <= WATCHED, { status: down.status, seconds: (down.at - unpublishedFrom) / 1000 });
     check("unpublish: the page's link preview image is gone from its address with it, within the same time: a plain 404",
       imageDown.status === 404 && imageDown.type === "text/plain; charset=utf-8" && imageDown.at - unpublishedFrom <= WATCHED, { ...imageDown, seconds: (imageDown.at - unpublishedFrom) / 1000 });
     // published again: a new revision, with its own image; the image of the one before answers again with the page, watched while the checks below go on

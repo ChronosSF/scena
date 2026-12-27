@@ -8,9 +8,11 @@
 // renders with and into the response. A visitor with no session cookie costs nothing here, and
 // no response of this app sets a cookie for them.
 //
-// And the nightly job's address is its scheduler's alone (publishing/job.ts): any other request
-// there is answered as at an address with nothing at it, the app's own page for one, so that the
-// route does not say it is there (docs/adr/0016-abuse-controls.md).
+// And two addresses are not for everyone: the nightly job's is its scheduler's alone
+// (publishing/job.ts), and /admin the admin's (docs/adr/0006-sign-in.md). Any other request there is
+// answered as at an address with nothing at it, whole, so that neither says it is there: said here
+// by a header on the request, and done by nothing-here.ts (docs/adr/0016-abuse-controls.md). Each
+// asks again itself, whatever is in front of it.
 import { NextResponse, type NextRequest } from "next/server";
 // the generated module alone: this file runs in front of every request, and needs one constant of the renderer
 import { RUNTIME_SHA256 } from "@scena/renderer/runtime";
@@ -18,10 +20,23 @@ import { renewSession } from "./auth/session.ts";
 import type { CookieJar } from "./auth/supabase.ts";
 import { paymentPages } from "./billing/config.ts";
 import { newNonce, policyFor } from "./csp.ts";
+import { NOT_FOR_THEM } from "./nothing-here.ts";
 import { JOB_PATH, mayRun } from "./publishing/job.ts";
 
 // where a form may lead besides this origin: Stripe's pages, where this server has billing
 const payments = paymentPages(process.env);
+
+/** Whether the address has something that is not for whoever asks. */
+async function notForThem(request: NextRequest): Promise<boolean> {
+  const { pathname } = request.nextUrl;
+  if (pathname === JOB_PATH) return !mayRun(request);
+  if (pathname !== "/admin") return false;
+  // loaded here, for this address alone: no other request needs the database in front of it. One
+  // that could not be told (the reason in the server's log) is not the admin.
+  const { whoIsAsking } = await import("./auth/server.ts");
+  const asking = await whoIsAsking();
+  return !(asking.ok && asking.account.profile.isAdmin);
+}
 
 export async function proxy(request: NextRequest) {
   const policy = policyFor({
@@ -43,10 +58,10 @@ export async function proxy(request: NextRequest) {
 
   const headers = new Headers(request.headers);
   headers.set("Content-Security-Policy", policy);
-  // an address under the job's that no route answers: the app's page for nothing here
-  const response = request.nextUrl.pathname === JOB_PATH && !mayRun(request)
-    ? NextResponse.rewrite(new URL(`${JOB_PATH}/nothing-here`, request.url), { request: { headers } })
-    : NextResponse.next({ request: { headers } });
+  // this file's word alone: one a request arrives with is taken off
+  headers.delete(NOT_FOR_THEM);
+  if (await notForThem(request)) headers.set(NOT_FOR_THEM, "1");
+  const response = NextResponse.next({ request: { headers } });
   response.headers.set("Content-Security-Policy", policy);
   renewal?.applyTo(response);
   return response;

@@ -1,5 +1,5 @@
-// Who is signed in, for pages, route handlers and server actions, and what happens once Supabase
-// Auth has accepted a sign-in. Server code only.
+// Who is signed in, for pages, route handlers and server actions, and for proxy.ts in front of
+// /admin, and what happens once Supabase Auth has accepted a sign-in. Server code only.
 //
 // A page learns who is asking from Supabase Auth itself (getUser), not from the cookie: the
 // cookie is something the browser sent, and a session that was signed out elsewhere still has

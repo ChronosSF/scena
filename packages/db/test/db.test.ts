@@ -2072,7 +2072,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const past = ok(await report(handles[0]!, { reason: "other", text: "past the day's emails" })).filed;
       expect(past).toEqual({ pageId: all[0]!.page.id, handle: handles[0], open: 1, email: false });
       expect((await kept(all[0]!.page.id)).at(-1)).toMatchObject({ reason: "other", text: "past the day's emails", closedAt: null });
-      expect((await openReports(db)).find((r) => r.pageId === all[0]!.page.id)?.latest.text).toBe("past the day's emails");
+      expect((await openReports(db, 1000)).rows.find((r) => r.pageId === all[0]!.page.id)?.latest.text).toBe("past the day's emails");
       expect(ok(await report(handles[5]!)).filed).toMatchObject({ open: 1, email: false });
       // the oldest of the day's, and the two past its emails, put past the window: one email's place
       await db.execute(sql`update reports set reported_at = now() - make_interval(hours => ${REPORT_LIMIT.hours}::int, secs => 1) where id = (select min(id) from reports where reported_at > now() - make_interval(hours => ${REPORT_LIMIT.hours}::int))`);
@@ -2108,11 +2108,11 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       ok(await report("report-taken", { reason: "impersonation", text: "Not her.", email: null }));
       ok(await takePageDown(db, { pageId: pia.page.id, by: "check", revision: pia.live.id, links: LINKS }));
       expect((await kept(pia.page.id)).map((r) => [r.closedAt, r.closedAs, r.email])).toEqual([[null, null, "ana@example.com"], [null, null, null]]);
-      expect((await openReports(db)).find((r) => r.pageId === pia.page.id)).toMatchObject({ open: 2, live: false });
+      expect((await openReports(db, 1000)).rows.find((r) => r.pageId === pia.page.id)).toMatchObject({ open: 2, live: false });
       ok(await takePageDown(db, { pageId: pia.page.id, by: "admin", adminId: admin.id, reason: "phishing" }));
       const closed = await kept(pia.page.id);
       expect(closed.map((r) => [r.closedAs, r.closedAt instanceof Date, r.email, r.reason, r.text])).toEqual([["taken-down", true, null, "phishing", SAID], ["taken-down", true, null, "impersonation", "Not her."]]);
-      expect((await openReports(db)).some((r) => r.pageId === pia.page.id)).toBe(false);
+      expect((await openReports(db, 1000)).rows.some((r) => r.pageId === pia.page.id)).toBe(false);
       // pressed again, from another tab: nothing changes
       expect(ok(await takePageDown(db, { pageId: pia.page.id, by: "admin", adminId: admin.id, reason: "spam" })).changed).toBe(false);
       expect(await kept(pia.page.id)).toEqual(closed);
@@ -2132,7 +2132,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       const pia = await live("report-dismissed");
       ok(await report("report-dismissed", { reason: "other", text: "I do not like the colours.", email: null }));
       ok(await report("report-dismissed"));
-      const seen = (await openReports(db)).find((r) => r.pageId === pia.page.id)!;
+      const seen = (await openReports(db, 1000)).rows.find((r) => r.pageId === pia.page.id)!;
       expect(seen).toEqual({ pageId: pia.page.id, handle: "report-dismissed", live: true, open: 2, latest: { id: expect.any(Number), reason: "phishing", text: SAID, email: "ana@example.com", at: expect.any(Date) } });
       ok(await report("report-dismissed", { reason: "illegal", text: "Later.", email: "later@example.com" }));
       expect(await dismissReports(db, { pageId: pia.page.id, adminId: admin.id, through: seen.latest.id })).toEqual({ ok: true, changed: true });
@@ -2164,23 +2164,52 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       ok(await report("report-list-a", { text: "first" }));
       ok(await report("report-list-b", { text: "second" }));
       ok(await report("report-list-a", { reason: "other", text: "third", email: null }));
-      const listed = (await openReports(db)).filter((r) => r.pageId === a.page.id || r.pageId === b.page.id);
+      const listed = (await openReports(db, 1000)).rows.filter((r) => r.pageId === a.page.id || r.pageId === b.page.id);
       expect(listed.map((r) => [r.handle, r.open, r.latest.text, r.latest.email])).toEqual([["report-list-a", 2, "third", null], ["report-list-b", 1, "second", "ana@example.com"]]);
       ok(await takePageDown(db, { pageId: b.page.id, by: "admin", adminId: admin.id, reason: "spam" }));
       ok(await takePageDown(db, { pageId: a.page.id, by: "check", revision: a.live.id, links: LINKS }));
-      const down = (await pagesTakenDown(db)).filter((p) => p.pageId === a.page.id || p.pageId === b.page.id);
+      const down = (await pagesTakenDown(db, 1000)).rows.filter((p) => p.pageId === a.page.id || p.pageId === b.page.id);
       expect(down).toEqual([
         { pageId: a.page.id, handle: "report-list-a", takenDown: { by: "check", at: expect.any(Date), links: LINKS } },
         { pageId: b.page.id, handle: "report-list-b", takenDown: { by: "admin", at: expect.any(Date), reason: "spam" } },
       ]);
       // allowed again, a page is off the list
       ok(await allowPublishing(db, { pageId: b.page.id, adminId: admin.id }));
-      expect((await pagesTakenDown(db)).some((p) => p.pageId === b.page.id)).toBe(false);
+      expect((await pagesTakenDown(db, 1000)).rows.some((p) => p.pageId === b.page.id)).toBe(false);
       // a page held with no address (never published, as the admin's take-down of a page not live
       // holds it) has nothing to show there, and is left out
       const nameless = await draftPage();
       ok(await takePageDown(db, { pageId: nameless.page.id, by: "admin", adminId: admin.id, reason: "spam" }));
-      expect([(await getPageByUser(db, nameless.user.id))!.takenDown?.by, (await pagesTakenDown(db)).some((p) => p.pageId === nameless.page.id)]).toEqual(["admin", false]);
+      expect([(await getPageByUser(db, nameless.user.id))!.takenDown?.by, (await pagesTakenDown(db, 1000)).rows.some((p) => p.pageId === nameless.page.id)]).toEqual(["admin", false]);
+    });
+
+    test("each of /admin's lists cut: the latest so many, a page a row however many reports it has, with how many the whole list holds; asked for more than there are, all of them; one question to the database each, which asks for no more rows than are shown", async () => {
+      const admin = await person();
+      const was = { open: (await openReports(db, 1)).total, down: (await pagesTakenDown(db, 1)).total };
+      const all = await Promise.all(["report-cut-a", "report-cut-b", "report-cut-c", "report-cut-d"].map((h) => live(h)));
+      for (const h of ["report-cut-a", "report-cut-b", "report-cut-c", "report-cut-d", "report-cut-b"]) ok(await report(h));
+      const said: { query: string; params: unknown[] }[] = [];
+      const logged = drizzle({ client: db.$client, logger: { logQuery: (query, params) => { said.push({ query, params }); } } }) as Database;
+      const cut = await openReports(logged, 3);
+      expect([cut.total, cut.rows.map((r) => [r.handle, r.open])]).toEqual([was.open + 4, [["report-cut-b", 2], ["report-cut-d", 1], ["report-cut-c", 1]]]);
+      const whole = await openReports(db, was.open + 40);
+      expect([whole.total, whole.rows.length, new Set(whole.rows.map((r) => r.pageId)).size]).toEqual([was.open + 4, was.open + 4, was.open + 4]);
+      expect(whole.rows.slice(0, 3)).toEqual(cut.rows);
+      for (const p of all) ok(await takePageDown(db, { pageId: p.page.id, by: "admin", adminId: admin.id, reason: "spam" }));
+      const down = await pagesTakenDown(logged, 3), everyone = await pagesTakenDown(db, was.down + 40);
+      expect([down.total, down.rows.map((r) => r.handle)]).toEqual([was.down + 4, ["report-cut-d", "report-cut-c", "report-cut-b"]]);
+      expect([everyone.total, everyone.rows.length, everyone.rows.slice(0, 3)]).toEqual([was.down + 4, was.down + 4, down.rows]);
+      expect((await openReports(db, 20)).total).toBe(was.open);
+      expect(said.map((q) => [/ limit \$\d+/.test(q.query), q.params.at(-1)])).toEqual([[true, 3], [true, 3]]);
+    });
+
+    test("a list with nothing in it: no rows, and none in all", async () => {
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`update reports set closed_at = now(), closed_as = 'dismissed', email = null where closed_at is null`);
+        await tx.execute(sql`update pages set taken_down = null`);
+        expect([await openReports(tx, 20), await pagesTakenDown(tx, 20)]).toEqual([{ rows: [], total: 0 }, { rows: [], total: 0 }]);
+        tx.rollback();
+      }).catch((e: Error) => { if (e.constructor.name !== "TransactionRollbackError") throw e; });
     });
 
     test("a page's reports go with it", async () => {

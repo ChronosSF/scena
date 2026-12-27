@@ -375,15 +375,19 @@ export async function signInChecks({ chrome, origin, stack, google, check, out }
     // ── a session whose access token has run out is renewed by proxy.ts ──────────────────
     // The session in Bo's cookie is made to have run out: its expiry a minute ago and its access
     // token no longer valid. Nothing but its refresh token can then sign Bo in.
-    const boCookies = await sessionCookies(bo);
-    const boSession = sessionIn(boCookies)!;
-    const [head, body] = String(boSession.access_token).split(".");
-    const outOfDate = { ...boSession, expires_at: Math.floor(Date.now() / 1000) - 60, access_token: `${head}.${body}.not-a-signature` };
-    const encoded = `base64-${Buffer.from(JSON.stringify(outOfDate)).toString("base64url")}`;
-    const pieces = encoded.match(/.{1,3000}/g)!;
-    for (const c of boCookies) await bo.page.send("Network.deleteCookies", { name: c.name, url: origin });
-    // written as the app writes it: host-only (a url, no domain), HttpOnly, Lax
-    await chrome.setCookies(pieces.map((value, i) => ({ name: pieces.length === 1 ? COOKIE.name : `${COOKIE.name}.${i}`, value, url: origin, path: "/", httpOnly: true, sameSite: "Lax" as const, secure: COOKIE.options.secure, expires: Date.now() / 1000 + 3600 })), bo.context);
+    async function runOut(): Promise<Record<string, any>> {
+      const boCookies = await sessionCookies(bo);
+      const boSession = sessionIn(boCookies)!;
+      const [head, body] = String(boSession.access_token).split(".");
+      const outOfDate = { ...boSession, expires_at: Math.floor(Date.now() / 1000) - 60, access_token: `${head}.${body}.not-a-signature` };
+      const encoded = `base64-${Buffer.from(JSON.stringify(outOfDate)).toString("base64url")}`;
+      const pieces = encoded.match(/.{1,3000}/g)!;
+      for (const c of boCookies) await bo.page.send("Network.deleteCookies", { name: c.name, url: origin });
+      // written as the app writes it: host-only (a url, no domain), HttpOnly, Lax
+      await chrome.setCookies(pieces.map((value, i) => ({ name: pieces.length === 1 ? COOKIE.name : `${COOKIE.name}.${i}`, value, url: origin, path: "/", httpOnly: true, sameSite: "Lax" as const, secure: COOKIE.options.secure, expires: Date.now() / 1000 + 3600 })), bo.context);
+      return boSession;
+    }
+    const boSession = await runOut();
     const oldRefresh = String(boSession.refresh_token), boId = String(boSession.user?.id);
     // Supabase Auth's own record of each renewal it answered. A second renewal of the same token
     // within its reuse interval makes no new token, so the tokens alone would not show one.
@@ -409,8 +413,14 @@ export async function signInChecks({ chrome, origin, stack, google, check, out }
     const beforeFlag = await asBo();
     await sql`update users set is_admin = true where email = ${boAddress}`; // by hand, as the ADR says
     await bo.page.goto(`${origin}/admin`);
-    const adminPage = await bo.page.eval<any>(`({ title: (document.querySelector('[data-ui="admin"]') || {}).textContent || "", status: performance.getEntriesByType("navigation")[0].responseStatus })`);
+    const ADMIN_PAGE = `({ title: (document.querySelector('[data-ui="admin"]') || {}).textContent || "", status: performance.getEntriesByType("navigation")[0].responseStatus })`;
+    const adminPage = await bo.page.eval<any>(ADMIN_PAGE);
     check("/admin answers 404 to a signed-in person without the flag, and opens with it", beforeFlag === 404 && adminPage.title === "Admin" && adminPage.status === 200, { withoutFlag: beforeFlag, withFlag: adminPage });
+    // the proxy asks who it is in front of the page, of the session it has just renewed
+    await runOut();
+    await bo.page.goto(`${origin}/admin`);
+    const adminRenewed = await bo.page.eval<any>(ADMIN_PAGE);
+    check("/admin opens for the admin whose access token has run out, in the request that renews it", adminRenewed.title === "Admin" && adminRenewed.status === 200, adminRenewed);
 
     // ── sign-out ──────────────────────────────────────────────────────────────────────────
     const before = await sessionCookies(ada);

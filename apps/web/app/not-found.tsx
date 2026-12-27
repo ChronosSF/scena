@@ -1,5 +1,5 @@
-// What an address with nothing at it shows, and /admin to everyone who is not an admin
-// (admin/page.tsx): the same page, so the route does not say that it is there. Next.js answers
+// What an address with nothing at it shows, and /admin to everyone who is not an admin (proxy.ts,
+// nothing-here.ts): the same response, so the route does not say that it is there. Next.js answers
 // it with 404 and keeps it out of search indexes (a robots noindex tag of its own).
 import type { Metadata } from "next";
 import { Shell } from "./_ui/Shell.tsx";

@@ -32,7 +32,8 @@
 // and as the night's run, leaving the rows as they were; from there, the stats page of that account
 // and of a Pro one (item 18, tools/stats-checks.ts); /admin's speed for visitors, from the same visit's
 // times, which are in their own dataset all the while the day is counted and the stats page read
-// (item 19b, tools/speed-checks.ts); and no error logged.
+// (item 19b, tools/speed-checks.ts); /admin's two lists cut, and its answer to anyone but the admin
+// beside a missing address's (issue 116, tools/admin-list-checks.ts); and no error logged.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -41,6 +42,7 @@ import { ADDRESS_PREFIX, publicUrl } from "@scena/scene";
 import type { Down } from "../apps/web/publishing/answer.ts";
 import { ADMIN, DOWN, EMAIL, HINT, LIVE, REASONS, REPORT, REPORTED, STOPPED } from "../apps/web/publishing/messages.ts";
 import { FIELD } from "./address-checks.ts";
+import { adminListChecks } from "./admin-list-checks.ts";
 import { accountPeople, HEAR } from "./autosave-checks.ts";
 import { countable } from "../apps/web/stats/rollup.ts";
 import { hide, input, lcpSeen, pointsLogged, settled } from "./checks.ts";
@@ -613,7 +615,7 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     const notAdmin3 = await settled(() => titleOf(adm), (t) => t === "Page not found", 10_000);
     const stillHeld = await downOf(k1.id);
     await flag(admAddress, true);
-    check("each of /admin's three buttons pressed by someone who is not the admin (the flag taken off between the page and the press): the app's \"Page not found\", as /admin answers them, and nothing changed: Take down took nothing down and emailed nobody, Dismiss closed nothing, Allow publishing again lifted no hold",
+    check("each of /admin's three buttons pressed by someone who is not the admin (the flag taken off between the page and the press): the page loaded again and the app's \"Page not found\", as /admin answers them, and nothing changed: Take down took nothing down and emailed nobody, Dismiss closed nothing, Allow publishing again lifted no hold",
       notAdmin1 === "Page not found" && unchanged1.status === "published" && unchanged1.open === 2 && unchanged1.mails === mails3
       && notAdmin2 === "Page not found" && piaOpen.closed === null && piaOpen.email === "bo@example.com" && notAdmin3 === "Page not found" && stillHeld?.by === "admin",
       { notAdmin1, unchanged1, notAdmin2, piaOpen, notAdmin3, stillHeld: stillHeld?.by });
@@ -724,10 +726,26 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     else check("/admin's speed for visitors: its checks go on from the visit's times, which did not come", false);
     console.log(`NOTE  the speed for visitors' checks took ${Math.round((Date.now() - speedStarted) / 1000)} s`);
 
-    // the five 404s these checks ask for themselves: two report pages with no live page, and three
-    // buttons pressed by someone who is not the admin; anything else is an error
-    const logged = errors(), asked404 = logged.filter((l) => l === "error: Failed to load resource: the server responded with a status of 404 (Not Found)");
-    check("no page of these checks logged an error, but the five \"Page not found\" they asked for", asked404.length === 5 && logged.length === asked404.length, logged.join(" | ").slice(0, 600));
+    // ── /admin's two lists cut, and its answer to anyone else (issue 116; tools/admin-list-checks.ts) ─
+    const listsStarted = Date.now();
+    const cookie = async () => (await chrome.cookies(adm.context)).filter((c) => c.name.startsWith("scena-auth")).map((c) => `${c.name}=${c.value}`).join("; ");
+    await adminListChecks({ origin, check, out, sql, admin: { page: adm.page, keys: adm.keys, cookie }, flag: (on) => flag(admAddress, on) });
+    console.log(`NOTE  the checks of /admin's lists took ${Math.round((Date.now() - listsStarted) / 1000)} s`);
+
+    // What these checks ask for themselves: two report pages with no live page, and three buttons
+    // pressed by someone who is not the admin, each a press the server knows no action for (409), as
+    // at an address with nothing at it, and the page loaded again. Anything else is an error, but for
+    // one request of Chrome's own: a report page with no live page is drawn again by its script
+    // (Next.js's error shell), which empties the head, and when the load ends before the last piece of
+    // the page has brought its icon back, Chrome asks for /favicon.ico, which the app has not.
+    const failed = (status: string, path: string) => `error: Failed to load resource: the server responded with a status of ${status} ${origin}${path}`;
+    const afterPress = [failed("409 (Conflict)", "/admin"), "UnrecognizedActionError", failed("404 (Not Found)", "/admin")];
+    const meant = [failed("404 (Not Found)", `/report/no-such-${run}`), failed("404 (Not Found)", `/report/${kimHandle}`), ...afterPress, ...afterPress, ...afterPress];
+    const icon = failed("404 (Not Found)", "/favicon.ico"), icons = wide.page.logs.filter((l) => l === icon).length;
+    const logged = errors().map((l) => (l.startsWith("console.error: UnrecognizedActionError: ") ? "UnrecognizedActionError" : l));
+    const wanted = [...meant, ...Array<string>(Math.min(icons, 2)).fill(icon)];
+    check("no page of these checks logged an error, but for the \"Page not found\" each asked for itself, by its address: two report pages, and /admin after each of three presses refused",
+      JSON.stringify(logged.toSorted()) === JSON.stringify(wanted.toSorted()), { icons, logged: logged.map((l) => l.slice(0, 200)) });
   } finally {
     await done();
   }

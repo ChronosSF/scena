@@ -243,12 +243,15 @@ function ago(at: number, now: number): string {
   return new Date(at).toDateString() === yesterday.toDateString() ? "yesterday" : `on ${dayOf(at, now)}`;
 }
 
-/** /admin's two sections (sheet R): the pages reported, and the pages taken down. */
+/** /admin's two sections (sheet R; cut, and in UTC, by sheet AM): the pages reported, and the pages taken down. */
 export const ADMIN = {
   reports: "Reports",
   takenDown: "Taken down",
   /** A section's tally. */
   pages: (n: number) => `${n} ${n === 1 ? "page" : "pages"}`,
+  /** Under a section that holds more than it shows: how many it shows, and its control, by how many more that brings. */
+  showing: (n: number, of: number) => `Showing the latest ${n} of ${of}.`,
+  more: (n: number) => `Show ${n} more`,
   noReports: "No page is reported.",
   noneDown: "No page is taken down.",
   /** How many open reports a page has, and when the latest came. */
@@ -262,8 +265,8 @@ export const ADMIN = {
   takeDown: "Take down",
   dismiss: "Dismiss",
   noReason: "Choose why the page is taken down.",
-  /** When a page was taken down, and by which of the two. */
-  when: (down: Down, now: number) => `${dayAndTime(down.at, now)}, ${down.by === "check" ? "by the nightly check" : "by you"}`,
+  /** When a page was taken down, in UTC, which it says, and by which of the two. */
+  when: (down: Down, now: number) => `${dayAndTime(down.at, now, "UTC")} UTC, ${down.by === "check" ? "by the nightly check" : "by you"}`,
   /** Why, in bold; and what follows it. */
   because: (down: Down) => (down.by === "admin" ? `${REASONS[down.reason]}.` : down.links.length === 1 ? "A link is on Google's list of unsafe sites." : `${number(down.links.length)} links are on Google's list of unsafe sites.`),
   after(down: Down): string {

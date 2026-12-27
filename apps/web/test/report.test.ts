@@ -46,10 +46,10 @@ describe("what is said (publishing/messages.ts), to the letter of sheets Q, R an
     expect(`${ADMIN.reason("other")} ${ADMIN.quoted("I do not like the colours.")}`).toBe('Something else. "I do not like the colours."');
     expect([ADMIN.chooseWhy, ADMIN.takeDown, ADMIN.dismiss, ADMIN.allow, ADMIN.reports, ADMIN.takenDown, ADMIN.pages(2)]).toEqual(["Why it is taken down", "Take down", "Dismiss", "Allow publishing again", "Reports", "Taken down", "2 pages"]);
     expect(Object.values(REASONS)).toEqual(["Phishing or a scam", "Impersonation", "Illegal or harmful content", "Spam"]);
-    const checked: Down = { by: "check", at: new Date(2026, 11, 7, 3, 10).getTime(), links: [{ slot: "shop", name: "Shop", url: "https://bad.example/login" }] };
-    const held: Down = { by: "admin", at: new Date(2026, 11, 6, 14, 22).getTime(), reason: "phishing" };
-    expect([ADMIN.when(checked, now), `${ADMIN.because(checked)} ${ADMIN.after(checked)}`]).toEqual(["7 December, 03:10, by the nightly check", "A link is on Google's list of unsafe sites. Shop: bad.example/login. Its owner can change the link and publish again."]);
-    expect([ADMIN.when(held, now), `${ADMIN.because(held)} ${ADMIN.after(held)}`]).toEqual(["6 December, 14:22, by you", "Phishing or a scam. It cannot be published until you allow it."]);
+    const checked: Down = { by: "check", at: Date.UTC(2026, 11, 7, 3, 10), links: [{ slot: "shop", name: "Shop", url: "https://bad.example/login" }] };
+    const held: Down = { by: "admin", at: Date.UTC(2026, 11, 6, 14, 22), reason: "phishing" };
+    expect([ADMIN.when(checked, now), `${ADMIN.because(checked)} ${ADMIN.after(checked)}`]).toEqual(["7 December, 03:10 UTC, by the nightly check", "A link is on Google's list of unsafe sites. Shop: bad.example/login. Its owner can change the link and publish again."]);
+    expect([ADMIN.when(held, now), `${ADMIN.because(held)} ${ADMIN.after(held)}`]).toEqual(["6 December, 14:22 UTC, by you", "Phishing or a scam. It cannot be published until you allow it."]);
     // the undrawn: every other age, more than one listed link, one page, the empty sections, no reason chosen, a failure
     expect([0.2, 1.5, 59].map((m) => ADMIN.reported(1, now - m * 60_000, now))).toEqual(["1 report, under a minute ago", "1 report, 1 minute ago", "1 report, 59 minutes ago"]);
     expect([1, 23].map((h) => ADMIN.reported(2, hours(h), now))).toEqual(["2 reports, the latest 1 hour ago", "2 reports, the latest 23 hours ago"]);
@@ -58,7 +58,20 @@ describe("what is said (publishing/messages.ts), to the letter of sheets Q, R an
     const two: Down = { ...checked, links: [...checked.links, { slot: "social", name: "Blog", url: "https://worse.example/" }] };
     expect(`${ADMIN.because(two)} ${ADMIN.after(two)}`).toBe("Two links are on Google's list of unsafe sites. Shop: bad.example/login. Blog: worse.example. Its owner can change the links and publish again.");
     expect([ADMIN.pages(1), ADMIN.noReports, ADMIN.noneDown, ADMIN.noReason, ADMIN.failed]).toEqual(["1 page", "No page is reported.", "No page is taken down.", "Choose why the page is taken down.", "That could not be done just now, so nothing was changed. Try again in a moment."]);
+    // sheet AM: under a list cut, how many it shows of how many, and its control, the last press's by how many are left
+    expect([ADMIN.showing(20, 213), ADMIN.showing(60, 213), ADMIN.more(20), ADMIN.more(13)]).toEqual(["Showing the latest 20 of 213.", "Showing the latest 60 of 213.", "Show 20 more", "Show 13 more"]);
     expect([ADMIN.unreadReports, ADMIN.unreadDown]).toEqual(["The reports could not be read just now. Reload the page to try again.", "The pages taken down could not be read just now. Reload the page to try again."]);
+  });
+
+  test("a clock time on /admin is in UTC, which it says, on a server a day ahead of it too: the day, the year and the time", () => {
+    vi.stubEnv("TZ", "Pacific/Kiritimati");
+    try {
+      expect(new Date(Date.UTC(2026, 11, 24, 23, 2)).getDate()).toBe(25);
+      expect(ADMIN.when({ by: "check", at: Date.UTC(2026, 11, 24, 23, 2), links: [] }, Date.UTC(2026, 11, 26))).toBe("24 December, 23:02 UTC, by the nightly check");
+      expect(ADMIN.when({ by: "admin", at: Date.UTC(2026, 11, 31, 23, 40), reason: "spam" }, Date.UTC(2027, 0, 1, 9))).toBe("31 December 2026, 23:40 UTC, by you");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   test("email 3, to the admin: the sheet's to the letter but for the reporter's address, which it never carries (the founder's choice of 8 December 2026); the first report counts nothing; a line with nothing to say is left out; a stranger's words stay on their line, and nothing of them is in the subject", () => {

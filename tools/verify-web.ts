@@ -19,8 +19,8 @@
 // to the edge Worker run locally with stand-ins for R2, KV and Web Risk
 // (tools/pipeline-checks.ts); a page taken down for abuse, by the nightly job and by the admin,
 // with a stand-in for Resend, and the job's counts of a day, with a stand-in for Analytics Engine's
-// SQL API (tools/takedown-checks.ts), and from there the stats page (tools/stats-checks.ts) and /admin's speed for
-// visitors (tools/speed-checks.ts); the Privacy and Terms pages with the
+// SQL API (tools/takedown-checks.ts), and from there the stats page (tools/stats-checks.ts), /admin's speed for
+// visitors (tools/speed-checks.ts), and its two lists with its answer to anyone but the admin (tools/admin-list-checks.ts); the Privacy and Terms pages with the
 // links to them (tools/legal-checks.ts); the landing page, with the desk live in its hero
 // (tools/landing-checks.ts); the account page, its export and its deletion
 // (tools/account-checks.ts); Pro, paid for at a stand-in for Stripe's pages (tools/pro-checks.ts), and

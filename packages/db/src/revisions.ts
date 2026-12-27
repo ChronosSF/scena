@@ -35,6 +35,7 @@ import { writeAudit } from "./audit.ts";
 import type { Database } from "./client.ts";
 import { seenAs } from "./domains.ts";
 import { withHandle, type CheckedDraft } from "./draft.ts";
+import { latestOf, WHOLE, type Latest } from "./latest.ts";
 import { notFound, takenDownOf, TAKE_DOWN_REASONS, type ListedLink, type Page, type PageStatus, type TakeDownReason, type TakenDown, type TellEdge } from "./pages.ts";
 import { closeReports } from "./reports.ts";
 import { isUuid, refuse, type Refusal, type Result } from "./result.ts";
@@ -670,14 +671,15 @@ export async function noteLinksChecked(db: Database, pageId: string): Promise<vo
 }
 
 /**
- * The pages taken down for abuse, the latest first, each with its address and why (/admin's "Taken
- * down"). A page with no address (held before it was ever published, its address since released)
- * has nothing to show there, and is left out; the admin takes down a page reported, which is live.
+ * The pages taken down for abuse, the latest first, `limit` of them at most, each with its address
+ * and why (/admin's "Taken down"); and how many there are. A page with no address (held before it
+ * was ever published, its address since released) has nothing to show there, and is left out; the
+ * admin takes down a page reported, which is live.
  */
-export async function pagesTakenDown(db: Reader): Promise<{ pageId: string; handle: string; takenDown: TakenDown }[]> {
-  const rows = await db.select({ pageId: pages.id, handle: pages.handle, takenDown: pages.takenDown }).from(pages)
-    .where(and(isNotNull(pages.takenDown), isNotNull(pages.handle))).orderBy(sql`(${pages.takenDown}->>'at')::timestamptz desc`, pages.id);
-  return rows.map((r) => ({ pageId: r.pageId, handle: r.handle!, takenDown: takenDownOf(r.takenDown)! }));
+export async function pagesTakenDown(db: Reader, limit: number): Promise<Latest<{ pageId: string; handle: string; takenDown: TakenDown }>> {
+  const rows = await db.select({ pageId: pages.id, handle: pages.handle, takenDown: pages.takenDown, whole: WHOLE }).from(pages)
+    .where(and(isNotNull(pages.takenDown), isNotNull(pages.handle))).orderBy(sql`(${pages.takenDown}->>'at')::timestamptz desc`, pages.id).limit(limit);
+  return latestOf(rows, (r) => ({ pageId: r.pageId, handle: r.handle!, takenDown: takenDownOf(r.takenDown)! }));
 }
 
 /**

@@ -515,7 +515,7 @@ Link-in-bio services attract phishing. Minimum set: Safe Browsing check at publi
 - Supabase Auth with email magic link (OTP code shown as well, for people who open the email on another device) and Google. No passwords to store or reset.
 - Sessions via `@supabase/ssr` cookies on `app.scena.example` only.
 - Account deletion: unpublish, delete R2 objects and KV pointers, delete Stripe customer, delete the page's rollups with the page, remove the user. Export: a JSON of the page document and daily stats.
-- Admin: a single `is_admin` flag on Vittoria's user, gating an `/admin` route for unpublishing reported pages and reviewing scenes in phase 3.
+- Admin: a single `is_admin` flag on Vittoria's user, gating an `/admin` route for unpublishing reported pages and reviewing scenes in phase 3. To anyone else `/admin` is the response of an address with nothing at it, byte for byte; its lists of pages reported and taken down show the latest 20 and more at a press, their clock times in UTC ([ADR 0016](adr/0016-abuse-controls.md), "What issue 116 adds").
 
 ### 7.2 Payments
 

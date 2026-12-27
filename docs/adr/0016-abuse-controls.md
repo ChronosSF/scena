@@ -11,7 +11,8 @@
   to run the job each night ("Vercel's Cron"); and, for item 11b, approved its words the design does
   not draw (Decision 15: "Approve") and chose to keep a report past the day's emails ("Keep it, no
   email", Decision 11); and, on 8 December 2026, with item 12a, chose to leave the reporter's address
-  out of email 3 ("Leave it out of the email", Decision 14); with Claude as the implementer
+  out of email 3 ("Leave it out of the email", Decision 14); and, on 26 December 2026, approved sheet
+  AM (issue 116: "What issue 116 adds"); with Claude as the implementer
 - **Scope:** [issue 28](https://github.com/ChronosSF/scena/issues/28), "Abuse controls from day
   one" (plan §6.6), in two pull requests. The first, item 11a (Decisions 1 to 7): a page can be
   taken down and says why; the nightly job that takes down a page whose link has turned unsafe, and
@@ -140,10 +141,10 @@ queries, the world outside and a mailer as the pipeline's are.
   name Vercel fixes and sends by itself, read by `publishing/config.ts` alone, compared in constant
   time (`timingSafeEqual` over the two SHA-256 digests, so that neither the length nor where they
   differ shows). With no secret set, the wrong one, the bare secret with no "Bearer", or any other
-  method, a POST with the right secret included, the proxy answers as at an address with nothing at
-  it: it sends the request to one under `/nightly` that no route answers, and the app's own "Page not
-  found" comes back, 404, under the policy, as `/admin` does for everyone but the admin (a route
-  handler's own `notFound()` is a bare 404 with no page, which would say a route is there). The route
+  method, a POST with the right secret included, it is answered as an address with nothing at it is:
+  the app's own "Page not found" comes back, 404, under the policy, as at `/admin` for everyone but the
+  admin (a route handler's own `notFound()` is a bare 404 with no page, which would say a route is
+  there). Since issue 116 that is the missing page's response, whole ("What issue 116 adds"). The route
   asks again, first, whatever is in front of it. The secret is in no answer and no log.
 - **The links, first.** The live pages due in the check's turn (`pagesToCheck`): never asked about,
   or last asked about more than 20 hours ago by the database's clock (`LINKS_CHECKED_EVERY_HOURS`),
@@ -435,7 +436,7 @@ section that cannot be read says so in its place, as Activation does; the others
   down for a reason the admin did not choose, which email 2 would tell its owner.
 - **Its moments** are written by what writes dates (`dayAndTime`, and `dayOf` past yesterday) on
   the server, in the server's time zone (Vercel's functions run in UTC); and how long ago, by the
-  minute, the hour, "yesterday" and the day.
+  minute, the hour, "yesterday" and the day. *Since issue 116* a clock time is in UTC, and says so.
 - **What a stranger wrote** is shown as React writes text: it can say anything, and be up to 1,000
   characters with no space, so the row's words wrap anywhere.
 
@@ -536,6 +537,118 @@ with "Take down", "Dismiss" and "Allow publishing again" (sheet R, Decision 13),
 its transaction (Decision 12); and email 3 to the founder (Decision 14). `tools/takedown-checks.ts`
 presses /admin's buttons where it called the operations itself.
 
+## What issue 116 adds: /admin's lists cut, its clock times in UTC, and a 404 that is the missing page's own
+
+[Issue 116](https://github.com/ChronosSF/scena/issues/116), 27 December 2026, briefed and reviewed by
+the founder's coordinator, with Claude as the implementer. **Approved by Vittoria (founder) on 26
+December 2026**: sheet AM, its rules and its words, which are the only new ones: "Showing the latest 20
+of 213.", "Show 20 more" (the last press says how many are left: "Show 13 more") and "UTC".
+
+### The two lists
+
+Each shows its latest 20. While it holds more, a line under it says how many are shown of how many, with
+the control that brings the next 20 under them; with all of them shown the line goes. The heading's count
+is the whole list's. One component draws both (`Cases`, `app/admin/page.tsx`), with the shell's classes
+and the theme's button, and no style of its own.
+
+- **How many are shown is in the address**, each list by itself: `/admin?days=30&reports=40&down=60`
+  (`app/admin/lists.ts`). The control is a link to the address with 20 more, and Activation's ranges are
+  links that keep both numbers, so all of it works without JavaScript. With it, the page stays where it
+  is and the address takes the place of the one before in the browser's history: a reload, or Back from
+  another page, shows the same rows, and Back never takes rows away.
+- **A number that is not one of these** (20, 40, 60 and so on to 1,000) is answered as the nearest that
+  is: 20 for one below it or for no number. **1,000 is the most shown at once**, forty-nine presses, so
+  that an address typed by hand cannot ask for a page too long to draw. A list longer than that, shown
+  that far, keeps its line and has no control. The sheet does not draw this; no one gets there by pressing.
+- **The database is asked for what is shown and the count, in one question a list** (`openReports` and
+  `pagesTakenDown` take a limit; `packages/db`, `latest.ts`): the rows and the count are of one moment,
+  so the line and the heading cannot disagree. `openReports` read every open report there was and kept
+  one a page in the app; the database does that now.
+
+### Clock times
+
+"24 December, 03:02 UTC, by the nightly check": the day, the year and the time are UTC's wherever the
+server is (`dayAndTime` with a time zone, as the emails' `dayOf` and `timeOf` had). It is the one clock
+time on /admin. How long ago a report came ("3 hours ago", "yesterday", "on 3 December") says no zone.
+
+### The 404
+
+**/admin answers anyone but the admin with the response an address with nothing at it has, whole**: the
+same status, the same headers in the same order, the same bytes. Before, the page called `notFound()`,
+for which Next.js 16 sends its error shell and has the browser draw the page.
+
+- **The proxy asks who it is**, at /admin alone (`proxy.ts`): `whoIsAsking`, loaded when that address is
+  asked for, so no other request has the database in front of it. Someone who is not the admin, or a
+  database or a Supabase Auth that cannot say, is not let in. The page asks again itself, first, whatever
+  is in front of it, and so does the buttons' action: an opening of /admin costs one more question of
+  Supabase Auth and one more read of a row.
+- **It says so by a header on the request, and Next.js's own rewrites do the rest** (`nothing-here.ts`,
+  read by `next.config.ts`): a request with the header goes to an address no route answers, before the
+  routes are looked at. The header is the proxy's word alone: one that a request arrives with is taken
+  off before the proxy decides, and the rewrite looks for it at `/admin` and `/nightly` only, so sending
+  it changes no answer.
+- **Every address no route answers is rewritten to that same address.** Next.js tells a request for a
+  page's data alone (`RSC: 1`) where it was rewritten to, in a header; without this, that header would
+  be on /admin's answer and on no missing page's.
+- **The nightly job's address goes the same way** (Decision 4). The proxy had sent others on from there
+  by a rewrite of its own, which Next.js names in the response: `x-middleware-rewrite:
+  /nightly/nothing-here`, on every answer. One way of hiding an address, and that header is gone.
+
+What differs between two responses, whatever is at the two addresses, and so is left out when they are
+compared:
+
+| | Why |
+|---|---|
+| The policy's nonce, in the header and on each script | Made for the request (`csp.ts`) |
+| The address itself, in the page's data | Next.js writes the address asked for into it |
+| `Date` | When it was sent |
+| An id in an answer of a page's data alone | Next.js makes one for each such answer |
+
+**A button pressed by someone who is not the admin any more** (the flag taken off, or signed out, since
+the page was opened) is a press at an address that knows no action. Next.js's client throws, and
+`app/admin/error.tsx` loads the page again, which is "Page not found", as before. Without JavaScript the
+answer is Next.js's own line of plain text, "Server Action unavailable.", as at any missing address.
+A tab open since before a deploy that changed the action does the same: /admin is loaded again, and the
+button is there to press again.
+
+**What still tells, and is left:**
+
+- **Time.** For someone signed in, /admin's 404 comes after a question to Supabase Auth and one to the
+  database, and a missing page's does not. For anyone signed out neither is asked.
+- **`/sign-in?next=/admin`** keeps `/admin` as the way back, where an address that is not on its list
+  becomes `/studio` ([ADR 0006](0006-sign-in.md)): the form's hidden field says that the list has it, and
+  to someone signed in the page's button says "Go to admin".
+
+**To check once deployed**, since nothing here has run on Vercel: that its routing applies the rewrites to
+a header the proxy sets, as `next start` does and Next.js's order of routes says ("proxy", then
+`beforeFiles`). Ask for `/admin` and for `/nadmi`, signed out, and compare. If it does not, both addresses
+are still closed, by the page's own question and the job's, and can be told apart as before.
+
+### Considered and not taken
+
+- **A rewrite by the proxy to a missing address**, as the job's was: named in the response.
+- **One route for /admin and every missing address** (`app/[...path]`), which would answer both alike by
+  calling `notFound()`: every missing address would get the error shell, drawn by script, for the sake of one.
+- **The proxy answering with the missing page's response, asked of the app itself**: a request of the
+  server's to itself, and headers and an address to put right by hand.
+- **Pages of twenty with numbers** ("2 of 11"): the sheet has the next come under those shown.
+
+### Checks
+
+`pnpm test`: `packages/db/test/db.test.ts` (each list cut, a page a row however many its reports, the
+count of the whole, asked for more than there are, one question each with its limit, a list of none);
+`apps/web/test/admin.test.ts` (the proxy's word at /admin for each who asks and each method, at the
+job's address, and at no other, where no one is asked who they are; its header taken off a request that
+arrives with it; the two rewrites lead to one address no route answers; the address's numbers, and the
+address made from them); `apps/web/test/report.test.ts` (the new words; UTC on a server a day ahead of
+it). `pnpm verify:web` (`tools/admin-list-checks.ts`, in the group "takedown", where /admin's lists
+are): the responses compared whole, twelve ways of asking for each of three who are not the admin, and
+the job's address the same ways; the proxy's header sent with a request, changing nothing; twenty in
+each list and no line; 48 and 53, the line at 1440 and 375 px, light and dark, axe; every clock time;
+the presses to the end, the rows staying where they are on the screen; Back, a reload, another range, a
+row's button; odd numbers; and 1,012 pages. `tools/sign-in-checks.ts`: /admin opening in the request
+that renews its admin's session.
+
 ## Considered and not taken
 
 - **A status of its own** (`taken-down`): more places to learn it (Decision 1).
@@ -605,12 +718,12 @@ presses /admin's buttons where it called the operations itself.
   fifth of its day; if Supabase Auth's sign-in emails are sent through the same account, they count
   against the same 100 a day, and the founder should move to a paid plan before there are many
   people (Open questions).
-- *Item 11b:* **/admin's moments are the server's time zone's** (UTC on Vercel), not the founder's.
-- *Item 11b:* **"Taken down" lists every page taken down**, with no end: a page whose owner never
-  publishes again stays there. Fine for a while; it will want paging or an end, later.
-- *Item 11b:* **"Page not found" from a page that asks first** (the report page, as /admin before
-  it) is drawn by the browser from the page's data: without JavaScript the browser shows the title
-  alone, under the 404.
+- *Item 11b:* **/admin's moments are UTC's**, not the founder's; since issue 116 they say so.
+- *Item 11b:* **"Taken down" keeps every page taken down**: a page whose owner never publishes again
+  stays there. Since issue 116 it shows its latest 20, and more at a press.
+- *Item 11b:* **"Page not found" from a page that asks first** (the report page; /admin too, until
+  issue 116) is drawn by the browser from the page's data: without JavaScript the browser shows the
+  title alone, under the 404.
 
 ## Checks
 
@@ -623,7 +736,7 @@ either take-down and open again for what is published after it, the database's r
 refused, the turn of the pages due and the pages astray, and `updated_at` untouched);
 `packages/db/test/rules.test.ts`; `apps/web/test/takedown.test.ts` (the words of both strips, the
 hint and both emails to the letter, and their plurals; email with a key, with none, failing, and its
-settings; the secret, the proxy's rewrite and the route; the job's time, Web Risk failing, a scene
+settings; the secret and the route; the job's time, Web Risk failing, a scene
 not here, the email only when something changed and failing, a take-down failing; and on Postgres
 with the stand-ins: issue 28's test with no version before after the publish that mends it, Web
 Risk failing, only the revision checked, a run straight after another asking nothing, two runs at
@@ -693,5 +806,6 @@ as it was.
 - ~~*Item 11b:* a report past the day's twenty.~~ Kept and listed, not emailed: the founder's
   choice of 7 December 2026, "Keep it, no email" (Decision 11).
 - *Item 11b:* a limit by visitor, or a CAPTCHA, should floods of reports come (Decision 11).
-- *Item 11b:* /admin's moments in the founder's own time zone rather than the server's.
+- ~~*Item 11b:* /admin's moments in the founder's own time zone rather than the server's.~~ In UTC, which
+  they say: sheet AM, approved by the founder on 26 December 2026 (issue 116).
 - *Item 11b:* Resend's plan before there are many people, if sign-in's emails share the account.

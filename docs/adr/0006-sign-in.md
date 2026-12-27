@@ -226,7 +226,9 @@ update users set is_admin = true where email = 'vittoria@…' and deleted_at is 
 
 `/admin` answers 404, the same page as for an address that does not exist, to anyone signed out
 or without the flag, so the route does not say it is there. It opens with the flag; what it will
-hold (unpublishing reported pages, reviewing scenes) comes with the work that needs it.
+hold (unpublishing reported pages, reviewing scenes) comes with the work that needs it. Since issue 116
+the proxy asks who it is in front of the page, and the 404 is the missing page's own response, byte for
+byte ([ADR 0016](0016-abuse-controls.md), "What issue 116 adds").
 
 ## Decision 9: what the publish step asks
 

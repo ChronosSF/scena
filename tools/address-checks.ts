@@ -14,13 +14,16 @@
 // row's button; not over the question of which version to keep at sign-in, but once it is
 // answered; a change, and the address left held
 // until a day in the person's own time zone; Back and Forward; another device's change; the
-// claim sent again with no session; no answer, and the session ended, with the dialog open; a
-// phone with its keyboard, and laptop widths with a 30-character address; the round trip.
+// claim and the check sent again with no session; no answer, and the session ended, with the dialog
+// open; a phone with its keyboard, and laptop widths with a 30-character address; the round trip;
+// and the two limits (packages/db, ADDRESS_LIMIT), the account's earlier checks and changes written
+// into the database at the times they would have, rather than waited for.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ADDRESS_LIMIT } from "@scena/db";
 import { HANDLE_HOLD_DAYS, suggestHandle } from "@scena/scene";
-import { DIALOG, LINE, ROW, at, checkSentence, claimed } from "../apps/web/address/messages.ts";
+import { DIALOG, LINE, ROW, at, checkSentence, claimed, day, wholeDayFrom } from "../apps/web/address/messages.ts";
 import { HINT } from "../apps/web/publishing/messages.ts";
 import { sleep, type Browser } from "./cdp.ts";
 import { accountPeople } from "./autosave-checks.ts";
@@ -332,18 +335,18 @@ export async function addressChecks({ chrome, origin, stack, check, out }: Addre
       toldOfDevice.row?.value === at(piaElsewhere) && toldOfDevice.label === at(piaElsewhere) && toldOfDevice.handle === piaElsewhere && (await h.savesSent(pia)).length === sentBeforeDevice
       && (await addressOf(piaAddress))?.handle === piaElsewhere, toldOfDevice);
 
-    // ── the claim, sent again with no session ─────────────────────────────────────────────
-    const replay = (await claimsSent(pia)).at(-1);
-    let noSession = { status: 0, signedOut: false, took: true };
-    if (replay) {
-      const forged = replay.body!.replace(piaThird, `forged-${run}`);
+    // ── the claim and the check, sent again with no session ───────────────────────────────
+    const turnsCounted = async () => (await sql<{ n: number }[]>`select count(*)::int as n from turns`)[0]!.n, countedBefore = await turnsCounted();
+    const noSession: { found: boolean; status?: number; signedOut?: boolean; took?: boolean }[] = [];
+    for (const replay of [(await claimsSent(pia)).at(-1), (await checksSent(pia)).at(-1)]) {
+      if (!replay) { noSession.push({ found: false }); continue; }
       const headers = Object.fromEntries(Object.entries(replay.headers).filter(([name]) => name.toLowerCase() !== "cookie"));
-      const r = await fetch(`${origin}/studio`, { method: "POST", headers: { ...headers, origin }, body: forged });
+      const r = await fetch(`${origin}/studio`, { method: "POST", headers: { ...headers, origin }, body: replay.body!.replace(piaThird, `forged-${run}`) });
       const text = await r.text();
-      noSession = { status: r.status, signedOut: text.includes('"signed-out"'), took: text.includes('"ok":true') };
+      noSession.push({ found: true, status: r.status, signedOut: text.includes('"signed-out"'), took: text.includes('"ok":true') });
     }
-    check("the claim sent again with no session changes nothing, and answers only that no one is signed in",
-      !!replay && noSession.status === 200 && noSession.signedOut && !noSession.took && (await addressOf(piaAddress))?.handle === piaElsewhere, { found: !!replay, ...noSession });
+    check("the claim and the check sent again with no session change nothing, count nothing, and answer only that no one is signed in",
+      noSession.every((a) => a.found && a.status === 200 && a.signedOut && !a.took) && (await addressOf(piaAddress))?.handle === piaElsewhere && (await turnsCounted()) === countedBefore, noSession);
 
     // ── no answer, and the session ended, with the dialog open ────────────────────────────
     await pia.page.goto(`${origin}/studio`);
@@ -503,6 +506,64 @@ export async function addressChecks({ chrome, origin, stack, check, out }: Addre
     check("the round trip: the address after a reload, back to the one left (still theirs), signed out, and on another device after signing in, with no picker",
       reloaded?.value === at(longest) && back?.line.startsWith(at(`lee-${run}`)) === true && wentBack?.handle === `lee-${run}` && wentBack.previous === longest && signedOutRow?.value === ROW.signedOut
       && onDevice.row?.value === at(`lee-${run}`) && onDevice.label === at(`lee-${run}`) && !onDevice.dialog, { reloaded: reloaded?.value, back: back?.line, stored: wentBack, signedOut: signedOutRow?.value, onDevice });
+
+    // ── the limits: sixty checks in ten minutes, and five changes in thirty days ──────────
+    // Lee has changed their address twice (above). The turns before these are written in, at the times they would have.
+    const turnsOf = async (kind: string) => (await sql<{ n: number }[]>`select count(*)::int as n from turns t join users u on u.id = t.user_id where u.email = ${leeAddress} and t.kind::text = ${kind}`)[0]!.n;
+    const earlier = async (kind: string, upTo: number, ago: string) => sql`insert into turns (user_id, kind, taken_at)
+      select id, ${kind}::turn_kind, now() - ${ago}::interval from users, generate_series(1, ${upTo - (await turnsOf(kind))}::int) where email = ${leeAddress}`;
+    const pick = async (p: Person) => { await toPage(p); await p.keys.clickOn('[data-ui="address-pick"]'); };
+    // on a browser new to the account, the question of which version to keep is open: put off
+    await device.keys.clickOn('dialog[open] [data-ui="keep-later"]');
+    await pick(device);
+    await settled(() => picker(device), (d) => !!d && d.kind !== "checking");
+    await earlier("address-check", ADDRESS_LIMIT.checks - 1, "1 minute");
+    await device.keys.typeInto(FIELD, `lee-${run}-last`);
+    const lastCheck = await pickerAt(device, "free");
+    const atLimit = await turnsOf("address-check");
+    await device.keys.clickOn('[data-ui="address-take"]');
+    const whileLimited = await settled(() => row(device), (r) => r?.value === at(`lee-${run}-last`), 10_000);
+    check(`the last of ${ADDRESS_LIMIT.checks} checks in ${ADDRESS_LIMIT.minutes} minutes is answered, and with none left a claim still goes through`,
+      lastCheck?.kind === "free" && atLimit === ADDRESS_LIMIT.checks && whileLimited?.value === at(`lee-${run}-last`) && (await turnsOf("address-check")) === ADDRESS_LIMIT.checks, { last: lastCheck?.line, atLimit, row: whileLimited?.value });
+    // the picker asks as it opens: one too many
+    const sentBeforeLimit = (await checksSent(device)).length;
+    await pick(device);
+    const tooMany = await pickerAt(device, "limited");
+    await sleep(2500); // not a wait for something to happen: past the first wait of a check that got no answer, to see that nothing is asked
+    const byItself = (await checksSent(device)).length - sentBeforeLimit;
+    await device.keys.typeInto(FIELD, `lee-${run}-n`);
+    const typedAtLimit = await settled(async () => ({ line: await picker(device), sent: (await checksSent(device)).length - sentBeforeLimit }), (s) => s.line?.kind === "limited" && s.sent > byItself);
+    check("one more, as the picker opens, is refused in its own sentence, with the alert in the warning tone, the button disabled and nothing offered; it is not asked again by itself, typing asks once and is refused once, and a refused check is not counted",
+      tooMany?.line === LINE.limited && tooMany.tone === "field-msg warn" && !tooMany.invalid && tooMany.disabled && tooMany.free.length === 0 && byItself === 1
+      && typedAtLimit.line?.line === LINE.limited && typedAtLimit.line.value === `lee-${run}-n` && typedAtLimit.sent === 2 && (await turnsOf("address-check")) === ADDRESS_LIMIT.checks,
+      { line: tooMany?.line, tone: tooMany?.tone, byItself, typed: typedAtLimit.line?.line, sent: typedAtLimit.sent });
+
+    // the ten minutes pass, and checks are answered again; and two changes more, of 29 days ago and of three
+    await sql`update turns set taken_at = taken_at - interval '10 minutes' where kind = 'address-check'`;
+    await earlier("address-change", ADDRESS_LIMIT.changes - 1, "29 days");
+    await earlier("address-change", ADDRESS_LIMIT.changes, "3 days");
+    const beforeRefused = await addressOf(leeAddress);
+    const [oldest] = await sql<{ at: number }[]>`select (extract(epoch from min(t.taken_at)) * 1000)::float8 as at from turns t join users u on u.id = t.user_id where u.email = ${leeAddress} and t.kind = 'address-change'`;
+    const again = new Date(oldest!.at + ADDRESS_LIMIT.days * 86_400_000), refusedIn: Record<string, string> = {};
+    for (const [i, zone] of ["Pacific/Kiritimati", "Pacific/Pago_Pago"].entries()) {
+      await device.page.send("Emulation.setTimezoneOverride", { timezoneId: zone });
+      await device.keys.typeInto(FIELD, `lee-${run}-n${i}`);
+      await pickerAt(device, "free");
+      await device.keys.clickOn('[data-ui="address-take"]');
+      const refused = await pickerAt(device, "limited");
+      refusedIn[zone] = refused?.tone === "field-msg warn" && !refused.invalid && refused.disabled ? refused.line : JSON.stringify(refused);
+    }
+    await device.page.send("Emulation.setTimezoneOverride", { timezoneId: "" });
+    // the day after the one it leaves them in, where the person is: neither zone changes its clocks
+    const told = (zone: string) => LINE["not-changed"](again).replace(day(wholeDayFrom(again)), day(new Date(again.getTime() + 86_400_000), zone));
+    // the address the page left at its last change, typed by its owner: held for it still
+    await device.keys.typeInto(FIELD, `lee-${run}`);
+    const stillHeld = await pickerAt(device, "held"), heldUntil = new Date(beforeRefused!.changed!.getTime() + HANDLE_HOLD_DAYS * 86_400_000);
+    await device.keys.clickOn('[data-ui="address-close"]');
+    check(`a change of address after ${ADDRESS_LIMIT.changes} in ${ADDRESS_LIMIT.days} days is refused in its own sentence, with the first whole day after the oldest leaves them, where the person is; nothing is changed or counted, and the address the page left is held still`,
+      refusedIn["Pacific/Kiritimati"] === told("Pacific/Kiritimati") && refusedIn["Pacific/Pago_Pago"] === told("Pacific/Pago_Pago") && refusedIn["Pacific/Kiritimati"] !== refusedIn["Pacific/Pago_Pago"]
+      && JSON.stringify(await addressOf(leeAddress)) === JSON.stringify(beforeRefused) && (await row(device))?.value === at(`lee-${run}-last`) && (await turnsOf("address-change")) === ADDRESS_LIMIT.changes
+      && beforeRefused?.previous === `lee-${run}` && stillHeld?.line === LINE.held(`lee-${run}`, heldUntil), { ...refusedIn, stored: await addressOf(leeAddress), held: stillHeld?.line });
 
     const logged = h.errors();
     check("no page of the address checks logged an error, or anything the policy had to refuse", logged.length === 0, logged.join(" | ").slice(0, 600));

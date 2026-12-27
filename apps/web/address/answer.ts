@@ -23,7 +23,8 @@ export type CheckAnswer =
   | { ok: true; state: "held"; until: Date }
   /** It cannot, and `free` has up to three addresses near it that can, each checked in the same call. */
   | { ok: false; reason: NotTakeable; free: string[] }
-  | { ok: false; reason: NoAnswer };
+  /** `limited`: the account has asked as often as it may for now, and nothing was looked at (packages/db, ADDRESS_LIMIT). */
+  | { ok: false; reason: NoAnswer | "limited" };
 
 export type ClaimAnswer =
   /**
@@ -36,4 +37,6 @@ export type ClaimAnswer =
    */
   | { ok: true; address: string; revision: number; held: { address: string; until: Date } | null; published: Published }
   /** `no-page`: the account has no page yet for the address to be given to. */
-  | { ok: false; reason: NotTakeable | NoAnswer | "no-page" };
+  | { ok: false; reason: NotTakeable | NoAnswer | "no-page" }
+  /** The page's address was changed as often as it may be for now (packages/db, ADDRESS_LIMIT), and can be again at `again`. */
+  | { ok: false; reason: "limited"; again: Date };

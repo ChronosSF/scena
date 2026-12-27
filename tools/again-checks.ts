@@ -50,7 +50,7 @@ export async function againChecks({ chrome, origin, stack, check, here, secret }
   const mailsTo = () => here.stand.mail.filter((m) => m.to === address).map((m) => m.subject);
   /** What of the page and its owner a publish would move or be counted by; and the page's versions. */
   const kept = async (pageId: string) => (await sql<{ page: unknown; attempts: number; steps: number; theirs: number }[]>`
-    select to_jsonb(p) - 'published_revision_id' - 'links_checked_at' as page, (select count(*) from publish_attempts a where a.user_id = p.user_id)::int as attempts,
+    select to_jsonb(p) - 'published_revision_id' - 'links_checked_at' as page, (select count(*) from turns t where t.kind = 'publish' and t.user_id = p.user_id)::int as attempts,
       (select count(*) from activation_steps)::int as steps, (select count(*) from audit_log l where l.user_id = p.user_id)::int as theirs from pages p where p.id = ${pageId}`)[0]!;
   const versions = async (pageId: string) => [...await sql<{ id: string; number: number; work: number; at: string; document: unknown }[]>`
     select id::text as id, number, work, date_trunc('milliseconds', published_at)::text as at, document from page_revisions where page_id = ${pageId} order by number`];

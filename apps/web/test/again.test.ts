@@ -185,7 +185,7 @@ describe.skipIf(!DATABASE_URL)("the live pages rendered again on Postgres, with 
   /** Everything the database has that an owner's publish would move, or that is counted of one, the page's row as it stands beside it. */
   const counted = async (p: Someone) => {
     const { publishedRevisionId: _, ...row } = await p.now();
-    const [n] = [...await db.$client<{ attempts: number; steps: number; emails: number; theirs: number }[]>`select (select count(*) from publish_attempts where user_id = ${p.userId})::int as attempts,
+    const [n] = [...await db.$client<{ attempts: number; steps: number; emails: number; theirs: number }[]>`select (select count(*) from turns where kind = 'publish' and user_id = ${p.userId})::int as attempts,
       (select count(*) from activation_steps)::int as steps, (select count(*) from onboarding_emails)::int as emails, (select count(*) from audit_log where user_id = ${p.userId})::int as theirs`];
     return { row, ...n };
   };

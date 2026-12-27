@@ -28,6 +28,16 @@ export { publicUrl } from "@scena/scene";
  */
 export const day = (date: Date, timeZone?: string): string => new Intl.DateTimeFormat("en-GB", { dateStyle: "long", ...(timeZone ? { timeZone } : {}) }).format(date);
 
+/**
+ * The first day that is whole from `moment` on, where the person is, as `day` has it: the day after
+ * the one the moment falls in, or that day when the moment is its midnight. For words that say on
+ * which day something can be done again, so that it can be at any hour of the day they name.
+ */
+export function wholeDayFrom(moment: Date): Date {
+  const start = new Date(moment.getFullYear(), moment.getMonth(), moment.getDate());
+  return start < moment ? new Date(moment.getFullYear(), moment.getMonth(), moment.getDate() + 1) : start;
+}
+
 /** What the status line under the field says, by the kind of answer, for the address it is about. */
 export const LINE = {
   /** While the field is empty, as a quiet hint; and for an address against it. */
@@ -43,6 +53,10 @@ export const LINE = {
   unavailable: "The address could not be checked just now. It is checked again in a moment.",
   /** The claim could not be made; the person tries again. */
   "not-claimed": "Your page's address could not be saved just now. Try again in a moment.",
+  /** The check was one too many for now; it is not asked again by itself (picker.ts). */
+  limited: "Many addresses have been checked in a short while, so this one was not. Try again in a few minutes.",
+  /** The change was one too many for now; `again` is when the page has one again, and the day named is the first on which it has one all day. */
+  "not-changed": (again: Date) => `Your page's address has been changed many times lately, so it was not changed. You can change it again on ${day(wholeDayFrom(again))}.`,
   "no-page": "Your page is not in your account yet, so it cannot have an address. Try again once the studio says Saved.",
 } as const;
 
@@ -63,6 +77,7 @@ export function claimSentence(address: string, answer: Extract<ClaimAnswer, { ok
     case "invalid": return LINE.rule;
     case "reserved": case "taken": return LINE[answer.reason](address);
     case "unavailable": return LINE["not-claimed"];
+    case "limited": return LINE["not-changed"](answer.again);
     default: return LINE[answer.reason];
   }
 }

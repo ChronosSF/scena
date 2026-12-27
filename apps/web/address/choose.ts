@@ -9,6 +9,10 @@
 //   answer is the one that counts, whatever the check said.
 // - An address that cannot be taken comes back with up to FREE_MAX free ones near it, made from
 //   the name on the page and from what was typed; one check asks about NEAR_MAX at most.
+// - Each check takes one of the account's turns first (`turn`, packages/db, limits.ts), whatever the
+//   address: one against the rule is answered with free ones near it, which are read. With none left
+//   the answer is `limited`, and nothing is read. A claim takes none of these: it is no check, and
+//   changeHandle holds the changes of an address to a limit of their own.
 // - A claim changes what addresses show, so it tells the edge, inside its transaction, as the
 //   publishing operations do (publishing/edge.ts), once the page has been published: the new
 //   address leads to the page, and the one it left to the new one while it is held. A page never
@@ -21,7 +25,7 @@
 //
 // docs/adr/0008-handles.md, docs/adr/0014-publish-pipeline.md
 
-import { heldHandle, type HandleAvailability, type Page, type Result, type TellEdge } from "@scena/db";
+import { heldHandle, type HandleAvailability, type Limited, type Page, type Result, type TellEdge } from "@scena/db";
 import { HANDLE_MAX, isHandle, suggestHandle } from "@scena/scene";
 import { isObject, whatFailed, type DraftQueries } from "../drafts/save.ts";
 import type { Published } from "../publishing/answer.ts";
@@ -31,8 +35,10 @@ import type { AddressQuestion, CheckAnswer, ClaimAnswer, NotTakeable } from "./a
 
 /** What the decisions need: who is asking, and the address queries of @scena/db on the app's database. */
 export interface AddressQueries extends Pick<DraftQueries, "who" | "pageOf" | "published"> {
+  /** Notes a check of the account's when it may ask now, and answers whether it may (packages/db, takeCheckTurn). */
+  turn(userId: string): Promise<boolean>;
   availability(userId: string, handle: string): Promise<HandleAvailability>;
-  change(input: { pageId: string; userId: string; handle: string }, tell: TellEdge | undefined): Promise<Result<{ page: Page }>>;
+  change(input: { pageId: string; userId: string; handle: string }, tell: TellEdge | undefined): Promise<Result<{ page: Page }> | Limited>;
   /** Where the edge is told what the page's addresses show (KV, publishing/edge.ts), or null where publishing is not set up. */
   edge: Pick<Outside, "point" | "forget"> | null;
   /**
@@ -98,11 +104,12 @@ async function freeNear(q: AddressQueries, userId: string, asked: AddressQuestio
 
 /** Whether the asking person may take the address they typed, with free ones near it when not. */
 export async function addressCheck(q: AddressQueries, sent: unknown): Promise<CheckAnswer> {
-  // First, and before anything sent is read: without a session nothing is asked of the database.
+  // First, and before anything sent is read: without a session nothing is asked of the database, and nothing counted.
   const asking = await q.who();
   if (!asking.ok) return { ok: false, reason: asking.reason };
   const asked = questionOf(sent);
   try {
+    if (!(await q.turn(asking.account.id))) return { ok: false, reason: "limited" };
     const a = await q.availability(asking.account.id, asked.address);
     if (a.ok) return a.state === "held" ? { ok: true, state: "held", until: a.until } : { ok: true, state: a.state };
     if (!notTakeable(a.reason)) return notAnswered("checked", a.reason, a.problems);
@@ -132,6 +139,8 @@ export async function addressClaim(q: AddressQueries, sent: unknown): Promise<Cl
     const before = await q.published(page);
     const input = { pageId: page.id, userId, handle: address };
     const changed = q.edge ? await told(q.pageOf, userId, q.edge, (tell) => q.change(input, tell)) : await q.change(input, undefined);
+    // before `follow`: a change refused at its limit takes no publish turn
+    if (!changed.ok && changed.reason === "limited") return { ok: false, reason: "limited", again: changed.again };
     if (!changed.ok) return notTakeable(changed.reason) ? { ok: false, reason: changed.reason } : notAnswered("changed", changed.reason, changed.problems);
     const held = heldHandle(changed.page, new Date());
     const published = await q.follow(userId, page.id).catch((e: unknown) => {

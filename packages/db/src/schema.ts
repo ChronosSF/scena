@@ -1,7 +1,8 @@
 // The database schema: the four tables of the plan's data model that milestone M1 needs
 // (docs/development-plan.md §5), the activation steps Gate 1 is measured by (§9.2), a page's
-// published revisions (docs/adr/0011-page-revisions.md), an account's recent publishes for the
-// rate limit and the files to remove of pages rendered again (docs/adr/0014-publish-pipeline.md), the
+// published revisions (docs/adr/0011-page-revisions.md), an account's recent publishes, changes of
+// address and address checks, for their limits (docs/adr/0014-publish-pipeline.md,
+// docs/adr/0008-handles.md), the files to remove of pages rendered again (0014), the
 // reports of published pages
 // (docs/adr/0016-abuse-controls.md), the addresses a deleted account's page held
 // (docs/adr/0017-legal-and-privacy.md), each day's counts of a page
@@ -221,18 +222,25 @@ export const replacedFiles = pgTable("replaced_files", {
   replacedAt: at("replaced_at").notNull().defaultNow(),
 }).enableRLS();
 
+/** What an account has a limited number of turns for (limits.ts). */
+export const turnKind = pgEnum("turn_kind", ["publish", "address-change", "address-check"]);
+
 /**
- * The publishes an account has set going lately, one row each, for the rate limit (limits.ts):
- * each that got as far as asking Google and Cloudflare, whatever came of it. Rows older than the
- * limit's window are removed as the next is noted. docs/adr/0014-publish-pipeline.md
+ * What an account has done lately of the things it may do only so often, one row each, for the
+ * limits that count them (limits.ts): the publishes it set going, each that got as far as asking
+ * Google and Cloudflare, whatever came of it; the changes of its page's address; and the addresses
+ * the picker asked about, of each when and not which. Rows older than their limit's window are
+ * removed as the next of the kind is noted, and an account's last ones by the nightly job.
+ * docs/adr/0014-publish-pipeline.md, docs/adr/0008-handles.md
  */
-export const publishAttempts = pgTable("publish_attempts", {
+export const turns = pgTable("turns", {
   id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
-  // an account that goes takes its attempts with it: they count for nothing else
+  // an account that goes takes its turns with it: they count for nothing else
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  at: at("attempted_at").notNull().defaultNow(),
+  kind: turnKind("kind").notNull(),
+  at: at("taken_at").notNull().defaultNow(),
 }, (t) => [
-  index("publish_attempts_user_id_at").on(t.userId, t.at),
+  index("turns_user_id_kind_at").on(t.userId, t.kind, t.at),
 ]).enableRLS();
 
 export const reportReason = pgEnum("report_reason", ["phishing", "impersonation", "illegal", "other"]);

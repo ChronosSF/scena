@@ -7,23 +7,23 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate as applyMigrations } from "drizzle-orm/postgres-js/migrator";
 import { HANDLE_HOLD_DAYS, HANDLE_RULE, LIMITS, isHandle, validatePage, type PageDocument } from "@scena/scene";
 import { DESK_SCENE, PIA_PAGE } from "@scena/scenes";
-import { activationFunnel, allowPublishing, changeHandle, claimEmail, claimQuestion, connectDomain, countsBy, countsByDay, createPage, createUser, daysCounted, dismissReports, hasCounts, livePages, liveRevisions, noteFileRemoved, fileReport, filesToRemove, followAddress, followRenderer, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, noteSubscription, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takePageDown, takePublishTurn, unpublishPage, writeAudit, PUBLISH_LIMIT, REPLACED_KEPT_MINUTES, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
+import { activationFunnel, allowPublishing, changeHandle, claimEmail, claimQuestion, connectDomain, countsBy, countsByDay, createPage, createUser, daysCounted, dismissReports, hasCounts, livePages, liveRevisions, noteFileRemoved, fileReport, filesToRemove, followAddress, followRenderer, forgetTurns, getPageByHandle, getPageByUser, getUser, handleAvailability, heldHandle, noteDayCounted, noteLinksChecked, notePublished, noteSeen, noteStep, noteSubscription, openReports, OTHERS, pagesCounted, setDayCounts, pagesAstray, pagesTakenDown, pagesToCheck, publicationOf, publishPage, publishVersionBefore, saveDraft, takeCheckTurn, takePageDown, takePublishTurn, unpublishPage, writeAudit, ADDRESS_LIMIT, PUBLISH_LIMIT, REPLACED_KEPT_MINUTES, REPORT_LIMIT, REPORT_TEXT_MAX, RESERVED_HANDLES, type AtTheEdge, type Database, type Made, type NewUser, type Page, type Rendered, type ReportReason, type TellEdge, type User } from "../src/index.ts";
 import { checkDraft, type CheckedDraft } from "../src/draft.ts";
 import { HANDLE_RELEASE_DAYS, isReserved } from "../src/handles.ts";
 import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
 import { brokenUnique, serverError } from "../src/result.ts";
 import { LINKS_CHECKED_EVERY_HOURS } from "../src/revisions.ts";
-import { activationSteps, auditLog, domains, handlesHeld, handlesReserved, pageRevisions, pageStatsDaily, pageStatsDays, pages, publishAttempts, replacedFiles, reports, subscriptions, users } from "../src/schema.ts";
+import { activationSteps, auditLog, domains, handlesHeld, handlesReserved, pageRevisions, pageStatsDaily, pageStatsDays, pages, replacedFiles, reports, subscriptions, turns, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const draftAt = (handle: string): PageDocument => ({ ...clone(PIA_PAGE), handle });
-const TABLES = ["activation_steps", "audit_log", "domains", "handles_held", "handles_reserved", "onboarding_emails", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "publish_attempts", "questions", "replaced_files", "reports", "stripe_events", "subscriptions", "users"];
+const TABLES = ["activation_steps", "audit_log", "domains", "handles_held", "handles_reserved", "onboarding_emails", "page_revisions", "page_stats_daily", "page_stats_days", "pages", "questions", "replaced_files", "reports", "stripe_events", "subscriptions", "turns", "users"];
 /** A revision made ready, as the publish pipeline makes one before it publishes: an id, and its file's hash. */
 const made = (): Made => ({ id: randomUUID(), htmlSha256: createHash("sha256").update(randomUUID()).digest("hex") });
 /** An answer that went through, or the test fails with what it was. */
@@ -678,6 +678,78 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(reads.map((q) => /for update of "pages"$/.test(q))).toEqual([false, true]);
       // and nothing reads the owners on its own
       expect(said.filter((q) => /^select\b/i.test(q) && /from "users"/.test(q))).toEqual([]);
+    });
+
+    /** When the account took its turns of a kind that are kept, the first first. */
+    const turnsOf = async (who: { user: User }, kind: "address-change" | "address-check" | "publish") =>
+      (await db.select({ at: turns.at }).from(turns).where(and(eq(turns.userId, who.user.id), eq(turns.kind, kind))).orderBy(turns.at)).map((r) => r.at);
+    /** The account's oldest turn of a kind, moved to so many days ago, as time passing would leave it. */
+    const oldest = (who: { user: User }, kind: string, days: number) => db.execute(sql`update turns set taken_at = ${daysAgo(days)}
+      where id = (select id from turns where user_id = ${who.user.id} and kind = ${kind} order by taken_at limit 1)`);
+    const DAYS = ADDRESS_LIMIT.days, limited = (at: Date) => ({ ok: false, reason: "limited", problems: [expect.any(String)], again: new Date(at.getTime() + DAYS * 86_400_000) });
+
+    test(`changes of address: ${ADDRESS_LIMIT.changes} in any ${ADDRESS_LIMIT.days} days for an account, going back to the address it holds among them; a first address, the page's own again, a refused claim and one undone are not counted; past the limit nothing changes, and the answer is the moment the oldest leaves the days`, async () => {
+      const pia = await pageFor("limit-a");
+      await pageFor("limit-taken");
+      await move(pia, "limit-a");
+      await move(pia, "limit-taken");
+      await expect(changeHandle(db, { pageId: pia.page.id, userId: pia.user.id, handle: "limit-b" }, async () => { throw new Error("KV answered 500"); })).rejects.toThrow("KV answered 500");
+      expect(await turnsOf(pia, "address-change")).toEqual([]);
+      for (const handle of ["limit-b", "limit-a", "limit-b", "limit-c"]) expect((await move(pia, handle)).ok, handle).toBe(true);
+      expect(await turnsOf(pia, "address-change")).toHaveLength(4);
+      // two at once for the last one: one gets it, and the other is told when
+      const both = await Promise.all([move(pia, "limit-d"), move(pia, "limit-e")]);
+      const counted = await turnsOf(pia, "address-change");
+      expect(counted).toHaveLength(ADDRESS_LIMIT.changes);
+      expect(both.filter((r) => r.ok)).toHaveLength(1);
+      expect(both.find((r) => !r.ok)).toEqual(limited(counted[0]!));
+
+      // past the limit: nothing written, and nothing said of who has an address; the page's own is still its own
+      const [was, audited] = [await now(pia), await entries(pia)];
+      for (const handle of ["limit-f", "limit-taken", was.previousHandle!]) expect(await move(pia, handle), handle).toEqual(limited(counted[0]!));
+      expect((await move(pia, was.handle!)).ok).toBe(true);
+      expect([await now(pia), await entries(pia), await turnsOf(pia, "address-change")]).toEqual([was, audited, counted]);
+      // the address it left is still held for it, and nobody else's
+      expect(await ask(pia, was.previousHandle!)).toMatchObject({ ok: true, state: "held" });
+      const kim = await draftPage();
+      expect(await move(kim, was.previousHandle!)).toEqual(taken(was.previousHandle!));
+      // another account has its own, and an account's other limits are not this one
+      expect((await move(kim, "limit-kim")).ok && (await move(kim, "limit-kim-2")).ok).toBe(true);
+      expect([await takePublishTurn(db, pia.user.id), await takeCheckTurn(db, pia.user.id)]).toEqual([true, true]);
+
+      // a minute short of the days the oldest counts still; the days over it does not, and goes as the change is noted
+      await oldest(pia, "address-change", DAYS - MINUTE);
+      expect(await move(pia, "limit-f")).toEqual(limited((await turnsOf(pia, "address-change"))[0]!));
+      await oldest(pia, "address-change", DAYS);
+      expect((await move(pia, "limit-f")).ok).toBe(true);
+      const after = await turnsOf(pia, "address-change");
+      expect(after.slice(0, -1)).toEqual(counted.slice(1));
+      // and the next is told of the one that is the oldest now
+      expect(await move(pia, "limit-g")).toEqual(limited(counted[1]!));
+    });
+
+    test(`checks of an address: ${ADDRESS_LIMIT.checks} in any ${ADDRESS_LIMIT.minutes} minutes for an account, counted one at a time; at the limit a claim still goes through; the turns that count no more go with the next, or by the nightly job, and no other`, async () => {
+      const pia = await pageFor("checks-a"), kim = await draftPage();
+      const given = await Promise.all(Array.from({ length: ADDRESS_LIMIT.checks + 5 }, () => takeCheckTurn(db, pia.user.id)));
+      expect(given.filter(Boolean)).toHaveLength(ADDRESS_LIMIT.checks);
+      expect([await takeCheckTurn(db, pia.user.id), await takeCheckTurn(db, kim.user.id)]).toEqual([false, true]);
+      expect((await move(pia, "checks-b")).ok).toBe(true);
+      expect(await takeCheckTurn(db, pia.user.id)).toBe(false);
+      // one turn again as the oldest leaves the minutes, and not a second before
+      const window = ADDRESS_LIMIT.minutes * MINUTE, second = MINUTE / 60;
+      await oldest(pia, "address-check", window - 5 * second);
+      expect(await takeCheckTurn(db, pia.user.id)).toBe(false);
+      await oldest(pia, "address-check", window);
+      expect([await takeCheckTurn(db, pia.user.id), await takeCheckTurn(db, pia.user.id)]).toEqual([true, false]);
+      expect(await turnsOf(pia, "address-check")).toHaveLength(ADDRESS_LIMIT.checks);
+      // the nightly job: of each kind what is past its own window, whoever's
+      await oldest(kim, "address-check", window);
+      await oldest(pia, "address-change", DAYS - MINUTE);
+      await forgetTurns(db);
+      expect([await turnsOf(kim, "address-check"), (await turnsOf(pia, "address-change")).length, (await turnsOf(pia, "address-check")).length]).toEqual([[], 1, ADDRESS_LIMIT.checks]);
+      await oldest(pia, "address-change", DAYS);
+      await forgetTurns(db);
+      expect(await turnsOf(pia, "address-change")).toEqual([]);
     });
 
     test("the live check has an answer for each case, and writes nothing", async () => {
@@ -1602,23 +1674,23 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
     test(`the rate limit: ${PUBLISH_LIMIT.publishes} publishes in ${PUBLISH_LIMIT.minutes} minutes per account, counted one at a time; older ones go; another account has its own`, async () => {
       const pia = await person(), kim = await person();
       // more at once than the limit allows: exactly the limit's number get a turn
-      const turns = await Promise.all(Array.from({ length: PUBLISH_LIMIT.publishes + 5 }, () => takePublishTurn(db, pia.id)));
-      expect(turns.filter(Boolean)).toHaveLength(PUBLISH_LIMIT.publishes);
+      const given = await Promise.all(Array.from({ length: PUBLISH_LIMIT.publishes + 5 }, () => takePublishTurn(db, pia.id)));
+      expect(given.filter(Boolean)).toHaveLength(PUBLISH_LIMIT.publishes);
       expect(await takePublishTurn(db, pia.id)).toBe(false);
       expect(await takePublishTurn(db, kim.id)).toBe(true);
-      // the window moves on: attempts older than it count no more, and are removed as the next is noted
-      await db.execute(sql`update publish_attempts set attempted_at = now() - make_interval(mins => ${PUBLISH_LIMIT.minutes + 1}::int) where user_id = ${pia.id}`);
+      // the window moves on: turns older than it count no more, and are removed as the next is noted
+      await db.execute(sql`update turns set taken_at = now() - make_interval(mins => ${PUBLISH_LIMIT.minutes + 1}::int) where user_id = ${pia.id}`);
       expect(await takePublishTurn(db, pia.id)).toBe(true);
-      expect((await db.select().from(publishAttempts).where(eq(publishAttempts.userId, pia.id)))).toHaveLength(1);
+      expect((await db.select().from(turns).where(eq(turns.userId, pia.id)))).toHaveLength(1);
       // just inside the window, they count
-      await db.execute(sql`update publish_attempts set attempted_at = now() - make_interval(mins => ${PUBLISH_LIMIT.minutes - 1}::int) where user_id = ${kim.id}`);
+      await db.execute(sql`update turns set taken_at = now() - make_interval(mins => ${PUBLISH_LIMIT.minutes - 1}::int) where user_id = ${kim.id}`);
       for (let i = 1; i < PUBLISH_LIMIT.publishes; i++) expect(await takePublishTurn(db, kim.id)).toBe(true);
       expect(await takePublishTurn(db, kim.id)).toBe(false);
       // no such account: no turn
       expect([await takePublishTurn(db, randomUUID()), await takePublishTurn(db, "not-an-id")]).toEqual([false, false]);
-      // the account goes, and its attempts with it
+      // the account goes, and its turns with it
       await db.delete(users).where(eq(users.id, pia.id));
-      expect((await db.select().from(publishAttempts).where(eq(publishAttempts.userId, pia.id)))).toEqual([]);
+      expect((await db.select().from(turns).where(eq(turns.userId, pia.id)))).toEqual([]);
     });
   });
 
@@ -2315,7 +2387,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         auditLog: await tx.select().from(auditLog),
         activationSteps: await tx.select().from(activationSteps),
         pageRevisions: await tx.select().from(pageRevisions),
-        publishAttempts: await tx.select().from(publishAttempts),
+        turns: await tx.select().from(turns),
         reports: await tx.select().from(reports),
         handlesHeld: await tx.select().from(handlesHeld),
         pageStatsDaily: await tx.select().from(pageStatsDaily),
@@ -2323,7 +2395,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         subscriptions: await tx.select().from(subscriptions),
         domains: await tx.select().from(domains),
         replacedFiles: await tx.select().from(replacedFiles),
-      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], publishAttempts: [], reports: [], handlesHeld: [], pageStatsDaily: [], pageStatsDays: [], subscriptions: [], domains: [], replacedFiles: [] });
+      }))).toEqual({ users: [], pages: [], handlesReserved: [], auditLog: [], activationSteps: [], pageRevisions: [], turns: [], reports: [], handlesHeld: [], pageStatsDaily: [], pageStatsDays: [], subscriptions: [], domains: [], replacedFiles: [] });
 
       // changes: nothing to change
       expect(await asOutsider(async (tx) => [
@@ -2338,7 +2410,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
         await tx.delete(activationSteps).returning({ visitor: activationSteps.visitor }),
         await tx.update(pageRevisions).set({ sceneId: "forged" }).returning({ id: pageRevisions.id }),
         await tx.delete(pageRevisions).returning({ id: pageRevisions.id }),
-        await tx.delete(publishAttempts).returning({ id: publishAttempts.id }),
+        await tx.delete(turns).returning({ id: turns.id }),
         await tx.update(reports).set({ email: "taken@example.com" }).returning({ id: reports.id }),
         await tx.delete(reports).returning({ id: reports.id }),
         await tx.update(handlesHeld).set({ heldUntil: new Date(0) }).returning({ handle: handlesHeld.handle }),
@@ -2359,7 +2431,7 @@ describe.skipIf(!DATABASE_URL)("the database (needs DATABASE_URL)", () => {
       expect(await refusal(asOutsider((tx) => tx.insert(auditLog).values({ action: "forged", target: "nothing" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(activationSteps).values({ visitor: randomUUID(), step: "opened" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(pageRevisions).values({ pageId: page.id, number: 99, sceneId: "desk", sceneVersion: "1.0.0", document: checked(), publishedBy: user.id, htmlSha256: made().htmlSha256 })))).toMatch(refusedBySecurity);
-      expect(await refusal(asOutsider((tx) => tx.insert(publishAttempts).values({ userId: user.id })))).toMatch(refusedBySecurity);
+      expect(await refusal(asOutsider((tx) => tx.insert(turns).values({ userId: user.id, kind: "publish" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(reports).values({ pageId: page.id, reason: "other", text: "" })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(handlesHeld).values({ handle: "intruder", heldUntil: new Date() })))).toMatch(refusedBySecurity);
       expect(await refusal(asOutsider((tx) => tx.insert(domains).values({ hostname: "intruder.com", heldUntil: new Date() })))).toMatch(refusedBySecurity);

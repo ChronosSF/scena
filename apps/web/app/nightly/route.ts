@@ -14,7 +14,8 @@
 // than a day after the last, does nothing twice: the links it asks about are only the pages due (packages/db,
 // pagesToCheck). After the links and the addresses, with the time they leave, the deletions that
 // stopped after their transaction are finished, and the holds of deleted accounts' addresses that
-// are over are removed (account/delete.ts, finishDeletions; docs/adr/0017-legal-and-privacy.md),
+// are over and the turns that count no more for a limit (packages/db, limits.ts) are removed
+// (account/delete.ts, finishDeletions; docs/adr/0017-legal-and-privacy.md),
 // whatever came of the links: on a server with no publishing too, and after a links' part that
 // stopped, since neither needs publishing. Third, with the time left and whatever came of the other
 // two, each day's counts not yet kept are read from Analytics Engine into the database

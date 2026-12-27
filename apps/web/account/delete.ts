@@ -203,12 +203,14 @@ export async function deleteAccountFor(q: DeleteQueries, form: FormData): Promis
   return { deletedPage: toDelete.page?.id ?? null };
 }
 
-/** What finishing the deletions that stopped needs (the nightly job's part): the accounts marked deleted, and the holds that are over. */
+/** What finishing the deletions that stopped needs (the nightly job's part): the accounts marked deleted, and what is over of the holds and the limits. */
 export interface FinishingQueries extends FinishQueries {
   /** The accounts marked deleted, the longest waiting first (packages/db, accountsBeingDeleted). */
   beingDeleted(): Promise<string[]>;
   /** Removes the holds that are over (packages/db, endHolds). */
   endHolds(): Promise<number>;
+  /** Removes the accounts' turns that count no more for a limit (packages/db, forgetTurns). */
+  forgetTurns(): Promise<void>;
 }
 
 /** What the nightly job's part did, in numbers: accounts finished, accounts still waiting, and holds removed that were over. */
@@ -221,7 +223,8 @@ export interface Finished {
 /**
  * The nightly job's part (app/nightly/route.ts): every account marked deleted whose sign-in or row
  * a request could not remove is removed now (finishDeletion), while there is time (`inTime`); and
- * the rows of holds that are over are removed, so that nothing of an address is kept past its hold.
+ * the rows of holds that are over are removed, so that nothing of an address is kept past its hold,
+ * and the turns that count no more, so that when an account did something is not kept past its limit.
  * It names no account in its answer.
  */
 export async function finishDeletions(q: FinishingQueries, inTime: () => boolean): Promise<Finished> {
@@ -233,5 +236,6 @@ export async function finishDeletions(q: FinishingQueries, inTime: () => boolean
     else run.waiting++;
   }
   run.holdsEnded = await q.endHolds();
+  await q.forgetTurns();
   return run;
 }

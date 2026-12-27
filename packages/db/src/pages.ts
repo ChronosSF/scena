@@ -21,7 +21,8 @@ import { writeAudit } from "./audit.ts";
 import type { Database } from "./client.ts";
 import { checkDraft, withHandle } from "./draft.ts";
 import { claimOn, handleProblem, reservedRefusal, takenRefusal, type HandleAvailability } from "./handles.ts";
-import { brokenReference, brokenUnique, isUuid, refuse, type Refusal, type Result } from "./result.ts";
+import { ADDRESS_LIMIT, noteTurn, turnAgainAt } from "./limits.ts";
+import { brokenReference, brokenUnique, isUuid, refuse, type Limited, type Refusal, type Result } from "./result.ts";
 import { handlesHeld, handlesReserved, pages, users } from "./schema.ts";
 
 export type PageStatus = (typeof pages.$inferSelect)["status"];
@@ -94,6 +95,8 @@ export type TellEdge = (page: AtTheEdge) => Promise<void>;
 export const notFound = (): Refusal => refuse("not-found", "There is no such page on this account.");
 // A page with no address keeps its draft's own handle, so that one has to be a handle.
 const noHandle = (): Refusal => refuse("invalid", `handle: ${HANDLE_RULE}`);
+const changedOften = (again: Date): Limited =>
+  ({ ok: false, reason: "limited", problems: [`handle: changed ${ADDRESS_LIMIT.changes} times in ${ADDRESS_LIMIT.days} days; it can be changed again from ${again.toISOString()}`], again });
 
 // A stored draft is brought up to the current schema as it is read. Today there is one
 // version and this is a copy; a later version's migration runs here without a rewrite of
@@ -243,13 +246,18 @@ const HANDLE_LOCKS = 0x68616e64; // "hand"
  * page took the address, in both cases. The draft takes the new handle, which counts as a change
  * of the draft. A handle that is already the page's changes nothing.
  *
+ * An account changes its page's address so many times in a while and no more (limits.ts,
+ * ADDRESS_LIMIT): a change is counted in the transaction that makes it, going back to a handle the
+ * page holds among them, and one past the limit is refused, with when there is one again, before the
+ * handle is looked at, so that the refusal says nothing of who has it. A first address is not counted.
+ *
  * The handle may be one the page still holds, so its owner can go back to it, or another page's
  * unused address (claimOn), which that page then loses in the same transaction. The audit log
  * gets an entry for each, in that transaction too. `tell`, when given, is told what the page's
  * addresses show (TellEdge): the new one and the one it left; a page that lost its unused address
  * has none, and the new owner's pointer takes the address's place.
  */
-export async function changeHandle(db: Database, input: { pageId: string; userId: string; handle: string }, tell?: TellEdge): Promise<Result<{ page: Page }>> {
+export async function changeHandle(db: Database, input: { pageId: string; userId: string; handle: string }, tell?: TellEdge): Promise<Result<{ page: Page }> | Limited> {
   const bad = handleProblem(input.handle);
   if (bad) return bad;
   if (!isUuid(input.pageId) || !isUuid(input.userId)) return notFound();
@@ -273,6 +281,8 @@ export async function changeHandle(db: Database, input: { pageId: string; userId
         await tell?.(current);
         return { ok: true, page: toPage(current) };
       }
+      const again = current.handle === null ? null : await turnAgainAt(tx, input.userId, "address-change");
+      if (again) return changedOften(again);
       if (await reservedInDatabase(tx, input.handle)) return reservedRefusal(input.handle);
       const { answer, release } = claimOn(found, input.handle, (page) => page.id === current.id);
       if (!answer.ok) return answer;
@@ -292,6 +302,7 @@ export async function changeHandle(db: Database, input: { pageId: string; userId
       await writeAudit(tx, current.handle === null
         ? { userId: input.userId, action: "handle.choose", target: `page:${current.id}`, meta: { to: input.handle } }
         : { userId: input.userId, action: "handle.change", target: `page:${current.id}`, meta: { from: current.handle, to: input.handle } });
+      if (current.handle !== null) await noteTurn(tx, input.userId, "address-change");
       await tell?.(row!);
       return { ok: true, page: toPage(row!) };
     });

@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { changeHandle, createPage, createUser, followAddress, followPlan, getPageByUser, heldHandle, noteSubscription, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, PUBLISH_LIMIT, subscriptionOf, type AtTheEdge, type Database, type Made, type Page, type TellEdge } from "@scena/db";
+import { changeHandle, createPage, createUser, followAddress, followPlan, getPageByUser, heldHandle, noteSubscription, publicationOf, publishPage, publishVersionBefore, saveDraft, takePublishTurn, unpublishPage, ADDRESS_LIMIT, PUBLISH_LIMIT, subscriptionOf, type AtTheEdge, type Database, type Made, type Page, type TellEdge } from "@scena/db";
 import { planOf } from "../account/plan.ts";
 import { CARD_HEADERS, OBJECT_CACHE, SCRIPT_SHA256, cardKey, handleKey, pageFiles, pageKey, readPointer } from "@scena/edge/contract";
 import { RUNTIME_SHA256, cardAlt, esc, pageWords, renderPage } from "@scena/renderer";
@@ -854,7 +854,7 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
   /** The address picker's claim as the app makes it (address/choose.ts, address/actions.ts), for the account `userId`, publishing through `q`. */
   const claimsOf = (userId: string, q: PublishingQueries = queriesOf(userId)): AddressQueries => ({
     who: async () => ({ ok: true, account: { id: userId } }), pageOf: (u) => getPageByUser(db, u), published: async (p) => publishedOf(await publicationOf(db, p)),
-    availability: async () => ({ ok: true, state: "free" }), change: (input, tell) => changeHandle(db, input, tell), edge: q.outside,
+    turn: async () => true, availability: async () => ({ ok: true, state: "free" }), change: (input, tell) => changeHandle(db, input, tell), edge: q.outside,
     follow: (u, pageId) => followAddressFor(q, u, pageId),
   });
 
@@ -1030,7 +1030,7 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
   });
 
   /** How many publish turns the account has taken (packages/db, takePublishTurn). */
-  const turnsOf = async (userId: string) => (await db.$client<{ n: number }[]>`select count(*)::int as n from publish_attempts where user_id = ${userId}`)[0]!.n;
+  const turnsOf = async (userId: string) => (await db.$client<{ n: number }[]>`select count(*)::int as n from turns where kind = 'publish' and user_id = ${userId}`)[0]!.n;
   /** The page's HTML live at its address, as R2 has it. */
   const liveHtml = async (userId: string) => { const p = (await getPageByUser(db, userId))!; return mem.files.get(pageKey(p.id, p.publishedRevisionId!))!.body.toString(); };
   /** The ids the page live at its address sends with its beacons, beside its own and its live revision's, which they are to be. */
@@ -1129,7 +1129,7 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     // no turn left: the account's turns taken by publishes elsewhere
     for (let i = await turnsOf(pia.userId); i < PUBLISH_LIMIT.publishes; i++) await takePublishTurn(db, pia.userId);
     await stays(`${handle}-a`, pia.q);
-    await db.$client`delete from publish_attempts where user_id = ${pia.userId}`;
+    await db.$client`delete from turns where kind = 'publish' and user_id = ${pia.userId}`;
     await stays(`${handle}-b`, { ...pia.q, card: async () => { throw new Error("resvg could not parse the SVG"); } });
     await stays(`${handle}-c`, pia.q, () => { stand.fail.r2 = 500; });
     await stays(`${handle}-d`, { ...pia.q, outside: null });
@@ -1197,7 +1197,7 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     // its words true of this too: the page, with each change of address, has been published again
     expect(said("before", { ok: false, reason: "limited" }, `${handle}-m`, Date.now())).toBe("Your page has been published many times in a short while, so nothing was published. Try again in a few minutes.");
     // a turn again: A, rendered at the new address
-    await db.$client`delete from publish_attempts where user_id = ${pia.userId}`;
+    await db.$client`delete from turns where kind = 'publish' and user_id = ${pia.userId}`;
     const back = await versionBeforeFor(pia.q, { from: b });
     const now = (await getPageByUser(db, pia.userId))!;
     expect([back.ok && back.changed, now.publishedRevisionId === a, await turnsOf(pia.userId)]).toEqual([true, false, 1]);
@@ -1215,7 +1215,27 @@ describe.skipIf(!DATABASE_URL)("the publish pipeline with @scena/db's own operat
     const [carries, live] = await carried(pia.userId);
     expect([carries, live[1]]).toEqual([live, b]);
     expect(await versionBeforeFor(pia.q, { from: b })).toMatchObject({ ok: true, changed: true, published: { revision: now.publishedRevisionId } });
-    await db.$client`delete from publish_attempts where user_id = ${pia.userId}`;
+    await db.$client`delete from turns where kind = 'publish' and user_id = ${pia.userId}`;
+  });
+
+  test("a change of address past its limit, of a live page: refused with when the page has one again, nothing told to the edge or uploaded, no publish turn taken, the page live as it was; with a change left and no publish turn, the change goes through and the page stays live as it was", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const handle = `pg-often-${Date.now().toString(36)}`;
+    const pia = await someone(handle);
+    await publishFor(pia.q, { revision: await pia.revision() });
+    // four changes of thirty days ago to the hour, but for a day: the first of them leaves the days tomorrow
+    await db.$client`insert into turns (user_id, kind, taken_at) select ${pia.userId}, 'address-change', now() - interval '696 hours' + n * interval '1 hour' from generate_series(0, ${ADDRESS_LIMIT.changes - 2}) n`;
+    for (let i = await turnsOf(pia.userId); i < PUBLISH_LIMIT.publishes; i++) await takePublishTurn(db, pia.userId);
+    const live = (await getPageByUser(db, pia.userId))!.publishedRevisionId;
+    expect(await addressClaim(claimsOf(pia.userId), { address: `${handle}-m` })).toMatchObject({ ok: true, address: `${handle}-m`, published: { status: "published", revision: live } });
+    await db.$client`delete from turns where kind = 'publish' and user_id = ${pia.userId}`;
+    const [was, seen] = [await getPageByUser(db, pia.userId), stand.seen.length];
+    const refused = await addressClaim(claimsOf(pia.userId), { address: `${handle}-n` });
+    expect(refused).toEqual({ ok: false, reason: "limited", again: expect.any(Date) });
+    const inHours = ((refused as { again: Date }).again.getTime() - Date.now()) / 3_600_000;
+    expect(inHours > 23.9 && inHours <= 24, `${inHours} hours`).toBe(true);
+    expect([await getPageByUser(db, pia.userId), stand.seen.length, await turnsOf(pia.userId)]).toEqual([was, seen, 0]);
+    log.mockRestore();
   });
 
   test("a change of address points the new address at the page and the old one at the new, until the hold's end", async () => {

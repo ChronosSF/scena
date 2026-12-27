@@ -253,7 +253,7 @@ export async function signInChecks({ chrome, origin, stack, google, check, out }
     // no response for the studio's files sets a cookie, whatever the request carries: a live
     // session, and one whose access token has run out
     const studioHtml = await (await fetch(`${origin}/studio`, { headers: { cookie: cookieHeader(adaCookies) } })).text();
-    const files = [...new Set([...studioHtml.matchAll(/(?:src|href)="(\/_next\/static\/[^"]+)"/g)].map((m) => decode(m[1]!)))].concat("/icon.svg");
+    const files = [...new Set([...studioHtml.matchAll(/(?:src|href)="(\/_next\/static\/[^"]+)"/g)].map((m) => decode(m[1]!)))].concat("/icon.svg", "/favicon.ico");
     const stale = sessionIn(adaCookies)!;
     const staleCookie = `${COOKIE.name}=base64-${Buffer.from(JSON.stringify({ ...stale, expires_at: Math.floor(Date.now() / 1000) - 120 })).toString("base64url")}`;
     const fileAnswers = await Promise.all(files.flatMap((f) => [cookieHeader(adaCookies), staleCookie].map(async (cookie) => {

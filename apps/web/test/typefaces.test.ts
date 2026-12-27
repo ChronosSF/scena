@@ -66,4 +66,8 @@ describe("the proxy", () => {
       expect(runs(path), path).toBe(true);
     }
   });
+
+  test("leaves the icon alone at both its addresses, and runs in front of an address that only begins as /favicon.ico does", () => {
+    expect(["/icon.svg", "/favicon.ico", "/favicon.icon", "/favicon.ico/x", "/favicon"].map(runs)).toEqual([false, false, true, true, true]);
+  });
 });

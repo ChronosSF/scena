@@ -116,16 +116,16 @@ export async function adminListChecks({ origin, check, out, sql, admin, flag }: 
   check("that response is the app's \"Page not found\", drawn on the server: 404, its heading and its title in the page as sent, out of search indexes, and Next.js's error shell nowhere in it",
     drawn.status === "404 Not Found" && /<h1[^>]*>Page not found<\/h1>/.test(drawn.body) && /<title>Page not found /.test(drawn.body) && drawn.body.includes('<meta name="robots" content="noindex"/>') && !drawn.body.includes("__next_error__"), { status: drawn.status });
 
-  // the header the proxy says it with, sent by whoever asks: it says nothing, at a page, at a file the
+  // the header the proxy says it with, sent by whoever asks: it says nothing, at a page, at the files the
   // proxy is not in front of, and at /admin for the admin
   const word = { "x-scena-not-for-them": "1" }, unheard: Record<string, unknown> = {};
-  for (const address of ["terms", "icon.svg", `fonts/${THEME_LATIN}`]) {
+  for (const address of ["terms", "icon.svg", "favicon.ico", `fonts/${THEME_LATIN}`]) {
     const [plain, sent] = await Promise.all([{}, word].map(async (headers) => constant(await whole(`${origin}/${address}`, { headers }), address)));
     if (plain!.status !== "200 OK" || JSON.stringify(plain) !== JSON.stringify(sent)) unheard[address] = [plain!.status, sent!.status];
   }
   const asAdmin = await whole(`${origin}/admin`, { headers: { cookie, ...word } });
   if (asAdmin.status !== "200 OK" || !asAdmin.body.includes('data-ui="admin"')) unheard.admin = asAdmin.status;
-  check("a request that arrives with the proxy's own word on it is answered as one without: a page and two files the same, whole, and /admin open to the admin", Object.keys(unheard).length === 0, unheard);
+  check("a request that arrives with the proxy's own word on it is answered as one without: a page and three files the same, whole, and /admin open to the admin", Object.keys(unheard).length === 0, unheard);
 
   // ── twenty pages in each list: no line under either ───────────────────────────────────────────
   /** How many pages each list holds, by the database. */

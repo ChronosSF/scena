@@ -1,5 +1,5 @@
-// The database, for the profile a sign-in makes and the pages that read it. Server code only,
-// and not proxy.ts, which runs in front of every request and needs no database.
+// The database, for the profile a sign-in makes and the pages that read it. Server code only.
+// proxy.ts, which runs in front of every request, reaches it at /admin alone, and loads it there.
 
 import "server-only";
 import { connect, createUser, getPageByUser, getUser, subscriptionOf, type Database } from "@scena/db";

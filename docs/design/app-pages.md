@@ -284,7 +284,7 @@ words, to the letter (`onboard/messages.ts`), with the sheet's example addresses
 Sheet R, approved by the founder on 7 December 2026 ([ADR 0016](../adr/0016-abuse-controls.md)):
 two sections above Activation, each a hairline, its heading and, when it lists any, a tally in
 `--ui-text-3` ("2 pages"); with none, one line in the same style ("No page is reported.", "No page
-is taken down.").
+is taken down."). Cut by sheet AM, approved by the founder on 26 December 2026 (issue 116).
 
 <img src="app-admin-reports-light.png" alt="/admin with a page reported and a page taken down, as approved" width="560">
 <img src="app-admin-reports-dark.png" alt="The same, dark" width="560">
@@ -300,7 +300,12 @@ is taken down.").
   or a scam" already for a report of phishing), "Take down" (the danger button, dimmed as a button
   that is off is until a reason is chosen) and "Dismiss" (ghost). The row's controls are the tool's
   28 px and 13 px where the pointer is fine; a phone or a touch screen keeps the page's 44 px.
-- **Taken down**: each page taken down, the latest first: "7 December, 03:10, by the nightly check"
+- **More than twenty**: each section shows its latest 20, and under them, 20 px below as the section's
+  parts are, one line: "Showing the latest 20 of 213." in the tally's style, and at its end "Show 20
+  more", the outline button at the row's controls' height ("Show 13 more" when 13 are left); on a phone
+  with no room for both, the button under the words. The next come under those shown and the page stays
+  where it is; with all of them shown the line goes. The tally is the whole list's.
+- **Taken down**: each page taken down, the latest first: "7 December, 03:10 UTC, by the nightly check"
   or "…, by you"; why ("A link is on Google's list of unsafe sites." with the link's name and
   address, or the reason) and what follows; for the admin's own, "Allow publishing again" (outline).
 - **The buttons**: one press, no confirmation; forms that post, with JavaScript or without. "Take

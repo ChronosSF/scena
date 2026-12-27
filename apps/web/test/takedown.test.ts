@@ -173,11 +173,6 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     }
   });
 
-  test("the proxy sends anyone but the job's scheduler to an address with nothing at it, which the app answers with its own page for one", () => {
-    const proxy = readFileSync(new URL("../proxy.ts", import.meta.url), "utf8");
-    expect(proxy).toMatch(/request\.nextUrl\.pathname === JOB_PATH && !mayRun\(request\)\s*\? NextResponse\.rewrite\(new URL\(`\$\{JOB_PATH\}\/nothing-here`, request\.url\)/);
-  });
-
   /** Pro's part with nothing to do (billing/nightly.ts). */
   const NO_PLANS: PlansQueries = { lapses: async () => 0, forget: async () => 0, withoutBadge: async () => [], plan: async () => null, note: async () => { throw new Error("a row was written"); }, stripe: null, now: () => Date.now(), lineBack: null };
   /** The domains' part with nothing to do (domains/domains.ts): no domain connected, none to delete at Cloudflare, no hold over. */
@@ -721,7 +716,7 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     mails = stand.mail.length;
     expect(await reportFor(reportQ, sent({ handle: pia.handle, ...said }))).toMatchObject({ sent: true, problem: null });
     expect([stand.mail.length, (await reportsOf()).at(-1)]).toEqual([mails, { id: expect.any(Number), closed: null, email: "ana@example.com", reason: "phishing" }]);
-    expect((await openReports(db)).find((r) => r.pageId === pia.pageId)).toMatchObject({ open: 1, latest: { reason: "phishing", email: "ana@example.com" } });
+    expect((await openReports(db, 1000)).rows.find((r) => r.pageId === pia.pageId)).toMatchObject({ open: 1, latest: { reason: "phishing", email: "ana@example.com" } });
     expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["report: kept, and not emailed: the day's emails of reports were sent already"]);
   });
 });

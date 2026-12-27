@@ -141,11 +141,12 @@ export function dayOf(at: number, now: number, timeZone?: string): string {
 
 /**
  * A moment with its day, as dayOf says the day: "24 November, 14:02", or "24 November 2025, 14:02"
- * in a year other than this one. The one way the studio's host writes a moment
- * (publishing/messages.ts says when a page was published with it).
+ * in a year other than this one; in the person's own time zone, or in `timeZone`. The one way the
+ * studio's host writes a moment (publishing/messages.ts says when a page was published with it, and
+ * /admin when one was taken down, in UTC).
  */
-export function dayAndTime(at: number, now: number): string {
-  return `${dayOf(at, now)}, ${timeOf(new Date(at))}`;
+export function dayAndTime(at: number, now: number, timeZone?: string): string {
+  return `${dayOf(at, now, timeZone)}, ${timeOf(new Date(at), timeZone)}`;
 }
 
 /** A moment as the question says it: "today, 10:41", or as dayAndTime says it on any other day. */

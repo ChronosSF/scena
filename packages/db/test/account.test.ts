@@ -194,7 +194,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     expect(await everythingOf(bob.user.id, bob.pageId)).toEqual(bobBefore);
     expect(await db.select().from(auditLog).where(eq(auditLog.userId, admin.user.id)).orderBy(auditLog.id)).toEqual(adminBefore);
     // the admin's "Taken down" no longer lists it: its hold went with the page
-    expect((await pagesTakenDown(db)).map((d) => d.pageId)).not.toContain(pia.pageId);
+    expect((await pagesTakenDown(db, 1000)).rows.map((d) => d.pageId)).not.toContain(pia.pageId);
 
     // asked again (a stop after it, or two at once): nothing written, nothing told
     const once = await everythingOf(pia.user.id, pia.pageId);

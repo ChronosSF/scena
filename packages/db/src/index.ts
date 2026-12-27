@@ -10,6 +10,7 @@ export { createUser, getUser, noteSeen, type NewUser, type User } from "./users.
 export { changeHandle, createPage, getPageByHandle, getPageById, getPageByUser, handleAvailability, saveDraft, type AtTheEdge, type ListedLink, type Page, type PageStatus, type TakeDownReason, type TakenDownAt, type TellEdge } from "./pages.ts";
 export { allowPublishing, filesToRemove, followAddress, followPlan, followRenderer, livePages, liveRevisions, notARevision, noteFileRemoved, noteLinksChecked, pagesAstray, pagesTakenDown, pagesToCheck, pagesWithoutBadge, publicationOf, publishPage, publishVersionBefore, takePageDown, unpublishPage, REPLACED_KEPT_MINUTES, type LiveRevision, type Made, type Publication, type Published, type Rendered, type Revision, type TakeDown } from "./revisions.ts";
 export { dismissReports, fileReport, openReports, REPORT_TEXT_MAX, type ReportReason, type Reported } from "./reports.ts";
+export type { Latest } from "./latest.ts";
 export { ADDRESS_LIMIT, forgetTurns, PUBLISH_LIMIT, REPORT_LIMIT, takeCheckTurn, takePublishTurn } from "./limits.ts";
 export { writeAudit, type AuditEntry } from "./audit.ts";
 export { accountExport, accountsBeingDeleted, accountToDelete, deleteAccount, endHolds, forgetAccount, type AccountExport, type Deleted, type ToDelete } from "./account.ts";

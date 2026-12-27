@@ -6,10 +6,11 @@
 // the reason, their words and, while the report is open, the email address they gave.
 // docs/adr/0016-abuse-controls.md
 
-import { and, desc, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, lte, max, or, sql } from "drizzle-orm";
 import { isHandle } from "@scena/scene";
 import { writeAudit } from "./audit.ts";
 import type { Database } from "./client.ts";
+import { latestOf, WHOLE, type Latest } from "./latest.ts";
 import { REPORT_LIMIT } from "./limits.ts";
 import { notFound } from "./pages.ts";
 import { isUuid, refuse, type Result } from "./result.ts";
@@ -113,15 +114,15 @@ export async function dismissReports(db: Database, input: { pageId: string; admi
   });
 }
 
-/** The pages with open reports, the most recently reported first, each with the latest of them (/admin's "Reports"). */
-export async function openReports(db: Pick<Database, "select">): Promise<Reported[]> {
+/** The pages with open reports, the most recently reported first, `limit` of them at most, each with the latest of its reports (/admin's "Reports"); and how many such pages there are. */
+export async function openReports(db: Pick<Database, "select">, limit: number): Promise<Latest<Reported>> {
+  // a page a row: its latest report, and how many are open
+  const latest = db.select({ id: max(reports.id).as("latest"), open: sql<number>`count(*)`.mapWith(Number).as("open"), whole: WHOLE.as("whole") }).from(reports)
+    .where(isNull(reports.closedAt)).groupBy(reports.pageId).orderBy(desc(max(reports.id))).limit(limit).as("listed");
   const rows = await db.select({
     report: { id: reports.id, reason: reports.reason, text: reports.text, email: reports.email, at: reports.reportedAt },
-    pageId: reports.pageId, handle: pages.handle, live: sql<boolean>`${pages.publishedRevisionId} is not null`,
-    open: sql<number>`count(*) over (partition by ${reports.pageId})`.mapWith(Number),
-  }).from(reports).innerJoin(pages, eq(pages.id, reports.pageId)).where(isNull(reports.closedAt)).orderBy(desc(reports.id));
-  const seen = new Map<string, Reported>();
+    pageId: reports.pageId, handle: pages.handle, live: sql<boolean>`${pages.publishedRevisionId} is not null`, open: latest.open, whole: latest.whole,
+  }).from(latest).innerJoin(reports, eq(reports.id, latest.id)).innerJoin(pages, eq(pages.id, reports.pageId)).orderBy(desc(reports.id));
   // a page once published keeps its address (handles.ts), and only a page published can be reported
-  for (const r of rows) if (!seen.has(r.pageId)) seen.set(r.pageId, { pageId: r.pageId, handle: r.handle!, live: r.live, open: r.open, latest: r.report });
-  return [...seen.values()];
+  return latestOf(rows, (r) => ({ pageId: r.pageId, handle: r.handle!, live: r.live, open: r.open, latest: r.report }));
 }

@@ -369,8 +369,8 @@ the preview only, never to the export.
       `--ui-text-2`); free, already yours, and still yours until a day in the person's own time
       zone (a check, the icon in `--ui-ok`: `.field-msg.ok`); against the rule (the rule's own
       sentence), kept for the site, and taken (the alert, in `--ui-danger`, the field's border
-      too); not signed in any more, and could not be checked just now (the warning triangle, in
-      `--ui-warn`). An address that cannot be taken is followed by "These are free:" and up to
+      too); not signed in any more, could not be checked just now, and, since issue 115, too many
+      checks or changes for now (the warning triangle, in `--ui-warn`). An address that cannot be taken is followed by "These are free:" and up to
       three free ones as the theme's buttons at 24 px (`--ui-h-control` set on their row); one
       pressed fills the field and asks at once.
     - The primary button works only while the line says the address can be taken, and not

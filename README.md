@@ -89,7 +89,7 @@ How the studio came to run in two apps: [docs/adr/0004-one-studio-two-apps.md](d
 The database package, its schema and why: [docs/adr/0005-database-package.md](docs/adr/0005-database-package.md).
 Sign-in, the session cookie, the local stack, and what a hosted Supabase project will need: [docs/adr/0006-sign-in.md](docs/adr/0006-sign-in.md).
 Saving the draft to the account, two tabs, and which draft opens: [docs/adr/0007-server-autosave.md](docs/adr/0007-server-autosave.md).
-Who may take a page's address, the 30-day hold, the 90-day release, and the picker: [docs/adr/0008-handles.md](docs/adr/0008-handles.md).
+Who may take a page's address, the 30-day hold, the 90-day release, the picker, and how often an address may be changed and checked: [docs/adr/0008-handles.md](docs/adr/0008-handles.md).
 The edge Worker, the contract the pipeline writes to, and what a deploy needs: [docs/adr/0013-edge-worker.md](docs/adr/0013-edge-worker.md).
 The publish pipeline, its order and each place it can stop, the wire, the rate limit, and what a first real publish needs, and the live pages rendered again when the renderer changes: [docs/adr/0014-publish-pipeline.md](docs/adr/0014-publish-pipeline.md).
 The link preview image, its fonts, how its text is fitted, its address and its tags: [docs/adr/0015-link-preview-image.md](docs/adr/0015-link-preview-image.md).

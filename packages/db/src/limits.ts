@@ -10,6 +10,12 @@
 // was.
 // docs/adr/0014-publish-pipeline.md
 //
+// How often an account's page may change its address, and how many addresses the picker may ask about
+// for it. docs/adr/0008-handles.md
+//
+// The three are counted in one way: each turn an account takes is a row (`turns`), and one is refused
+// while as many as its limit are in the window before it (turnAgainAt).
+//
 // And how many reports of a published page are kept open, and how many reports a day are emailed
 // (reports.ts), against a flood of them: the report page asks no one to sign in, and keeps nothing
 // of a visitor to count them by. docs/adr/0016-abuse-controls.md
@@ -17,7 +23,7 @@
 import { and, count, eq, lt, sql } from "drizzle-orm";
 import type { Database } from "./client.ts";
 import { brokenReference, isUuid } from "./result.ts";
-import { publishAttempts } from "./schema.ts";
+import { turns } from "./schema.ts";
 
 /**
  * At most `publishes` in any `minutes`, per account. A person publishes once, sees the page,
@@ -29,6 +35,19 @@ import { publishAttempts } from "./schema.ts";
  * spend everyone's.
  */
 export const PUBLISH_LIMIT = { publishes: 10, minutes: 10 } as const;
+
+/**
+ * At most `changes` of a page's address in any `days`, and at most `checks` of an address in any
+ * `minutes`, per account (approved by the founder on 26 December 2026).
+ *
+ * - **Five changes in thirty days.** A person fixing a typo, or settling on a name, uses two or
+ *   three. A first address is no change, nor is a claim of the address the page has; going back to
+ *   the one it left is, since back and forth is how one page keeps two addresses.
+ * - **Sixty checks in ten minutes.** Someone choosing with care makes twenty to forty, one each time
+ *   their keys stop. Every check counts, one against the handle rule too: the free addresses near it
+ *   that it answers with are read for it, and are part of the one check.
+ */
+export const ADDRESS_LIMIT = { changes: 5, days: 30, checks: 60, minutes: 10 } as const;
 
 /**
  * At most `open` open reports of one page are kept, and at most `emails` reports in any `hours`,
@@ -50,30 +69,66 @@ export const PUBLISH_LIMIT = { publishes: 10, minutes: 10 } as const;
  */
 export const REPORT_LIMIT = { open: 5, emails: 20, hours: 24 } as const;
 
-// The first of the two numbers that name an account's publish lock (the second is its id's hash),
-// apart from the handles' (pages.ts, HANDLE_LOCKS) and from everything else in the database.
-const PUBLISH_LOCKS = 0x7075626c; // "publ"
+type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
+type Kind = (typeof turns.$inferSelect)["kind"];
+
+const LIMITS: Record<Kind, { most: number; minutes: number }> = {
+  publish: { most: PUBLISH_LIMIT.publishes, minutes: PUBLISH_LIMIT.minutes },
+  "address-change": { most: ADDRESS_LIMIT.changes, minutes: ADDRESS_LIMIT.days * 24 * 60 },
+  "address-check": { most: ADDRESS_LIMIT.checks, minutes: ADDRESS_LIMIT.minutes },
+};
+// in minutes, a length of time the same in every time zone, where Postgres's days are the calendar's
+const windowOf = (kind: Kind) => sql`make_interval(mins => ${LIMITS[kind].minutes}::int)`;
+/** The turns of a kind that count no more. */
+const past = (kind: Kind) => and(eq(turns.kind, kind), lt(turns.at, sql`now() - ${windowOf(kind)}`));
+
+// The first of the two numbers that name an account's lock on its turns of a kind (the second is the
+// hash of the two), apart from the handles' (pages.ts, HANDLE_LOCKS) and from everything else in the
+// database.
+const TURN_LOCKS = 0x7475726e; // "turn"
 
 /**
- * Notes a publish of the account's, when it may publish now, and answers whether it may. The
- * account's publishes are counted and noted one at a time (an advisory lock on the account), so
- * two at once cannot both take the last one. Its attempts older than the window go as this one
- * is noted. An account that does not exist may not.
+ * Null while the account has a turn of the kind left, and otherwise when it has one again: when the
+ * oldest that counts leaves the window. The account's turns of a kind are counted and noted one at a
+ * time (an advisory lock, held until the caller's transaction ends), so that two at once cannot both
+ * take the last one: a turn is noted (noteTurn) in the transaction that asked here. Its turns of the
+ * kind that are older than the window go.
  */
-export async function takePublishTurn(db: Database, userId: string): Promise<boolean> {
+export async function turnAgainAt(tx: Tx, userId: string, kind: Kind): Promise<Date | null> {
+  await tx.execute(sql`select pg_advisory_xact_lock(${TURN_LOCKS}, hashtext(${`${kind} ${userId}`}))`);
+  await tx.delete(turns).where(and(eq(turns.userId, userId), past(kind)));
+  const [had] = await tx.select({ n: count(), again: sql`min(${turns.at}) + ${windowOf(kind)}`.mapWith(turns.at) }).from(turns)
+    .where(and(eq(turns.userId, userId), eq(turns.kind, kind)));
+  return had!.n >= LIMITS[kind].most ? had!.again : null;
+}
+
+/** Notes a turn of the account's, once turnAgainAt has said that it has one, in the same transaction. */
+export async function noteTurn(tx: Tx, userId: string, kind: Kind): Promise<void> {
+  await tx.insert(turns).values({ userId, kind });
+}
+
+/** Takes a turn of the kind, noted at once whatever comes of what it is for, and answers whether there was one. An account that does not exist has none. */
+async function takeTurn(db: Database, userId: string, kind: Kind): Promise<boolean> {
   if (!isUuid(userId)) return false;
   try {
     return await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(${PUBLISH_LOCKS}, hashtext(${userId}))`);
-      const since = sql`now() - make_interval(mins => ${PUBLISH_LIMIT.minutes}::int)`;
-      await tx.delete(publishAttempts).where(and(eq(publishAttempts.userId, userId), lt(publishAttempts.at, since)));
-      const [had] = await tx.select({ n: count() }).from(publishAttempts).where(eq(publishAttempts.userId, userId));
-      if (had!.n >= PUBLISH_LIMIT.publishes) return false;
-      await tx.insert(publishAttempts).values({ userId });
+      if (await turnAgainAt(tx, userId, kind)) return false;
+      await noteTurn(tx, userId, kind);
       return true;
     });
   } catch (e) {
     if (brokenReference(e)) return false;
     throw e;
   }
+}
+
+/** Notes a publish of the account's, when it may publish now, and answers whether it may. */
+export const takePublishTurn = (db: Database, userId: string): Promise<boolean> => takeTurn(db, userId, "publish");
+
+/** Notes a check of an address for the account, when it may ask now, and answers whether it may. */
+export const takeCheckTurn = (db: Database, userId: string): Promise<boolean> => takeTurn(db, userId, "address-check");
+
+/** Removes the turns that count no more, of accounts that have taken none of their kind since (the nightly job). */
+export async function forgetTurns(db: Database): Promise<void> {
+  for (const kind of Object.keys(LIMITS) as Kind[]) await db.delete(turns).where(past(kind));
 }

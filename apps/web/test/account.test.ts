@@ -9,7 +9,7 @@
 // the browser's in tools/account-checks.ts.
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, answerQuestion, changeHandle, claimEmail, claimQuestion, createPage, createUser, deleteAccount, emailSent, endHolds, fileReport, followAddress, followPlan, forgetAccount, forgetSubscription, getPageByUser, getUser, joinList, notePublished, noteSeen, noteStep, noteSubscription, OTHERS, subscriptionOf, publicationOf, publishPage, publishVersionBefore, questionSent, saveDraft, setDayCounts, stopEmails, takePageDown, takePublishTurn, unpublishPage, writeAudit, type AccountExport, type Database, type Deleted, type TellEdge, type ToDelete } from "@scena/db";
+import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, answerQuestion, changeHandle, claimEmail, claimQuestion, createPage, createUser, deleteAccount, emailSent, endHolds, fileReport, followAddress, followPlan, forgetAccount, forgetSubscription, forgetTurns, getPageByUser, getUser, joinList, notePublished, noteSeen, noteStep, noteSubscription, OTHERS, subscriptionOf, publicationOf, publishPage, publishVersionBefore, questionSent, saveDraft, setDayCounts, stopEmails, takePageDown, takePublishTurn, unpublishPage, writeAudit, type AccountExport, type Database, type Deleted, type TellEdge, type ToDelete } from "@scena/db";
 import { planOf } from "../account/plan.ts";
 import { cardKey, handleKey, hostKey, pageFiles, pageKey } from "@scena/edge/contract";
 import { HANDLE_HOLD_DAYS } from "@scena/scene";
@@ -548,7 +548,7 @@ describe("the deletion's order and each place it can stop (account/delete.ts), w
 });
 
 describe("the nightly job's part (account/delete.ts, finishDeletions)", () => {
-  test("every account marked deleted has its sign-in, then its row, removed while there is time; one that fails waits for the next night; the holds that are over go", async () => {
+  test("every account marked deleted has its sign-in, then its row, removed while there is time; one that fails waits for the next night; the holds that are over go, and the turns that count no more", async () => {
     const done: string[] = [];
     const ids = [USER, PAGE, OTHER];
     let clock = 0;
@@ -557,10 +557,11 @@ describe("the nightly job's part (account/delete.ts, finishDeletions)", () => {
       removeSignIn: async (id) => { clock++; if (id === PAGE) throw new Error("Supabase Auth answered 503"); done.push(`sign-in ${id}`); },
       forgetAccount: async (id) => { done.push(`row ${id}`); return true; },
       endHolds: async () => 2,
+      forgetTurns: async () => { done.push("turns"); },
     };
     const log = quiet();
     expect(await finishDeletions(q, () => true)).toEqual({ finished: 2, waiting: 1, holdsEnded: 2 });
-    expect(done).toEqual([`sign-in ${USER}`, `row ${USER}`, `sign-in ${OTHER}`, `row ${OTHER}`]);
+    expect(done).toEqual([`sign-in ${USER}`, `row ${USER}`, `sign-in ${OTHER}`, `row ${OTHER}`, "turns"]);
     expect(String(log.mock.calls[0]?.[0])).toBe(`account: the deleted account ${PAGE} is not removed yet, and the nightly job tries again: Supabase Auth answered 503`);
     // out of time after the first: the rest wait
     clock = 0;
@@ -684,9 +685,8 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
       "page_revisions.html_sha256": "the hash of the file a version was published as: the app's check of the file",
       "page_revisions.card": "which version's picture a version's page names: the app's own bookkeeping",
       "replaced_files.revision_id": "a version whose file the app is about to remove, having rendered the page again: the app's own bookkeeping", "replaced_files.replaced_at": "as replaced_files.revision_id",
-      "publish_attempts.id": "a publish set going, kept ten minutes for the rate limit and then removed: the activity has every publish",
-      "publish_attempts.user_id": "as publish_attempts.id",
-      "publish_attempts.attempted_at": "as publish_attempts.id",
+      "turns.id": "a publish, a change of address or a check of one, counted for its limit and removed once it counts no more, that night at the latest: the activity has every publish and every change, and a check's row says when alone, not which address",
+      "turns.user_id": "as turns.id", "turns.kind": "as turns.id", "turns.taken_at": "as turns.id",
       "reports.id": "a visitor's report of the page: theirs, not the owner's",
       "reports.page_id": "as reports.id", "reports.reason": "as reports.id", "reports.text": "a reporter's words about the page, which are not the owner's",
       "reports.email": "a reporter's address, which is not the owner's", "reports.reported_at": "as reports.id", "reports.closed_at": "as reports.id", "reports.closed_as": "as reports.id",
@@ -896,7 +896,7 @@ describe.skipIf(!DATABASE_URL)("the export and the deletion with @scena/db's own
     expect([await getUser(db, signIn.userId), (await accountToDelete(db, signIn.userId))?.marked, await accountsBeingDeleted(db)]).toEqual([null, true, expect.arrayContaining([signIn.userId])]);
     expect((await createUser(db, { id: randomUUID(), email: signIn.email })).ok).toBe(true);
     auth.fail = false;
-    const finishing: FinishingQueries = { removeSignIn: queries(signIn.userId).removeSignIn, forgetAccount: (id) => forgetAccount(db, id), beingDeleted: () => accountsBeingDeleted(db), endHolds: () => endHolds(db) };
+    const finishing: FinishingQueries = { removeSignIn: queries(signIn.userId).removeSignIn, forgetAccount: (id) => forgetAccount(db, id), beingDeleted: () => accountsBeingDeleted(db), endHolds: () => endHolds(db), forgetTurns: () => forgetTurns(db) };
     expect((await finishDeletions(finishing, () => true)).finished).toBeGreaterThanOrEqual(1);
     expect([await accountToDelete(db, signIn.userId), auth.removed.includes(signIn.userId)]).toEqual([null, true]);
     expect(log.mock.calls.length).toBeGreaterThanOrEqual(3);

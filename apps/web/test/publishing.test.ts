@@ -187,7 +187,7 @@ describe("what every other answer says of it", () => {
     expect(asked).toEqual([]);
     const claimQueries: AddressQueries = {
       who: async () => ({ ok: true, account: { id: USER } }), pageOf: async () => livePage(),
-      published,
+      published, turn: async () => true,
       availability: async () => ({ ok: true, state: "free" }),
       change: async () => { asked.push("change"); return { ok: true, page: livePage({ handle: "pia-m", draftRevision: 4 }) }; },
       edge: null,

@@ -9,8 +9,9 @@
   Postgres. Part 2 (Decisions 9 to 15): the picker, the web app's server actions, the
   inspector's address row, and a last-seen time on the account, so that signing in counts
   against the release. Not part of either: the redirect itself (the Worker's, milestone M2), a
-  list of offensive terms, a limit on how often the live check is asked, and what a deleted
-  account's page does with its address (issue 27).
+  list of offensive terms, a limit on how often the live check is asked (added by
+  [issue 115](https://github.com/ChronosSF/scena/issues/115), 26 December 2026, with one on changes of
+  address: "What issue 115 adds"), and what a deleted account's page does with its address (issue 27).
 
 ## Context
 
@@ -48,8 +49,9 @@ After a change from A to B, A stays the page's for `HANDLE_HOLD_DAYS` (30) from
 **Every left address is held, published or not**: one rule, no status read. Only the latest
 previous handle is held, because the row keeps one; a newer change frees the one before at once.
 After the 30 days A is anyone's, whatever `previous_handle` still says. **No limit on how often
-an address changes.** `heldHandle(page, at)` is the one statement of the rule: the previous
-handle a page holds at a moment, and until when. M2's publish step reads it to write the redirect.
+an address changes**, *until issue 115*: five changes in any 30 days (below).
+`heldHandle(page, at)` is the one statement of the rule: the previous handle a page holds at a
+moment, and until when. M2's publish step reads it to write the redirect.
 
 ## Decision 5: an address nobody used is released after 90 days, at the next claim
 
@@ -140,7 +142,8 @@ drafts.
   reserved or taken. A refusal comes with up to three free addresses near it, each checked in the
   same call: what was typed made into an address, the name on the page as one and run together,
   then the typed one with "-draws", "-studio", "-art", "-2" or "-3". At most six are asked about
-  in one call, in turn, until three are free.
+  in one call, in turn, until three are free. *Since issue 115* an account has 60 checks in any ten
+  minutes (below).
 - **The claim** answers where the page is now, the draft revision the change moved it to, and
   what the address it left does now (`heldHandle`); `changeHandle`'s own refusal otherwise,
   whatever the check said. With no page in the account it answers `no-page`.
@@ -319,8 +322,9 @@ made a test or a check fail. The pull request lists them.
 
 ## Costs and risks
 
-- **A person can keep two handles** by moving back and forth before each hold ends, since
-  changes are not limited. One address and one held handle at a time, never more. *Since item 8b*
+- **A person can keep two handles** by moving back and forth before each hold ends: once a month
+  is enough, which the limit on changes (issue 115, below) leaves room for. One address and one held
+  handle at a time, never more. *Since item 8b*
   ([ADR 0015](0015-link-preview-image.md), "What item 8b adds") a change of address of a published
   page renders the live page again at the new address, and that render takes a publish turn; the
   change itself still goes through with none left, and back at an address the page held, the
@@ -332,8 +336,8 @@ made a test or a check fail. The pull request lists them.
 - **The owner of a released page is not told.** They find their page without an address and the
   handle in their draft taken. The page was never published, so nothing public breaks.
 - **The live check tells whether an unpublished page has a handle**, and one check of an address
-  that cannot be taken asks about up to six more (Decision 10). Nothing limits how often it is
-  asked yet (Open questions).
+  that cannot be taken asks about up to six more (Decision 10). *Since issue 115* an account asks
+  60 times in ten minutes at most (below).
 - A claim locks, briefly, every page that ever left its handle, expired holds included.
 - **Another device that is open during a change of address is told "Changed elsewhere"** when it
   is looked at again: the server's answer cannot say that the revision moved by the address
@@ -349,15 +353,121 @@ made a test or a check fail. The pull request lists them.
 - **A page with no address still carries its draft's handle** in the page data it exports and in
   the badge's link (`?from=`); the files are named "page".
 
+## What issue 115 adds: two limits for an account, on changes of address and on the live check
+
+26 December 2026. The two costs above that had no limit, and the two questions below that asked for one.
+
+**Approved by the founder on 26 December 2026**, the numbers and the two sentences, the only new words:
+
+| | At most, for an account | At the limit, the picker's line says |
+|---|---|---|
+| Changes of address | 5 in any 30 days | "Your page's address has been changed many times lately, so it was not changed. You can change it again on 14 January." |
+| Checks of an address | 60 in any 10 minutes | "Many addresses have been checked in a short while, so this one was not. Try again in a few minutes." |
+
+**The day is the first whole one on which a change is sure to go through.** The limit lifts at the hour the
+oldest change that counts was made, 30 days on, so the day it lifts on would still refuse until that hour: the
+day named is the one after it, or that day itself when it lifts at its midnight exactly (`wholeDayFrom` in
+`address/messages.ts`, the one place that says so). It is a day where the person is, by the clock that `day`
+writes it with beside the hold's, so the two cannot disagree; and with its year, as `day` always writes one:
+"14 January 2027". The hold keeps naming the day it ends, since it says until when, not from when.
+`ADDRESS_LIMIT` in `packages/db`, `limits.ts`, has the numbers. **Why these:** a person fixing a typo, or
+settling on a name, uses two or three changes; one choosing with care makes 20 to 40 checks, one each time
+their keys stop for 400 ms. Each has room to spare, and a script has little.
+
+### One way of counting, for these and for publishes
+
+The publish limit ([ADR 0014](0014-publish-pipeline.md), Decision 8) counted an account's rows in a window,
+one at a time, under a lock. That is now what all three limits do. **One table, `turns`** (migration
+`0024_turns.sql`: the account, which of the three kinds, when) in place of `publish_attempts`; and two
+functions, `turnAgainAt`, which locks the account's turns of a kind, counts them and answers null or when
+there is one again, and `noteTurn`, which adds one. A publish and a check take a turn in a transaction of
+its own; a change of address calls the two in the transaction that makes the change.
+
+- *Not a table for each limit*: the same three columns, lock, count and tidying, three times.
+- *Not `publish_attempts` with a kind added*: its name would say what most of its rows are not. drizzle-kit
+  0.31.11 fails on renaming a table whose identity sequence changes its name with it, so the migration drops
+  the old one and makes the new: what is lost is ten minutes of publishes, once, and nothing is deployed.
+- *Not the audit log for changes*, though it has each with its time: it is the record of what was done, not a
+  counter, and every account would start with its past changes counted. They start with none.
+- *Not a count in one row an account*: a count that starts again every ten minutes lets twice the number
+  through around the moment it does, and has no oldest change to name a day by.
+
+**What a check costs.** Before: who is asking (Supabase Auth, and the profile's read), then one to three
+reads for the address and as many for each one near it. Now one transaction more in front of those, of four
+statements: the lock, the old turns removed, the count, the new turn. Measured here with 120,000 turns in the
+table (2,000 accounts at their limit, 12 MB): 8 ms, nearly all of it the commit's write to disk. A refused
+check reads no address and writes nothing: 1.3 ms. The count reads the account's own rows, 60 at most, by
+their index.
+
+**How old turns go.** As before, an account's turns of a kind that are past the window are removed as it takes
+its next. Its last ones stayed for as long as it took no other; the nightly job now removes those
+(`forgetTurns`, with the holds that are over: [ADR 0017](0017-legal-and-privacy.md), Decision 12), so that
+when somebody last looked for an address is not kept for good.
+
+### What counts
+
+- **A change**: a claim that moves the page from one address to another, counted in the transaction that makes
+  it, so that two at once cannot both take the last one and one that is undone is not counted. **Going back to
+  the address the page holds counts**: back and forth is what the issue is about. A first address does not
+  (Decision 3), nor a claim of the address the page has, nor a refused one.
+- **The limit is asked before the address is looked at.** Past it, a claim of a free address, of a taken one and
+  of a word in the reserved table answer the same, so it says nothing of who has what.
+- **A check**: every one that is asked for the account, before its address is looked at, **one against the
+  handle rule too**: it is answered with free ones near it, up to six of them read, so it is no cheaper than
+  another. Those are part of the one check. A refused check is not counted, so the limit ends by itself as the
+  oldest leave the ten minutes.
+- **A claim is no check**, takes none of the 60 and goes through with none left. The picker's button is as it
+  was, on only while the line says the address can be taken (Decision 13): an address whose check was refused
+  waits for a check that is answered.
+- **The picker asks nothing by itself at the limit.** A check that got no answer is asked again after a wait
+  (Decision 15); one that was refused got its answer, and is asked again when something is typed.
+- **Nobody signed out is counted or answered**: who is asking is read first, from the session, and with none
+  both answer "signed out" before the database is asked anything (Decision 10). Without a session cookie
+  Supabase Auth is not asked either. So there is no limit for a browser that is not signed in, as the issue
+  asks where it could ask at all.
+
+### A page that is live: which limit first
+
+The change's own limit first, inside its transaction: refused there, nothing has changed, nothing is rendered,
+and no publish turn is taken. Then, once the change has gone through, the render at the new address takes a
+publish turn, as before ([ADR 0014](0014-publish-pipeline.md), Decision 8): with none left the person reads
+that the change was made, as with one, and the page stays live as it was, the address it left leading to the
+new one, until the nightly job renders it there.
+
+### What it costs, and what is still open
+
+- **It does not stop the slow trick**: a page moved back and forth about once a month, before each hold ends,
+  keeps two addresses with one change in 30 days. The founder was told, and accepted it on 26 December 2026.
+- **The claim still answers what the check does, of a taken address**: a script can claim where it would have
+  asked, and a refusal is not counted. Every free address it meets is taken, one of the five changes, and past
+  those nothing is answered; but a list of taken ones is not limited. It learns what the check tells, that a
+  handle is some page's, published or not.
+- **The day named can be up to a day later than the change could be made**: someone who tries again on the day
+  before it, after the hour the oldest was made, gets through.
+- **A limit is an account's**: a second account has its own.
+- **Lowering a number later** would leave accounts over the new one, and the day named would then follow the oldest
+  change, sooner than the true one, until they are under it.
+
+### Checks
+
+`packages/db/test/db.test.ts`, on Postgres: what is counted and what is not, two changes at once for the last
+one, the window's edges to the minute and to seconds, the moment the oldest leaves, that nothing is changed or said
+past the limit, 65 checks at once, and the nightly removal. `apps/web/test/address.test.ts`: the turn before the
+address, the sentences to the letter, the day in three time zones, the first whole day from an afternoon, from a
+midnight, across a year's end and a change of the clocks, and the picker asking once in ten minutes at the limit. `apps/web/test/pipeline.test.ts`: a live page at each of the two limits. `pnpm verify:web`, in the
+group `address`, three more: the sixtieth check answered and a claim through with none left; the sixty-first
+refused, the requests counted; the sixth change refused in two time zones, nothing changed and the hold standing;
+and the check, beside the claim, sent again with no session. The earlier turns are rows written into the
+database at the times they would have, so nothing waits for ten minutes or thirty days, and nothing in the app
+is there for a test. Each of 17 guards, taken out one at a time, made a test fail.
+
 ## Open questions
 
-- How often a person may ask the live check, and where that is counted. A server that runs as
-  short-lived functions shares no memory, so a count per session in memory holds nothing; a row
-  per account and minute in Postgres, or a limit at the edge by session cookie, would. The
-  debounce (400 ms) and the bound on the near ones keep one person's typing to a few checks a
-  second at most.
+- ~~How often a person may ask the live check, and where that is counted.~~ Settled by issue 115 (above): 60
+  in ten minutes for an account, a row each in Postgres.
 - Whether the owner of a released page should be told, at their next sign-in or by email.
-- Whether changes should be limited, against keeping two handles.
+- ~~Whether changes should be limited, against keeping two handles.~~ Settled by issue 115 (above): five in 30
+  days, which bounds it and does not end it.
 - ~~What a deleted account's page does with its address and its held handle (ADR 0005, issue 27).~~
   Settled by account deletion ([ADR 0017](0017-legal-and-privacy.md), Decision 12): both are held
   after it in a table of their own, the address 30 days and the held handle until its own end, and

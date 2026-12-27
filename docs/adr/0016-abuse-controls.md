@@ -33,7 +33,7 @@ admin action to unpublish; the handle rules; email verification before publish. 
 | Every link a publish opens asked of Google's Web Risk, nothing published unchecked | [ADR 0014](0014-publish-pipeline.md), Decision 4 (`publishing/outside.ts`, `rules.ts`) |
 | The publish rate limit, 10 in any 10 minutes per account | ADR 0014, Decision 8 (`packages/db`, `limits.ts`) |
 | An email address shown to be the person's before a publish | [ADR 0011](0011-page-revisions.md), Decision 4; ADR 0014, Decision 1 |
-| The handle rules: reserved words, a left address held 30 days, an unused one released after 90 | [ADR 0008](0008-handles.md) |
+| The handle rules: reserved words, a left address held 30 days, an unused one released after 90; since issue 115, 5 changes of address in any 30 days and 60 checks of one in any 10 minutes per account | [ADR 0008](0008-handles.md) |
 | "Report this page" and a one-click admin action (item 11b) | Decisions 8 to 15 below |
 
 The issue's own test: "A URL that turns bad is unpublished within 24 hours."

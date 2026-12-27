@@ -6,7 +6,7 @@
 // them too. Server code only. docs/adr/0017-legal-and-privacy.md
 
 import "server-only";
-import { accountExport, accountsBeingDeleted, accountToDelete, deleteAccount, endHolds, forgetAccount, forgetSubscription, unpublishPage } from "@scena/db";
+import { accountExport, accountsBeingDeleted, accountToDelete, deleteAccount, endHolds, forgetAccount, forgetSubscription, forgetTurns, unpublishPage } from "@scena/db";
 import { database } from "../auth/db.ts";
 import { authConfig, secretKey } from "../auth/env.ts";
 import { endSession, whoIsAsking } from "../auth/server.ts";
@@ -53,6 +53,7 @@ export const finishingQueries = (): FinishingQueries => ({
   ...finishing(),
   beingDeleted: () => accountsBeingDeleted(database()),
   endHolds: () => endHolds(database()),
+  forgetTurns: () => forgetTurns(database()),
 });
 
 export const exportQueries = (): ExportQueries => ({

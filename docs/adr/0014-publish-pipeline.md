@@ -379,7 +379,8 @@ page to (Decision 12).
 ## Decision 8: the rate limit
 
 `PUBLISH_LIMIT` (`packages/db`, limits.ts): **10 publishes in any 10 minutes, per account**,
-counted in `publish_attempts`, one at a time per account (an advisory lock), each publish that
+counted in `turns` (`publish_attempts` until issue 115, whose two limits on addresses are counted
+the same way: [ADR 0008](0008-handles.md)), one at a time per account (an advisory lock), each publish that
 gets as far as asking Google and Cloudflare, whatever comes of it, the ones that only tell the
 edge again included. A person publishes, looks, fixes a word and publishes again, seconds or
 minutes apart, and a visitor sees a new publish only a minute or two later anyway (the isolate's
@@ -402,7 +403,7 @@ page as uploaded), with `page_revisions_html_rule` requiring it of every row wri
 have revisions written before the pipeline; production has none. `r2_key` is not stored: it
 follows from the two ids (`pageKey`), and so does the link preview image's (`cardKey`, item 8: no
 `og_r2_key` either). `publish_attempts` (`user_id`,
-`attempted_at`), row-level security on and no policy, as every table.
+`attempted_at`; `turns` since issue 115), row-level security on and no policy, as every table.
 
 ## Decision 10: the studio, through its seams
 

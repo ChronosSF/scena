@@ -204,7 +204,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     let built = 0, ran = 0, finished = 0;
     const counted = { n: 0 };
     const fake = { outside, toCheck: async () => { ran++; return []; }, astray: async () => [] } as unknown as TakeDownQueries;
-    const finishing: FinishingQueries = { beingDeleted: async () => { finished++; return []; }, removeSignIn: null, forgetAccount: async () => false, endHolds: async () => 1 };
+    const finishing: FinishingQueries = { beingDeleted: async () => { finished++; return []; }, removeSignIn: null, forgetAccount: async () => false, endHolds: async () => 1, forgetTurns: async () => {} };
     vi.doMock("server-only", () => ({}));
     vi.doMock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_HTTP_ERROR_FALLBACK;404"); } }));
     vi.doMock("../publishing/queries.ts", () => ({ takeDownQueries: () => { built++; return fake; }, againQueries: () => NONE_LIVE }));
@@ -254,7 +254,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     let reminding: { q: RemindQueries } | { why: string } = { q: NO_EMAILS }, again = NONE_LIVE;
     const finishing: FinishingQueries = {
       beingDeleted: async () => { finished++; if (failing) throw new Error("connection refused"); return []; },
-      removeSignIn: null, forgetAccount: async () => false, endHolds: async () => 2,
+      removeSignIn: null, forgetAccount: async () => false, endHolds: async () => 2, forgetTurns: async () => {},
     };
     vi.doMock("server-only", () => ({}));
     vi.doMock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_HTTP_ERROR_FALLBACK;404"); } }));
@@ -346,7 +346,7 @@ describe("the nightly job's secret and its route (publishing/job.ts, app/nightly
     // each page's links take 100 s on the run's clock: two pages fill the links' share, ten would fill the run
     const links = { outside, toCheck: async () => ids, astray: async () => [], pageById: async () => { vi.setSystemTime(Date.now() + 100_000); return null; } } as unknown as TakeDownQueries;
     const removed: string[] = [];
-    const finishing: FinishingQueries = { beingDeleted: async () => [USER], removeSignIn: async (id) => { removed.push(id); }, forgetAccount: async () => true, endHolds: async () => 0 };
+    const finishing: FinishingQueries = { beingDeleted: async () => [USER], removeSignIn: async (id) => { removed.push(id); }, forgetAccount: async () => true, endHolds: async () => 0, forgetTurns: async () => {} };
     // every day of the window counted but the last, which is due
     const counted: string[] = [];
     const counts: CountQueries = {
@@ -629,7 +629,7 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     for (let i = 0; i < PUBLISH_LIMIT.publishes; i++) await takePublishTurn(db, pia.userId);
     expect(await nightly(queries(), outside, always)).toEqual({ checked: 1, takenDown: 0, unchecked: 0, followed: 0, waiting: 1 });
     expect(log.mock.calls.map((c) => String(c[0]))).toEqual(["publishing: the page was not rendered again at its address (limited)"]);
-    await db.$client`delete from publish_attempts where user_id = ${pia.userId}`;
+    await db.$client`delete from turns where kind = 'publish' and user_id = ${pia.userId}`;
     // its links were asked about on the run before: only its address is left to do
     expect(await nightly(queries(), outside, always)).toEqual({ checked: 0, takenDown: 0, unchecked: 0, followed: 1, waiting: 0 });
     const now = await pageNow(pia);
@@ -649,10 +649,10 @@ describe.skipIf(!DATABASE_URL)("the take-downs with @scena/db's own operations, 
     expect((await takeDownFor(queries(), { adminId: admin.user.id, pageId: pia.pageId, reason: "spam" })).ok).toBe(true);
     expect(stand.mail.length).toBe(mails + 1);
     // the page's owner publishes: refused before anything is asked outside or counted
-    const [seen, turns] = [stand.seen.length, (await db.$client<{ n: number }[]>`select count(*)::int as n from publish_attempts where user_id = ${pia.userId}`)[0]!.n];
+    const [seen, turns] = [stand.seen.length, (await db.$client<{ n: number }[]>`select count(*)::int as n from turns where kind = 'publish' and user_id = ${pia.userId}`)[0]!.n];
     const page = await pageNow(pia);
     expect(await publishFor(pia.q, { revision: page.draftRevision })).toEqual({ ok: false, reason: "held", published: { status: "unpublished", down: { by: "admin", at: page.takenDown!.at.getTime(), reason: "phishing" } } });
-    expect([stand.seen.length, (await db.$client<{ n: number }[]>`select count(*)::int as n from publish_attempts where user_id = ${pia.userId}`)[0]!.n]).toEqual([seen, turns]);
+    expect([stand.seen.length, (await db.$client<{ n: number }[]>`select count(*)::int as n from turns where kind = 'publish' and user_id = ${pia.userId}`)[0]!.n]).toEqual([seen, turns]);
     // the pipeline's own check taken away (a tab whose page row was read before the take-down): the transaction refuses it
     const before = { ...page, takenDown: null };
     expect(await publishFor({ ...pia.q, pageOf: async () => before }, { revision: page.draftRevision })).toMatchObject({ ok: false, reason: "held" });

@@ -10,7 +10,8 @@
 //   dropped: the line never says something of an address the field no longer holds.
 // - The line says each answer in a sentence of its own (messages.ts); a check that got no answer
 //   is asked again after the autosave's waits (RETRY_MS), longer each time, and nothing typed is
-//   lost.
+//   lost. One the server refused as one too many for now (`limited`) got its answer: it is asked
+//   again only once something is typed.
 // - The claim is the server's to judge (changeHandle checks everything again), whatever the line
 //   said. It can be made only while the line says the address can be taken and is not the page's
 //   already: a claim of that would change nothing.

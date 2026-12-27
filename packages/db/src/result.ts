@@ -31,6 +31,12 @@ export interface Refusal {
 
 export type Result<T> = ({ ok: true } & T) | Refusal;
 
+/** A write refused because the account has done it as often as it may for now (limits.ts), and when it may again. */
+export interface Limited extends Omit<Refusal, "reason"> {
+  reason: "limited";
+  again: Date;
+}
+
 export const refuse = (reason: RefusalReason, ...problems: string[]): Refusal => ({ ok: false, reason, problems });
 
 /** The error the Postgres server sent, under whatever Drizzle wrapped around it. */

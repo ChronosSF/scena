@@ -217,7 +217,7 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
    * The publish turns the account has taken (PUBLISH_LIMIT, packages/db), given back: the checks
    * publish, and connect a domain, more often than a person does, and the limit is checked on its own.
    */
-  const forgetAttempts = (address: string) => sql`delete from publish_attempts where user_id = (select id from users where email = ${address})`;
+  const forgetAttempts = (address: string) => sql`delete from turns where kind = 'publish' and user_id = (select id from users where email = ${address})`;
   /** Waits until the account has the title the tab typed, and the tab says so: its save has gone and been answered. */
   const savedAs = (p: Person, address: string, title: string) =>
     settled(async () => ({ stored: (await pageOf(address))?.title, saying: (await indicator(p))?.saving }), (s) => s.stored === title && s.saying === "saved", 10_000);

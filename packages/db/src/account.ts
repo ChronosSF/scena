@@ -253,7 +253,7 @@ export async function deleteAccount(db: Database, input: { userId: string; seen:
 
 /**
  * Removes the row of an account marked deleted, once its sign-in is gone at Supabase Auth: its
- * publish attempts go with it, and its audit entries and activation steps lose its id. A live
+ * turns (limits.ts) go with it, and its audit entries and activation steps lose its id. A live
  * account is never removed here. Answers whether a row was removed.
  */
 export async function forgetAccount(db: Database, userId: string): Promise<boolean> {

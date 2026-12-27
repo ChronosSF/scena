@@ -7,7 +7,7 @@
 // tells the edge where publishing is set up (publishing/env.ts), and the publish pipeline, which
 // makes a page that is live live at its new address (publishing/decide.ts).
 
-import { changeHandle, getPageByUser, handleAvailability } from "@scena/db";
+import { changeHandle, getPageByUser, handleAvailability, takeCheckTurn } from "@scena/db";
 import { database } from "../auth/db.ts";
 import { whoIsAsking } from "../auth/server.ts";
 import { followAddressFor, publishedPage } from "../publishing/decide.ts";
@@ -20,6 +20,7 @@ const queries = (): AddressQueries => ({
   who: whoIsAsking,
   pageOf: (userId) => getPageByUser(database(), userId),
   published: (page) => publishedPage(database(), page),
+  turn: (userId) => takeCheckTurn(database(), userId),
   availability: (userId, handle) => handleAvailability(database(), { userId, handle }),
   change: (input, tell) => changeHandle(database(), input, tell),
   edge: publishingOutside(),

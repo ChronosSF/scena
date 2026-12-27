@@ -10,7 +10,7 @@ export { createUser, getUser, noteSeen, type NewUser, type User } from "./users.
 export { changeHandle, createPage, getPageByHandle, getPageById, getPageByUser, handleAvailability, saveDraft, type AtTheEdge, type ListedLink, type Page, type PageStatus, type TakeDownReason, type TakenDownAt, type TellEdge } from "./pages.ts";
 export { allowPublishing, filesToRemove, followAddress, followPlan, followRenderer, livePages, liveRevisions, notARevision, noteFileRemoved, noteLinksChecked, pagesAstray, pagesTakenDown, pagesToCheck, pagesWithoutBadge, publicationOf, publishPage, publishVersionBefore, takePageDown, unpublishPage, REPLACED_KEPT_MINUTES, type LiveRevision, type Made, type Publication, type Published, type Rendered, type Revision, type TakeDown } from "./revisions.ts";
 export { dismissReports, fileReport, openReports, REPORT_TEXT_MAX, type ReportReason, type Reported } from "./reports.ts";
-export { PUBLISH_LIMIT, REPORT_LIMIT, takePublishTurn } from "./limits.ts";
+export { ADDRESS_LIMIT, forgetTurns, PUBLISH_LIMIT, REPORT_LIMIT, takeCheckTurn, takePublishTurn } from "./limits.ts";
 export { writeAudit, type AuditEntry } from "./audit.ts";
 export { accountExport, accountsBeingDeleted, accountToDelete, deleteAccount, endHolds, forgetAccount, type AccountExport, type Deleted, type ToDelete } from "./account.ts";
 export { ANSWERS, answerQuestion, BIO_DAYS, claimQuestion, dueForQuestion, gateNumbers, joinList, leaveList, ONLINE_DAYS, questionByKey, questionSent, unclaimQuestion, type Answer, type GateNumbers } from "./gate.ts";
@@ -22,4 +22,4 @@ export { clearDisconnectDay, connectDomain, connectedDomains, domainNamed, domai
 export { handleProblem, heldHandle, type HandleAvailability } from "./handles.ts";
 export { RESERVED_HANDLES } from "./reserved.ts";
 export { DRAFT_MAX_BYTES } from "./draft.ts";
-export type { Refusal, RefusalReason, Result } from "./result.ts";
+export type { Limited, Refusal, RefusalReason, Result } from "./result.ts";

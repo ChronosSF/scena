@@ -504,7 +504,7 @@ Before launch, the same stack runs on free and hobby tiers at roughly $45 a mont
 
 ### 6.6 Abuse controls from day one
 
-Link-in-bio services attract phishing. Minimum set: Safe Browsing check at publish and a nightly recheck of all published URLs; rate limit publishes per account; a "Report this page" link in the badge and footer; a one-click admin action to unpublish; handle squatting policy (inactive reserved handles released after 90 days); email verification before publish.
+Link-in-bio services attract phishing. Minimum set: Safe Browsing check at publish and a nightly recheck of all published URLs; rate limit publishes per account; a "Report this page" link in the badge and footer; a one-click admin action to unpublish; handle squatting policy (inactive reserved handles released after 90 days); email verification before publish. Since issue 115 also, per account, 5 changes of address in any 30 days and 60 checks of an address in any 10 minutes, counted as the publishes are ([ADR 0008](adr/0008-handles.md), "What issue 115 adds").
 
 ---
 

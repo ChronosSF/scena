@@ -12,7 +12,7 @@ import { HANDLE_HOLD_DAYS, type PageDocument } from "@scena/scene";
 import { PIA_PAGE } from "@scena/scenes";
 import { accountExport, accountsBeingDeleted, accountToDelete, allowPublishing, changeHandle, createPage, createUser, deleteAccount, endHolds, fileReport, forgetAccount, getPageByUser, getUser, handleAvailability, notePublished, noteSeen, noteStep, OTHERS, pagesTakenDown, publicationOf, publishPage, publishVersionBefore, saveDraft, setDayCounts, takePageDown, unpublishPage, writeAudit, type AtTheEdge, type Database, type Made } from "../src/index.ts";
 import { migrate } from "../src/migrate.ts";
-import { activationSteps, auditLog, handlesHeld, pageRevisions, pageStatsDaily, pages, publishAttempts, reports, users } from "../src/schema.ts";
+import { activationSteps, auditLog, handlesHeld, pageRevisions, pageStatsDaily, pages, reports, turns, users } from "../src/schema.ts";
 import { createTestDatabase, DATABASE_URL, type TestDatabase } from "./database.ts";
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o));
@@ -47,7 +47,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     draft.links.newsletter!.title = title;
     ok(await saveDraft(db, { pageId: now.id, userId, draft }));
   }
-  /** Everything the database holds of a person's own: their row, their page, its revisions, reports and counts, their entries and the entries about the page, their steps and their attempts. */
+  /** Everything the database holds of a person's own: their row, their page, its revisions, reports and counts, their entries and the entries about the page, their steps and their turns (limits.ts). */
   async function everythingOf(userId: string, pageId: string) {
     const target = `page:${pageId}`;
     return {
@@ -58,7 +58,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
       counts: await db.select().from(pageStatsDaily).where(eq(pageStatsDaily.pageId, pageId)).orderBy(pageStatsDaily.day, pageStatsDaily.slotId, pageStatsDaily.device, pageStatsDaily.referrerHost),
       entries: await db.select().from(auditLog).where(or(eq(auditLog.userId, userId), eq(auditLog.target, target))).orderBy(auditLog.id),
       steps: await db.select().from(activationSteps).where(eq(activationSteps.userId, userId)).orderBy(activationSteps.step),
-      attempts: await db.select().from(publishAttempts).where(eq(publishAttempts.userId, userId)),
+      turns: await db.select().from(turns).where(eq(turns.userId, userId)),
     };
   }
   /** The deletion's transaction as the web app asks for it: with the revisions whose files it removed, read just before. */
@@ -147,7 +147,7 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     const admin = await someone(null);
     ok(await takePageDown(db, { pageId: pia.pageId, by: "admin", adminId: admin.user.id, reason: "phishing" }));
     ok(await noteStep(db, { visitor: randomUUID(), step: "signed-in", userId: pia.user.id }));
-    await db.insert(publishAttempts).values({ userId: pia.user.id });
+    await db.insert(turns).values({ userId: pia.user.id, kind: "publish" });
     // Bob: his page, its revision, a report of it, his entries; and his report of Pia's page goes with hers
     const bob = await someone("del-bob");
     await publish(bob);
@@ -188,8 +188,8 @@ describe.skipIf(!DATABASE_URL)("an account's export and deletion (needs DATABASE
     expect(after.entries.find((e) => e.action === "handle.change")!.meta).toEqual({});
     expect(after.entries.filter((e) => e.action === "page.take-down").map((e) => e.meta)).toEqual([{ by: "check", revision: live.id }, { by: "admin", reason: "phishing", revision: expect.any(String) }]);
     expect(after.entries.filter((e) => e.action === "page.publish").every((e) => typeof e.meta.revision === "string" && typeof e.meta.number === "number")).toBe(true);
-    // its steps and attempts wait for the row (forgetAccount)
-    expect([after.steps.length, after.attempts.length]).toEqual([1, 1]);
+    // its steps and turns (its change of address, and the publish above) wait for the row (forgetAccount)
+    expect([after.steps.length, after.turns.length]).toEqual([1, 2]);
     // nobody else's: Bob's page, revision, report and entries, and the admin's own entries, as they were
     expect(await everythingOf(bob.user.id, bob.pageId)).toEqual(bobBefore);
     expect(await db.select().from(auditLog).where(eq(auditLog.userId, admin.user.id)).orderBy(auditLog.id)).toEqual(adminBefore);

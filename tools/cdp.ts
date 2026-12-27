@@ -269,7 +269,8 @@ export async function launch({ port = 0, headed = false, gpu = true, fileAccess 
       if (msg.sessionId !== sessionId && !frames.includes(msg.sessionId || "")) return;
       if (msg.method === "Runtime.consoleAPICalled") logs.push(`console.${msg.params.type}: ${msg.params.args.map((a: Json) => a.value ?? a.description).join(" ")}`);
       if (msg.method === "Runtime.exceptionThrown") logs.push(`exception: ${msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text}`);
-      if (msg.method === "Log.entryAdded") logs.push(`${msg.params.entry.level}: ${msg.params.entry.text}`);
+      // with the address it is about, when it is about one: "Failed to load resource" alone says nothing of which
+      if (msg.method === "Log.entryAdded") logs.push([`${msg.params.entry.level}: ${msg.params.entry.text}`, msg.params.entry.url].filter(Boolean).join(" "));
       if (msg.method === "Network.requestWillBeSent") requests.push(msg.params.request.url);
     });
     const mouse = (type: string, x: number, y: number, extra: Json = {}) => s("Input.dispatchMouseEvent", { type, x, y, button: "left", pointerType: "mouse", ...extra });

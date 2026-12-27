@@ -732,12 +732,20 @@ export async function takeDownChecks({ chrome, origin, stack, check, out, here, 
     await adminListChecks({ origin, check, out, sql, admin: { page: adm.page, keys: adm.keys, cookie }, flag: (on) => flag(admAddress, on) });
     console.log(`NOTE  the checks of /admin's lists took ${Math.round((Date.now() - listsStarted) / 1000)} s`);
 
-    // the five 404s these checks ask for themselves: two report pages with no live page, and three
-    // buttons pressed by someone who is not the admin, each a press the server knows no action for
-    // (409), as at an address with nothing at it, and the page loaded again; anything else is an error
-    const logged = errors(), refused409 = "error: Failed to load resource: the server responded with a status of 409 (Conflict)";
-    const theirs = { notFound: logged.filter((l) => l === refused409.replace("409 (Conflict)", "404 (Not Found)")).length, refused: logged.filter((l) => l === refused409).length, thrown: logged.filter((l) => l.startsWith("console.error: UnrecognizedActionError: ")).length };
-    check("no page of these checks logged an error, but the five \"Page not found\" they asked for, three of them after a press refused", theirs.notFound === 5 && theirs.refused === 3 && theirs.thrown === 3 && logged.length === 11, { theirs, logged: logged.map((l) => l.slice(0, 120)) });
+    // What these checks ask for themselves: two report pages with no live page, and three buttons
+    // pressed by someone who is not the admin, each a press the server knows no action for (409), as
+    // at an address with nothing at it, and the page loaded again. Anything else is an error, but for
+    // one request of Chrome's own: a report page with no live page is drawn again by its script
+    // (Next.js's error shell), which empties the head, and when the load ends before the last piece of
+    // the page has brought its icon back, Chrome asks for /favicon.ico, which the app has not.
+    const failed = (status: string, path: string) => `error: Failed to load resource: the server responded with a status of ${status} ${origin}${path}`;
+    const afterPress = [failed("409 (Conflict)", "/admin"), "UnrecognizedActionError", failed("404 (Not Found)", "/admin")];
+    const meant = [failed("404 (Not Found)", `/report/no-such-${run}`), failed("404 (Not Found)", `/report/${kimHandle}`), ...afterPress, ...afterPress, ...afterPress];
+    const icon = failed("404 (Not Found)", "/favicon.ico"), icons = wide.page.logs.filter((l) => l === icon).length;
+    const logged = errors().map((l) => (l.startsWith("console.error: UnrecognizedActionError: ") ? "UnrecognizedActionError" : l));
+    const wanted = [...meant, ...Array<string>(Math.min(icons, 2)).fill(icon)];
+    check("no page of these checks logged an error, but for the \"Page not found\" each asked for itself, by its address: two report pages, and /admin after each of three presses refused",
+      JSON.stringify(logged.toSorted()) === JSON.stringify(wanted.toSorted()), { icons, logged: logged.map((l) => l.slice(0, 200)) });
   } finally {
     await done();
   }

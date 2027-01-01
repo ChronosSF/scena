@@ -133,9 +133,7 @@ export async function againChecks({ chrome, origin, stack, check, here, secret }
       { second, third, left, status: still.status });
 
     // ── the version before, from the tab ───────────────────────────────────────────────────
-    await p.keys.clickOn('[data-ui="more"]');
-    await p.keys.stillCenter('[role="menu"] [data-ui="menu-publish-before"]', 5000);
-    await p.keys.clickOn('[data-ui="menu-publish-before"]');
+    await p.keys.chooseFromMore("menu-publish-before");
     await settled(() => p.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="confirm-go"]')`), (o) => o, 5000);
     await p.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
     const back = await atAddress(handle, (a) => a.body.toString().includes("First"));

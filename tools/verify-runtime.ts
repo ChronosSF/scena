@@ -183,8 +183,8 @@ await p.close();
 const FRAMES = `[...document.querySelectorAll(".frs")].map((s) => { const on = [...s.children].map((f) => getComputedStyle(f).opacity === "1"); return on.filter(Boolean).length === 1 ? on.indexOf(true) : "x"; }).join("")`;
 const framesOver = async (page: Page, ms: number) => { const seen = new Set<string>(); for (let i = 0; i < ms / 60; i++) { seen.add(await page.eval<string>(FRAMES)); await sleep(60); } return [...seen].sort(); };
 const fr = (page: Page) => page.eval<string | undefined>(`document.documentElement.dataset.fr`);
-/** The frames' state (data-fr) and that of their animation, once the animation's is `state`, or as they are after five seconds. */
-const framesAre = (page: Page, state: string) => settled(async () => ({ fr: await fr(page), state: await page.eval<string>(`document.querySelector(".fr").getAnimations()[0]?.playState`) }), (now) => now.state === state);
+/** The frames' state (data-fr) and that of their animation, once the animation's is `state`, or as they are after five seconds: both read at one moment, as the page may pause between two readings. */
+const framesAre = (page: Page, state: string) => settled(() => page.eval<{ fr?: string; state?: string }>(`({ fr: document.documentElement.dataset.fr, state: document.querySelector(".fr").getAnimations()[0]?.playState })`), (now) => now.state === state);
 
 p = await fresh({ page: framesUrl, cores: 8, memory: 8 });
 const flogs = p.logs.filter((l) => /^(error|exception)/i.test(l));

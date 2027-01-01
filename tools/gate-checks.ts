@@ -268,8 +268,7 @@ export async function gateChecks({ chrome, origin, stack, check, out, here, secr
 
   // ── a ready-made scene: nothing of the list ──────────────────────────────────────────────────────
   // Bo, offered the list on drawings of his own, then on the desk, opened over them as the studio asks
-  await bo.keys.clickOn('[data-ui="more"]');
-  await bo.keys.clickOn('[data-ui="menu-scenes"]');
+  await bo.keys.chooseFromMore("menu-scenes");
   const deskUse = 'dialog.picker[open] [data-scene="desk"] [data-ui="scene-use"]';
   await bo.keys.stillCenter(deskUse, 10_000);
   await bo.keys.clickOn(deskUse);

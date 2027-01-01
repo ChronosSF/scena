@@ -318,21 +318,6 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
   const change = async (p: Person, email: string, title: string) => { await typeTitle(p, title); await pressBeside(p); await savedAs(p, email, title); };
   const selected = (p: Person) => p.page.eval<{ sel: string | null; focus: string }>(`({ sel: sceneStudio.store.getSnapshot().sel, focus: document.activeElement?.getAttribute("name") || document.activeElement?.dataset?.ui || "" })`);
   const drawingOf = (slot: string) => DESK_SCENE.slots.find((s) => s.id === slot)!.objectId;
-  /**
-   * Opens the More menu and chooses `ui` once the item has stopped moving (stillCenter, checks.ts):
-   * the menu is drawn out of sight and then put in its place, 12 to 65 ms after the press as
-   * measured, and a press at where the item was before lands beside the menu and chooses nothing.
-   * Three full runs stopped here with a dialog that did not open after a choice from this menu,
-   * and three more in a row in item 11a, at Kim's Unpublish: there the item was read twice in a
-   * row out of sight, before its menu was placed, and taken as still; it is taken only on the
-   * screen now.
-   */
-  const chooseFromMore = async (p: Person, ui: string) => {
-    await p.keys.clickOn('[data-ui="more"]');
-    const item = `[role="menu"] [data-ui="${ui}"]`;
-    await p.keys.stillCenter(item, 5000);
-    await p.keys.clickOn(item);
-  };
 
   try {
     // ── the typefaces' files, by the production tool ──────────────────────────────────────
@@ -988,7 +973,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     await change(kim, kimAddress, "Kim's second");
     await publishNow(kim);
     await closeShown(kim);
-    await chooseFromMore(kim, "menu-publish-before");
+    await kim.keys.chooseFromMore("menu-publish-before");
     await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
     await kim.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
     await settled(async () => (await stored(kimAddress)).live, (l) => l === k1.live, 10_000);
@@ -1003,7 +988,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     const kimImage = imageOf(kimBefore.body), kimImageAt = kimImage ? await ask(kimImage) : null, k1Image = await objectOf(cardKey(k1.id, k1.live!));
     check("the version before names that revision's own link preview image, which its address serves, as uploaded then: nothing was drawn or uploaded for it",
       kimImage === cardPath(kimHandle, k1.live!) && kimImageAt?.status === 200 && !!k1Image && kimImageAt.body.equals(k1Image), { kimImage, status: kimImageAt?.status });
-    await chooseFromMore(kim, "menu-unpublish");
+    await kim.keys.chooseFromMore("menu-unpublish");
     await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
     await kim.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
     await settled(async () => (await stored(kimAddress)).status, (s) => s === "unpublished", 10_000);
@@ -1076,7 +1061,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
     check("Back and then Forward to the studio after the change: the address and what is published come out as they are, not as the route was first sent: no strip, Published, the new address",
       !cameBack.notice && cameBack.button === "published" && !cameBack.dialog && cameBack.label === `${ADDRESS_PREFIX}${leeHandle}-m` && cameBack.handle === `${leeHandle}-m`, cameBack);
     // "Publish the version before" after the change: A, rendered at the new address
-    await chooseFromMore(lee, "menu-publish-before");
+    await lee.keys.chooseFromMore("menu-publish-before");
     await settled(() => lee.page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="publishing-dialog"]')`), (o) => o, 5000);
     await lee.keys.clickOn('dialog[open] [data-ui="confirm-go"]');
     const l2 = await settled(() => stored(leeAddress), (s) => s.live !== l1.live, 15_000);
@@ -1136,7 +1121,7 @@ export async function pipelineChecks({ chrome, origin, stack, check, out, here }
       .then(([n, b]) => ({ fresh: n!.status, before: b!.status }), () => ({ fresh: 0, before: 0 }));
 
     // ── signed out, and drawings of one's own: no Publish ────────────────────────────────
-    await chooseFromMore(kim, "menu-reset");
+    await kim.keys.chooseFromMore("menu-reset");
     await settled(() => kim.page.eval<boolean>(`!!document.querySelector('dialog[open]')`), (o) => o, 5000);
     await kim.keys.clickOn('dialog[open] [data-ui="reset-blank"]');
     await settled(() => kim.page.eval<string>(`sceneStudio.store.getSnapshot().scene.license`), (l) => l !== "builtin", 5000);

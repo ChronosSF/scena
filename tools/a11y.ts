@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { repoRoot, type Page } from "./cdp.ts";
-import { settled } from "./checks.ts";
+import { drawn, settled } from "./checks.ts";
 
 /** axe's own file, from the package, run in the page as it is. */
 const AXE = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
@@ -73,16 +73,13 @@ const undecided = new Set<string>();
 export const LOOKS = [{ width: 1440, dark: false }, { width: 1440, dark: true }, { width: 375, dark: false }, { width: 375, dark: true }] as const;
 
 /**
- * Puts the page at one of LOOKS, with reduced motion asked for or not, and gives it two frames and
- * a turn to take it: what listens to a media query is told in a frame (the studio, whose panels
- * become tabs under 900 px and whose Preview makes its frame again), and what it then changes is
- * drawn in the next. A page that draws no frame (one behind another), or is on its way to another
- * address, is not waited for. A phone's scale is left at 1, for the frames in the page (Page.send, cdp.ts).
+ * Puts the page at one of LOOKS, with reduced motion asked for or not, and waits until it is drawn so
+ * (drawn, checks.ts). A phone's scale is left at 1, for the frames in the page (Page.send, cdp.ts).
  */
 export async function look(page: Page, { width, dark }: { width: number; dark: boolean }, reduce = true): Promise<void> {
   await page.send("Emulation.setDeviceMetricsOverride", width < 768 ? { width, height: 812, deviceScaleFactor: 1, mobile: true } : { width, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }, { name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
-  await page.call(`() => Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0)))), new Promise((done) => setTimeout(done, 1000))])`).catch(() => {});
+  await drawn(page);
 }
 
 /** The element with the focus as a person meets it: its role and name as Chrome's accessibility tree has them, and whether it shows that it has the focus. */

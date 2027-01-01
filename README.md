@@ -272,7 +272,11 @@ screenshots and exports to `tools/out/`, which git ignores.
 group with a Chrome (and for the web app a server, a database and an edge Worker) of its own
 ([ADR 0029](docs/adr/0029-checks-side-by-side.md)). Each line has its group's name in it, the end says
 what each took and says every failure again, and naming groups runs those alone:
-`pnpm verify:web pipeline domains`.
+`pnpm verify:web pipeline domains`. Two more groups than the machine has processors run at once; on
+Windows, where a group costs more, a third as many as it has processors (`verify:web` then takes about
+eight minutes on twelve); ten at most on either. If that is too many for a machine, or too few,
+`SCENA_CHECKS_AT_ONCE` sets the number for one run: `SCENA_CHECKS_AT_ONCE=3 pnpm verify:web`, or in
+PowerShell `$env:SCENA_CHECKS_AT_ONCE = 3; pnpm verify:web`, which holds until the shell is closed.
 
 Next.js reports anonymous usage to its maker unless `NEXT_TELEMETRY_DISABLED=1` is set in the
 environment. CI sets it, and so does `pnpm verify:web` for the server it starts. The Supabase CLI

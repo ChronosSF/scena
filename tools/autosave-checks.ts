@@ -25,7 +25,7 @@ import type { PageDocument } from "@scena/scene";
 import { LATER_KEY } from "../apps/web/address/messages.ts";
 import { NOTICES, REFUSED_LEAD, WORDS } from "../apps/web/drafts/messages.ts";
 import { sleep, type Browser, type Page } from "./cdp.ts";
-import { PHONES, TOP_BAR, fitsPhone, input, runMark, settled, type TopBar } from "./checks.ts";
+import { PHONES, TOP_BAR, drawn, fitsPhone, input, runMark, settled, type TopBar } from "./checks.ts";
 import type { Stack } from "./stack.ts";
 
 export interface AutosaveRun {
@@ -152,9 +152,10 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
     return p;
   };
   const toStudio = async (p: Person) => { await p.page.goto(`${origin}/studio`); await studioReady(p); };
-  const notice = (p: Person) => p.page.eval<Notice | null>(NOTICE_NOW);
-  const place = (p: Person) => p.page.eval<Place>(PLACE);
-  const topBar = (p: Person) => p.page.eval<TopBar>(TOP_BAR);
+  // where the studio's parts are, which its own script has a hand in: read once it has drawn what changed last
+  const notice = async (p: Person) => { await drawn(p.page); return p.page.eval<Notice | null>(NOTICE_NOW); };
+  const place = async (p: Person) => { await drawn(p.page); return p.page.eval<Place>(PLACE); };
+  const topBar = async (p: Person) => { await drawn(p.page); return p.page.eval<TopBar>(TOP_BAR); };
   /** The top bar as it is on each of the phones it is held at, which leaves the window at the last. */
   const onPhones = async (p: Person) => {
     const bars: Record<number, TopBar> = {};
@@ -248,8 +249,7 @@ export function accountPeople({ chrome, origin, stack }: Pick<AutosaveRun, "chro
     await studioReady(p);
   }
   async function chooseDesk(p: Person): Promise<void> {
-    await p.keys.clickOn('[data-ui="more"]');
-    await p.keys.clickOn('[data-ui="menu-scenes"]');
+    await p.keys.chooseFromMore("menu-scenes");
     // the card's button, once the dialog has finished opening: where it is has stopped changing
     const use = 'dialog.picker[open] [data-scene="desk"] [data-ui="scene-use"]';
     await p.keys.stillCenter(use, 10_000);
@@ -623,8 +623,7 @@ export async function autosaveChecks({ chrome, origin, stack, check, out }: Auto
       await p.keys.clickOn('[data-ui="view-edit"]');
     };
     await measure(patPhone, "changed elsewhere");
-    await shared.keys.clickOn('[data-ui="more"]');
-    await shared.keys.clickOn('[data-ui="menu-reset"]');
+    await shared.keys.chooseFromMore("menu-reset");
     await shared.keys.clickOn('[data-ui="reset-blank"]');
     await indicatorAt(shared, "own-scene");
     await measure(shared, "saved in this browser");

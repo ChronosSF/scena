@@ -191,9 +191,9 @@ every two seconds:
   hundred connections in use at the most, the disk was idle four fifths of the time. A group here
   keeps one and a quarter processors busy, not a third of one: at six at once, of 7.3 busy, Chrome had
   2.9 and node and workerd 1.1; the antivirus had 0.7, Docker's virtual machine 0.7 and Windows itself 0.4.
-- **So on Windows a third as many groups run as there are processors** (`AT_ONCE`): the half left free that
-  Decision 1 asks for. On Linux, CI included, nothing changes. `SCENA_CHECKS_AT_ONCE` sets another
-  number for one run, for a machine the rule does not fit.
+- **So on Windows a third as many groups run as there are processors**, ten at most as elsewhere (`AT_ONCE`):
+  the half left free that Decision 1 asks for. On Linux, CI included, nothing changes.
+  `SCENA_CHECKS_AT_ONCE` sets another number for one run, for a machine the rule does not fit.
 - **The same for `pnpm test`** (`vitest.config.ts`). Two tests ran out of their five seconds, and others
   did in later runs with the database. They were waiting for a processor: alone they took 0.7 and 1.4 s, among
   eleven files at once 2.5 to 5.5, among four under 2. The whole run takes as long at four as at eleven. No test was

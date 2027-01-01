@@ -37,20 +37,21 @@ interface Mine<Given> {
 /**
  * A group waits far more than it works: for a save two seconds after the last key, for an email, for
  * what should not come. On Linux one keeps about a third of a processor busy, so two more of them than
- * there are processors run at once and leave half of each free, which keeps them steady; ten at most, for
- * the local stack's Postgres takes a hundred connections and each group of the web checks uses about seven.
+ * there are processors run at once and leave half of each free, which keeps them steady.
  *
  * On Windows one keeps about one and a quarter busy, with what the system, the antivirus and Docker's
  * virtual machine do for it, and takes about a gigabyte: the same half left free is a third as many
  * groups as processors. On twelve, six at once left a page without a frame for longer than a check
  * allows, about once a run; four did not (docs/adr/0029-checks-side-by-side.md, "What a Windows machine showed").
  *
- * SCENA_CHECKS_AT_ONCE sets the number for one run; anything but a whole number from 1 on sets nothing.
+ * Ten at most on either, for the local stack's Postgres takes a hundred connections and each group of
+ * the web checks uses about seven.
+ *
+ * SCENA_CHECKS_AT_ONCE sets the number for one run, over ten too; anything but a whole number from 1 on sets nothing.
  */
 const set = Number(process.env.SCENA_CHECKS_AT_ONCE ?? "");
 export const AT_ONCE = Number.isInteger(set) && set > 0 ? set
-  : process.platform === "win32" ? Math.max(1, Math.floor(availableParallelism() / 3))
-  : Math.min(10, availableParallelism() + 2);
+  : Math.min(10, process.platform === "win32" ? Math.max(1, Math.floor(availableParallelism() / 3)) : availableParallelism() + 2);
 
 const GROUP = "SCENA_CHECKS_GROUP";
 

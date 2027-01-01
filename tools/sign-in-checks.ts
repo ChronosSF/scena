@@ -315,7 +315,6 @@ export async function signInChecks({ chrome, origin, stack, google, check, out }
     const gus = await open(), gusAddress = newAddress("gus"), gusOther = newAddress("gus-other");
     await gus.page.goto(`${origin}/sign-in`);
     await askForEmail(gus, gusAddress);
-    await fetch(`${stack.apiUrl}/auth/v1/otp`, { method: "POST", headers: { apikey: stack.publishableKey, "Content-Type": "application/json" }, body: JSON.stringify({ email: gusOther, create_user: true }) });
     await gus.keys.typeInto("#code", "4182");
     await gus.keys.pressEnter();
     const codeStepSaid = await settled(() => message(gus), (t) => t === CODE.shape);
@@ -323,6 +322,9 @@ export async function signInChecks({ chrome, origin, stack, google, check, out }
     await settled(() => gus.page.eval<boolean>(`!!document.querySelector('[data-ui="email-form"] #email')`), (ok) => ok);
     const steppedBackSaid = await message(gus);
     await gus.keys.typeInto("#email", gusOther);
+    // the last thing before the press: with the steps above between the two, a busy machine took more than
+    // the stack's five seconds (supabase/config.toml, max_frequency), and the email was sent
+    await fetch(`${stack.apiUrl}/auth/v1/otp`, { method: "POST", headers: { apikey: stack.publishableKey, "Content-Type": "application/json" }, body: JSON.stringify({ email: gusOther, create_user: true }) });
     await gus.keys.pressEnter();
     const refusedSend = await settled(async () => ({
       said: await message(gus),

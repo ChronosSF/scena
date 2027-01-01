@@ -53,6 +53,17 @@ export async function settled<T>(read: () => Promise<T>, done: (now: T, before: 
 }
 
 /**
+ * Two frames and a turn, for the page to take what has just changed about its window: what listens to
+ * a media query or to an element's size is told in a frame (the studio, whose panels become tabs under
+ * 900 px and whose page is fitted to the room there is), and what it then changes is drawn in the next.
+ * Until then it reads as it was, twice in a row if it must: on a busy machine a page draws nothing for
+ * longer than `settled` leaves between two readings. A page that draws no frame (one behind another),
+ * or is on its way to another address, is not waited for.
+ */
+export const drawn = (page: Page): Promise<void> =>
+  page.call<void>(`() => Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0)))), new Promise((done) => setTimeout(done, 1000))])`).catch(() => {});
+
+/**
  * The centre of a slot's drawing in a child frame that shows a rendered page (the studio's
  * preview, a page a check frames), in that frame's own coordinates; null when the page has no
  * such drawing. It waits for the page's runtime to have run (its script waits for the typeface's
@@ -207,7 +218,7 @@ export function checks() {
   return { check, failed: () => failures };
 }
 
-/** Input to one page: where an element is, a click on it, a key, Enter, and typing into a field. */
+/** Input to one page: where an element is, a click on it, a key, Enter, typing into a field, and a choice from the studio's More menu. */
 export function input(page: Page) {
   /** The centre of the first element that matches, scrolled into view; null when nothing matches. */
   // the selector reaches the page as a value (page.call), never written into code that runs there
@@ -266,7 +277,21 @@ export function input(page: Page) {
     await sleep(250);
   }
 
-  return { center, stillCenter, clickOn, keyWith, pressEnter, typeInto };
+  /**
+   * Opens the studio's More menu and chooses `ui` in it, once the item stands still on the screen
+   * (stillCenter): a press that goes by a fixed time lands beside a menu that is not in its place yet,
+   * which closes, and what it should have opened never comes. Full runs of the web checks stopped so at
+   * Unpublish on Linux, and on Windows at the scene picker, 250 ms after the press on More, in a page
+   * that had drawn no frame for a second.
+   */
+  async function chooseFromMore(ui: string) {
+    const item = `[role="menu"] [data-ui="${ui}"]`;
+    await clickOn('[data-ui="more"]');
+    if (!(await stillCenter(item, 5000))) throw new Error(`Nothing matches ${item}, or it has not stopped moving`);
+    await clickOn(item);
+  }
+
+  return { center, stillCenter, clickOn, keyWith, pressEnter, typeInto, chooseFromMore };
 }
 
 /** A point on the studio's empty workspace, left of the page: pressing it deselects, and brings up the page settings. */
@@ -280,11 +305,10 @@ export const emptyWorkspace = (page: Page) => page.eval<[number, number]>(`(() =
  * the canvas is replaced, as the studio asks.
  */
 export async function deskWithBoard(page: Page): Promise<void> {
-  const { clickOn } = input(page);
+  const { clickOn, chooseFromMore } = input(page);
   const has = (expression: string) => settled(() => page.eval<boolean>(expression), (done) => done, 10_000);
   const paper = `((s) => s.layers.some((l) => l.type === "background" && s.assets[l.asset] && s.assets[l.asset].kind === "raster"))(sceneStudio.store.getSnapshot().scene)`;
-  await clickOn('[data-ui="more"]');
-  await clickOn('[data-ui="menu-desk"]');
+  await chooseFromMore("menu-desk");
   if (await page.eval<boolean>(`!!document.querySelector('dialog[open] [data-ui="replace-ok"]')`)) await clickOn('dialog[open] [data-ui="replace-ok"]');
   // the desk as it opens, without a background of its own
   await has(`((s) => s.id === "desk" && s.license === "private")(sceneStudio.store.getSnapshot().scene) && !${paper}`);

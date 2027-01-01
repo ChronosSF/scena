@@ -285,8 +285,7 @@ export async function publishChecks({ chrome, origin, stack, check, out, outside
       refusedToast.text === revertSaid("refused", r1At, Date.now()) && refusedToast.error && keptBoth.title === "Typed with a copy kept" && keptBoth.aside.title === "Typed before going back" && keptBoth.notice,
       { toast: refusedToast, ...keptBoth });
     // the copy kept is let go, as a person would, for what follows
-    await pia.keys.clickOn('[data-ui="more"]');
-    await pia.keys.clickOn('[data-ui="menu-aside"]');
+    await pia.keys.chooseFromMore("menu-aside");
     await pia.keys.clickOn('dialog[open] [data-ui="aside-discard"]');
 
     // ── the version before ────────────────────────────────────────────────────────────────
@@ -416,8 +415,7 @@ export async function publishChecks({ chrome, origin, stack, check, out, outside
       whenSaved.title === r7.document.links.newsletter!.title && whenSaved.aside === "changed" && afterSaved.stored === r7.document.links.newsletter!.title
       && savedHeard.some((t) => t.includes(NOTICES.replaced)) && together.indexOf(NOTICES.behind) >= 0 && together.indexOf(wentBack) > together.indexOf(NOTICES.behind),
       { whenSaved, afterSaved, heard: savedHeard });
-    await pia.keys.clickOn('[data-ui="more"]');
-    await pia.keys.clickOn('[data-ui="menu-aside"]');
+    await pia.keys.chooseFromMore("menu-aside");
     await pia.keys.clickOn('dialog[open] [data-ui="aside-discard"]');
 
     // ── one dialog at a time ──────────────────────────────────────────────────────────────

@@ -177,8 +177,7 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     // before: the strip is due only from the next change.
     const rex = await counted();
     await toStudio(rex);
-    await rex.keys.clickOn('[data-ui="more"]');
-    await rex.keys.clickOn('[data-ui="menu-desk"]');
+    await rex.keys.chooseFromMore("menu-desk");
     // saved in this browser, which the reload opens: not only in the studio's store
     await settled(() => savedWork(rex), (w) => !!w && w.license !== "builtin" && w.title !== null, 10_000);
     const afresh = async () => {
@@ -222,8 +221,7 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
 
     // From here the strip is the sign-in strip's own, on a ready-made scene: on drawings of one's
     // own the list's takes its place (item 23b, tools/gate-checks.ts). The desk, opened over Pia's.
-    await rex.keys.clickOn('[data-ui="more"]');
-    await rex.keys.clickOn('[data-ui="menu-scenes"]');
+    await rex.keys.chooseFromMore("menu-scenes");
     const rexDesk = 'dialog.picker[open] [data-scene="desk"] [data-ui="scene-use"]';
     await rex.keys.stillCenter(rexDesk, 10_000);
     await rex.keys.clickOn(rexDesk);
@@ -363,7 +361,7 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     const counts = await dialogs(vic);
     await vic.keys.clickOn('[data-ui="address-close"]');
     await vic.keys.clickOn('[data-ui="more"]');
-    const menu = await vic.page.eval<boolean>(`!!document.querySelector('[data-ui="menu-aside"]')`);
+    const menu = !!(await vic.keys.stillCenter('[role="menu"] [data-ui="menu-aside"]', 5000));
     await vic.keys.clickOn('[data-ui="menu-aside"]');
     const why = await settled(() => vic.page.eval<string>(`(document.querySelector('dialog[open] [data-ui="aside-why"]') || {}).textContent || ""`), (t) => !!t, 5000);
     await vic.keys.clickOn('dialog[open] [data-ui="aside-close"]');
@@ -409,8 +407,7 @@ export async function tryChecks({ chrome, origin, stack, check, out }: TryRun): 
     // asked once; Back and Forward bring the route back as the server first sent it. The copy
     // kept aside by the first answer is discarded first: the studio keeps one, and with one kept
     // the account's page does not open at all (ADR 0007), so nothing would be asked.
-    await wes.keys.clickOn('[data-ui="more"]');
-    await wes.keys.clickOn('[data-ui="menu-aside"]');
+    await wes.keys.chooseFromMore("menu-aside");
     await wes.keys.clickOn('dialog[open] [data-ui="aside-discard"]');
     await wes.page.goto(origin);
     await wes.page.eval(`(() => { const s = JSON.parse(localStorage.getItem("scene-studio/v1")); s.page.links.newsletter.title = "Typed where the record cannot say"; localStorage.setItem("scene-studio/v1", JSON.stringify(s)); window.__sameDocument = true; })()`);

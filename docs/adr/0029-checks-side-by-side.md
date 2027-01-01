@@ -52,6 +52,8 @@ script again once for each, and never returns; in a group's process it says whic
 - **How many at once**: two more than the machine has processors, ten at most (`AT_ONCE`), the longest
   first. On four processors `verify:web` took 251 s six at once, 203 s eight at once and 181 s ten at
   once. Six keep half of the four busy, and the checks are meant to be steady before they are quick.
+  On Windows a third as many as it has processors, and a person can set the number for one run ("What a
+  Windows machine showed", below).
 - **A group may run alone**, after the rest: `twins`, the one check whose answer was found to turn on the
   machine being quiet (Open, below), with its assertions as they were.
 - **What looked across the groups still does.** The three checks of the web server's log (why a payment
@@ -170,6 +172,49 @@ does (the table). **The runner's own number is the one to read**, in the first r
 The same checks, by name: every label was compared with those of the run before. Two of the runtime's say
 more than they did (Decision 3), three of the web's and the three that were skipped hold the fallback face too
 (Decision 4), and seven say "the time the isolate keeps a pointer" for "the isolate's minute".
+
+## What a Windows machine showed
+
+Added on 1 January 2027. The checks had run side by side on Linux alone. On a Windows 11 laptop (six
+cores, twelve processors, 32 GB, some 11 GB of it free beside Docker Desktop and a browser), `verify:web` at
+ten at once lost seven of its nineteen groups and a check. Whole runs, with what the machine had left read
+every two seconds:
+
+| At once | Whole | Seconds | Processors busy | Of the time, all of them | Memory left, at the least |
+|---|---|---|---|---|---|
+| 10 | none of two, 3 or 4 groups lost | | 76 to 77% | 41 to 47% | 0.5 GB |
+| 8 | none of two, 3 groups lost, or 1 check | 303 | 67 to 74% | 17 to 28% | 0.5 GB |
+| 6 | one of four, 3 groups lost, or 1 check | 338 to 346 | 60 to 63% | 9 to 11% | 2.1 GB |
+| 4 | both of two | 468, 469 | 45% | 1% | 4.2 GB |
+
+- **Processors run short first, and memory with them at eight and ten.** Nothing else did: Postgres had 71 of its
+  hundred connections in use at the most, the disk was idle four fifths of the time. A group here
+  keeps one and a quarter processors busy, not a third of one: at six at once, of 7.3 busy, Chrome had
+  2.9 and node and workerd 1.1; the antivirus had 0.7, Docker's virtual machine 0.7 and Windows itself 0.4.
+- **So on Windows a third as many groups run as there are processors** (`AT_ONCE`): the half left free that
+  Decision 1 asks for. On Linux, CI included, nothing changes. `SCENA_CHECKS_AT_ONCE` sets another
+  number for one run, for a machine the rule does not fit.
+- **The same for `pnpm test`** (`vitest.config.ts`). Two tests ran out of their five seconds, and others
+  did in later runs with the database. They were waiting for a processor: alone they took 0.7 and 1.4 s, among
+  eleven files at once 2.5 to 5.5, among four under 2. The whole run takes as long at four as at eleven. No test was
+  given more time.
+- **Three checks raced the clock**, two of them against a page that goes by its frames, of which a busy Chrome
+  was seen to draw none for 1.7 s. They were mended, since fewer groups only made them rarer, by waiting for
+  the thing itself and not by a longer time:
+  - A choice from the studio's More menu was pressed 250 ms after More, where its item was before the
+    menu was in place. Every group lost before this was mended was lost so, at ten, eight and six alike. All
+    such choices now wait for the item to stand still (`chooseFromMore`, `tools/checks.ts`), as the pipeline's
+    did. At ten it was not enough: in three groups the menu had not come in five seconds.
+  - Where the studio's parts are was taken as settled after two equal readings, both from before the
+    page had drawn its new width. Two frames are now waited for first (`drawn`), as the accessibility checks did.
+  - Sign-in's check of an email refused for coming within five seconds of another had four steps between the
+    two, which took 2.3 s at six and at eight at once, and once more than five at ten. The first now goes right
+    before the second.
+- **One check could fail on any machine**, and did once here with three groups at work: `verify:runtime` read the
+  steaming mug's state and its animation's in two calls, and the page paused between them. It reads both in one.
+
+A check that reads what a frame has yet to bring can still fail on a machine busier than these runs left it
+(at six, an easing read before it had begun): fewer at once is the answer to that, not a longer wait.
 
 ## Costs and risks
 

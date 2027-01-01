@@ -37,7 +37,7 @@ const page = await chrome.newPage();
 await page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }, { name: "prefers-color-scheme", value: "light" }] });
 
-const { center, clickOn, keyWith, typeInto } = input(page);
+const { center, stillCenter, clickOn, keyWith, typeInto, chooseFromMore } = input(page);
 const state = () => page.eval<any>(`(() => { const s = sceneStudio.store.getSnapshot(); return { layers: s.scene.layers.map((l) => l.id + ":" + l.type), sel: s.sel, links: s.page.links, palette: s.page.theme.palette, mode: s.page.theme.mode, view: s.view }; })()`);
 const layer = (id: string) => page.eval<any>(`sceneStudio.store.getSnapshot().scene.layers.find((l) => l.id === ${JSON.stringify(id)})`);
 const ALT = 1, CTRL = 2, SHIFT = 8;
@@ -137,8 +137,7 @@ await page.eval(`sceneStudio.store.select(null)`);
 const words = await page.eval<{ words: boolean; row: boolean; hide: unknown }>(`({ words: [...document.querySelectorAll("#inspector .section-title")].some((t) => t.textContent === "Words"),
   row: !!document.querySelector('[data-ui="badge-row"]'), hide: sceneStudio.store.getSnapshot().page.hideBadge })`);
 check("the stand-alone studio has no \"Made with Scena\" row in its page settings' \"Words\", and its page keeps no such choice", words.words && !words.row && words.hide === undefined, words);
-await clickOn('[data-ui="more"]');
-await clickOn('[data-ui="menu-reset"]');
+await chooseFromMore("menu-reset");
 await clickOn('dialog[open] [data-ui="reset-blank"]');
 await sleep(300);
 const afterMenuDialog = await page.eval<string>(`document.activeElement.getAttribute("data-ui") || document.activeElement.tagName`);
@@ -341,6 +340,7 @@ await clickOn('[aria-label="Placement"] input[value="over"] + span');
 board = await page.eval<any>(BOARD);
 check("Over the mat brings the cutting mat back under it, contained", board.surface.length === 2 && board.bgs[0].fit === "contain" && !board.bgs[0].first, board);
 await clickOn('[data-layer-row="teapot-sentinel"] button[aria-haspopup="menu"]');
+await stillCenter('[role="menu"] [data-ui="menu-use-background"]', 5000); // the menu in its place
 await clickOn('[data-ui="menu-use-background"]');
 await sleep(400);
 board = await page.eval<any>(BOARD);
@@ -487,8 +487,7 @@ check("the exported page carries no ids, so it sends no view, no click and no ti
 for (const n of names) writeFileSync(join(out, n), files[n]!);
 const beforeImport = await page.eval<string>(`JSON.stringify({ s: sceneStudio.store.getSnapshot().scene, p: sceneStudio.store.getSnapshot().page })`);
 await page.eval(`document.querySelector("dialog[open]")?.close()`);
-await clickOn('[data-ui="more"]');
-await clickOn('[data-ui="menu-reset"]');
+await chooseFromMore("menu-reset");
 await clickOn('dialog[open] [data-ui="reset-blank"]');
 await sleep(300);
 check("start over empties the canvas", (await state()).layers.length === 2);
@@ -635,8 +634,7 @@ const escaped = await page.eval<any>(`({ open: !!document.querySelector("dialog.
 check("Escape closes the picker, its frames go with it, and the focus returns to the More button", escaped.open === false && escaped.focus === "more" && page.frameCount() === 0 && (await sceneJson()) === mine, { ...escaped, frames: page.frameCount() });
 
 // the question before work is replaced: No keeps the work, and the picker stays to choose again
-await clickOn('[data-ui="more"]');
-await clickOn('[data-ui="menu-scenes"]');
+await chooseFromMore("menu-scenes");
 await clickOn(`dialog.picker [data-scene="${shipped[0]!.id}"] [data-ui="scene-use"]`);
 const asked = await page.eval<string>(`(document.querySelector("dialog[open] #replace-h") || {}).textContent || ""`);
 await clickOn('dialog[open] [data-ui="replace-cancel"]');
@@ -726,8 +724,7 @@ check("undo brings back the work the scene replaced", await page.call<boolean>(`
   && (await page.eval<string>(`sceneStudio.store.getSnapshot().scene.id`)) === second.scene.id);
 
 // nothing typed on a ready-made scene's page: going to another scene asks nothing
-await clickOn('[data-ui="more"]');
-await clickOn('[data-ui="menu-scenes"]');
+await chooseFromMore("menu-scenes");
 await clickOn('dialog.picker [data-scene="desk"] [data-ui="scene-use"]');
 await sleep(400);
 const switched = await page.eval<any>(OPENED);
@@ -1149,8 +1146,7 @@ const later = await page.eval<any>(`({
   kept: localStorage.getItem("scene-studio/v1/set-aside") === ${JSON.stringify(older)},
 })`);
 check("autosave leaves the set-aside copy alone, and a later load does not ask again", later.dialog === false && later.name === "After the copy" && later.kept === true, later);
-await clickOn('[data-ui="more"]');
-await clickOn('[data-ui="menu-aside"]');
+await chooseFromMore("menu-aside");
 await clickOn('dialog[open] [data-ui="aside-discard"]');
 const gone = await page.eval<any>(`({ kept: localStorage.getItem("scene-studio/v1/set-aside"), dialog: !!document.querySelector("dialog[open]"), offered: sceneStudio.store.getSnapshot().setAside })`);
 check("discarding removes the copy and the menu entry", gone.kept === null && gone.dialog === false && gone.offered === false, gone);
